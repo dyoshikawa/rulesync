@@ -115,4 +115,17 @@ b',
     const ok = "[".repeat(MAX_JSON5_DEPTH) + "]".repeat(MAX_JSON5_DEPTH);
     expect(() => parseJson5(ok)).not.toThrow();
   });
+
+  it("quotes at most 40 characters of a key in an error", () => {
+    const longKey = `k${"x".repeat(39)}SECRET-TAIL`;
+    let message = "";
+    try {
+      parseJson5(`{"${longKey}" 1}`);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain(`expected ':' after the key "${longKey.slice(0, 40)}"…`);
+    expect(message).not.toContain("SECRET-TAIL");
+    expect(() => parseJson5(`{"short" 1}`)).toThrow(`expected ':' after the key "short" at`);
+  });
 });

@@ -2,8 +2,10 @@ import { join } from "node:path";
 
 import { optional, z } from "zod/mini";
 
+import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { loadYaml } from "../../utils/yaml.js";
+import { redactSourceForLog } from "../source-credentials.js";
 
 const APM_MANIFEST_FILE_NAME = "apm.yml";
 
@@ -80,7 +82,12 @@ export async function apmManifestExists(projectRoot: string): Promise<boolean> {
  * or any dependency entry fails normalization.
  */
 export function parseApmManifest(content: string): ApmManifest {
-  const loaded = loadYaml(content);
+  let loaded: unknown;
+  try {
+    loaded = loadYaml(content);
+  } catch (error) {
+    throw new Error(`Invalid apm.yml: ${formatError(error)}`, { cause: error });
+  }
   if (loaded === undefined || loaded === null) {
     return { dependencies: [] };
   }
@@ -125,7 +132,7 @@ function normalizeDependency(
   const parsedUrl = parseHttpsGitHubUrl(gitUrl);
   if (!parsedUrl) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: unsupported git URL "${gitUrl}". Only HTTPS GitHub URLs (https://github.com/owner/repo[.git]) are supported in this version. SSH, GitLab, Bitbucket, and other hosts are not yet supported.`,
+      `apm.yml dependency #${index + 1}: unsupported git URL "${redactSourceForLog(gitUrl)}". Only HTTPS GitHub URLs (https://github.com/owner/repo[.git]) are supported in this version. SSH, GitLab, Bitbucket, and other hosts are not yet supported.`,
     );
   }
   if (entry.path !== undefined) {
@@ -171,7 +178,7 @@ function normalizeStringDependency(entry: string, index: number): ApmDependency 
     const parsed = parseHttpsGitHubUrl(urlPart);
     if (!parsed) {
       throw new Error(
-        `apm.yml dependency #${index + 1}: unsupported URL "${urlPart}". Only HTTPS GitHub URLs (https://github.com/owner/repo[.git]) are supported in this version.`,
+        `apm.yml dependency #${index + 1}: unsupported URL "${redactSourceForLog(urlPart)}". Only HTTPS GitHub URLs (https://github.com/owner/repo[.git]) are supported in this version.`,
       );
     }
     return {
@@ -186,12 +193,12 @@ function normalizeStringDependency(entry: string, index: number): ApmDependency 
   const slashIndex = ownerRepo.indexOf("/");
   if (slashIndex === -1 || slashIndex === 0 || slashIndex === ownerRepo.length - 1) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: shorthand "${entry}" must be in the form "owner/repo[#ref]".`,
+      `apm.yml dependency #${index + 1}: shorthand "${redactSourceForLog(entry)}" must be in the form "owner/repo[#ref]".`,
     );
   }
   if (ownerRepo.includes("/", slashIndex + 1)) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: FQDN shorthand or sub-path shorthand ("${entry}") is not yet supported. Use the object form with an explicit "git" URL.`,
+      `apm.yml dependency #${index + 1}: FQDN shorthand or sub-path shorthand ("${redactSourceForLog(entry)}") is not yet supported. Use the object form with an explicit "git" URL.`,
     );
   }
   // Canonicalize owner/repo to lower-case for case-insensitive matching.
@@ -208,17 +215,17 @@ function normalizeStringDependency(entry: string, index: number): ApmDependency 
 function rejectUnsupportedShorthand(entry: string, index: number): void {
   if (entry.startsWith("./") || entry.startsWith("../") || entry.startsWith("/")) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: local path dependencies ("${entry}") are not yet supported by rulesync.`,
+      `apm.yml dependency #${index + 1}: local path dependencies ("${redactSourceForLog(entry)}") are not yet supported by rulesync.`,
     );
   }
   if (entry.startsWith("git@") || entry.startsWith("ssh://")) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: SSH URL dependencies ("${entry}") are not yet supported. Use an HTTPS GitHub URL.`,
+      `apm.yml dependency #${index + 1}: SSH URL dependencies ("${redactSourceForLog(entry)}") are not yet supported. Use an HTTPS GitHub URL.`,
     );
   }
   if (entry.includes("@marketplace")) {
     throw new Error(
-      `apm.yml dependency #${index + 1}: APM marketplace dependencies ("${entry}") are not yet supported.`,
+      `apm.yml dependency #${index + 1}: APM marketplace dependencies ("${redactSourceForLog(entry)}") are not yet supported.`,
     );
   }
 }

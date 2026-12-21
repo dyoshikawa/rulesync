@@ -5,7 +5,9 @@ import type { PiLayout } from "./pi-paths.js";
 /**
  * oh-my-pi (`omp`), a fork of Pi, reads its native configuration from the
  * `.omp/` directory of the project and from the active profile's agent
- * directory (`~/.omp/agent/` for the default profile) globally.
+ * directory (`~/.omp/agent/` for the default profile) globally; the
+ * environment can move that directory (see `getOmpAgentDir` in
+ * `src/utils/omp.ts`).
  *
  * @see https://github.com/can1357/oh-my-pi/blob/main/docs/config-usage.md
  * @see https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/discovery/builtin.ts

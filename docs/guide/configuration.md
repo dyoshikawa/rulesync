@@ -107,8 +107,22 @@ Example:
   // A file without both markers is treated as entirely Rulesync's, since it is
   // what Rulesync wrote before the option was on: the first `generate` replaces
   // it with the fenced body only. Move hand edits outside the fence after that
-  // run. Deleting either marker makes the next `generate` replace the whole
-  // file again. With the option on, `rulesync import` (and the source side of
+  // run. Deleting the start marker makes the next `generate` replace the
+  // whole file again. A file whose start marker has no end-marker line after
+  // it is left as it is instead, with a warning, and `generate --check` fails
+  // on it: put the end marker back, or delete the start marker to let
+  // Rulesync replace the file. A start marker that only appears inside a code
+  // block (one left open above it, for example) is not a fence either: the
+  // file is replaced, with a warning naming the line. A code block the
+  // generated body leaves open is closed inside the fence. An end marker
+  // inside a code block is not taken as the fence's end when the file is
+  // written: it may be one an earlier version left under a code block of the
+  // generated body, or one you quoted below a deleted end marker, and then
+  // the text above it is yours. Such a file is left as it is too, with a
+  // warning naming both lines, and `generate --check` fails on it: close the
+  // code block above the end marker, or put the end marker back where the
+  // generated block ends. `rulesync import` still reads the text up to such a
+  // line, with a warning. With the option on, `rulesync import` (and the source side of
   // `rulesync convert`) reads only the fenced part of a file that has both
   // markers, so hand-written content is not copied into `.rulesync/rules/`;
   // with it off, the whole file is imported.
@@ -116,7 +130,8 @@ Example:
   // When a root rule file stops being generated (the `--delete` sweep, or
   // `retireTargets`), a file carrying the fence loses only the fenced block and
   // keeps the hand-written rest; it is deleted only when nothing but
-  // whitespace is left. A root file without a fence is no longer treated as
+  // whitespace is left. An end marker inside a code block does not count
+  // here, so such a file is kept whole. A root file without a fence is no longer treated as
   // Rulesync's and is left in place, including one written before the option
   // was turned on: remove such a file by hand if you no longer want it.
   "preserveUnmanagedRuleContent": false,
@@ -127,13 +142,35 @@ Example:
   // skills another tool or a person put there (common in global mode, where
   // `~/.claude/skills/` is shared). Turning this on keeps those whole skills —
   // directories, and the flat files of targets such as Takt — while the sweep
-  // still removes stale files *inside* the skill directories this run generates,
-  // and `generate --check` still reports them. It has no effect without
-  // `delete`. With `--retire-targets`, only the skills the current sources
-  // generate are removed from the retired tool. Trade-off: Rulesync keeps no
-  // record of the skills it generated earlier, so a skill you remove from
-  // `.rulesync/skills/` is indistinguishable from an unmanaged one and is left
-  // behind too; delete its generated directories by hand. There is no CLI flag.
+  // still removes stale files *inside* the skill directories this run
+  // generates, and `generate --check` still reports them. It has no effect
+  // without `delete`. With `--retire-targets`, only the skills the current
+  // sources generate (with exactly the same spelling, case and Unicode
+  // normalization included) are removed from the retired tool. Trade-off:
+  // Rulesync keeps no record of the skills it generated earlier, so a skill you
+  // remove from `.rulesync/skills/` is indistinguishable from an unmanaged one
+  // and is left behind too; delete its generated directories by hand.
+  //
+  // To have that removed skill cleaned up as well, list the skills to keep
+  // instead of `true`, for example `["lark-doc", "lark-wiki"]`: the sweep then
+  // keeps only skills with those names and removes every other skill this run
+  // did not generate, including one whose `.rulesync/skills/` source you
+  // deleted. Entries are exact skill names (the directory name under a target's
+  // skills directory, or the `<name>.md` stem for Takt): paths, glob characters
+  // (`*`, `?`, `[`, `]`, `{`, `}`) and leading or trailing whitespace are
+  // rejected. Names are compared case-insensitively (simple lowercasing, which
+  // can differ from a file system's own case folding for a few scripts), and
+  // one name applies to every target, in project and global mode alike. With
+  // `delete` on, a listed name that matches no entry (of any kind, links and
+  // hidden names included, and a `<name>.md` file only for a target whose
+  // skills can be flat files, such as Takt) in any swept skills directory is
+  // reported as a warning, since it is most likely a typo. `--retire-targets`
+  // likewise removes every skill of the retired tool except the named ones, but
+  // a named skill the current sources generate (with exactly the same spelling,
+  // case and Unicode normalization included) is still removed there, since that
+  // copy is Rulesync's own output. An empty list `[]` keeps nothing: it behaves
+  // like `false` and lets the sweep remove every skill this run did not
+  // generate. There is no CLI flag.
   "preserveUnownedSkills": false,
 
   // Keep MCP servers another app wrote into the Codex CLI `config.toml`
@@ -150,9 +187,13 @@ Example:
   // them alone too. For Codebuff the same holds for `~/.agents/mcp.json`
   // (`mcpServers`), which is never deleted either; without the option each
   // server Freebuff's `/import` added that is about to be dropped is named in a
-  // warning. It applies to Codex CLI and global Codebuff only; other targets
-  // (and Codebuff's project `.agents/mcp.json`) keep replacing their server
-  // list. Trade-off: Rulesync keeps no record of the servers it
+  // warning. The same holds for `~/.copilot/mcp-config.json` with `--global`,
+  // which the `copilotcli` and `copilot` targets share (`copilot mcp add` adds
+  // servers there); without the option the `copilot` target names each server
+  // it is about to drop in a warning. Warp Factories' `factory/factory.yaml`
+  // (`warpfactory`) honors it too. It applies to Codex CLI, global Codebuff,
+  // that global Copilot file and `warpfactory` only; other targets (and the
+  // project files of Codebuff and Copilot) keep replacing their server list. Trade-off: Rulesync keeps no record of the servers it
   // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
   // stop targeting at Codex CLI (a per-server `targets` list, or a
   // `codexcli.mcpServers` override), is indistinguishable from one the app

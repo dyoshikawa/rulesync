@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makiGlobalConfigDir } from "../constants/maki-paths.js";
-import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+} from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import {
   ensureDir,
@@ -28,11 +32,17 @@ const commandsGenerateTargets = [
   { target: "augmentcode-plugin", outputPath: join("commands", "review-pr.md") },
   { target: "zcode-plugin", outputPath: join("commands", "review-pr.md") },
   { target: "kimi-code-plugin", outputPath: join("commands", "review-pr.md") },
+  { target: "gitlabduo-plugin", outputPath: join("commands", "review-pr.md") },
+  {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "commands", "review-pr.md"),
+  },
   { target: "cursor", outputPath: join(".cursor", "commands", "review-pr.md") },
   { target: "augmentcode", outputPath: join(".augment", "commands", "review-pr.md") },
   { target: "bob", outputPath: join(".bob", "commands", "review-pr.md") },
-  { target: "copilot", outputPath: join(".github", "prompts", "review-pr.prompt.md") },
+  { target: "copilot", outputPath: join(".github", "skills", "review-pr", "SKILL.md") },
   { target: "maki", outputPath: join(".maki", "commands", "review-pr.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "commands", "review-pr.md") },
@@ -45,6 +55,7 @@ const commandsGenerateTargets = [
   { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
+  { target: "crush", outputPath: join(".crush", "commands", "review-pr.md") },
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
@@ -72,15 +83,20 @@ const commandsGenerateTargets = [
   // Kimi Code registers every Skill as a slash command, too.
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
-  { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
+  { target: "freehand", outputPath: join(".freehand", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".agents", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
+  // Hermes project commands ride a project plugin that resolves its specs
+  // relative to its own installation, like the subagents plugin.
+  { target: "hermesagent", outputPath: join(".hermes", "rulesync", "commands", "review-pr.json") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "lettacode", outputPath: join(".commands", "review-pr.md") },
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
   { target: "rovodev", outputPath: join(".rovodev", "prompts", "review-pr.md") },
   { target: "zcode", outputPath: join(".zcode", "commands", "review-pr.md") },
+  // Zed exposes every skill as a slash command; commands go to `.agents/skills/`.
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
 ] as const;
 
 const commandsGlobalTargets = [
@@ -91,10 +107,12 @@ const commandsGlobalTargets = [
   { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
+  { target: "crush", outputPath: join(".config", "crush", "commands", "review-pr.md") },
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "commands", "review-pr.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "agent", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "agent", "commands", "review-pr.md") },
@@ -126,8 +144,10 @@ const commandsGlobalTargets = [
   },
   { target: "warp", outputPath: join(".warp", "skills", "review-pr", "SKILL.md") },
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
+  { target: "copilot", outputPath: join(".copilot", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
-  { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
+  { target: "freehand", outputPath: join(".freehand", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
@@ -171,10 +191,24 @@ Check the PR diff and provide feedback.
         commandContent,
       );
 
-      await runGenerate({ target, features: "commands" });
+      // Project generation can still enable a project plugin in the user's
+      // tool profile (Hermes Agent), so keep the home directory in the sandbox.
+      const homeDir = join(testDir, "home");
+      await runGenerate({ target, features: "commands", env: { HOME_DIR: homeDir } });
 
       const generatedContent = await readFileContent(join(testDir, outputPath));
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
+
+      if (target === "hermesagent") {
+        expect(
+          await readFileContent(join(homeDir, getHermesagentGlobalDir(), "config.yaml")),
+        ).toContain("rulesync-commands");
+        expect(
+          await readFileContent(
+            join(testDir, ".hermes", "plugins", "rulesync-commands", "__init__.py"),
+          ),
+        ).toContain('Path(__file__).resolve().parents[2] / "rulesync" / "commands"');
+      }
     },
   );
 
@@ -203,6 +237,29 @@ Check the PR diff and provide feedback.
     expect(manifest).toContain("name: review-pr");
     expect(manifest).toContain("description: Review a pull request");
     expect(manifest).toContain("content_file: prompts/review-pr.md");
+  });
+
+  it("should generate crush commands as bare Markdown and keep nested paths", async () => {
+    const testDir = getTestDir();
+
+    // Crush sends the whole file as the prompt, so no frontmatter is written,
+    // and `git/commit.md` is listed as `project:git:commit`.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "git", "commit.md"),
+      `---
+description: "Write a commit message"
+targets: ["*"]
+---
+Write a commit message for $ARGUMENTS.
+`,
+    );
+
+    await runGenerate({ target: "crush", features: "commands" });
+
+    const generated = await readFileContent(
+      join(testDir, ".crush", "commands", "git", "commit.md"),
+    );
+    expect(generated.trim()).toBe("Write a commit message for $ARGUMENTS.");
   });
 
   it.each([{ target: "agentsmd", outputPath: join(".agents", "commands", "review-pr.md") }])(
@@ -236,10 +293,12 @@ Check the PR diff and provide feedback.
     { target: "tabnine", orphanPath: join(".tabnine", "agent", "commands", "orphan.toml") },
     { target: "continue", orphanPath: join(".continue", "prompts", "orphan.md") },
     { target: "commandcode", orphanPath: join(".commandcode", "commands", "orphan.md") },
+    { target: "crush", orphanPath: join(".crush", "commands", "orphan.md") },
     { target: "qoder", orphanPath: join(".qoder", "commands", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "commands", "orphan.md") },
     { target: "copilot", orphanPath: join(".github", "prompts", "orphan.prompt.md") },
     { target: "maki", orphanPath: join(".maki", "commands", "orphan.md") },
+    { target: "aiderdesk", orphanPath: join(".aider-desk", "commands", "orphan.md") },
     { target: "mimocode", orphanPath: join(".mimocode", "commands", "orphan.md") },
     { target: "omp", orphanPath: join(".omp", "commands", "orphan.md") },
     { target: "gajaecode", orphanPath: join(".gjc", "commands", "orphan.md") },
@@ -256,7 +315,7 @@ Check the PR diff and provide feedback.
     { target: "junie", orphanPath: join(".junie", "commands", "orphan.md") },
     { target: "pi", orphanPath: join(".pi", "prompts", "orphan.md") },
     { target: "factorydroid", orphanPath: join(".factory", "commands", "orphan.md") },
-    { target: "firebender", orphanPath: join(".firebender", "commands", "orphan.mdc") },
+    { target: "freehand", orphanPath: join(".freehand", "commands", "orphan.md") },
     { target: "goose", orphanPath: join(".goose", "recipes", "orphan.yaml") },
     { target: "gitlabduo", orphanPath: join(".agents", "commands", "orphan.md") },
     { target: "grokbuild", orphanPath: join(".grok", "commands", "orphan.md") },
@@ -503,8 +562,147 @@ Skill body.
   });
 });
 
+describe("E2E: copilot commands on the skills surface", () => {
+  const { getTestDir } = useTestDirectory();
+
+  const writeSources = async (testDir: string) => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "tools", "My_Command.md"),
+      `---
+description: "My command"
+targets: ["*"]
+copilot:
+  argument-hint: "[target]"
+---
+Do the thing.
+`,
+    );
+    // A command and a skill with the same name: the skill wins.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "shared-name.md"),
+      `---
+description: "Shadowed command"
+targets: ["*"]
+---
+Command body.
+`,
+    );
+    await writeFileContent(
+      join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md"),
+      `---
+name: shared-name
+description: "Real skill"
+targets: ["*"]
+---
+Skill body.
+`,
+    );
+  };
+
+  it("should migrate generated prompt files to skills and keep them through every shared-root sweep", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+    // A prompt file an earlier rulesync version generated, and an orphan skill.
+    await writeFileContent(
+      join(testDir, ".github", "prompts", "my-command.prompt.md"),
+      "---\ndescription: My command\n---\nold\n",
+    );
+    await writeFileContent(
+      join(testDir, ".github", "skills", "orphan-skill", "SKILL.md"),
+      "---\nname: orphan-skill\ndescription: stale\n---\nold\n",
+    );
+
+    // `copilotcli` sweeps the same `.github/skills/` root.
+    const target = "copilot,copilotcli";
+    await runGenerate({
+      target,
+      features: "commands,skills",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    const commandSkill = await readFileContent(
+      join(testDir, ".github", "skills", "my-command", "SKILL.md"),
+    );
+    expect(commandSkill).toContain("name: my-command");
+    expect(commandSkill).toContain("disable-model-invocation: true");
+    expect(commandSkill).toContain("argument-hint:");
+    expect(commandSkill).toContain("Do the thing.");
+    expect(
+      await readFileContent(join(testDir, ".github", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+    expect(await fileExists(join(testDir, ".github", "prompts", "my-command.prompt.md"))).toBe(
+      false,
+    );
+    expect(await fileExists(join(testDir, ".github", "skills", "orphan-skill"))).toBe(false);
+
+    await expect(
+      runGenerate({
+        target,
+        features: "commands,skills",
+        deleteFiles: true,
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
+  });
+
+  it.each(["copilot", "copilotcli"])(
+    "should keep command skills when a skills-only %s run deletes orphan skills",
+    async (skillsTarget) => {
+      const testDir = getTestDir();
+      await writeSources(testDir);
+
+      await runGenerate({ target: "copilot", features: "commands,skills" });
+      await runGenerate({
+        target: skillsTarget,
+        features: "skills",
+        deleteFiles: true,
+        env: { NODE_ENV: "e2e" },
+      });
+
+      expect(
+        await readFileContent(join(testDir, ".github", "skills", "my-command", "SKILL.md")),
+      ).toContain("Do the thing.");
+    },
+  );
+
+  it("should not import command skills as rulesync skills", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+
+    await runGenerate({ target: "copilot", features: "commands,skills" });
+    await runImport({ target: "copilotcli", features: "skills" });
+
+    expect(await fileExists(join(testDir, ".rulesync", "skills", "my-command"))).toBe(false);
+    expect(
+      await readFileContent(join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+  });
+});
+
 describe("E2E: commands (import)", () => {
   const { getTestDir } = useTestDirectory();
+
+  it("should import Hermes project command specs into the RuleSync source directory", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".hermes", "rulesync", "commands", "review-pr.json"),
+      JSON.stringify({
+        slug: "review-pr",
+        description: "Review a pull request",
+        prompt: "Check the PR diff and provide feedback.",
+      }),
+    );
+
+    await runImport({ target: "hermesagent", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+    );
+    expect(importedContent).toContain("Review a pull request");
+    expect(importedContent).toContain("Check the PR diff and provide feedback.");
+  });
 
   it.each([
     { target: "claudecode", sourcePath: join(".claude", "commands", "review-pr.md") },
@@ -513,10 +711,12 @@ describe("E2E: commands (import)", () => {
     { target: "bob", sourcePath: join(".bob", "commands", "review-pr.md") },
     { target: "continue", sourcePath: join(".continue", "prompts", "review-pr.md") },
     { target: "commandcode", sourcePath: join(".commandcode", "commands", "review-pr.md") },
+    { target: "crush", sourcePath: join(".crush", "commands", "review-pr.md") },
     { target: "qoder", sourcePath: join(".qoder", "commands", "review-pr.md") },
     { target: "trae", sourcePath: join(".trae", "commands", "review-pr.md") },
     { target: "copilot", sourcePath: join(".github", "prompts", "review-pr.prompt.md") },
     { target: "maki", sourcePath: join(".maki", "commands", "review-pr.md") },
+    { target: "aiderdesk", sourcePath: join(".aider-desk", "commands", "review-pr.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "commands", "review-pr.md") },
     { target: "omp", sourcePath: join(".omp", "commands", "review-pr.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "commands", "review-pr.md") },
@@ -533,7 +733,7 @@ describe("E2E: commands (import)", () => {
     { target: "junie", sourcePath: join(".junie", "commands", "review-pr.md") },
     { target: "pi", sourcePath: join(".pi", "prompts", "review-pr.md") },
     { target: "factorydroid", sourcePath: join(".factory", "commands", "review-pr.md") },
-    { target: "firebender", sourcePath: join(".firebender", "commands", "review-pr.mdc") },
+    { target: "freehand", sourcePath: join(".freehand", "commands", "review-pr.md") },
     { target: "gitlabduo", sourcePath: join(".agents", "commands", "review-pr.md") },
     { target: "grokbuild", sourcePath: join(".grok", "commands", "review-pr.md") },
     { target: "lettacode", sourcePath: join(".commands", "review-pr.md") },
@@ -608,6 +808,23 @@ describe("E2E: commands (import)", () => {
     expect(
       await fileExists(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "universal-system.md")),
     ).toBe(false);
+  });
+
+  it("should derive the description of a frontmatter-less junie command", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".junie", "commands", "deploy.md"),
+      "# Deploy\n\nDeploy the app to staging and report the URL.\n",
+    );
+
+    await runImport({ target: "junie", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+    );
+    expect(importedContent).toContain("description: Deploy the app to staging and report the URL.");
+    expect(importedContent).toContain("# Deploy");
   });
 
   it("should import goose commands (recipe YAML)", async () => {
@@ -734,6 +951,210 @@ Check the PR diff and provide feedback.
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
     },
   );
+
+  it("should keep global copilot command skills through a shared ~/.copilot/skills sweep and import", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    await writeFileContent(
+      join(homeDir, ".copilot", "skills", "orphan-skill", "SKILL.md"),
+      "---\nname: orphan-skill\ndescription: stale\n---\nold\n",
+    );
+
+    // `copilotcli` sweeps the same `~/.copilot/skills/` root.
+    await runGenerate({
+      target: "copilot,copilotcli",
+      features: "commands,skills",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    const commandSkill = await readFileContent(
+      join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md"),
+    );
+    expect(commandSkill).toContain("name: review-pr");
+    expect(commandSkill).toContain("disable-model-invocation: true");
+    expect(commandSkill).toContain("Review it.");
+    expect(await fileExists(join(homeDir, ".copilot", "skills", "orphan-skill"))).toBe(false);
+
+    // A later run updates the command skill rulesync generated earlier.
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it again.\n',
+    );
+    await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(
+      await readFileContent(join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md")),
+    ).toContain("Review it again.");
+
+    // A real personal skill written by hand after the run is imported; the
+    // command skill is not.
+    await writeFileContent(
+      join(homeDir, ".copilot", "skills", "my-skill", "SKILL.md"),
+      "---\nname: my-skill\ndescription: My own skill\n---\nHand-written body.\n",
+    );
+    await runImport({
+      target: "copilot",
+      features: "skills",
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+    // Global import writes into the home directory's `.rulesync/`.
+    expect(await fileExists(join(homeDir, ".rulesync", "skills", "review-pr"))).toBe(false);
+    expect(
+      await readFileContent(join(homeDir, ".rulesync", "skills", "my-skill", "SKILL.md")),
+    ).toContain("Hand-written body.");
+  });
+
+  it("should not overwrite a hand-written personal skill with a global copilot command", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const handWritten = "---\nname: review-pr\ndescription: My review skill\n---\nMine.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+    expect(stderr).toContain("did not generate from a command");
+  });
+
+  it("should give file-specific recovery advice for a blocked global copilot command", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\ndescription: Review a pull request\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const filePath = join(homeDir, ".copilot", "skills", "review-pr");
+    await writeFileContent(filePath, "Personal content.\n");
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands,skills",
+      deleteFiles: true,
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await readFileContent(filePath)).toBe("Personal content.\n");
+    // Only the warning line itself is checked for skill advice, so another
+    // warning of the same run that mentions importing or --delete does not
+    // count against it.
+    const warning = stderr.split("\n").find((line) => line.includes("is not a skill directory"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("rename the command or move the file");
+    expect(warning).not.toContain("import");
+    expect(warning).not.toContain("--delete");
+  });
+
+  it("should warn that a blocked global copilot command does not protect a skill from deletion", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\ndescription: Review a pull request\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const skillPath = join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md");
+    await writeFileContent(
+      skillPath,
+      "---\nname: review-pr\ndescription: Personal review\n---\nPersonal content.\n",
+    );
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands,skills",
+      deleteFiles: true,
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await fileExists(skillPath)).toBe(false);
+    expect(stderr).toContain("a skills --delete run can still remove this directory as an orphan");
+    expect(stderr).toContain(
+      'To keep it, import the skill before running --delete, or set "preserveUnownedSkills": true',
+    );
+  });
+
+  it("should keep a hand-written personal skill blocking a global copilot command under --delete with preserveUnownedSkills", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\ndescription: Review a pull request\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const handWritten =
+      "---\nname: review-pr\ndescription: Personal review\n---\nPersonal content.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands,skills",
+      deleteFiles: true,
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(stderr).toContain("did not generate from a command");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+  });
+
+  it("should let an imported hand-written personal skill win over a same-named global copilot command", async () => {
+    const homeDir = getHomeDir();
+    // Global import writes into the home directory's `.rulesync/`, so run
+    // from there, as a user keeping their global sources in `~` would.
+    process.chdir(homeDir);
+    await writeFileContent(
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+      '---\nroot: true\ndescription: "Review"\ntargets: ["copilot"]\n---\nCommand body.\n',
+    );
+    const handWritten = "---\nname: review\ndescription: My review skill\n---\nMine.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+
+    const first = await runGenerate({ target: "copilot", features: "commands", global: true, env });
+    expect(first.stderr).toContain("did not generate from a command");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+
+    await runImport({ target: "copilot", features: "skills", global: true, env });
+    expect(
+      await readFileContent(join(homeDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "review", "SKILL.md")),
+    ).toContain("Mine.");
+
+    const second = await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env,
+    });
+    expect(second.stderr).not.toContain("did not generate from a command");
+    expect(second.stderr).toContain("takes precedence");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+  });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {
     const projectDir = getProjectDir();

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { OmpMcp } from "./omp-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
@@ -145,5 +146,45 @@ describe("OmpMcp", () => {
         remote: { type: "http", url: "https://example.com/mcp" },
       });
     });
+  });
+});
+
+describe("OmpMcp with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes mcp.json at the agent directory root and imports into the rulesync home", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpMcp.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: ".",
+      relativeFilePath: "mcp.json",
+    });
+
+    const mcp = new OmpMcp({
+      outputRoot: "/rulesync-home/.omp/profiles/work/agent",
+      relativeDirPath: ".",
+      relativeFilePath: "mcp.json",
+      fileContent: JSON.stringify({ mcpServers: { s: { command: "node" } } }),
+      global: true,
+    });
+    expect(mcp.toRulesyncMcp().getOutputRoot()).toBe("/rulesync-home");
+  });
+
+  it("leaves the Gajae-Code descendant on its own layout", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(GajaecodeMcp.getSettablePaths({ global: true }).relativeDirPath).toBe(
+      join(".gjc", "agent"),
+    );
   });
 });

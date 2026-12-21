@@ -1,4 +1,4 @@
-import { sep } from "node:path";
+import { isAbsolute, sep } from "node:path";
 
 import type { GenerateResult } from "./generate.js";
 import type { DeletedPath, KeyOperation } from "./orphan-sweep.js";
@@ -10,8 +10,17 @@ import type { DeletedPath, KeyOperation } from "./orphan-sweep.js";
  *
  * - 1: `file`/`directory` writes and deletes.
  * - 2: adds `kind: "key"`, a top-level key of a shared config file.
+ * - 3: a `file` deletion is no longer only an orphan the `--delete` sweep
+ *   removes; a write can delete a file too (a shared config file it emptied),
+ *   with or without `--delete`, where version 2 reported such a removal as a
+ *   `write`.
+ * - 4: adds `keyPath` to `key` operations, which can now name a key below the
+ *   top level of a key Rulesync merges into (a `deep-merge` or `custom`
+ *   policy), where version 3 listed only top-level keys Rulesync owns
+ *   outright; `key` stays the top-level key, so it no longer always means the
+ *   whole of it.
  */
-const GENERATE_PLAN_VERSION = 2;
+const GENERATE_PLAN_VERSION = 4;
 
 type GeneratePlanOperationBase = {
   action: "write" | "delete";
@@ -25,10 +34,17 @@ type GeneratePlanOperation =
   | (GeneratePlanOperationBase & {
       kind: "key";
       /**
-       * A top-level key Rulesync owns outright in the shared config file at
-       * `path`, which the same feature's `file` write operation rewrites.
+       * The top-level key of the shared config file at `path` (which the same
+       * feature's `file` write operation rewrites) the operation falls under:
+       * `keyPath[0]`.
        */
       key: string;
+      /**
+       * The key the operation adds, changes or removes, as segments from the
+       * document root: `[key]` for a top-level key Rulesync owns outright,
+       * longer for a key below the top level of one it merges into.
+       */
+      keyPath: string[];
     });
 
 export type GeneratePlan = {
@@ -40,7 +56,7 @@ export type GeneratePlan = {
  * Flatten the per-feature results into one ordered list of operations:
  * features in the order the summary lists them, and within a feature its file
  * writes, then its shared-config key operations, then its deletions — paths
- * sorted within each, and keys within a path — so repeated previews of the
+ * sorted within each, and key paths within a path — so repeated previews of the
  * same tree produce identical plans and a preview can be compared with the
  * run it previews.
  */
@@ -60,8 +76,15 @@ export function buildGeneratePlan({
     for (const path of [...new Set(paths.map(toPlanPath))].toSorted()) {
       operations.push({ action: "write", kind: "file", feature, path });
     }
-    for (const { action, path, key } of keyOperationsByFeature[feature] ?? []) {
-      operations.push({ action, kind: "key", feature, path: toPlanPath(path), key });
+    for (const { action, path, key, keyPath } of keyOperationsByFeature[feature] ?? []) {
+      operations.push({
+        action,
+        kind: "key",
+        feature,
+        path: toPlanPath(path),
+        key,
+        keyPath: [...keyPath],
+      });
     }
     for (const { path, kind } of deletedPathsByFeature[feature] ?? []) {
       operations.push({ action: "delete", kind, feature, path: toPlanPath(path) });
@@ -83,12 +106,14 @@ export function buildGenerateFeatureResults(
   return {
     ignore: { count: result.ignoreCount, paths: result.ignorePaths },
     mcp: { count: result.mcpCount, paths: result.mcpPaths },
+    models: { count: result.modelsCount, paths: result.modelsPaths },
     commands: { count: result.commandsCount, paths: result.commandsPaths },
     subagents: { count: result.subagentsCount, paths: result.subagentsPaths },
     skills: { count: result.skillsCount, paths: result.skillsPaths },
     hooks: { count: result.hooksCount, paths: result.hooksPaths },
     permissions: { count: result.permissionsCount, paths: result.permissionsPaths },
     checks: { count: result.checksCount, paths: result.checksPaths },
+    workflows: { count: result.workflowsCount, paths: result.workflowsPaths },
     rules: { count: result.rulesCount, paths: result.rulesPaths },
     activation: { count: result.activationCount, paths: result.activationPaths },
     pluginManifest: { count: result.pluginManifestCount, paths: result.pluginManifestPaths },
@@ -102,4 +127,49 @@ export function buildGeneratePlanFromResult(result: GenerateResult): GeneratePla
     deletedPathsByFeature: result.deletedPathsByFeature,
     keyOperationsByFeature: result.keyOperationsByFeature,
   });
+}
+
+/** A file whose write a run refused (see `AiFile.describeWriteRefusal`). */
+export type RefusedWrite = {
+  feature: string;
+  /**
+   * The file as its warning names it: relative to the working directory when
+   * it is inside it, with `/` separators, and absolute otherwise, in the
+   * platform's own form. With the working directory as the output root (the
+   * default) that is a plan operation's path; with several output roots it
+   * tells their files apart.
+   */
+  path: string;
+};
+
+/**
+ * A refused path as `RefusedWrite.path` holds it: `/` separators for a path
+ * relative to the working directory, and an absolute path as the warning
+ * spells it (`C:\…` on Windows).
+ */
+const toRefusedPath = (path: string): string =>
+  isAbsolute(path) ? path : path.split(sep).join("/");
+
+/**
+ * The files whose write a run refused: left as they are, with a warning,
+ * although they are not what the run would make them, so `--check` fails on
+ * them. Features in summary order, paths sorted within each. Reported beside
+ * the plan rather than in it, since nothing is written or deleted for them.
+ */
+export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
+  const refusedPathsByFeature: Readonly<Record<string, readonly string[] | undefined>> =
+    result.refusedPathsByFeature;
+  return Object.keys(buildGenerateFeatureResults(result)).flatMap((feature) =>
+    [...new Set((refusedPathsByFeature[feature] ?? []).map(toRefusedPath))]
+      .toSorted()
+      .map((path) => ({ feature, path })),
+  );
+}
+
+/**
+ * How many files `refused` names: a file several features refused counts once,
+ * and the same file under two output roots twice.
+ */
+export function countRefusedFiles(refused: readonly RefusedWrite[]): number {
+  return new Set(refused.map(({ path }) => path)).size;
 }

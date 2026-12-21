@@ -5,20 +5,18 @@ import {
   QODER_PROJECT_MCP_FILE_NAME,
   QODER_SETTINGS_FILE_NAME,
 } from "../../constants/qoder-paths.js";
-import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
-import {
-  omitPrototypePollutionKeys,
-  PROTOTYPE_POLLUTION_KEYS,
-} from "../../utils/prototype-pollution.js";
-import { isRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import {
+  convertFromPassThroughMcpServers,
+  parseMcpJsonObjectOrThrow,
+  splitArrayCommandsInMcpServers,
+} from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -65,23 +63,6 @@ function parseQoderMcpConfig({
 }
 
 /**
- * Read Qoder's server map back into the canonical shape. Qoder uses the same
- * `command` / `args` / `env` / `type` / `url` / `headers` spelling rulesync
- * does, so entries pass through with only prototype-pollution keys dropped.
- */
-function convertFromQoderFormat(mcpServers: unknown): McpServers {
-  if (!isMcpServers(mcpServers)) {
-    return {};
-  }
-  const result: McpServers = {};
-  for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
-    if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
-    result[serverName] = omitPrototypePollutionKeys(serverConfig);
-  }
-  return result;
-}
-
-/**
  * Qoder MCP configuration.
  *
  * - Project scope: `.mcp.json` at the project root, documented as the file
@@ -122,6 +103,9 @@ export class QoderMcp extends ToolMcp {
   /** The user-level config directory; Qoder CN reads `~/.qoder-cn/`. */
   protected static readonly globalConfigDir: string = QODER_DIR;
 
+  /** The tool named in warnings; Qoder CN names itself. */
+  protected static readonly toolDisplayName: string = "Qoder";
+
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolMcpSettablePaths {
     // Project: `<project>/.mcp.json`; global: `~/.qoder/settings.json`, or
     // `~/.qoder-cn/settings.json` for Qoder CN (the processor supplies the
@@ -155,6 +139,7 @@ export class QoderMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<QoderMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -162,7 +147,14 @@ export class QoderMcp extends ToolMcp {
     // `--dry-run`/`--check`; the actual write happens later in `writeAiFiles`.
     const existingContent = (await readFileContentOrNull(filePath)) ?? EMPTY_MCP_CONFIG;
     // Use getMcpServers() (not getJson()) so rulesync-only fields are stripped.
-    const mcpServers = rulesyncMcp.getMcpServers();
+    // Qoder documents `command` as a string with `args` beside it, so the
+    // canonical array form is split, exactly as the other `.mcp.json` writers do.
+    const mcpServers = splitArrayCommandsInMcpServers({
+      mcpServers: rulesyncMcp.getMcpServers(),
+      toolName: this.toolDisplayName,
+      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
 
     const fileContent = global
       ? applySharedConfigPatch({
@@ -199,7 +191,7 @@ export class QoderMcp extends ToolMcp {
   }
 
   toRulesyncMcp(): RulesyncMcp {
-    const mcpServers = convertFromQoderFormat(this.json.mcpServers);
+    const mcpServers = convertFromPassThroughMcpServers(this.json.mcpServers);
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),
     });

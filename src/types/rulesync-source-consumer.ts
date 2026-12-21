@@ -136,4 +136,22 @@ export abstract class RulesyncSourceConsumer {
   getRemovedPaths(): readonly DeletedPath[] {
     return this.removedPaths;
   }
+
+  /**
+   * True once a sweep of this processor could not delete a file or directory
+   * it decided on. That path is not among {@link getRemovedPaths} and not in
+   * any count a sweep returns, so those alone would read as "nothing to do":
+   * the caller that reports the run asks here before saying the outputs are up
+   * to date.
+   */
+  hasFailedRemoval(): boolean {
+    return this.failedRemoval;
+  }
+
+  private failedRemoval = false;
+
+  /** Note that a sweep could not delete a path it decided on (see {@link hasFailedRemoval}). */
+  protected recordFailedRemoval(): void {
+    this.failedRemoval = true;
+  }
 }

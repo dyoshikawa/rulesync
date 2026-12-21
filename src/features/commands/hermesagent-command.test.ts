@@ -21,7 +21,11 @@ beforeEach(async () => {
   ({ testDir, cleanup } = await setupTestDirectory());
 });
 
+const originalHermesHome = process.env.HERMES_HOME;
+
 afterEach(async () => {
+  if (originalHermesHome === undefined) delete process.env.HERMES_HOME;
+  else process.env.HERMES_HOME = originalHermesHome;
   await cleanup();
 });
 
@@ -67,13 +71,19 @@ describe("HermesagentCommand", () => {
   });
 
   it("generates a native plugin and preserves existing Hermes plugins", async () => {
+    process.env.HERMES_HOME = testDir;
     const files = await HermesagentCommand.getAuxiliaryFiles({
       toolCommands: [
-        HermesagentCommand.fromRulesyncCommand({ rulesyncCommand: rulesyncCommand() }),
+        HermesagentCommand.fromRulesyncCommand({
+          rulesyncCommand: rulesyncCommand(),
+          global: true,
+        }),
       ],
+      global: true,
     });
     const init = files.find((file) => file.getRelativeFilePath() === "__init__.py");
-    const config = files.find((file) => file.getRelativePathFromCwd() === ".hermes/config.yaml");
+    const config = files.find((file) => file.getRelativePathFromCwd() === "config.yaml");
+    expect(config).toBeDefined();
 
     expect(init?.getFileContent()).toContain("ctx.register_command(slug, handler, description)");
     // A slash command has no parent agent, so delegate_task cannot be called
@@ -86,6 +96,26 @@ describe("HermesagentCommand", () => {
     config?.setFileContent("plugins:\n  enabled:\n    - existing-plugin\n");
     expect(config?.getFileContent()).toContain("- existing-plugin");
     expect(config?.getFileContent()).toContain("- rulesync-commands");
+  });
+
+  it("generates the project plugin without a project config.yaml", async () => {
+    const files = await HermesagentCommand.getAuxiliaryFiles({
+      toolCommands: [
+        HermesagentCommand.fromRulesyncCommand({ rulesyncCommand: rulesyncCommand() }),
+      ],
+    });
+
+    // The project plugin is enabled in the resolved Hermes profile by the
+    // shared project-plugin activation step, never in a project-local file.
+    expect(files.map((file) => file.getRelativePathFromCwd()).toSorted()).toEqual([
+      ".hermes/plugins/rulesync-commands/.rulesync-owned",
+      ".hermes/plugins/rulesync-commands/__init__.py",
+      ".hermes/plugins/rulesync-commands/plugin.yaml",
+    ]);
+    const init = files.find((file) => file.getRelativeFilePath() === "__init__.py");
+    expect(init?.getFileContent()).toContain(
+      'Path(__file__).resolve().parents[2] / "rulesync" / "commands"',
+    );
   });
 
   it.runIf(hasPython3)(
@@ -339,15 +369,21 @@ describe("HermesagentCommand", () => {
     async function sweepCommandsPlugin({
       outputRoot,
       dryRun = false,
+      global = true,
     }: {
       outputRoot: string;
       dryRun?: boolean;
+      global?: boolean;
     }) {
+      // Global scope with `HERMES_HOME` pointing at the output root, so the
+      // profile layout (`plugins/`, `config.yaml`) is the same on every platform.
+      if (global) process.env.HERMES_HOME = outputRoot;
       const processor = new CommandsProcessor({
         outputRoot,
         inputRoots: [join(outputRoot, RULESYNC_RELATIVE_DIR_PATH)],
         toolTarget: "hermesagent",
         dryRun,
+        global,
         logger: createMockLogger(),
       });
       const existingFiles = await processor.loadToolFiles({ forDeletion: true });
@@ -358,20 +394,16 @@ describe("HermesagentCommand", () => {
     // The config rewrite is part of the mutation plan, listed under `commands`
     // with the `plugins` key it changes — identically in a dry run.
     const expectedSweepWrites = {
-      paths: [".hermes/config.yaml"],
-      keyOperations: [{ action: "write", path: ".hermes/config.yaml", key: "plugins" }],
+      paths: ["config.yaml"],
+      keyOperations: [
+        { action: "write", path: "config.yaml", key: "plugins", keyPath: ["plugins"] },
+      ],
     };
 
     it("disables the commands plugin once its ownership marker is swept", async () => {
-      const markerPath = join(
-        testDir,
-        ".hermes",
-        "plugins",
-        "rulesync-commands",
-        ".rulesync-owned",
-      );
-      const configPath = join(testDir, ".hermes", "config.yaml");
-      await mkdir(join(testDir, ".hermes", "plugins", "rulesync-commands"), { recursive: true });
+      const markerPath = join(testDir, "plugins", "rulesync-commands", ".rulesync-owned");
+      const configPath = join(testDir, "config.yaml");
+      await mkdir(join(testDir, "plugins", "rulesync-commands"), { recursive: true });
       await writeFile(markerPath, "Generated and owned by RuleSync.\n", "utf8");
       await writeFile(configPath, enabledConfig, "utf8");
 
@@ -383,8 +415,8 @@ describe("HermesagentCommand", () => {
     });
 
     it("reports the same config rewrite under --dry-run without writing it", async () => {
-      const markerDir = join(testDir, ".hermes", "plugins", "rulesync-commands");
-      const configPath = join(testDir, ".hermes", "config.yaml");
+      const markerDir = join(testDir, "plugins", "rulesync-commands");
+      const configPath = join(testDir, "config.yaml");
       await mkdir(markerDir, { recursive: true });
       await writeFile(join(markerDir, ".rulesync-owned"), "Generated and owned by RuleSync.\n");
       await writeFile(configPath, enabledConfig, "utf8");
@@ -405,11 +437,11 @@ describe("HermesagentCommand", () => {
         const outputRoot = join(testDir, "project");
         const outsideDir = join(testDir, "outside");
         const markerPath = join(outsideDir, ".rulesync-owned");
-        const configPath = join(outputRoot, ".hermes", "config.yaml");
+        const configPath = join(outputRoot, "config.yaml");
         await mkdir(outsideDir, { recursive: true });
-        await mkdir(join(outputRoot, ".hermes", "plugins"), { recursive: true });
+        await mkdir(join(outputRoot, "plugins"), { recursive: true });
         await writeFile(markerPath, "Generated and owned by RuleSync.\n", "utf8");
-        await symlink(outsideDir, join(outputRoot, ".hermes", "plugins", "rulesync-commands"));
+        await symlink(outsideDir, join(outputRoot, "plugins", "rulesync-commands"));
         await writeFile(configPath, enabledConfig, "utf8");
 
         expect(await sweepCommandsPlugin({ outputRoot })).toEqual({
@@ -421,5 +453,24 @@ describe("HermesagentCommand", () => {
         expect(await readFile(configPath, "utf8")).toBe(enabledConfig);
       },
     );
+
+    it("removes the project plugin without rewriting any config", async () => {
+      const pluginDir = join(testDir, ".hermes", "plugins", "rulesync-commands");
+      const projectConfigPath = join(testDir, ".hermes", "config.yaml");
+      await mkdir(pluginDir, { recursive: true });
+      await writeFile(join(pluginDir, ".rulesync-owned"), "Generated and owned by RuleSync.\n");
+      await writeFile(join(pluginDir, "__init__.py"), "", "utf8");
+      // Hermes does not read a project-local config.yaml; a file at that path
+      // belongs to the user and must be left untouched by the project sweep.
+      await writeFile(projectConfigPath, enabledConfig, "utf8");
+
+      expect(await sweepCommandsPlugin({ outputRoot: testDir, global: false })).toEqual({
+        paths: [],
+        keyOperations: [],
+      });
+
+      await expect(readFile(join(pluginDir, ".rulesync-owned"), "utf8")).rejects.toThrow();
+      expect(await readFile(projectConfigPath, "utf8")).toBe(enabledConfig);
+    });
   });
 });

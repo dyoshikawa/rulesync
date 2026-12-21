@@ -256,6 +256,8 @@ rulesync.local.jsonc
 **/.takt/.cache/
 **/.takt/make/
 **/.takt/config.yaml
+**/.takt/workflows/rules/
+**/.takt/checks/rulesync/
 **/.muse/worktrees/
 **/.vibe/plugin-data/
 **/.augment-guidelines
@@ -266,6 +268,7 @@ rulesync.local.jsonc
 **/.goose/recipes/subagents/
 **/.agents/subagents/
 **/.junie/allowlist.json
+**/.vscode/mcp.json
 **/.rovodev/prompts.yml
 **/.config/devin/skills/
 **/.copilot/agents/
@@ -273,6 +276,7 @@ rulesync.local.jsonc
 **/.copilot/hooks/
 **/.hermes/plugins/rulesync-ignore/
 **/.hermes/plugins/rulesync-checks/
+**/.hermes/plugins/rulesync-commands/
 **/.clinerules/hooks/Notification
 **/.clinerules/hooks/Notification.ps1
 **/.clinerules/hooks/PostToolUse
@@ -295,10 +299,12 @@ rulesync.local.jsonc
 **/.clinerules/hooks/UserPromptSubmit.ps1
 **/.roomodes
 **/.codexignore
+**/.amp/plugins/rulesync-permissions.ts
 **/.codex/rules/rulesync.rules
 **/AGENTS.md
 **/.agents/memories/
 **/.aiassistant/rules/
+**/.aider-desk/rules/
 **/.agents/rules/
 **/.augment/rules/
 **/.bob/rules/
@@ -319,8 +325,6 @@ rulesync.local.jsonc
 **/.factory/rules/
 **/DESIGN.md
 **/.factory/threat-model.md
-**/.firebender/AGENTS.md
-**/.firebender/rules/
 **/.jcode/prompt-overlay.md
 **/.goosehints
 **/.hermes.md
@@ -358,6 +362,7 @@ rulesync.local.jsonc
 **/.rules
 **/.bb/AGENTS.md
 **/.agents/commands/
+**/.aider-desk/commands/
 **/.agents/workflows/
 **/.augment/commands/
 **/.bob/commands/
@@ -368,11 +373,13 @@ rulesync.local.jsonc
 **/.commandcode/commands/
 **/.continue/prompts/
 **/.github/prompts/
+**/.crush/commands/
 **/.cursor/commands/
 **/.factory/commands/
-**/.firebender/commands/
+**/.freehand/commands/
 **/.goose/recipes/
 **/.grok/commands/
+**/.hermes/rulesync/commands/
 **/.junie/commands/
 **/.kilo/commands/
 **/.kimi-code/skills/
@@ -394,6 +401,7 @@ rulesync.local.jsonc
 **/.devin/skills/
 **/.warp/skills/
 **/.zcode/commands/
+**/.aider-desk/skills/
 **/.android-studio/skills/
 **/.augment/skills/
 **/.bob/skills/
@@ -411,8 +419,8 @@ rulesync.local.jsonc
 **/.factory/skills/**
 !**/.factory/skills/review-guidelines/
 !**/.factory/skills/review-guidelines/SKILL.md
-**/.firebender/skills/
 **/.goose/skills/
+**/.hermes/skills/
 **/.grok/skills/
 **/.junie/skills/
 **/.kilo/skills/
@@ -440,6 +448,8 @@ rulesync.local.jsonc
 **/.dsh/skills/
 **/.bb/skills/
 **/.agents/agents/
+**/.aider-desk/agents/
+**/.amp/plugins/rulesync-subagents.ts
 **/.augment/agents/
 **/.bob/custom_modes.yaml
 **/.claude/agents/
@@ -454,7 +464,7 @@ rulesync.local.jsonc
 **/.deepagents/agents/
 **/.devin/agents/
 **/.factory/droids/
-**/.firebender/agents/
+**/.fx/agents/
 **/.goose/agents/
 **/.hermes/rulesync/subagents/
 **/.grok/agents/
@@ -481,6 +491,7 @@ rulesync.local.jsonc
 **/.zero/specialists/
 **/.agents/presets/
 **/.ai/mcp/mcp.json
+**/.aider-desk/mcp-servers.json
 **/.agents/mcp_config.json
 **/.augment/settings.json
 **/.bob/mcp.json
@@ -488,7 +499,6 @@ rulesync.local.jsonc
 **/.agents/mcp.json
 **/.codewhale/mcp.json
 **/.continue/mcpServers/mcp.json
-**/.vscode/mcp.json
 **/.github/mcp.json
 **/.cursor/mcp.json
 **/.deepagents/.mcp.json
@@ -513,7 +523,6 @@ rulesync.local.jsonc
 **/.amp/plugins/rulesync-hooks.ts
 **/.agents/hooks.json
 **/.cursor/hooks.json
-**/.firebender/hooks.json
 **/.codewhale/hooks.toml
 **/.codex/hooks.json
 **/.openbitfun/config/hooks.json
@@ -526,6 +535,7 @@ rulesync.local.jsonc
 **/.pi/extensions/rulesync-hooks.ts
 **/.omp/extensions/rulesync-hooks.ts
 **/.factory/hooks.json
+**/.fx/hooks.json
 **/.clinerules/hooks/rulesync-hooks.json
 **/.agents/plugins/rulesync/hooks/hooks.json
 **/.deepagents/hooks.json
@@ -538,6 +548,7 @@ rulesync.local.jsonc
 **/.grok/hooks/rulesync.json
 **/.cline/command-permissions.json
 **/.cursor/cli.json
+**/.kimi-code/local.toml
 **/.maki/permissions.toml
 **/.pi/settings.json
 **/.aiignore
@@ -564,5 +575,7 @@ rulesync.local.jsonc
 **/.warpindexingignore
 **/.agents/checks/
 **/.hermes/plugins/rulesync-checks/checks/
+**/.claude/workflows/
+**/.zcode/workflows/
 !.rulesync/.aiignore
 # End of Rulesync

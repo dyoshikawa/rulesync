@@ -140,12 +140,13 @@ export class QoderSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const qoderSection = this.filterToolSpecificSection(rulesyncFrontmatter.qoder ?? {}, [
-      "name",
-      "description",
-    ]);
+    const qoderSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "qoder", logger }),
+      ["name", "description"],
+    );
 
     const qoderFrontmatter = parseGeneratedSubagentFrontmatter({
       schema: QoderSubagentFrontmatterSchema,

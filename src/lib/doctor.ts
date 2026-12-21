@@ -10,6 +10,7 @@ import {
 } from "../config/config-resolver.js";
 import {
   CONFLICTING_TARGET_PAIRS,
+  type Config,
   ConfigFileSchema,
   GITIGNORE_DESTINATION_KEY,
 } from "../config/config.js";
@@ -31,9 +32,12 @@ import {
 } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
+import { formatError } from "../utils/error.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
+import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   DEFAULT_NPM_REGISTRY_URL,
@@ -41,6 +45,7 @@ import {
   isTrustedNpmRegistry,
   NPM_TRUSTED_REGISTRIES_ENV,
 } from "./npm-client.js";
+import { redactSourceForLog } from "./source-credentials.js";
 
 type DoctorSeverity = "error" | "warning" | "info";
 
@@ -501,7 +506,7 @@ function checkTokenEnvVars({
         severity: "error",
         code: "config/token-env-not-allowed",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' sets tokenEnv '${tokenEnv}', which is not an npm token variable.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' sets tokenEnv '${tokenEnv}', which is not an npm token variable.`,
         hint: ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
       });
       continue;
@@ -513,7 +518,7 @@ function checkTokenEnvVars({
         severity: "error",
         code: "config/token-registry-not-trusted",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' sends tokenEnv '${tokenEnv}' to registry ${registry}, which is not trusted, so install will refuse it.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' sends tokenEnv '${tokenEnv}' to registry ${redactSourceForLog(registry)}, which is not trusted, so install will refuse it.`,
         hint: `Add the registry's origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated).`,
       });
       continue;
@@ -523,7 +528,7 @@ function checkTokenEnvVars({
         severity: "warning",
         code: "config/token-env-not-set",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' references environment variable '${tokenEnv}', which is not set.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' references environment variable '${tokenEnv}', which is not set.`,
         hint: `Export ${tokenEnv} before running commands that fetch from this source.`,
       });
     }
@@ -890,6 +895,27 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
 }
 
 /**
+ * Resolve the config the generated-output checks run against. A config that
+ * does not resolve yields the error instead: the config checks above passed,
+ * so nothing has reported it yet (an environment variable such as `KIRO_HOME`
+ * or `CLAUDE_CONFIG_DIR` overlapping an input root, for example).
+ */
+async function resolveConfigQuietly(
+  configPath: string | undefined,
+): Promise<{ config: Config } | { error: unknown }> {
+  try {
+    return {
+      config: await ConfigResolver.resolve(
+        { ...(configPath === undefined ? {} : { configPath }), silent: true },
+        { logger: new ConsoleLogger({ silent: true }) },
+      ),
+    };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/**
  * Check the Codex CLI `AGENTS.md` files on disk against `project_doc_max_bytes`
  * with the same budget `generate` warns about (#3618), so `doctor --strict`
  * can fail CI on a chain Codex would silently truncate.
@@ -901,24 +927,15 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
  * already reported by the checks above, so this check is skipped then.
  */
 async function checkCodexcliInstructionBudget({
-  configPath,
+  config,
   toDisplayPath,
 }: {
-  configPath: string | undefined;
+  config: Config;
   toDisplayPath: (absolutePath: string) => string;
 }): Promise<DoctorDiagnostic[]> {
   const budget = RulesProcessor.getFactory("codexcli")?.meta.projectInstructionBudget;
   if (budget === undefined) return [];
   const quietLogger = new ConsoleLogger({ silent: true });
-  let config;
-  try {
-    config = await ConfigResolver.resolve(
-      { ...(configPath === undefined ? {} : { configPath }), silent: true },
-      { logger: quietLogger },
-    );
-  } catch {
-    return [];
-  }
   if (
     config.getGlobal() ||
     !config.getTargets().includes("codexcli") ||
@@ -982,7 +999,9 @@ function reportDiagnostics({
 
 /**
  * `rulesync doctor` — read-only diagnostics for the configuration files (and,
- * for Codex CLI, the size of the `AGENTS.md` files on disk).
+ * for Codex CLI, the size of the `AGENTS.md` files on disk, the skills
+ * subagents reference, and the hooks and permissions a target's conversion
+ * drops or weakens).
  * Never writes; exits non-zero when errors (or, with --strict, warnings) are
  * found.
  */
@@ -1045,10 +1064,24 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
 
   // Generated-output checks need a config that resolves; skip them while the
   // config itself has errors, which already fail the run.
-  if (!diagnostics.some((d) => d.severity === "error")) {
-    diagnostics.push(
-      ...(await checkCodexcliInstructionBudget({ configPath: options.configPath, toDisplayPath })),
-    );
+  // The config is resolved once and shared by every such check; one that
+  // still fails to resolve skips them all.
+  const resolution = diagnostics.some((d) => d.severity === "error")
+    ? undefined
+    : await resolveConfigQuietly(options.configPath);
+  if (resolution !== undefined && "error" in resolution) {
+    diagnostics.push({
+      severity: "error",
+      code: "config/resolve-failed",
+      file: toDisplayPath(validatedConfigPath),
+      message: `The configuration does not resolve, so 'generate' would fail and the generated-output checks were skipped: ${resolution.error instanceof Error ? stripControlCharacters(resolution.error.message) : formatError(resolution.error)}`,
+    });
+  }
+  const config = resolution !== undefined && "config" in resolution ? resolution.config : undefined;
+  if (config !== undefined) {
+    diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
+    diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
+    diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));
   }
 
   diagnostics.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));

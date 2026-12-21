@@ -22,6 +22,8 @@ describe("ChecksProcessor.getToolTargets", () => {
     expect(ChecksProcessor.getToolTargets()).toEqual([
       "amp",
       "augmentcode",
+      "claudecode",
+      "codexcli",
       "cursor",
       "factorydroid",
       "gitlabduo",
@@ -50,13 +52,14 @@ describe("ChecksProcessor.getToolTargets", () => {
   it("should expose the amp factory", () => {
     expect(ChecksProcessor.getFactory("amp")).toBeDefined();
     expect(ChecksProcessor.getFactory("cursor")).toBeDefined();
-    expect(ChecksProcessor.getFactory("claudecode")).toBeUndefined();
+    expect(ChecksProcessor.getFactory("claudecode")).toBeDefined();
+    expect(ChecksProcessor.getFactory("copilot")).toBeUndefined();
   });
 });
 
 describe("ChecksProcessor constructor", () => {
   it("should throw for an unsupported tool target", () => {
-    expect(() => new ChecksProcessor({ toolTarget: "claudecode", logger })).toThrow(
+    expect(() => new ChecksProcessor({ toolTarget: "copilot", logger })).toThrow(
       /Invalid tool target for ChecksProcessor/,
     );
   });
@@ -106,6 +109,29 @@ Look for issues.
     expect((toolFiles[0] as AmpCheck).getFrontmatter().name).toBe("security");
   });
 
+  it("warns that Amp deprecated checks only when amp checks are emitted", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const processor = new ChecksProcessor({
+      outputRoot: testDir,
+      toolTarget: "amp",
+      logger,
+    });
+
+    await processor.convertRulesyncFilesToToolFiles([]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await processor.convertRulesyncFilesToToolFiles([
+      new RulesyncCheck({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        relativeFilePath: "security.md",
+        frontmatter: { targets: ["*"], name: "security" },
+        body: "Look for issues.",
+      }),
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("deprecated project-defined checks"));
+  });
+
   it("should load Amp checks and convert them back to rulesync checks", async () => {
     const content = `---
 name: security
@@ -150,6 +176,27 @@ Look for issues.
 
     expect(toolFiles).toHaveLength(1);
     expect(toolFiles[0]?.getRelativeFilePath()).toBe("literal.md");
+  });
+
+  it("should list Takt machine-check definitions in rulesync's namespace for --delete", async () => {
+    await writeFileContent(join(testDir, ".takt", "config.yaml"), "provider: claude\n");
+    await writeFileContent(join(testDir, ".takt", "checks", "rulesync", "stale.yaml"), "");
+    // Someone else's namespace is never rulesync's to sweep.
+    await writeFileContent(join(testDir, ".takt", "checks", "project", "mine.yaml"), "");
+
+    const processor = new ChecksProcessor({
+      outputRoot: testDir,
+      inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+      toolTarget: "takt",
+      logger,
+    });
+
+    const toolFiles = await processor.loadToolFiles({ forDeletion: true });
+
+    // config.yaml is never deletable, so only the stale definition is listed.
+    expect(toolFiles.map((file) => file.getRelativeFilePath())).toEqual([
+      join("checks", "rulesync", "stale.yaml"),
+    ]);
   });
 
   // `*` is not a legal filename character on Windows.

@@ -15,11 +15,19 @@ export const COPILOT_HOOKS_FILE_NAME = "copilot-hooks.json";
 // https://code.visualstudio.com/docs/agent-customization/hooks
 // https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-hooks
 export const COPILOT_GLOBAL_HOOKS_FILE_NAME = "copilot-ide-hooks.json";
-export const COPILOT_MCP_DIR = ".vscode";
-export const COPILOT_MCP_FILE_NAME = "mcp.json";
+// VS Code's workspace folder, home of the workspace `settings.json`.
+export const COPILOT_VSCODE_DIR = ".vscode";
+// The VS Code Copilot harness reads workspace MCP servers natively from the
+// workspace-root `.mcp.json` (`mcpServers` format), the same file Claude Code
+// reads. `.vscode/mcp.json` is the deprecated Local harness's editor-managed
+// `servers` file, which rulesync wrote before; it is only read back on import.
+// https://code.visualstudio.com/docs/agents/reference/mcp-configuration
+export const COPILOT_MCP_FILE_NAME = ".mcp.json";
+export const COPILOT_LEGACY_MCP_DIR = COPILOT_VSCODE_DIR;
+export const COPILOT_LEGACY_MCP_FILE_NAME = "mcp.json";
 // VS Code Copilot Chat reads its terminal auto-approval map
-// (`chat.tools.terminal.autoApprove`) from the workspace settings file, which
-// lives alongside `.vscode/mcp.json`.
+// (`chat.tools.terminal.autoApprove`) from the workspace settings file
+// (`.vscode/settings.json`).
 // https://code.visualstudio.com/docs/agents/approvals
 export const COPILOT_VSCODE_SETTINGS_FILE_NAME = "settings.json";
 // Copilot CLI settings. The user-scope file is `~/.copilot/settings.json`

@@ -1,3 +1,4 @@
+import { parse as parseToml } from "smol-toml";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Logger } from "./logger.js";
@@ -980,6 +981,52 @@ describe("warnOnConflictingFlags", () => {
       expect(warnSpy).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
+    }
+  });
+});
+
+describe("Logger.error with a parser error that was not wrapped", () => {
+  const secret = "sk-live-SECRET-0123456789";
+
+  function tomlError(): Error {
+    try {
+      parseToml(`model = "x"\napi_key = "${secret}\n`);
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error("expected the TOML to be rejected");
+  }
+
+  it("ConsoleLogger prints the reason and position, not the code frame", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      new ConsoleLogger().error(tomlError(), "GENERATION_FAILED");
+
+      expect(errorSpy).toHaveBeenCalledOnce();
+      const printed = String(errorSpy.mock.calls[0]![0]);
+      expect(printed).toMatch(/^TomlError: .+ \(line 2, column \d+\)$/);
+      expect(printed).not.toContain(secret);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("JsonLogger in verbose mode leaves the stack out", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const logger = new JsonLogger({ command: "test", version: "1.0.0" });
+      logger.configure({ verbose: true, silent: false });
+
+      logger.error(tomlError(), "GENERATION_FAILED");
+
+      expect(errorSpy).toHaveBeenCalledOnce();
+      const raw = String(errorSpy.mock.calls[0]![0]);
+      expect(raw).not.toContain(secret);
+      const output = JSON.parse(raw);
+      expect(output.error.message).toMatch(/^TomlError: .+ \(line 2, column \d+\)$/);
+      expect(output.error.stack).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
     }
   });
 });

@@ -35,6 +35,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdCommand } from "./agentsmd-command.js";
+import { AiderdeskCommand } from "./aiderdesk-command.js";
 import { AntigravityCliCommand } from "./antigravity-cli-command.js";
 import { AntigravityIdeCommand } from "./antigravity-ide-command.js";
 import { AugmentcodeCommand } from "./augmentcode-command.js";
@@ -49,12 +50,15 @@ import { CodexcliCommand } from "./codexcli-command.js";
 import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
+import { CopilotcliPluginCommand } from "./copilotcli-plugin-command.js";
+import { CrushCommand } from "./crush-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
-import { FirebenderCommand } from "./firebender-command.js";
+import { FreehandCommand } from "./freehand-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
+import { GitlabduoPluginCommand } from "./gitlabduo-plugin-command.js";
 import { GooseCommand } from "./goose-command.js";
 import { GrokbuildCommand } from "./grokbuild-command.js";
 import { HermesagentCommand } from "./hermesagent-command.js";
@@ -95,7 +99,24 @@ import { TraeCommand } from "./trae-command.js";
 import { WarpCommand } from "./warp-command.js";
 import { ZcodeCommand } from "./zcode-command.js";
 import { ZcodePluginCommand } from "./zcode-plugin-command.js";
+import { ZedCommand } from "./zed-command.js";
 import { ZoocodeCommand } from "./zoocode-command.js";
+
+/** The first command of a run that writes a given tool file (`skipOutputPathCollision`). */
+type OutputPathOrigin = {
+  originalPath: string;
+  flattenedPath: string;
+  curated: boolean;
+  index: number;
+};
+
+/** Whether a rulesync command was installed from `sources` (`commands/.curated/`). */
+function isCuratedRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
+  return rulesyncCommand
+    .getRelativeDirPath()
+    .split(/[\\/]/)
+    .includes(basename(CURATED_COMMANDS_FEATURE_SUBDIR));
+}
 
 /**
  * Factory entry for each tool command class.
@@ -166,6 +187,18 @@ type ToolCommandFactory = {
       rulesyncCommand: RulesyncCommand;
       global: boolean;
       inputRoots: readonly string[];
+      /**
+       * The root the command is written under, for a tool that inspects what
+       * already sits at its output path (Copilot refuses to overwrite a
+       * hand-written personal skill in `~/.copilot/skills/`).
+       */
+      outputRoot: string;
+      /**
+       * Every target that generates commands into the same output root in
+       * this run, for a tool whose output can collide with another target's
+       * (Zed and Antigravity both emit commands into `.agents/skills/`).
+       */
+      runToolTargets: readonly ToolTarget[];
     }): Promise<string | null> | string | null;
   };
   meta: {
@@ -196,6 +229,13 @@ type ToolCommandFactory = {
      */
     skipToolFileScan?: boolean;
     /**
+     * Like {@link skipToolFileScan}, but only in global scope: the project
+     * scope still scans its legacy tree (Copilot's `.github/prompts/`), while
+     * the global commands surface lives only in a tree another feature owns
+     * (Copilot's `~/.copilot/skills/`).
+     */
+    skipGlobalToolFileScan?: boolean;
+    /**
      * Whether the upstream tool reads the project commands from the
      * **committed** repository through a root too generic to ignore (Letta
      * Code's repository-root `.commands/`). The gitignore derivation skips such
@@ -211,6 +251,16 @@ type ToolCommandFactory = {
      */
     committedOutput?: boolean;
     failOnFlattenCollision?: boolean;
+    /**
+     * When true, two commands whose tool files land on the same output path
+     * although their (flattened) source paths differ — a tool that normalizes
+     * names further, like Copilot lowercasing skill names so `Deploy.md` and
+     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other
+     * silently: one is kept and the other is skipped with a warning. A local
+     * command beats a curated (`sources`) one and, between two of the same
+     * kind, the later one (a later input root) wins.
+     */
+    skipOutputPathCollision?: boolean;
     /**
      * When true, a command from `loadAdditionalImportFiles` is treated as a
      * duplicate of an already-loaded one whose *basename* matches, not just its
@@ -248,6 +298,22 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         supportsGlobal: false,
         isSimulated: true,
         supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // `.aider-desk/commands/` (project) and `~/.aider-desk/commands/`
+      // (global), read recursively (`review/uncommitted.md` is a command too).
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/core/commands.md
+      class: AiderdeskCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: true,
       },
     },
   ],
@@ -464,11 +530,58 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     {
       class: CopilotCommand,
       meta: {
+        // Prompt files run only in VS Code's deprecated Local harness (removed
+        // by February 2027), so commands are emitted as skills
+        // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
+        // settable path stays the legacy prompts directory, so import and the
+        // `--delete` sweep still read previously generated prompt files.
+        // Global commands go to the personal skills tree
+        // (`~/.copilot/skills/<name>/SKILL.md`); prompt files never had a
+        // home-relative location, so there is no legacy global tree to scan
+        // (`skipGlobalToolFileScan`; `CopilotCommand.getSettablePaths` returns
+        // the skills tree in that scope only for information — keep the two
+        // in step, a scan of it would put a user's stray `*.prompt.md` file on
+        // the `--delete` list).
+        // https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
         extension: "prompt.md",
+        skipOutputPathCollision: true,
+        skipGlobalToolFileScan: true,
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/commands/*.md` in an Agent Plugins 1.0
+      // bundle. https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginCommand,
+      meta: {
+        extension: "md",
         supportsProject: true,
         supportsGlobal: false,
         isSimulated: false,
         supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "crush",
+    {
+      // `.crush/commands/` (project) and `~/.config/crush/commands/` (global).
+      // Crush walks both recursively and joins the path segments with `:`
+      // (`git/commit.md` is `project:git:commit`), so nesting is kept.
+      // https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go
+      class: CrushCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: true,
       },
     },
   ],
@@ -502,14 +615,16 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
-    "firebender",
+    "freehand",
     {
-      class: FirebenderCommand,
+      // `.freehand/commands/<name>.md` (project, trusted folders only) and
+      // `~/.freehand/commands/<name>.md` (global, or `$FREEHAND_HOME/commands/`).
+      // Freehand globs `*.md` directly in each directory, so subdirectories are
+      // flattened.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/usercommands.py
+      class: FreehandCommand,
       meta: {
-        // Firebender commands are `.mdc` files under .firebender/commands/
-        // (project) and ~/.firebender/commands/ (personal/global).
-        // https://docs.firebender.com/api-reference/commands
-        extension: "mdc",
+        extension: "md",
         supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
@@ -551,6 +666,21 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
+    "gitlabduo-plugin",
+    {
+      // `<plugin>/commands/*.md` in a GitLab Duo CLI plugin, scanned flat.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: false,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
     "grokbuild",
     {
       class: GrokbuildCommand,
@@ -573,7 +703,10 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       class: HermesagentCommand,
       meta: {
         extension: "json",
-        supportsProject: false,
+        // Project scope writes the same plugin under the project's
+        // `.hermes/plugins/`, which Hermes loads only behind its project-plugin
+        // trust gate, like the subagents plugin.
+        supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,
@@ -1066,6 +1199,27 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       },
     },
   ],
+  [
+    "zed",
+    {
+      class: ZedCommand,
+      meta: {
+        // Zed has no command file format: every skill is a `/name` slash
+        // command, and `disable-model-invocation: true` keeps it user-invoked.
+        // Commands are emitted as `.agents/skills/<name>/SKILL.md` (project)
+        // and `~/.agents/skills/<name>/SKILL.md` (global). The skills feature
+        // owns that tree, so import and generate-delete never scan it —
+        // mirrors the Devin, Warp and Kimi Code commands targets.
+        // https://zed.dev/docs/ai/skills
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+        skipToolFileScan: true,
+      },
+    },
+  ],
 ]);
 
 /**
@@ -1118,11 +1272,16 @@ export class CommandsProcessor extends FeatureProcessor {
   private readonly toolTarget: CommandsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
   private readonly getFactory: GetFactory;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
+  private readonly runToolTargets: readonly ToolTarget[];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1132,6 +1291,7 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory = defaultGetFactory,
     dryRun = false,
     flattenedCommandNaming = "basename",
+    runToolTargets = [],
     logger,
   }: {
     outputRoot?: string;
@@ -1141,6 +1301,8 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory?: GetFactory;
     dryRun?: boolean;
     flattenedCommandNaming?: FlattenedCommandNaming;
+    /** See `getWriteBlockReason`'s `runToolTargets`. */
+    runToolTargets?: readonly ToolTarget[];
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1154,6 +1316,7 @@ export class CommandsProcessor extends FeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.flattenedCommandNaming = flattenedCommandNaming;
+    this.runToolTargets = runToolTargets;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -1169,6 +1332,7 @@ export class CommandsProcessor extends FeatureProcessor {
       global: this.global,
     });
     const flattenedPathOrigins = new Map<string, string>();
+    const outputPathOrigins = new Map<string, OutputPathOrigin>();
 
     const toolCommands: ToolCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
@@ -1195,6 +1359,8 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         inputRoots: this.inputRoots,
+        outputRoot: this.outputRoot,
+        runToolTargets: this.runToolTargets,
       });
       if (writeBlockReason !== undefined && writeBlockReason !== null) {
         // Checked before the collision bookkeeping so a name the tool refuses
@@ -1222,14 +1388,21 @@ export class CommandsProcessor extends FeatureProcessor {
           flattenedPathOrigins.set(flattenedPath, originalRelativePath);
         }
       }
-      toolCommands.push(
-        factory.class.fromRulesyncCommand({
-          outputRoot: this.outputRoot,
-          rulesyncCommand: commandToConvert,
-          global: this.global,
-          logger: this.logger,
-        }),
-      );
+      const toolCommand = factory.class.fromRulesyncCommand({
+        outputRoot: this.outputRoot,
+        rulesyncCommand: commandToConvert,
+        global: this.global,
+        logger: this.logger,
+      });
+      this.addToolCommand({
+        enabled: factory.meta.skipOutputPathCollision === true,
+        toolCommands,
+        outputPathOrigins,
+        toolCommand,
+        originalPath: originalRelativePath,
+        flattenedPath: commandToConvert.getRelativeFilePath(),
+        curated: isCuratedRulesyncCommand(rulesyncCommand),
+      });
     }
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
@@ -1252,7 +1425,7 @@ export class CommandsProcessor extends FeatureProcessor {
     );
 
     const rulesyncCommands = toolCommands.map((toolCommand) => {
-      return toolCommand.toRulesyncCommand();
+      return toolCommand.toRulesyncCommand({ logger: this.logger });
     });
 
     return rulesyncCommands;
@@ -1272,6 +1445,87 @@ export class CommandsProcessor extends FeatureProcessor {
     const rel = relative(basePath, fullPath);
     checkPathTraversal({ relativePath: rel, intendedRootDir: basePath });
     return rel;
+  }
+
+  /**
+   * Adds `toolCommand` to `toolCommands`, applying
+   * {@link resolveOutputPathCollision} when `enabled`.
+   */
+  private addToolCommand({
+    toolCommands,
+    ...params
+  }: Omit<Parameters<CommandsProcessor["resolveOutputPathCollision"]>[0], "index"> & {
+    toolCommands: ToolCommand[];
+  }): void {
+    const collision = this.resolveOutputPathCollision({ ...params, index: toolCommands.length });
+    if (collision === "skip") {
+      return;
+    }
+    if (typeof collision === "number") {
+      toolCommands[collision] = params.toolCommand;
+      return;
+    }
+    toolCommands.push(params.toolCommand);
+  }
+
+  /**
+   * See `skipOutputPathCollision`: what to do with `toolCommand` when an
+   * earlier command of this run (from a different flattened source path)
+   * already writes the same tool file. The higher-ranked command wins — a
+   * local command beats a curated (`sources`) one, and between two of the
+   * same kind the later one (a later input root) wins, as everywhere else.
+   * Returns `"skip"` to drop `toolCommand`, the index of the earlier tool
+   * command it replaces, or `"keep"` when there is no collision.
+   */
+  private resolveOutputPathCollision({
+    enabled,
+    outputPathOrigins,
+    toolCommand,
+    originalPath,
+    flattenedPath,
+    curated,
+    index,
+  }: {
+    enabled: boolean;
+    outputPathOrigins: Map<string, OutputPathOrigin>;
+    toolCommand: ToolCommand;
+    originalPath: string;
+    flattenedPath: string;
+    curated: boolean;
+    index: number;
+  }): "keep" | "skip" | number {
+    if (!enabled) {
+      return "keep";
+    }
+    const outputPath = toolCommand.getRelativePathFromCwd();
+    const earlier = outputPathOrigins.get(outputPath);
+    if (!earlier) {
+      outputPathOrigins.set(outputPath, { originalPath, flattenedPath, curated, index });
+      return "keep";
+    }
+    if (earlier.flattenedPath === flattenedPath) {
+      // Already reported by the flatten-collision check.
+      return "keep";
+    }
+    const replacesEarlier = !curated || earlier.curated;
+    const [kept, skipped] = replacesEarlier
+      ? [originalPath, earlier.originalPath]
+      : [earlier.originalPath, originalPath];
+    this.logger.warn(
+      `Skipping command ${quoteForLog(skipped)} for '${this.toolTarget}': ` +
+        `${quoteForLog(kept)} is written to the same ${quoteForLog(outputPath)} and takes ` +
+        `precedence; rename one of them to keep both.`,
+    );
+    if (!replacesEarlier) {
+      return "skip";
+    }
+    outputPathOrigins.set(outputPath, {
+      originalPath,
+      flattenedPath,
+      curated,
+      index: earlier.index,
+    });
+    return earlier.index;
   }
 
   /**
@@ -1390,7 +1644,8 @@ export class CommandsProcessor extends FeatureProcessor {
 
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
-   * `skipToolFileScan` targets never scan it; a `committedOutput` target is not
+   * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
+   * not in global scope; a `committedOutput` target is not
    * swept at project scope, because nothing on disk tells a hand-written
    * command in such a committed root apart from one rulesync generated.
    */
@@ -1402,6 +1657,7 @@ export class CommandsProcessor extends FeatureProcessor {
     forDeletion: boolean;
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
+    if (factory.meta.skipGlobalToolFileScan && this.global) return true;
     return forDeletion && factory.meta.committedOutput === true && !this.global;
   }
 
@@ -1613,24 +1869,32 @@ export class CommandsProcessor extends FeatureProcessor {
   /**
    * Convention section describing how simulated custom slash commands are invoked,
    * embedded into a tool's root rule (e.g. AGENTS.md) by the rules feature.
+   *
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default), and its paths use forward slashes on every platform.
    */
   static getSimulatedConventionSection(): string {
     return `## Simulated Custom Slash Commands
 
-Custom slash commands allow you to define frequently-used prompts as Markdown files that you can execute.
+Custom slash commands allow you to define frequently-used prompts as Markdown
+files that you can execute.
 
 ### Syntax
 
-Users can use following syntax to invoke a custom command.
+Users can use the following syntax to invoke a custom command.
 
 \`\`\`txt
 s/<command> [arguments]
 \`\`\`
 
-This syntax employs a double slash (\`s/\`) to prevent conflicts with built-in slash commands.
-The \`s\` in \`s/\` stands for *simulate*. Because custom slash commands are not built-in, this syntax provides a pseudo way to invoke them.
+This syntax employs a double slash (\`s/\`) to prevent conflicts with built-in
+slash commands. The \`s\` in \`s/\` stands for *simulate*. Because custom slash
+commands are not built-in, this syntax provides a pseudo way to invoke them.
 
-When users call a custom slash command, you have to look for the markdown file, \`${join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\` (or, for a command installed from a declared source, \`${join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\`), then execute the contents of that file as the block of operations.`;
+When users call a custom slash command, you have to look for the markdown file,
+\`${toPosixPath(join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\` (or, for a command installed from a declared
+source, \`${toPosixPath(join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\`), then execute the contents
+of that file as the block of operations.`;
   }
 
   /**

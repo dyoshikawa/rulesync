@@ -117,9 +117,14 @@ export class KiloSubagent extends OpenCodeStyleSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const kiloSection = rulesyncFrontmatter.kilo ?? {};
+    const kiloSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: "kilo",
+    });
 
     const parseResult = KiloSubagentFrontmatterSchema.safeParse({
       ...kiloSection,

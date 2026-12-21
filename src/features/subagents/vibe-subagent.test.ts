@@ -304,6 +304,8 @@ describe("VibeSubagent", () => {
           agent_type: "agent",
           safety: "yolo",
           bypass_tool_permissions: true,
+          // A VibeConfigSchema field added in v3.2.x.
+          approval_timeout_seconds: 60,
           enabled_agents: ["explore"],
           active_model: "devstral",
           base_disabled: ["bash"],
@@ -347,6 +349,7 @@ describe("VibeSubagent", () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = logger.warn.mock.calls[0]?.[0] as string;
     for (const key of [
+      "'approval_timeout_seconds'",
       "'bypass_tool_permissions'",
       "'enabled_agents'",
       "'safety'",
@@ -356,6 +359,125 @@ describe("VibeSubagent", () => {
     ]) {
       expect(message).toContain(key);
     }
+  });
+
+  it("should drop and warn about the config fields Vibe added in v3.2.2 to v3.2.5 on an agent_type agent profile", () => {
+    const added = {
+      experimental_enable_final_message_guidance: true,
+      experimental_shared_app_server: true,
+      model_system_prompts: { devstral: "cli" },
+      pr_archive_on_merge_new_prs: true,
+      pr_auto_fix_new_prs: true,
+      pr_auto_merge_new_prs: true,
+      wake_on_process_end: true,
+      experimental_enable_sandbox: true,
+      sandbox: { network: "deny" },
+      max_resident_sessions: 4,
+    };
+    const rulesyncSubagent = new RulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath: "builder.md",
+      frontmatter: {
+        targets: ["vibe"],
+        name: "Builder",
+        vibe: { agent_type: "agent", active_model: "devstral", thinking: "high", ...added },
+      },
+      body: "",
+    });
+    const logger = createMockLogger();
+
+    const vibeSubagent = VibeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      rulesyncSubagent,
+      logger,
+    }) as VibeSubagent;
+
+    // `thinking` is an agent key (v3.2.5+), not a config field, so it stays.
+    expect(smolToml.parse(vibeSubagent.getBody())).toEqual({
+      agent_type: "agent",
+      display_name: "Builder",
+      active_model: "devstral",
+      thinking: "high",
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = logger.warn.mock.calls[0]?.[0] as string;
+    for (const key of Object.keys(added)) {
+      expect(message).toContain(`'${key}'`);
+    }
+  });
+
+  it.each([
+    { agentType: "agent" as const, vibe: { thinking: "high" }, warning: "without 'active_model'" },
+    {
+      agentType: "subagent" as const,
+      vibe: { thinking: "high" },
+      warning: "without 'active_model'",
+    },
+    {
+      agentType: "subagent" as const,
+      vibe: { active_model: "devstral", thinking: "" },
+      warning: "not a thinking level",
+    },
+  ])(
+    "should keep thinking but warn when Vibe would ignore it ($agentType, $warning)",
+    ({ agentType, vibe, warning }) => {
+      const rulesyncSubagent = new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "thinker.md",
+        frontmatter: {
+          targets: ["vibe"],
+          name: "Thinker",
+          vibe: { agent_type: agentType, ...vibe },
+        },
+        body: "",
+      });
+      const logger = createMockLogger();
+
+      const vibeSubagent = VibeSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        rulesyncSubagent,
+        logger,
+      }) as VibeSubagent;
+
+      expect(smolToml.parse(vibeSubagent.getBody()).thinking).toBe(vibe.thinking);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Vibe subagent thinker.md sets 'thinking'`),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(warning));
+    },
+  );
+
+  it("should write thinking next to active_model without a warning", () => {
+    const rulesyncSubagent = new RulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath: "thinker.md",
+      frontmatter: {
+        targets: ["vibe"],
+        name: "Thinker",
+        vibe: { active_model: "devstral", thinking: "max" },
+      },
+      body: "",
+    });
+    const logger = createMockLogger();
+
+    const vibeSubagent = VibeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      rulesyncSubagent,
+      logger,
+    }) as VibeSubagent;
+
+    expect(smolToml.parse(vibeSubagent.getBody())).toMatchObject({
+      active_model: "devstral",
+      thinking: "max",
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should fold base_disabled into disabled_tools on an agent profile without disabled_tools", () => {

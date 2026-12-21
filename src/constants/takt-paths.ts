@@ -11,6 +11,15 @@ export const TAKT_OUTPUT_CONTRACTS_DIR_PATH = join(TAKT_FACETS_DIR_PATH, "output
 export const TAKT_RULE_OVERVIEW_FILE_NAME = "overview.md";
 
 /**
+ * Takt's workflow-wide rule files (Takt 0.59.0+). A workflow lists them by
+ * reference under `all_steps.rules`, and Takt injects each `<ref>.md` into the
+ * prompt of every agent step. Resolved from project `.takt/workflows/rules/`,
+ * then global `~/.takt/workflows/rules/`, then Takt's builtins.
+ * @see https://github.com/nrslib/takt/blob/main/docs/workflows.md
+ */
+export const TAKT_WORKFLOW_RULES_DIR_PATH = join(TAKT_DIR, "workflows", "rules");
+
+/**
  * Takt's shared config file. Lives at `.takt/config.yaml` (project) and
  * `~/.takt/config.yaml` (global); it holds the active provider, provider
  * profiles (including permission modes), and other Takt settings.
@@ -49,3 +58,21 @@ export const TAKT_WORKFLOW_MCP_SERVERS_KEY = "workflow_mcp_servers";
  * @see https://github.com/nrslib/takt/blob/main/docs/workflows.md
  */
 export const TAKT_WORKFLOW_OVERRIDES_KEY = "workflow_overrides";
+
+/**
+ * Takt's external machine-check definition directory (Takt 0.80.0+), resolved
+ * from project `.takt/checks/` and global `~/.takt/checks/` (plus Takt's
+ * bundled `builtins/checks/`). A definition lives at `<namespace>/<name>.yaml`
+ * and is identified by `<namespace>/<name>`.
+ * @see https://github.com/nrslib/takt/blob/main/docs/workflows.md#external-machine-checks-machine_checks
+ */
+export const TAKT_CHECKS_SUBDIR = "checks";
+
+/**
+ * The definition namespaces rulesync owns: one per scope. Takt fails workflow
+ * loading when the same check ID exists in two sources, so a check generated
+ * in both scopes must not land under one ID in `~/.takt/checks/` and
+ * `.takt/checks/` alike.
+ */
+export const TAKT_MACHINE_CHECK_NAMESPACE = "rulesync";
+export const TAKT_GLOBAL_MACHINE_CHECK_NAMESPACE = "rulesync-global";

@@ -32,6 +32,11 @@ const TARGETS_WITHOUT_GITIGNORE_ENTRIES = new Set([
   "augmentcode-legacy",
   "claudecode-legacy",
   "warpcli",
+  // Warp reads the factory definition from the committed repository, so
+  // every warpfactory output is a committed output.
+  "warpfactory",
+  // Global-only: Rovo CLI output goes to `~/.rovo/`, never into a project.
+  "rovo",
 ]);
 
 describe("GITIGNORE_ENTRY_REGISTRY", () => {
@@ -114,6 +119,9 @@ describe("registry derivation", () => {
       // Runtime twin of `crush.json`: written instead of it when the project
       // already keeps a `.crush.json`, so getSettablePaths never declares it.
       "**/.crush.json",
+      // Kimi Code's alternative plugin manifest: written only when it is the
+      // manifest already on disk, so getSettablePaths never declares it.
+      "**/.kimi-plugin/plugin.json",
       // Crush user config: emitted in GLOBAL scope only (project scope writes
       // `crush.json` instead), so project derivation never yields it.
       "**/.config/crush/crush.json",
@@ -147,6 +155,11 @@ describe("registry derivation", () => {
       // scope writes `.cortex/settings.json` instead), so project derivation
       // never yields it.
       "**/.snowflake/cortex/hooks.json",
+      // Rovo CLI user files: the rovo target is GLOBAL-only, so project
+      // derivation never yields them. They stay listed so a global generate
+      // with no servers does not create an empty `~/.rovo/mcp.json`.
+      "**/.rovo/config.yml",
+      "**/.rovo/mcp.json",
       // DeepSeek Harness home patch layer: the dsh MCP target is GLOBAL-only,
       // so project derivation never yields it. It stays listed as a shared
       // user-managed config so a global generate with no servers does not
@@ -161,10 +174,6 @@ describe("registry derivation", () => {
       // (project scope writes `.mcp.json` instead), so project derivation never
       // yields it.
       "**/.qoder/settings.json",
-      // Firebender personal config: emitted in GLOBAL scope only (project
-      // scope writes the project-root `firebender.json` instead), so project
-      // derivation never yields it.
-      "**/.firebender/firebender.json",
       // Zero user config and hooks: emitted in GLOBAL scope only (project
       // scope writes `.zero/config.json` and `.zero/hooks.json` instead), so
       // project derivation never yields them.
@@ -244,6 +253,9 @@ describe("registry derivation", () => {
       // `takt make` run artifacts, never removed by Takt (issue #2421).
       "takt::general::**/.takt/make/",
       "takt::general::**/.takt/config.yaml",
+      "takt::rules::**/.takt/workflows/rules/",
+      // Machine-check definitions under rulesync's own `.takt/checks/` namespace.
+      "takt::checks::**/.takt/checks/rulesync/",
       // Muse Code's `--subagent-worktree-isolation` worktrees, which the
       // runtime removes only when they are clean (issue #2727).
       "musecode::general::**/.muse/worktrees/",
@@ -304,6 +316,9 @@ describe("registry derivation", () => {
       // The allowlist is user-scope only; earlier versions wrote a project
       // `.junie/allowlist.json` Junie never reads (issue #2411).
       "junie::permissions::**/.junie/allowlist.json",
+      // Copilot project MCP moved to the root `.mcp.json`; earlier versions
+      // wrote `.vscode/mcp.json` (issue #4180).
+      "copilot::mcp::**/.vscode/mcp.json",
       // Vibe subagent system prompts live in `.vibe/prompts/`, outside the
       // `.vibe/agents/` path `getSettablePaths` names (issue #2423).
       "vibe::subagents::**/.vibe/prompts/",
@@ -313,6 +328,10 @@ describe("registry derivation", () => {
       // by createCodexcliBashRulesFile, outside getSettablePaths. Only the
       // rulesync-owned file is ignored, not the whole user-authorable directory.
       "codexcli::permissions::**/.codex/rules/rulesync.rules",
+      // Amp's `.amp/plugins/rulesync-permissions.ts` plugin is written by
+      // AmpPermissions.getAuxiliaryFiles, outside getSettablePaths (which names
+      // the shared settings file). Only the rulesync-owned plugin is ignored.
+      "amp::permissions::**/.amp/plugins/rulesync-permissions.ts",
       // Shared trees and global-scope outputs (emitted under the home dir).
       "rovodev::skills::**/.agents/skills/",
       "rovodev::commands::**/.rovodev/prompts.yml",
@@ -322,6 +341,7 @@ describe("registry derivation", () => {
       "copilotcli::hooks::**/.copilot/hooks/",
       "hermesagent::ignore::**/.hermes/plugins/rulesync-ignore/",
       "hermesagent::checks::**/.hermes/plugins/rulesync-checks/",
+      "hermesagent::commands::**/.hermes/plugins/rulesync-commands/",
     ]);
     const unjustified = HAND_MAINTAINED_GITIGNORE_ENTRIES.filter((tag) => {
       const targets = Array.isArray(tag.target) ? tag.target : [tag.target];
@@ -390,6 +410,13 @@ describe("filterGitignoreEntries", () => {
       expect(result).toContain("**/CLAUDE.md");
       expect(result).toContain("**/.github/instructions/");
       expect(result).not.toContain("**/.cursor/");
+    });
+
+    it("should never gitignore the hand-written Kimi Code plugin manifest", () => {
+      const result = filterGitignoreEntries({ logger, targets: ["kimi-code-plugin"] });
+
+      expect(result).not.toContain("**/kimi.plugin.json");
+      expect(result).not.toContain("**/.kimi-plugin/plugin.json");
     });
 
     it("should include shared copilot rule entries for copilotcli target", () => {
@@ -480,6 +507,16 @@ describe("filterGitignoreEntries", () => {
       expect(wildcardAndClaudePlugin).toContain("**/commands/");
       expect(wildcardAndClaudePlugin).not.toContain("**/rules/");
     });
+
+    it("should not ignore the plugin-root workflows directory, which would hide .github/workflows/", () => {
+      const claudePlugin = filterGitignoreEntries({
+        logger,
+        targets: ["claudecode", "claudecode-plugin"],
+      });
+
+      expect(claudePlugin).toContain("**/.claude/workflows/");
+      expect(claudePlugin).not.toContain("**/workflows/");
+    });
   });
 
   describe("feature filtering", () => {
@@ -560,6 +597,7 @@ describe("filterGitignoreEntries", () => {
       expect(result).toContain("**/.github/instructions/");
       expect(result).toContain("**/.github/prompts/");
       expect(result).not.toContain("**/.github/agents/");
+      // `.vscode/mcp.json` is a legacy copilot MCP output, so the mcp feature owns it.
       expect(result).not.toContain("**/.vscode/mcp.json");
       expect(result).not.toContain("**/CLAUDE.md");
     });

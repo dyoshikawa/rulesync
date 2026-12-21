@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   companionFileContentsEquivalent,
+  fileContentIsBlankDocument,
   fileContentIsEmptyPayload,
+  fileContentIsNonEmptyDocument,
   fileContentsEquivalent,
 } from "./content-equivalence.js";
 import { addTrailingNewline } from "./file.js";
@@ -175,6 +177,27 @@ Body
         existing: "line1\rline2\r",
       }),
     ).toBe(true);
+  });
+});
+
+describe("fileContentIsNonEmptyDocument", () => {
+  it("should be true only for a parseable document with content", () => {
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: '{"a":1}' })).toBe(true);
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.toml", content: "a = 1\n" })).toBe(true);
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: "{}" })).toBe(false);
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: "{" })).toBe(false);
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.md", content: "text" })).toBe(false);
+  });
+});
+
+describe("fileContentIsBlankDocument", () => {
+  it("should accept only blank text or a bare {}", () => {
+    expect(fileContentIsBlankDocument("")).toBe(true);
+    expect(fileContentIsBlankDocument("  \n")).toBe(true);
+    expect(fileContentIsBlankDocument("{}\n")).toBe(true);
+    expect(fileContentIsBlankDocument("# note\n")).toBe(false);
+    expect(fileContentIsBlankDocument("{ // note\n}")).toBe(false);
+    expect(fileContentIsBlankDocument('{"mcpServers":{}}')).toBe(false);
   });
 });
 

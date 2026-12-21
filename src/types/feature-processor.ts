@@ -1,28 +1,39 @@
 import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
-import type { KeyOperation } from "../lib/orphan-sweep.js";
+import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
 import { type AdvisoryLockHandle, withAdvisoryLock } from "../utils/advisory-lock.js";
-import { fileContentIsEmptyPayload, fileContentsEquivalent } from "../utils/content-equivalence.js";
+import {
+  fileContentIsBlankDocument,
+  fileContentIsEmptyPayload,
+  fileContentIsNonEmptyDocument,
+  fileContentsEquivalent,
+} from "../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  displayPath,
   fileExistsStrict,
   firstLinkBelowRoot,
+  getHomeDirectory,
+  isFileNotFoundError,
+  isSameFileOnDisk,
+  isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
   restoreMissingExecutableBit,
   readFileContentOrNull,
   relativeWriteLanding,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
+  tryRemoveFile,
   writeFileContent,
   writeFileContentAtomic,
   writeLandingPath,
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { getPreviewWrite, recordPreviewWrite } from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { AiFile } from "./ai-file.js";
 import { RulesyncFile } from "./rulesync-file.js";
@@ -35,8 +46,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Files the `--delete` sweep rewrote rather than deleted (or would rewrite
    * under `--dry-run`/`--check`) — shared config that has to follow the
    * removed files — relative to the output root like the paths
-   * `writeAiFiles` reports, with the owned top-level keys those rewrites
-   * touched. Recorded so the run's mutation plan lists every write.
+   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so the run's mutation plan lists every write.
    */
   protected readonly sweepWrites: { paths: string[]; keyOperations: KeyOperation[] } = {
     paths: [],
@@ -47,6 +57,15 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   getSweepWrites(): { paths: readonly string[]; keyOperations: readonly KeyOperation[] } {
     return this.sweepWrites;
   }
+
+  /**
+   * Whether this processor writes the global (user) scope. A write never
+   * removes a file it leaves empty there (see {@link isSharedFileLeftEmpty}),
+   * whatever the file itself says. Every concrete processor answers from its
+   * own `global` option; abstract so a new processor cannot default to the
+   * unsafe answer.
+   */
+  protected abstract isGlobalScope(): boolean;
 
   abstract loadRulesyncFiles(): Promise<RulesyncFile[]>;
 
@@ -79,7 +98,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
   /**
    * Once converted to rulesync/tool files, write them to the filesystem.
-   * Returns the count and paths of files written.
+   * Returns the count and paths of files written, and apart from them the
+   * files removed instead of written (see {@link WriteResult.deletedPaths}).
    */
   async writeAiFiles(aiFiles: AiFile[]): Promise<WriteResult> {
     return this.writeAiFilesBatch({ aiFiles });
@@ -132,6 +152,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   }): Promise<void> {
     if (this.dryRun) {
       this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(params.filePath)}`);
+      recordPreviewWrite({ filePath: params.filePath, content: params.content });
       return;
     }
     if (params.atomic) {
@@ -144,41 +165,61 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     if (params.fileMode !== undefined) await applyFileMode(params.filePath, params.fileMode);
   }
 
-  private async writeAiFilesBatch(params: {
+  private async writeAiFilesBatch({
+    aiFiles,
+    lockHandle,
+  }: {
     aiFiles: AiFile[];
     lockHandle?: AdvisoryLockHandle;
   }): Promise<WriteResult> {
     let changedCount = 0;
     const changedPaths: string[] = [];
+    const deletedPaths: DeletedPath[] = [];
+    const refusedPaths: string[] = [];
     const keyOperations: KeyOperation[] = [];
-    for (const aiFile of params.aiFiles) {
+    const recordKeyOperations = ({
+      relativePath,
+      existingContent,
+      newContent,
+    }: {
+      relativePath: string;
+      existingContent: string;
+      newContent: string;
+    }): void => {
+      // Computed from the same two contents in a dry run and a real one, so a
+      // preview reports exactly the key operations the run it previews makes.
+      for (const { action, key, keyPath } of diffSharedConfigOwnedKeys({
+        fileKey: relativePath,
+        existingContent,
+        newContent,
+      })) {
+        keyOperations.push({ action, path: relativePath, key, keyPath });
+      }
+    };
+    for (const aiFile of aiFiles) {
       const filePath = aiFile.getFilePath();
 
-      // `getFilePath` judges the path as spelled; the link check (and advisory
-      // lock acquisition when configured) happens before reading or writing.
-      const preflight = await this.preflightAiFileWrite({
-        aiFile,
-        filePath,
-        lockHandle: params.lockHandle,
-      });
+      // The advisory lock path gets the same link check as the file itself,
+      // and the lock (when configured) is acquired before reading or writing.
+      const preflight = await this.preflightAiFileWrite({ aiFile, filePath, lockHandle });
       if (preflight.action === "skip") continue;
       if (preflight.action === "done") {
         changedCount += preflight.result.count;
         changedPaths.push(...preflight.result.paths);
+        deletedPaths.push(...(preflight.result.deletedPaths ?? []));
+        refusedPaths.push(...(preflight.result.refusedPaths ?? []));
         keyOperations.push(...(preflight.result.keyOperations ?? []));
         continue;
       }
 
-      const existingFileContent = await readFileContentOrNull(filePath);
-
-      if (existingFileContent !== null && aiFile.shouldMergeExistingFileContent()) {
-        aiFile.setFileContent(existingFileContent);
+      const prepared = await this.prepareWrite({ aiFile, refusedPaths });
+      if (prepared === undefined) {
+        continue;
       }
-
-      const existingContent = existingFileContent;
+      const { existingContent, generatedContent } = prepared;
       const contentWithNewline = aiFile.composeWrittenContent({
         existingContent,
-        generatedContent: addTrailingNewline(aiFile.getFileContent()),
+        generatedContent,
       });
 
       // Never bring a shared, user-managed config file into existence just to
@@ -195,7 +236,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
       // A file whose presence alone changes the tool's behavior is removed
       // rather than left behind holding an empty payload (and never created
-      // empty).
+      // empty); so is a shared config file Rulesync just took its last
+      // content out of.
       const removal = await this.removeIfPayloadEmpty({
         aiFile,
         content: contentWithNewline,
@@ -203,8 +245,13 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       });
       if (removal !== "kept") {
         if (removal === "removed") {
-          changedCount++;
-          changedPaths.push(aiFile.getRelativePathFromCwd());
+          const relativePath = aiFile.getRelativePathFromCwd();
+          deletedPaths.push({ path: relativePath, kind: "file" });
+          recordKeyOperations({
+            relativePath,
+            existingContent: existingContent ?? "",
+            newContent: contentWithNewline,
+          });
         }
         continue;
       }
@@ -218,13 +265,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           existing: existingContent,
         })
       ) {
-        // The content is already right, but the mode may not be: an interrupted
-        // run (or a file the user copied in) can leave an executable output
-        // without its executable bit, and the write that would have fixed it is
-        // the one being skipped here. Only a *missing* executable bit is
-        // restored, so a user who tightened the mode (0700) keeps it.
         if (fileMode !== undefined && !this.dryRun) {
-          await restoreMissingExecutableBit(filePath, fileMode);
+          await this.repairUnchangedFileMode({ aiFile, filePath, fileMode });
         }
         continue;
       }
@@ -244,31 +286,172 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       changedCount++;
       const relativePath = aiFile.getRelativePathFromCwd();
       changedPaths.push(relativePath);
-      // Computed from the same two contents in a dry run and a real one, so a
-      // preview reports exactly the key operations the run it previews makes.
-      for (const { action, key } of diffSharedConfigOwnedKeys({
-        fileKey: relativePath,
+      recordKeyOperations({
+        relativePath,
         existingContent: existingContent ?? "",
         newContent: contentWithNewline,
-      })) {
-        keyOperations.push({ action, path: relativePath, key });
-      }
+      });
     }
 
     return {
       count: changedCount,
       paths: changedPaths,
+      ...(deletedPaths.length > 0 && { deletedPaths }),
+      ...(refusedPaths.length > 0 && { refusedPaths }),
       ...(keyOperations.length > 0 && { keyOperations }),
     };
   }
 
   /**
-   * For a file that opts into {@link AiFile.shouldRemoveWhenPayloadEmpty}:
-   * remove it (`"removed"`) or skip creating it (`"skipped"`) when the
-   * generated payload is empty; `"kept"` lets the normal write go ahead. A
-   * removal the file refuses ({@link AiFile.describeRemovalRefusal}) or that
-   * fails is reported as a warning and leaves the file untouched (`"skipped"`).
-   * The removal never follows a symbolic link below the output root.
+   * The two contents a write of `aiFile` is composed from, or `undefined` when
+   * the write is refused: its path leads out of the output root through a
+   * link, or the file declines it (see `AiFile.describeWriteRefusal`; such a
+   * path is warned about and added to `refusedPaths`).
+   */
+  private async prepareWrite({
+    aiFile,
+    refusedPaths,
+  }: {
+    aiFile: AiFile;
+    refusedPaths: string[];
+  }): Promise<{ existingContent: string | null; generatedContent: string } | undefined> {
+    const filePath = aiFile.getFilePath();
+
+    // `getFilePath` judges the path as spelled; the link check happens
+    // before anything is read or written.
+    if (
+      await refusesWriteOutsideRoot({
+        logger: this.logger,
+        rootPath: aiFile.getOutputRoot(),
+        targetPath: filePath,
+      })
+    ) {
+      return undefined;
+    }
+
+    const existingContent = await this.readExistingContent(filePath);
+
+    if (existingContent !== null && aiFile.shouldMergeExistingFileContent()) {
+      aiFile.setFileContent(existingContent);
+    }
+
+    const generatedContent = addTrailingNewline(aiFile.getFileContent());
+    // Named from the working directory, so the file of each output root
+    // (`--output-roots a,b`) is warned about, and reported, on its own.
+    const shownPath = displayPath({ filePath });
+    const writeRefusal = aiFile.describeWriteRefusal({ existingContent, generatedContent });
+    if (writeRefusal !== undefined) {
+      // Warned once per run: every target that writes a shared file refuses
+      // it for the same reason. A subject that does not exist yet is reported
+      // as not written: there is nothing to leave as it is.
+      const subject = stripControlCharacters(aiFile.describeRefusedWriteSubject(shownPath));
+      warnOnceWithFallback(
+        this.logger,
+        aiFile.hasRefusedWriteSubject(existingContent)
+          ? `Left ${subject} as it is: ${writeRefusal}`
+          : `Did not write ${subject}: ${writeRefusal}`,
+      );
+      refusedPaths.push(shownPath);
+      return undefined;
+    }
+    const writeWarning = aiFile.describeWriteWarning({
+      existingContent,
+      generatedContent,
+      preview: this.dryRun,
+    });
+    if (writeWarning !== undefined) {
+      warnOnceWithFallback(this.logger, `${stripControlCharacters(shownPath)}: ${writeWarning}`);
+    }
+    return { existingContent, generatedContent };
+  }
+
+  /**
+   * The content of an unchanged file is already right, but its mode may not
+   * be: an interrupted run (or a file the user copied in) can leave an
+   * executable output without its executable bit, and the write that would
+   * have fixed it is the one being skipped. Only a *missing* executable bit is
+   * restored, so a user who tightened the mode (0700) keeps it, unless the
+   * file enforces its mode (a tool that refuses the file when the group or
+   * others can write it), which is then applied as on a write.
+   */
+  private async repairUnchangedFileMode({
+    aiFile,
+    filePath,
+    fileMode,
+  }: {
+    aiFile: AiFile;
+    filePath: string;
+    fileMode: number;
+  }): Promise<void> {
+    if (aiFile.enforcesFileMode?.() !== true) {
+      await restoreMissingExecutableBit(filePath, fileMode);
+      return;
+    }
+    try {
+      await applyFileMode(filePath, fileMode);
+    } catch (error) {
+      // The file can vanish between the read above and here, which leaves
+      // nothing to tighten (`restoreMissingExecutableBit` treats it the same).
+      if (!isFileNotFoundError(error)) throw error;
+    }
+  }
+
+  /**
+   * The content a write of `filePath` starts from: what is on disk, or under
+   * `--dry-run`/`--check` what an earlier write of this run would have left
+   * there (see `preview-write-overlay.ts`), so a preview decides each write
+   * the way the run it previews does.
+   */
+  private async readExistingContent(filePath: string): Promise<string | null> {
+    if (this.dryRun) {
+      const previewed = getPreviewWrite(filePath);
+      if (previewed !== undefined) return previewed;
+    }
+    return await readFileContentOrNull(filePath);
+  }
+
+  /**
+   * Whether `aiFile`, about to be rewritten from `existingContent` to
+   * `content`, is a file that opts into {@link AiFile.shouldRemoveWhenLeftEmpty}
+   * and this write takes the last content out of: it held a document with
+   * something in it, and is left with nothing at all — not even a comment.
+   * Never in global scope, nor for an output root that is the home directory
+   * (a project run from `~` writes the user's own settings), nor for a file
+   * that is itself a symbolic link: the write goes through the link, and
+   * removing it would drop the user's link and leave the target untouched.
+   */
+  private async isSharedFileLeftEmpty({
+    aiFile,
+    content,
+    existingContent,
+  }: {
+    aiFile: AiFile;
+    content: string;
+    existingContent: string | null;
+  }): Promise<boolean> {
+    const filePath = aiFile.getFilePath();
+    if (
+      existingContent === null ||
+      this.isGlobalScope() ||
+      !fileContentIsBlankDocument(content) ||
+      !aiFile.shouldRemoveWhenLeftEmpty() ||
+      !fileContentIsNonEmptyDocument({ filePath, content: existingContent }) ||
+      resolve(aiFile.getOutputRoot()) === resolve(getHomeDirectory())
+    ) {
+      return false;
+    }
+    return !(await isSymlink(filePath));
+  }
+
+  /**
+   * For a file that opts into {@link AiFile.shouldRemoveWhenPayloadEmpty},
+   * or a shared config file left with nothing in it (see
+   * {@link isSharedFileLeftEmpty}): remove it (`"removed"`) or skip creating
+   * it (`"skipped"`) when the generated payload is empty; `"kept"` lets the
+   * normal write go ahead. A removal the file refuses
+   * ({@link AiFile.describeRemovalRefusal}) or that fails is reported as a
+   * warning and leaves the file untouched (`"skipped"`). The removal never
+   * follows a symbolic link below the output root.
    */
   private async removeIfPayloadEmpty({
     aiFile,
@@ -280,10 +463,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     existingContent: string | null;
   }): Promise<"kept" | "removed" | "skipped"> {
     const filePath = aiFile.getFilePath();
-    if (
-      !aiFile.shouldRemoveWhenPayloadEmpty() ||
-      !fileContentIsEmptyPayload({ filePath, content })
-    ) {
+    const optedIn =
+      aiFile.shouldRemoveWhenPayloadEmpty() && fileContentIsEmptyPayload({ filePath, content });
+    if (!optedIn && !(await this.isSharedFileLeftEmpty({ aiFile, content, existingContent }))) {
       return "kept";
     }
     if (existingContent === null) {
@@ -296,6 +478,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }
     if (this.dryRun) {
       this.logger.info(`[DRY RUN] Would remove: ${stripControlCharacters(filePath)}`);
+      recordPreviewWrite({ filePath, content: null });
       return "removed";
     }
     try {
@@ -307,13 +490,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       this.logger.warn(`Failed to remove ${quoteForLog(filePath)}: ${formatError(error)}`);
       return "skipped";
     }
+    this.logger.info(`Removed: ${stripControlCharacters(filePath)}`);
     return "removed";
-  }
-
-  async removeAiFiles(aiFiles: AiFile[]): Promise<void> {
-    for (const aiFile of aiFiles) {
-      await removeFile(aiFile.getFilePath());
-    }
   }
 
   /**
@@ -326,10 +504,32 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     // on a case-insensitive filesystem the write already landed on the
     // existing path, and comparing exactly would classify it as an orphan and
     // delete the file that was just (re)written.
-    const generatedPaths = new Set(generatedFiles.map((f) => caseFoldIdentity(f.getFilePath())));
-    const orphanFiles = existingFiles.filter(
-      (f) => !generatedPaths.has(caseFoldIdentity(f.getFilePath())),
+    const generatedPaths = new Set(generatedFiles.map((f) => f.getFilePath()));
+    const generatedByIdentity = new Map(
+      generatedFiles.map((f) => [caseFoldIdentity(f.getFilePath()), f.getFilePath()]),
     );
+    const orphanFiles: AiFile[] = [];
+    for (const existingFile of existingFiles) {
+      const existingPath = existingFile.getFilePath();
+      const generatedPath = generatedByIdentity.get(caseFoldIdentity(existingPath));
+      if (generatedPath === undefined) {
+        orphanFiles.push(existingFile);
+        continue;
+      }
+      // Kept either way, since deleting it could delete the file just written.
+      // On a case-sensitive (or normalization-sensitive) filesystem it is a
+      // second file, though, which the tool may read beside the generated one
+      // (Codewhale refuses two agent profiles whose ids differ only in case),
+      // so it is reported.
+      if (
+        !generatedPaths.has(existingPath) &&
+        (await isSameFileOnDisk({ existingPath, otherPath: generatedPath })) === false
+      ) {
+        this.logger.warn(
+          `Kept ${quoteForLog(existingPath)}: its name differs only in case or Unicode normalization from ${quoteForLog(generatedPath)}, which this run generates, so it is not deleted as an orphan. On this file system the two are separate files; remove the old one by hand if it is a stale copy.`,
+        );
+      }
+    }
 
     // Keyed on the output root and the directory holding each orphan: every
     // file in one linked directory gets the same answer, so a large directory
@@ -386,7 +586,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete: ${loggedPath}`);
       } else {
-        await removeFile(filePath);
+        // A file `rm` could not unlink (a directory this run may not write) is
+        // neither logged nor counted as deleted, and the run goes on.
+        const error = await tryRemoveFile(filePath);
+        if (error !== undefined) {
+          this.logger.warn(
+            `Could not delete file ${quoteForLog(filePath)}: ${stripControlCharacters(formatError(error))}`,
+          );
+          this.recordFailedRemoval();
+          continue;
+        }
         // Symmetric with the dry-run line above: a real `--delete` run reported
         // nothing at all, so a file swept from a directory rulesync shares with
         // another vendor disappeared without a trace.
@@ -536,7 +745,7 @@ export function mergeByIdentity<T>({
  * (`AGENTS.md -> ~/.bashrc`, a tool directory linked to `/etc`, `CLAUDE.md ->
  * .git/config`), and a write through it would land wherever the link points.
  */
-export async function writeRefusalReason({
+async function writeRefusalReason({
   rootPath,
   targetPath,
 }: {

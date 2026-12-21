@@ -4,6 +4,7 @@ import {
   stripControlCharacters,
   stripControlCharactersKeepingLineFeeds,
 } from "./control-characters.js";
+import { formatParseErrorSafely } from "./parse-error.js";
 import { truncateText } from "./truncate.js";
 
 /**
@@ -101,6 +102,14 @@ export function formatError(error: unknown): string {
       maxLength: MAX_ZOD_ISSUES_LENGTH,
       suffix: "…(truncated)",
     })}`;
+  }
+
+  // A YAML, TOML or JSON syntax error quotes the lines around the error, and
+  // the file may be a tool config holding a credential: report the reason and
+  // position only (see `formatParseErrorSafely`).
+  const parseErrorText = formatParseErrorSafely(error);
+  if (parseErrorText !== undefined) {
+    return boundErrorMessage(parseErrorText);
   }
 
   if (error instanceof Error) {

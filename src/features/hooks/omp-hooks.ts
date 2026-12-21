@@ -7,6 +7,7 @@ import {
 } from "../../constants/omp-paths.js";
 import { CANONICAL_TO_OMP_EVENT_NAMES, OMP_HOOK_EVENTS } from "../../types/hooks.js";
 import { readFileContent } from "../../utils/file.js";
+import { getOmpRelativeDirPath } from "../../utils/omp.js";
 import { generatePiExtensionCode, OMP_EXTENSION_DIALECT } from "./pi-extension-generator.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import {
@@ -22,7 +23,8 @@ import {
  * lifecycle events with `pi.on(...)`, like Pi's. rulesync bridges canonical
  * hooks by generating a rulesync-owned extension in oh-my-pi's native
  * extension discovery paths: `.omp/extensions/rulesync-hooks.ts` (project) and
- * `~/.omp/agent/extensions/rulesync-hooks.ts` (global, default profile).
+ * `~/.omp/agent/extensions/rulesync-hooks.ts` (global; the agent directory
+ * moves with `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`).
  *
  * @see https://github.com/can1357/oh-my-pi/blob/40e9368ef0458fd9073329cdff4174895f91bc6b/docs/extensions.md
  * @see https://github.com/can1357/oh-my-pi/blob/40e9368ef0458fd9073329cdff4174895f91bc6b/docs/extension-loading.md
@@ -30,7 +32,9 @@ import {
 export class OmpHooks extends ToolHooks {
   static getSettablePaths(options?: { global?: boolean }): ToolHooksSettablePaths {
     return {
-      relativeDirPath: options?.global ? OMP_GLOBAL_EXTENSIONS_DIR_PATH : OMP_EXTENSIONS_DIR_PATH,
+      relativeDirPath: options?.global
+        ? getOmpRelativeDirPath({ global: true, relativeDirPath: OMP_GLOBAL_EXTENSIONS_DIR_PATH })
+        : OMP_EXTENSIONS_DIR_PATH,
       relativeFilePath: OMP_HOOKS_FILE_NAME,
     };
   }

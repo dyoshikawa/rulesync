@@ -3,12 +3,14 @@ import { meta, z } from "zod/mini";
 const ACTIVE_FEATURES_BEFORE_IGNORE = ["rules"] as const;
 const ACTIVE_FEATURES_AFTER_IGNORE = [
   "mcp",
+  "models",
   "subagents",
   "commands",
   "skills",
   "hooks",
   "permissions",
   "checks",
+  "workflows",
 ] as const;
 
 export const ALL_FEATURES = [

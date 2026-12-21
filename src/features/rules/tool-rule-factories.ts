@@ -21,6 +21,7 @@ import { RovodevSkill } from "../skills/rovodev-skill.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AiassistantRule } from "./aiassistant-rule.js";
+import { AiderdeskRule } from "./aiderdesk-rule.js";
 import { AmpRule } from "./amp-rule.js";
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
@@ -50,7 +51,8 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
-import { FirebenderRule } from "./firebender-rule.js";
+import { FreehandRule } from "./freehand-rule.js";
+import { FxRule } from "./fx-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
 import { GooseRule } from "./goose-rule.js";
@@ -81,9 +83,11 @@ import { QwencodeRule } from "./qwencode-rule.js";
 import { ReasonixRule } from "./reasonix-rule.js";
 import { ReplitRule } from "./replit-rule.js";
 import { RooRule } from "./roo-rule.js";
+import { RovoRule } from "./rovo-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { TabnineRule } from "./tabnine-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { TaktRule } from "./takt-rule.js";
 import { TheiaRule } from "./theia-rule.js";
 import {
@@ -144,13 +148,16 @@ type AdditionalConventionsConfig = {
 
 /**
  * Integration contract that lets the rules feature register non-root rule paths
- * into an MCP-owned shared config without knowing its file format. The MCP feature
- * (kilo.jsonc, opencode.json) implements `fromInstructions`.
+ * into a shared config without knowing its file format. The MCP feature
+ * (kilo.jsonc, opencode.json) implements `fromInstructions`, and so does
+ * `TaktAssistantInitFiles` (Takt's `assistant.init_files`).
  */
 type McpInstructionsRegistrar = {
   fromInstructions(params: {
     outputRoot?: string;
     instructions: string[];
+    /** UTF-8 byte length of each registered rule file, keyed by its path. */
+    instructionByteLengths?: ReadonlyMap<string, number>;
     validate?: boolean;
     global?: boolean;
     logger?: Logger;
@@ -241,6 +248,24 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Warnings `generate` (only) prints after looking at the project's files
+     * for this tool, such as tool files a previous rulesync version wrote that
+     * the tool no longer reads. Run once per output root and run, shared by
+     * targets with the same hook. See `RulesProcessor.warnForGenerate` and
+     * {@link QoderRule.getGenerateWarnings}.
+     */
+    getGenerateWarnings?(params: { outputRoot?: string; global?: boolean }): Promise<string[]>;
+    /**
+     * Why an imported tool rule must be skipped given the rulesync rules that
+     * already exist, or `undefined` to import it: for a file generate writes
+     * from source rules under other names, whose import would duplicate their
+     * content. See {@link ClaudecodeRule.getImportSkipReasonForSourceRules}.
+     */
+    getImportSkipReasonForSourceRules?(params: {
+      toolRule: ToolRule;
+      sourceRules: RulesyncRule[];
+    }): string | undefined;
+    /**
      * Warnings about the generated tool rules that only this tool needs, printed
      * after the shared generate warnings and before the instruction budget
      * check. See {@link WarpRule.getGenerationWarnings}.
@@ -252,13 +277,17 @@ export type ToolRuleFactory = {
     }): Promise<string[]>;
     /**
      * The warning for a discovered non-root file that import skips because the
-     * tool reserves its path, or `undefined` to import it. `relativeFilePath`
-     * is relative to the non-root directory. See
-     * {@link RovodevRule.getNonRootImportSkipWarning}.
+     * tool reserves its path or another discovered file supersedes it, or
+     * `undefined` to import it. `relativeFilePath` and
+     * `scannedRelativeFilePaths` (every file found in the same scan) are
+     * relative to the non-root directory. See
+     * {@link RovodevRule.getNonRootImportSkipWarning} and
+     * {@link AntigravityCliRule.getNonRootImportSkipWarning}.
      */
     getNonRootImportSkipWarning?(params: {
       relativeFilePath: string;
       nonRootRelativeDirPath: string;
+      scannedRelativeFilePaths: string[];
     }): string | undefined;
   };
   meta: {
@@ -274,9 +303,20 @@ export type ToolRuleFactory = {
      * The tool reads the project root rule from a file another target writes
      * (OpenHands reads the `agentsmd` target's `AGENTS.md`), so this target
      * emits non-root rules only: root and `localRoot` rules are left out, and
-     * no "missing root rule" warning is printed. Project scope only.
+     * no "missing root rule" warning is printed. Project scope only: in global
+     * mode the root rule is converted as usual (AiderDesk writes it into its
+     * global rules directory, since it reads no global `AGENTS.md`).
      */
     skipsRootRule?: boolean;
+    /**
+     * The tool also reads Claude Code's modular rules from the project's
+     * `.claude/rules/` (Amp). When the `claudecode` target writes rules into
+     * the same output root (see `getClaudecodeRulesCoTarget` in generate.ts
+     * for when that counts), each non-root rule it writes there is left out of
+     * this target's own non-root directory and root-file references, so the
+     * tool does not load it twice. Project scope only.
+     */
+    readsClaudecodeRulesDir?: boolean;
     /** Whether this tool supports global (user scope) mode */
     supportsGlobal: boolean;
     /** How non-root rules are discovered or referenced */
@@ -291,7 +331,8 @@ export type ToolRuleFactory = {
      * The global non-root directory is shared with files rulesync did not
      * write and is read only at its top level by the tool (e.g. Antigravity's
      * `~/.gemini/config/rules/`). Global import then scans only top-level
-     * files and skips an unreadable one with a warning instead of failing.
+     * files (unless `nonRootImportGlob` says otherwise) and skips an unreadable
+     * one with a warning instead of failing.
      */
     sharedGlobalNonRootDir?: boolean;
     /**
@@ -380,6 +421,27 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
+    "aiderdesk",
+    {
+      class: AiderdeskRule,
+      meta: {
+        // Rules are plain Markdown files in `.aider-desk/rules/` (project) and
+        // `~/.aider-desk/rules/` (global), which AiderDesk always loads (top
+        // level only). In a project the root rule stays in the `agentsmd`
+        // target's `AGENTS.md`, which AiderDesk loads on its own; there is no
+        // global `AGENTS.md`, so in global mode the root rule is written into
+        // the rules directory as `AGENTS.md`.
+        // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
+        // https://github.com/magiksoft/aider-desk/blob/main/src/main/task/task.ts
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
+        nonRootImportGlob: "*.md",
+      },
+    },
+  ],
+  [
     "amp",
     {
       class: AmpRule,
@@ -387,10 +449,15 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // Amp reads a root `AGENTS.md` (project root or `~/.config/amp/AGENTS.md`
         // global) and `.agents/memories/*.md` non-root files referenced via TOON.
         // Subtree AGENTS.md files support `globs:` frontmatter and `@`-imports.
+        // Amp also reads Claude Code's `.claude/rules/` at the workspace root
+        // (`paths` works as `globs`), so a rule the `claudecode` target writes
+        // there is not referenced twice.
+        // https://ampcode.com/docs/customize/agents-md
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+        readsClaudecodeRulesDir: true,
       },
     },
   ],
@@ -403,9 +470,11 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // files under `.agents/rules/` (project) and `~/.gemini/config/rules/`
         // (global) — so the root context file (project `AGENTS.md`, global
         // `~/.gemini/GEMINI.md`) carries no reference block, matching
-        // `antigravity-ide`, which writes the same project files. A
-        // directory-scoped rule (`agentsmd.subprojectPath`) goes to
-        // `<dir>/.agents/rules/` (imported back via `getNestedFilePatterns`).
+        // `antigravity-ide`, which writes the same project files under the
+        // same flattened names (Antigravity scans `.agents/rules/` flat). A
+        // directory-scoped rule (`agentsmd.subprojectPath`) goes to the
+        // project-root `.agents/rules/`, limited to that subproject; legacy
+        // `<dir>/.agents/rules/` files are imported via `getNestedFilePatterns`.
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
@@ -421,8 +490,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // The Antigravity IDE auto-discovers rule files under `.agents/rules/`
         // (project) and `~/.gemini/config/rules/` (global, shared with
         // `antigravity-cli`), so no reference section is needed in the root rule.
-        // A directory-scoped rule (`agentsmd.subprojectPath`) goes to
-        // `<dir>/.agents/rules/` (imported back via `getNestedFilePatterns`).
+        // A directory-scoped rule (`agentsmd.subprojectPath`) goes to the
+        // project-root `.agents/rules/`, limited to that subproject; legacy
+        // `<dir>/.agents/rules/` files are imported via `getNestedFilePatterns`.
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
@@ -507,6 +577,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         ruleDiscoveryMode: "auto",
         localRootMode: "separate-local-file",
         localRootFileName: "CLAUDE.local.md",
+        // Several `claudecode.channel: loop` rules all resolve to the one
+        // `.claude/loop.md`, so they concatenate in source order. No other
+        // two claudecode rules share an output path.
+        collisionPolicy: "compose",
       },
     },
   ],
@@ -763,20 +837,39 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
-    "firebender",
+    "freehand",
     {
-      // Firebender reads `.firebender/AGENTS.md` first (before the
-      // project-root `AGENTS.md`, falling back to `~/.firebender/AGENTS.md`)
-      // and auto-loads every `.firebender/rules/*.mdc` /
-      // `~/.firebender/rules/*.mdc` file by its Cursor-style frontmatter.
-      // Commands, subagents and skills are native, so nothing is simulated.
-      // https://docs.firebender.com/api-reference/rules
-      // https://docs.firebender.com/api-reference/agents-md
-      class: FirebenderRule,
+      class: FreehandRule,
       meta: {
-        extension: "mdc",
+        // Freehand reads the shared project `AGENTS.md` files (root down to the
+        // current directory), which the `agentsmd` target already writes, so
+        // this target is global-only: it writes the user file
+        // `~/.freehand/AGENTS.md` (or `$FREEHAND_HOME/AGENTS.md`). There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#what-the-model-is-given
+        extension: "md",
+        supportsProject: false,
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxRule,
+      meta: {
+        // fx reads the shared project `AGENTS.md` files (root and nested),
+        // which the `agentsmd` target already writes, so this target is
+        // global-only: it writes the user file `~/.fx/AGENTS.md`. There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://fx.sh/docs/configure-fx/project-instructions.md
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],
@@ -1160,7 +1253,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // `AGENTS.local.md` overlay) and auto-loads `.qoder/rules/**/*.md` by
         // their `trigger` frontmatter; the user scope mirrors it under
         // `~/.qoder/`. Directory-scoped rules (`agentsmd.subprojectPath`) go to
-        // `<dir>/.qoder/rules/` (imported back via `getNestedFilePatterns`).
+        // `.qoder/rules/<dir>/`, since Qoder reads project rules only from the
+        // root `.qoder/rules/` (legacy `<dir>/.qoder/rules/` files are still
+        // imported via `getNestedFilePatterns`).
         // Commands, subagents and skills are native, so no
         // simulated additionalConventions are needed.
         // https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory
@@ -1271,6 +1366,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
+    "rovo",
+    {
+      class: RovoRule,
+      meta: {
+        // Rovo CLI, the successor to Rovo Dev CLI, keeps user memory in
+        // `~/.rovo/AGENTS.md` (its migration guide copies `~/.rovodev/AGENTS.md`
+        // there). Atlassian has not documented which project folder it reads,
+        // so this target is global-only and project output stays with `rovodev`.
+        // https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "toon",
+      },
+    },
+  ],
+  [
     "rovodev",
     {
       class: RovodevRule,
@@ -1332,6 +1444,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // No `additionalConventions` here: TAKT does not synthesize a root
         // overview rule (TaktRule.fromRulesyncRule always emits non-root files),
         // so the conventions block would never be rendered anywhere.
+        // Takt's interactive assistant reads no instruction file on its own;
+        // the policy facets are registered in `assistant.init_files` of the
+        // project config (project-only upstream, so not in global mode).
+        mcpInstructionsRegistrar: TaktAssistantInitFiles,
       },
     },
   ],
@@ -1361,14 +1477,22 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
       // directory-scoped rules (`agentsmd.subprojectPath`), which go to
       // `<dir>/.trae/rules/` (imported back via `getNestedFilePatterns`). Commands,
       // subagents and skills need no simulation: Trae has native commands,
-      // subagents and skills. Global rules (`~/.trae/user_rules`)
-      // are not written because their on-disk format is undocumented.
+      // subagents and skills. Global rules go to `~/.trae/user_rules/*.md`,
+      // a directory Trae's rule loader reads recursively with the same
+      // frontmatter; the docs give only the path.
       // https://docs.trae.ai/ide/rules?_lang=en
       class: TraeRule,
       meta: {
         extension: "md",
-        supportsGlobal: false,
+        supportsGlobal: true,
         ruleDiscoveryMode: "auto",
+        // `~/.trae/user_rules/` also holds rules from Trae's settings UI, so a
+        // global import skips an unreadable file with a warning instead of
+        // failing. Trae's loader reads `.trae/rules/` and `~/.trae/user_rules/`
+        // down to three subfolder levels, which the import glob mirrors (it
+        // also overrides the top-level-only scan of a shared directory).
+        sharedGlobalNonRootDir: true,
+        nonRootImportGlob: "{*,*/*,*/*/*,*/*/*/*}.md",
       },
     },
   ],

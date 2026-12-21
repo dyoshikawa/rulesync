@@ -1,6 +1,7 @@
 import { QODER_DIR, QODER_SETTINGS_FILE_NAME } from "../../constants/qoder-paths.js";
 import {
   CANONICAL_TO_QODER_EVENT_NAMES,
+  type HooksConfig,
   QODER_HOOK_EVENTS,
   type HookType,
   QODER_TO_CANONICAL_EVENT_NAMES,
@@ -88,7 +89,19 @@ const QODER_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   ],
   // Command hooks: extra environment variables merged into the subprocess.
   recordPassthroughFields: [{ canonical: "env", tool: "env", commandOnly: true }],
+  // Matcher groups take `sequential` (run the matching synchronous hooks in
+  // order) and `async` (run them in the background; a command hook's own
+  // `async` overrides it).
+  // https://docs.qoder.com/cli/hooks-reference
+  matcherGroupFlags: { sequential: true, async: true },
 };
+
+/**
+ * The longest wait Qoder gives `QueryEnd` hooks, in seconds: they share a
+ * 5-second wait by default, and `timeout` raises it to at most 15 seconds.
+ * https://docs.qoder.com/cli/hooks-reference
+ */
+const QODER_QUERY_END_MAX_TIMEOUT_SECONDS = 15;
 
 const QODER_SPEC: SettingsJsonHooksSpec = {
   displayName: "Qoder",
@@ -137,7 +150,36 @@ export class QoderHooks extends SettingsJsonHooks {
         "Qoder runs preModelSwitch hooks as notifications only: a blocking result does not stop the model switch.",
       );
     }
+    this.warnAboutLongQueryEndTimeouts({ config, logger: params.logger });
     return super.fromRulesyncHooks(params);
+  }
+
+  /**
+   * Warn when a `queryEnd` hook asks for more than the 15 seconds Qoder gives
+   * all `QueryEnd` hooks together. The value is still written; Qoder caps it.
+   */
+  private static warnAboutLongQueryEndTimeouts({
+    config,
+    logger,
+  }: {
+    config: HooksConfig;
+    logger?: Logger;
+  }): void {
+    // The override block replaces the shared event, under either name.
+    const override = overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey });
+    const overrideQueryEnd = override?.queryEnd ?? override?.QueryEnd;
+    const queryEnd = Array.isArray(overrideQueryEnd) ? overrideQueryEnd : config.hooks?.queryEnd;
+    const longest = Math.max(
+      0,
+      ...(queryEnd ?? []).map((def) => (typeof def.timeout === "number" ? def.timeout : 0)),
+    );
+    if (longest > QODER_QUERY_END_MAX_TIMEOUT_SECONDS) {
+      logger?.warn(
+        `Qoder gives queryEnd hooks at most ${QODER_QUERY_END_MAX_TIMEOUT_SECONDS} seconds in total ` +
+          `(5 by default), so a timeout of ${longest} seconds is cut to ` +
+          `${QODER_QUERY_END_MAX_TIMEOUT_SECONDS}.`,
+      );
+    }
   }
 
   static override getSettablePaths({

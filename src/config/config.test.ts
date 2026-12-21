@@ -96,6 +96,10 @@ describe("Config", () => {
       expect(targets).not.toContain("claudecode-legacy");
       expect(targets).not.toContain("augmentcode-legacy");
       expect(targets).not.toContain("claudecode-plugin");
+      expect(targets).not.toContain("copilotcli-plugin");
+      expect(targets).not.toContain("commandcode-plugin");
+      expect(targets).not.toContain("codexcli-plugin");
+      expect(targets).not.toContain("gitlabduo-plugin");
       expect(targets).not.toContain("antigravity-plugin");
       expect(targets).not.toContain("augmentcode-plugin");
       expect(targets).not.toContain("zcode-plugin");
@@ -116,15 +120,25 @@ describe("Config", () => {
           t !== "augmentcode-legacy" &&
           t !== "opencodev1" &&
           t !== "claudecode-plugin" &&
+          t !== "copilotcli-plugin" &&
+          t !== "commandcode-plugin" &&
+          t !== "codexcli-plugin" &&
+          t !== "gitlabduo-plugin" &&
           t !== "antigravity-plugin" &&
           t !== "augmentcode-plugin" &&
           t !== "zcode-plugin" &&
           t !== "vibe-plugin" &&
           t !== "devin-plugin" &&
-          t !== "kimi-code-plugin",
+          t !== "kimi-code-plugin" &&
+          t !== "warpfactory",
       );
 
       expect(targets).toEqual(expectedTargets);
+    });
+
+    it("should leave warpfactory out of the wildcard but keep it next to it", () => {
+      expect(createConfig({ targets: ["*"] }).getTargets()).not.toContain("warpfactory");
+      expect(createConfig({ targets: ["*", "warpfactory"] }).getTargets()).toContain("warpfactory");
     });
 
     it("should replace opencode with an explicit opencodev1 next to the wildcard", () => {
@@ -160,6 +174,10 @@ describe("Config", () => {
         targets: [
           "*",
           "claudecode-plugin",
+          "copilotcli-plugin",
+          "commandcode-plugin",
+          "codexcli-plugin",
+          "gitlabduo-plugin",
           "antigravity-plugin",
           "augmentcode-plugin",
           "zcode-plugin",
@@ -171,6 +189,10 @@ describe("Config", () => {
       const targets = config.getTargets();
 
       expect(targets).toContain("claudecode-plugin");
+      expect(targets).toContain("copilotcli-plugin");
+      expect(targets).toContain("commandcode-plugin");
+      expect(targets).toContain("codexcli-plugin");
+      expect(targets).toContain("gitlabduo-plugin");
       expect(targets).toContain("antigravity-plugin");
       expect(targets).toContain("augmentcode-plugin");
       expect(targets).toContain("zcode-plugin");

@@ -3,8 +3,9 @@ import { PiCommand } from "./pi-command.js";
 
 /**
  * Command generator for **oh-my-pi** (`omp`), a fork of Pi. oh-my-pi loads
- * Markdown slash commands from `.omp/commands/` (project) and
- * `~/.omp/agent/commands/` (global) with the same `description` /
+ * Markdown slash commands from `.omp/commands/` (project) and the agent
+ * directory's `commands/` (global; `~/.omp/agent/commands/` by default) with
+ * the same `description` /
  * `argument-hint` frontmatter and `$1` / `$@` / `$ARGUMENTS` placeholders as
  * Pi's prompt templates, so this target reuses {@link PiCommand} with that
  * layout.

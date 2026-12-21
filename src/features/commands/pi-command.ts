@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { PI_LAYOUT, type PiLayout } from "../../constants/pi-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { getPiLayoutDir } from "../../utils/omp.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
@@ -37,7 +38,7 @@ export class PiCommand extends FrontmatterMarkdownToolCommand<PiCommandFrontmatt
   protected static readonly layout: PiLayout = PI_LAYOUT;
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolCommandSettablePaths {
-    const root = global ? this.layout.globalDir : this.layout.dir;
+    const root = getPiLayoutDir({ layout: this.layout, global: global ?? false });
     return {
       relativeDirPath: join(root, this.layout.commandsDirName),
     };

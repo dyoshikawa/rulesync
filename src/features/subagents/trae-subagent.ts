@@ -70,24 +70,19 @@ export class TraeSubagent extends FrontmatterMarkdownToolSubagent<TraeSubagentFr
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     const relativeFilePath = rulesyncSubagent.getRelativeFilePath();
     // A `trae:` section value takes precedence over the shared one.
-    const merged = {
-      name: rulesyncFrontmatter.name,
-      description: rulesyncFrontmatter.description,
-      ...rulesyncFrontmatter.trae,
-    };
-
     // Trae requires a description, so a subagent that omits one gets a
-    // minimal placeholder (as the Tabnine adapter does) rather than a file
-    // Trae would not load or an error that aborts every other target. A value
-    // of the wrong type is left for the constructor's schema check.
-    let description = merged.description;
-    if (description === undefined || description === "") {
-      description = rulesyncFrontmatter.name ? `${rulesyncFrontmatter.name} subagent` : "subagent";
-      logger?.warn(
-        `Trae subagent ${relativeFilePath} has no description, which Trae requires; ` +
-          `wrote ${JSON.stringify(description)} as a placeholder.`,
-      );
-    }
+    // minimal placeholder rather than a file Trae would not load or an error
+    // that aborts every other target.
+    const merged = this.withRequiredDescription({
+      frontmatter: {
+        name: rulesyncFrontmatter.name,
+        description: rulesyncFrontmatter.description,
+        ...this.getToolSection({ rulesyncSubagent, logger }),
+      },
+      toolLabel: "Trae",
+      relativeFilePath,
+      logger,
+    });
 
     // The name is the subagent's identity, so it is written as authored
     // rather than silently renamed; the user is told Trae will reject it.
@@ -100,7 +95,6 @@ export class TraeSubagent extends FrontmatterMarkdownToolSubagent<TraeSubagentFr
       );
     }
 
-    const traeSubagentFrontmatter = { ...merged, description } as TraeSubagentFrontmatter;
-    return traeSubagentFrontmatter;
+    return merged as TraeSubagentFrontmatter;
   }
 }

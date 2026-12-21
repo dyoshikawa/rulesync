@@ -12,6 +12,7 @@ import {
   validateNpmRegistryUrl,
 } from "./npm-client.js";
 import { getNpmLockedSource } from "./npm-sources-lock.js";
+import { redactSourceForLog, redactSourceInText } from "./source-credentials.js";
 import { parseSource } from "./source-parser.js";
 import { resolveGitSourceRef } from "./sources-git.js";
 import { resolveGithubFetchRef } from "./sources-github.js";
@@ -62,7 +63,7 @@ export async function checkOutdatedSources(params: {
     try {
       const { requestedRef, latestRef } = await resolveLatestRef({ sourceEntry, client, logger });
       reports.push({
-        source: sourceEntry.source,
+        source: redactSourceForLog(sourceEntry.source),
         transport,
         status:
           lockedRef === undefined
@@ -76,11 +77,11 @@ export async function checkOutdatedSources(params: {
       });
     } catch (error) {
       reports.push({
-        source: sourceEntry.source,
+        source: redactSourceForLog(sourceEntry.source),
         transport,
         status: "failed",
         ...(lockedRef !== undefined && { lockedRef }),
-        error: formatError(error),
+        error: redactSourceInText({ text: formatError(error), source: sourceEntry.source }),
       });
     }
   }
@@ -120,13 +121,15 @@ async function resolveLatestRef(params: {
     ref: sourceEntry.ref ?? parsedFromSource.ref,
   };
   if (parsed.provider === "gitlab") {
-    throw new Error(`GitLab sources are not yet supported: "${sourceEntry.source}".`);
+    throw new Error(
+      `GitLab sources are not yet supported: "${redactSourceForLog(sourceEntry.source)}".`,
+    );
   }
   const { resolvedSha, requestedRef } = await resolveGithubFetchRef({
     parsed,
     locked: undefined,
     updateSources: true,
-    sourceKey: sourceEntry.source,
+    sourceKey: redactSourceForLog(sourceEntry.source),
     client,
     logger,
   });

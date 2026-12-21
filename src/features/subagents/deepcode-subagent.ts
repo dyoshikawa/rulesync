@@ -149,10 +149,10 @@ export class DeepcodeSubagent extends ToolSubagent {
         `DeepCode subagent ${quoteValueForWarning(relativeFilePath)}: DeepCode uses the file name as the preset id and lists a name that is not kebab-case (lowercase letters, digits and single hyphens, at most 64 characters) as a broken preset; rename the rulesync subagent file.`,
       );
     }
-    const deepcodeSection = this.filterToolSpecificSection(rulesyncFrontmatter.deepcode ?? {}, [
-      "name",
-      "description",
-    ]);
+    const deepcodeSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "deepcode", logger }),
+      ["name", "description"],
+    );
 
     const deepcodeFrontmatter = parseGeneratedSubagentFrontmatter({
       schema: DeepcodeSubagentFrontmatterSchema,

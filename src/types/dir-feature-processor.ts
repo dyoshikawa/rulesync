@@ -15,8 +15,8 @@ import {
   pathEscapesRoot,
   readFileBufferOrNull,
   readFileContentOrNull,
-  removeDirectory,
-  removeFile,
+  tryRemoveDirectory,
+  tryRemoveFile,
   restoreMissingExecutableBit,
   toPosixPath,
   writeFileBuffer,
@@ -116,6 +116,18 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
    * everything such a tool writes.
    */
   async loadToolFlatFilesToDelete(): Promise<AiDir[]> {
+    return [];
+  }
+
+  /**
+   * Every entry name directly under the directories the orphan sweep looks in,
+   * of whatever kind — symbolic links and hidden names included, never
+   * followed — for telling a name that is on disk but never swept (a linked
+   * skill, a command's skill) from one that is nowhere at all; for a tool
+   * whose entries can be flat `<name>.md` files, each such file's stem too.
+   * Read only; nothing is decided from it beyond that. Empty by default.
+   */
+  async listSweepRootEntryNames(): Promise<string[]> {
     return [];
   }
 
@@ -635,21 +647,38 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
     paths: Set<string>;
     kind: "directory" | "file";
   }): Promise<number> {
+    let count = 0;
     for (const targetPath of paths) {
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);
       } else {
-        await (kind === "directory" ? removeDirectory(targetPath) : removeFile(targetPath));
+        // `rm` cannot empty a directory, or unlink a file from one, this run
+        // may not read or write, and a path that is still there is neither
+        // logged nor counted as deleted. Reported and left, like every other
+        // path a sweep cannot take: the files are written by now, and the run
+        // goes on.
+        const error =
+          kind === "directory"
+            ? await tryRemoveDirectory(targetPath)
+            : await tryRemoveFile(targetPath);
+        if (error !== undefined) {
+          this.logger.warn(
+            `Could not delete ${kind} ${loggedPath}: ${stripControlCharacters(formatError(error))}`,
+          );
+          this.recordFailedRemoval();
+          continue;
+        }
         this.logger.info(`Deleted ${kind}: ${loggedPath}`);
       }
+      count += 1;
       this.removedPaths.push({
         path: toPosixPath(relative(resolve(this.outputRoot), resolve(targetPath))),
         kind,
       });
     }
 
-    return paths.size;
+    return count;
   }
 
   /**

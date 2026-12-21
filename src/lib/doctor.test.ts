@@ -334,6 +334,50 @@ describe("collectConfigFileDiagnostics", () => {
     ]);
   });
 
+  it("keeps the credentials of a source or registry URL out of its diagnostics", () => {
+    const secret = "s3cr3t-t0ken";
+    const content = JSON.stringify({
+      $schema: RULESYNC_CONFIG_SCHEMA_URL,
+      targets: ["claudecode"],
+      sources: [
+        {
+          source: "org/pkg",
+          transport: "npm",
+          registry: `https://ci-user:${secret}@registry.example.com`,
+          tokenEnv: "MY_NPM_TOKEN",
+        },
+        {
+          // A dotted token with an unencoded "/" reads as a host with a path.
+          source: "org/other",
+          transport: "npm",
+          registry: `https://to.invalid/${secret}@registry.invalid`,
+          tokenEnv: "MY_NPM_TOKEN",
+        },
+        {
+          source: `https://ci-user:${secret}@example.com/team/skills.git`,
+          transport: "git",
+          tokenEnv: "GITHUB_TOKEN",
+        },
+      ],
+    });
+    const diagnostics = collectConfigFileDiagnostics({
+      file: FILE,
+      content,
+      env: { MY_NPM_TOKEN: "secret" },
+    });
+    const messages = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "to registry https://***@registry.example.com, which is not trusted",
+        ),
+        expect.stringContaining("to registry https://***@registry.invalid, which is not trusted"),
+        expect.stringContaining("Source 'https://***@example.com/team/skills.git' sets tokenEnv"),
+      ]),
+    );
+    expect(JSON.stringify(diagnostics)).not.toContain(secret);
+  });
+
   it("reports a tokenEnv that names a non-npm secret", () => {
     const content = JSON.stringify({
       $schema: RULESYNC_CONFIG_SCHEMA_URL,
@@ -478,6 +522,34 @@ describe("doctorCommand", () => {
 
     expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining("config/no-config-file"));
     expect(mockLogger.success).toHaveBeenCalled();
+  });
+
+  it("reports a config that does not resolve instead of silently skipping the output checks", async () => {
+    const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+    vi.stubEnv("HOME_DIR", homeDir);
+    // KIRO_HOME inside the rulesync source directory makes a global kiro-cli
+    // run refuse to resolve.
+    vi.stubEnv("KIRO_HOME", join(testDir, ".rulesync"));
+    try {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          $schema: RULESYNC_CONFIG_SCHEMA_URL,
+          targets: ["kiro-cli"],
+          features: ["rules"],
+          global: true,
+        }),
+      );
+
+      await expect(doctorCommand(mockLogger, {})).rejects.toThrow(CLIError);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining("config/resolve-failed"),
+      );
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("KIRO_HOME"));
+    } finally {
+      vi.unstubAllEnvs();
+      await cleanupHome();
+    }
   });
 
   it("throws a CLIError when the config contains errors", async () => {

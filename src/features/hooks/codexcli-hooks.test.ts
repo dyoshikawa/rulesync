@@ -667,7 +667,6 @@ describe("CodexcliHooks", () => {
                   server: "scanner",
                   tool: "summarize",
                   commandWindows: "scan.cmd",
-                  additionalContextLimit: 100,
                   async: true,
                 },
               ],
@@ -690,9 +689,90 @@ describe("CodexcliHooks", () => {
         tool: "summarize",
       });
       const warnings = logger.warn.mock.calls.map(([message]) => String(message));
-      for (const field of ["commandWindows", "additionalContextLimit", "async"]) {
+      for (const field of ["commandWindows", "async"]) {
         expect(warnings.some((message) => message.includes(`"${field}"`))).toBe(true);
       }
+    });
+
+    it("should emit additionalContextLimit on mcp_tool hooks without a warning", async () => {
+      // Codex accepts it on `mcp_tool` handlers since rust-v0.174.0
+      // (openai/codex#63922), with a 1..=10000 range.
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              sessionStart: [
+                { type: "mcp_tool", server: "memory", tool: "recall", additionalContextLimit: 1 },
+                {
+                  type: "mcp_tool",
+                  server: "memory",
+                  tool: "recall_more",
+                  additionalContextLimit: 10000,
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const hooks = JSON.parse(codexHooks.getFileContent()).hooks.SessionStart[0].hooks;
+      expect(hooks[0].additionalContextLimit).toBe(1);
+      expect(hooks[1].additionalContextLimit).toBe(10000);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(codexHooks.toRulesyncHooks().getJson().hooks.sessionStart?.[0]).toEqual({
+        type: "mcp_tool",
+        server: "memory",
+        tool: "recall",
+        additionalContextLimit: 1,
+      });
+    });
+
+    it("should write an mcp_tool additionalContextLimit Codex clamps but warn about it", async () => {
+      // On `mcp_tool` handlers Codex replaces `0` or a value above 10000 with
+      // 10000 (and warns); on `command` handlers `0` is a valid value.
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              sessionStart: [
+                { type: "mcp_tool", server: "memory", tool: "zero", additionalContextLimit: 0 },
+                { type: "mcp_tool", server: "memory", tool: "big", additionalContextLimit: 10001 },
+                { command: "./scripts/zero.sh", additionalContextLimit: 0 },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const hooks = JSON.parse(codexHooks.getFileContent()).hooks.SessionStart[0].hooks;
+      expect(
+        hooks.map((hook: { additionalContextLimit?: number }) => hook.additionalContextLimit),
+      ).toEqual([0, 10001, 0]);
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain('"additionalContextLimit" 0 is outside the 1..=10000 range');
+      expect(warnings[1]).toContain(
+        '"additionalContextLimit" 10001 is outside the 1..=10000 range',
+      );
+      expect(warnings[1]).toContain("uses 10000 instead");
+      expect(warnings[1]).toContain('A "mcp_tool" hook on Codex CLI "SessionStart"');
+      expect(warnings[1]).toContain('range Codex accepts on "mcp_tool" hooks, so Codex warns');
     });
 
     it("should skip mcp_tool hooks Codex cannot load, keeping the rest of the file", async () => {
@@ -823,6 +903,7 @@ describe("CodexcliHooks", () => {
         .filter((message) => message.includes('"SessionEnd"'));
       expect(sessionEndWarnings).toHaveLength(1);
       expect(sessionEndWarnings[0]).toContain("scanner/flush, scanner/close");
+      expect(sessionEndWarnings[0]).toMatch(/^Codex skips "mcp_tool" hooks on "SessionEnd"/);
     });
 
     it("should keep an existing third-party command when preserveUnowned is set", async () => {
@@ -1149,6 +1230,7 @@ describe("CodexcliHooks", () => {
                       input: { patch: "${tool_input.command}" },
                       timeout: 30,
                       statusMessage: "Scanning edited files",
+                      additionalContextLimit: 6000,
                     },
                   ],
                 },
@@ -1166,6 +1248,7 @@ describe("CodexcliHooks", () => {
         input: { patch: "${tool_input.command}" },
         timeout: 30,
         statusMessage: "Scanning edited files",
+        additionalContextLimit: 6000,
         matcher: "apply_patch",
       });
     });
@@ -1261,6 +1344,84 @@ describe("CodexcliHooks", () => {
       const content = codexHooks.getFileContent();
       const parsed = JSON.parse(content);
       expect(parsed.hooks).toEqual({});
+    });
+
+    it("should append the hooks declared inline under [hooks] in config.toml", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "hooks.json"),
+        JSON.stringify({
+          hooks: {
+            SessionStart: [{ hooks: [{ type: "command", command: "echo from-json" }] }],
+          },
+        }),
+      );
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        [
+          "[[hooks.SessionStart]]",
+          "[[hooks.SessionStart.hooks]]",
+          'type = "command"',
+          'command = "echo from-toml"',
+          "",
+          "[[hooks.PreToolUse]]",
+          'matcher = "^Bash$"',
+          "[[hooks.PreToolUse.hooks]]",
+          'type = "command"',
+          'command = "./check.sh"',
+          "timeout = 30",
+          "",
+          '[hooks.state."hash"]',
+          "trusted = true",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.sessionStart.map((hook: { command: string }) => hook.command)).toEqual([
+        "echo from-json",
+        "echo from-toml",
+      ]);
+      expect(imported.hooks.preToolUse).toEqual([
+        { type: "command", command: "./check.sh", matcher: "^Bash$", timeout: 30 },
+      ]);
+      expect(JSON.stringify(imported)).not.toContain("state");
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("declared inline under [hooks]"),
+      );
+    });
+
+    it("should read inline [hooks] when there is no hooks.json", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo stop"\n',
+      );
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.stop).toEqual([{ type: "command", command: "echo stop" }]);
+    });
+
+    it("should ignore a config.toml that holds only hook trust state or is not valid TOML", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[hooks.state."hash"]\ntrusted = true\n',
+      );
+      const logger = createMockLogger();
+
+      const stateOnly = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(stateOnly.getFileContent())).toEqual({ hooks: {} });
+      expect(logger.info).not.toHaveBeenCalled();
+
+      await writeFileContent(join(testDir, ".codex", "config.toml"), "[hooks");
+      const invalid = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(invalid.getFileContent())).toEqual({ hooks: {} });
     });
   });
 
@@ -1365,6 +1526,35 @@ describe("CodexcliConfigToml", () => {
     await expect(CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir })).rejects.toThrow(
       "Failed to parse existing Codex CLI config",
     );
+  });
+
+  it("should warn, and keep the table, when config.toml declares hooks inline", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "./check.sh"\n',
+    );
+    const logger = createMockLogger();
+
+    const configToml = await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(configToml.getFileContent()).toContain("./check.sh");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("declares hooks inline under [hooks] (PreToolUse)"),
+    );
+  });
+
+  it("should not warn about [hooks.state], which holds hook trust state rather than hooks", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[hooks.state."hash"]\ntrusted = true\n',
+    );
+    const logger = createMockLogger();
+
+    await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should set correct file paths", async () => {

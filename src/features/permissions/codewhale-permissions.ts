@@ -25,8 +25,7 @@ import {
   CODEWHALE_PROJECT_CONFIG_PATHS,
   createCodewhaleProjectConfigFile,
   createCodewhaleUserConfigFile,
-  readCodewhaleProjectShellDisabled,
-  readCodewhaleUserAutoReview,
+  readCodewhaleConfigForImport,
   warnAboutProjectAutoReview,
 } from "./codewhale-project-config.js";
 import {
@@ -785,15 +784,19 @@ async function warnOnShadowedConstitution({
  * plain `exec_shell` ask rules from the approval card (`S`), which cannot be
  * told apart from rulesync's own output and are replaced; run an import first
  * to keep them. The `codewhale.auto_review` override replaces the
- * `[auto_review]` table of the user `~/.codewhale/config.toml` (see
- * `codewhale-project-config.ts`), which import reads back here.
+ * `[auto_review]` table of the user `~/.codewhale/config.toml`, and the
+ * `codewhale.approval_policy` / `codewhale.sandbox_mode` overrides set the
+ * top-level keys of the same name there (see `codewhale-project-config.ts`);
+ * import reads them back here.
  *
  * Project scope manages the enforced `protected_invariants` of the repo
  * constitution `.codewhale/constitution.json` (see `codewhale-repo-law.ts`):
  * the project `.codewhale/config.toml` overlay cannot carry rules, but repo
  * law can hold writes to protected paths. A deny on every shell command also
- * sets `allow_shell = false` in that overlay (see
- * `codewhale-project-config.ts`), which import reads back here.
+ * sets `allow_shell = false` in that overlay, and the
+ * `codewhale.approval_policy` / `codewhale.sandbox_mode` overrides set the
+ * overlay's tighten-only keys of the same name (see
+ * `codewhale-project-config.ts`); import reads them back here.
  *
  * @see https://github.com/Hmbown/Codewhale/blob/main/docs/CONFIGURATION.md
  * @see https://github.com/Hmbown/Codewhale/blob/main/docs/AUTHORIZATION_ORDER.md
@@ -806,40 +809,44 @@ export class CodewhalePermissions extends ToolPermissions {
   private readonly projectShellDisabled: boolean;
 
   /**
-   * The `[auto_review]` table of the user `~/.codewhale/config.toml`; read on
-   * import in global scope only.
+   * The tool-scoped overrides read on import from the `.codewhale/config.toml`
+   * of the active scope: `approval_policy` and `sandbox_mode`, plus the
+   * `[auto_review]` table of the user config in global scope.
    */
-  private readonly userAutoReview: Record<string, unknown> | undefined;
+  private readonly configOverrides: Record<string, unknown>;
 
   constructor({
     projectShellDisabled = false,
-    userAutoReview,
+    configOverrides = {},
     ...params
   }: AiFileParams & {
     projectShellDisabled?: boolean;
-    userAutoReview?: Record<string, unknown>;
+    configOverrides?: Record<string, unknown>;
   }) {
     super({
       ...params,
       fileContent: params.fileContent ?? "",
     });
     this.projectShellDisabled = projectShellDisabled;
-    this.userAutoReview = userAutoReview;
+    this.configOverrides = configOverrides;
   }
 
   /**
    * The `.codewhale/config.toml` beside the main file: the project overlay,
    * where a deny on every shell command becomes `allow_shell = false`, or the
    * user config, whose `[auto_review]` table the `codewhale.auto_review`
-   * override replaces. Both keep every other key of the file.
+   * override replaces. In both, the `codewhale.approval_policy` /
+   * `codewhale.sandbox_mode` overrides set the top-level keys of the same
+   * name. Both keep every other key of the file.
    */
   static getExtraSharedWritePaths(_options?: { global?: boolean }): SharedWritePath[] {
     return [{ ...CODEWHALE_PROJECT_CONFIG_PATHS }];
   }
 
   /**
-   * The project overlay file, when a deny on every shell command needs it, or
-   * in global scope the user config, when `codewhale.auto_review` is set.
+   * The project overlay file, when a deny on every shell command or a posture
+   * override needs it, or in global scope the user config, when
+   * `codewhale.auto_review` or a posture override is set.
    */
   static async getAuxiliaryFiles({
     outputRoot,
@@ -895,6 +902,11 @@ export class CodewhalePermissions extends ToolPermissions {
         );
       }
     }
+    const { shellDisabled, overrides } = await readCodewhaleConfigForImport({
+      outputRoot,
+      global,
+      logger,
+    });
     return new CodewhalePermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -902,12 +914,8 @@ export class CodewhalePermissions extends ToolPermissions {
       fileContent,
       validate,
       global,
-      projectShellDisabled: global
-        ? false
-        : await readCodewhaleProjectShellDisabled({ outputRoot, logger }),
-      userAutoReview: global
-        ? await readCodewhaleUserAutoReview({ outputRoot, logger })
-        : undefined,
+      projectShellDisabled: shellDisabled,
+      configOverrides: overrides,
     });
   }
 
@@ -980,7 +988,16 @@ export class CodewhalePermissions extends ToolPermissions {
         permission.bash = { ...permission.bash, "*": "deny" };
       }
       return this.toRulesyncPermissionsDefault({
-        fileContent: JSON.stringify({ permission }, null, 2),
+        fileContent: JSON.stringify(
+          {
+            permission,
+            ...(Object.keys(this.configOverrides).length > 0 && {
+              codewhale: this.configOverrides,
+            }),
+          },
+          null,
+          2,
+        ),
       });
     }
     const document = parsePermissionsDocument({ fileContent: this.getFileContent(), filePath });
@@ -991,7 +1008,7 @@ export class CodewhalePermissions extends ToolPermissions {
     const { permission, nativeRules } = codewhaleRulesToCanonical(rules);
     const codewhale = {
       ...(nativeRules.length > 0 && { rules: nativeRules }),
-      ...(this.userAutoReview !== undefined && { auto_review: this.userAutoReview }),
+      ...this.configOverrides,
     };
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify(

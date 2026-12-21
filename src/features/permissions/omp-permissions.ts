@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { OMP_CONFIG_FILE_NAME, OMP_DIR, OMP_GLOBAL_DIR } from "../../constants/omp-paths.js";
+import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
   OMP_APPROVAL_MODES,
@@ -13,6 +14,11 @@ import {
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import {
+  getOmpRelativeDirPath,
+  getOmpRulesyncOutputRoot,
+  getOmpSharedConfigWritePaths,
+} from "../../utils/omp.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
@@ -21,6 +27,7 @@ import {
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
@@ -114,7 +121,8 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  * Permissions adapter for oh-my-pi (`omp`).
  *
  * oh-my-pi reads approval policy from `config.yml`: `<cwd>/.omp/config.yml` in
- * project scope and `~/.omp/agent/config.yml` (default profile) globally.
+ * project scope and `<agent dir>/config.yml` globally (`~/.omp/agent` by default;
+ * see `getOmpAgentDir`).
  *
  * - `tools.approval.<tool>: allow | prompt | deny` is a per-tool policy honored
  *   in every approval mode. A category's catch-all `*` rule maps here
@@ -174,9 +182,30 @@ export class OmpPermissions extends ToolPermissions {
     global = false,
   }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
     return {
-      relativeDirPath: global ? OMP_GLOBAL_DIR : OMP_DIR,
+      // The agent directory moves with `OMP_PROFILE` / `PI_CODING_AGENT_DIR` /
+      // `PI_CONFIG_DIR` in global scope (see `getOmpAgentDir`).
+      relativeDirPath: global
+        ? getOmpRelativeDirPath({ global, relativeDirPath: OMP_GLOBAL_DIR })
+        : OMP_DIR,
       relativeFilePath: OMP_CONFIG_FILE_NAME,
     };
+  }
+
+  /**
+   * The global `config.yml` under both spellings its directory can take.
+   * @see getOmpSharedConfigWritePaths
+   */
+  static getExtraSharedWritePaths(): SharedWritePath[] {
+    return getOmpSharedConfigWritePaths();
+  }
+
+  /**
+   * `config.yml` carries every other oh-my-pi setting, so it is never created
+   * just to hold an empty payload — also when a relocated agent directory puts
+   * it at a path the shared user-managed list does not spell out.
+   */
+  override shouldSkipCreationWhenPayloadEmpty(): boolean {
+    return true;
   }
 
   static async fromFile({
@@ -287,7 +316,13 @@ export class OmpPermissions extends ToolPermissions {
       );
     }
 
-    return this.toRulesyncPermissionsDefault({
+    return RulesyncPermissions.fromImportedFileContent({
+      // A relocated agent directory is not where `.rulesync/` belongs.
+      outputRoot: getOmpRulesyncOutputRoot({
+        nativeOutputRoot: this.outputRoot,
+        global: this.global,
+      }),
+      sourcePath: this.getRelativePathFromCwd(),
       fileContent: JSON.stringify(convertOmpToRulesync(config, logger), null, 2),
     });
   }
@@ -745,7 +780,17 @@ function importBashPatterns(value: unknown, logger?: Logger): Record<string, Per
     // and `git status` are one pattern.
     const match = normalizedMatch(rawMatch);
     const approval = toOmpApproval(rawApproval);
-    if (match === undefined || approval === undefined || isPrototypePollutionKey(match)) {
+    if (match === undefined || approval === undefined) {
+      return false;
+    }
+    if (
+      skipsReservedPermissionName({
+        toolLabel: "oh-my-pi",
+        category: SHELL_PERMISSION_CATEGORY,
+        pattern: match,
+        logger,
+      })
+    ) {
       return false;
     }
     const action = OMP_APPROVAL_TO_ACTION[approval];
@@ -844,6 +889,7 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
   if (isRecord(tools.approval)) {
     for (const [tool, value] of Object.entries(tools.approval)) {
       const approval = toOmpApproval(value);
+      // The YAML reader already drops reserved keys; kept as a second guard.
       if (approval === undefined || tool.trim() === "" || isPrototypePollutionKey(tool)) {
         continue;
       }

@@ -450,6 +450,39 @@ describe("RulesyncMcp", () => {
       expect(rulesyncMcp.validate().success).toBe(false);
     });
 
+    it.each([1, 536870888])("should accept a Kimi Code maxStdioMessageBytes of %d", (value) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate()).toEqual({ success: true, error: null });
+    });
+
+    it.each([
+      { name: "a zero", value: 0 },
+      { name: "a fractional", value: 1.5 },
+      { name: "an out-of-range", value: 536870889 },
+      { name: "a string", value: "33554432" },
+    ])("should reject $name Kimi Code maxStdioMessageBytes", ({ value }) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate().success).toBe(false);
+    });
+
     it("should validate an AI Assistant tool-scoped block", () => {
       const rulesyncMcp = makeInstance({
         mcpServers: { shared: { command: "node" } },
@@ -1156,6 +1189,43 @@ describe("RulesyncMcp", () => {
       }
     });
 
+    it("should apply both copilot blocks at global scope only (shared ~/.copilot/mcp-config.json)", () => {
+      const instance = makeInstance({
+        mcpServers: {
+          shared: { command: "node" },
+          forCli: { command: "c", targets: ["copilotcli"] },
+        },
+        copilot: {
+          mcpServers: { vscodeExtra: { command: "uvx" }, both: { command: "vscode-wins" } },
+        },
+        copilotcli: { mcpServers: { both: { command: "cli-wins" } } },
+      });
+
+      // Both targets write the same global file, so both resolve to the same
+      // server set: copilot block first, copilotcli block second.
+      for (const toolTarget of ["copilot", "copilotcli"] as const) {
+        const servers = instance.forTarget({ toolTarget, global: true }).getMcpServers();
+        expect(Object.keys(servers).toSorted()).toEqual([
+          "both",
+          "forCli",
+          "shared",
+          "vscodeExtra",
+        ]);
+        expect(servers.both).toEqual({ command: "cli-wins" });
+      }
+
+      // Their project files differ, so each reads only its own block there.
+      expect(
+        Object.keys(instance.forTarget({ toolTarget: "copilot" }).getMcpServers()).toSorted(),
+      ).toEqual(["both", "shared", "vscodeExtra"]);
+      expect(instance.forTarget({ toolTarget: "copilot" }).getMcpServers().both).toEqual({
+        command: "vscode-wins",
+      });
+      expect(
+        Object.keys(instance.forTarget({ toolTarget: "copilotcli" }).getMcpServers()).toSorted(),
+      ).toEqual(["both", "forCli", "shared"]);
+    });
+
     it("should warn when a block is authored under an alias source name", () => {
       const logger = makeLogger();
       const instance = makeInstance({
@@ -1170,6 +1240,20 @@ describe("RulesyncMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
     });
 
+    it("should read the rovodev block for rovo and warn about a block under rovo", () => {
+      const logger = makeLogger();
+      const instance = makeInstance({
+        mcpServers: { shared: { command: "node" } },
+        rovodev: { mcpServers: { extra: { command: "uvx" } } },
+        rovo: { mcpServers: { ignored: { command: "uvx" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"rovodev"'));
+    });
+
     it("should read the claudecode block for the claudecode-legacy target", () => {
       const instance = makeInstance({
         mcpServers: { shared: { command: "node", targets: ["claudecode"] } },
@@ -1181,7 +1265,7 @@ describe("RulesyncMcp", () => {
       expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
     });
 
-    it("should apply the claudecode, codebuddy, commandcode and qoder blocks at project scope (shared .mcp.json)", () => {
+    it("should apply the claudecode, codebuddy, commandcode, qoder, bb and copilot blocks at project scope (shared .mcp.json)", () => {
       const instance = makeInstance({
         mcpServers: {
           shared: { command: "node" },
@@ -1189,6 +1273,8 @@ describe("RulesyncMcp", () => {
           forCodebuddy: { command: "d", targets: ["codebuddy"] },
           forCommand: { command: "b", targets: ["commandcode"] },
           forQoder: { command: "q", targets: ["qoder"] },
+          forBb: { command: "bb", targets: ["bb"] },
+          forCopilot: { command: "cp", targets: ["copilot"] },
           forOther: { command: "c", targets: ["cursor"] },
         },
         claudecode: {
@@ -1197,27 +1283,36 @@ describe("RulesyncMcp", () => {
         codebuddy: { mcpServers: { codebuddyExtra: { command: "codebuddy" } } },
         commandcode: { mcpServers: { both: { command: "command" } } },
         qoder: { mcpServers: { qoderExtra: { command: "qoder" } } },
+        bb: { mcpServers: { bbExtra: { command: "bb" } } },
+        copilot: { mcpServers: { copilotExtra: { command: "copilot" } } },
       });
 
-      // All five targets write the project `.mcp.json`, so they must resolve
+      // All these targets write the project `.mcp.json`, so they must resolve
       // to one deterministic server set: claudecode block first, then
-      // codebuddy, commandcode and qoder (a later block wins per server on
-      // conflict).
+      // codebuddy, commandcode, qoder, bb and copilot (a later block wins per
+      // server on conflict).
       for (const toolTarget of [
         "claudecode",
         "claudecode-legacy",
         "codebuddy",
         "commandcode",
         "qoder",
+        "qodercn",
+        "bb",
+        "copilot",
       ] as const) {
         const servers = instance.forTarget({ toolTarget, global: false }).getMcpServers();
         expect(Object.keys(servers).toSorted()).toEqual([
+          "bbExtra",
           "both",
           "claudeExtra",
           "codebuddyExtra",
+          "copilotExtra",
+          "forBb",
           "forClaude",
           "forCodebuddy",
           "forCommand",
+          "forCopilot",
           "forQoder",
           "qoderExtra",
           "shared",

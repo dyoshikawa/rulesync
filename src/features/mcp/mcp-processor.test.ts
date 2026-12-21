@@ -14,7 +14,7 @@ import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClineMcp } from "./cline-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
-import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import { CopilotcliMcp, warnCopilotcliOidcNotWritten } from "./copilotcli-mcp.js";
 import { CursorMcp } from "./cursor-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
@@ -988,6 +988,27 @@ describe("McpProcessor", () => {
       ]);
     });
 
+    it("should check the target for a dropped Copilot CLI oidc field", async () => {
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: {} }),
+      });
+      vi.mocked(ClaudecodeMcp.fromRulesyncMcp).mockResolvedValue({} as any);
+      const logger = createMockLogger();
+
+      const processor = new McpProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await processor.convertRulesyncFilesToToolFiles([rulesyncMcp]);
+
+      expect(warnCopilotcliOidcNotWritten).toHaveBeenCalledWith({
+        rulesyncMcp,
+        toolTarget: "claudecode",
+        global: false,
+        logger,
+      });
+    });
+
     it.each([
       ["antigravity-cli", AntigravityCliMcp],
       ["antigravity-ide", AntigravityIdeMcp],
@@ -1159,6 +1180,37 @@ describe("McpProcessor", () => {
 
       expect(rulesyncMcp.stripMcpServerFields).toHaveBeenCalledWith([]);
     });
+
+    it.each([
+      [false, ["enabledTools", "disabledTools"]],
+      [true, ["disabledTools"]],
+    ] as const)(
+      "should resolve copilot's per-scope enabledTools support (global: %s)",
+      async (global, expectedStripped) => {
+        // The shared project `.mcp.json` carries no tool filter, while the global
+        // `~/.copilot/mcp-config.json` reads it as the `tools` allowlist.
+        const rulesyncMcp = new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({ mcpServers: {} }),
+        });
+
+        vi.spyOn(CopilotMcp, "fromRulesyncMcp").mockResolvedValue({} as CopilotMcp);
+        vi.spyOn(CopilotMcp, "getAuxiliaryFiles").mockResolvedValue([]);
+
+        const processor = new McpProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global,
+        });
+
+        await processor.convertRulesyncFilesToToolFiles([rulesyncMcp]);
+
+        expect(rulesyncMcp.stripMcpServerFields).toHaveBeenCalledWith(expectedStripped);
+      },
+    );
 
     it("should preserve disabledTools but strip enabledTools for Kiro targets", async () => {
       const rulesyncMcp = new RulesyncMcp({
@@ -1411,7 +1463,7 @@ describe("McpProcessor", () => {
       const filesToDelete = await processor.loadToolFiles({ forDeletion: true });
 
       expect(filesToDelete).toHaveLength(1);
-      expect(filesToDelete[0]?.getRelativeFilePath()).toBe("mcp.json");
+      expect(filesToDelete[0]?.getRelativeFilePath()).toBe(".mcp.json");
       expect(vi.mocked(CopilotMcp).forDeletion).toHaveBeenCalledWith(
         expect.objectContaining({
           outputRoot: testDir,

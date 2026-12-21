@@ -1,4 +1,4 @@
-import type { KeyOperation } from "../lib/orphan-sweep.js";
+import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
 
 /**
  * Result of writing AI files, including both count and file paths
@@ -7,11 +7,42 @@ export type WriteResult = {
   count: number;
   paths: string[];
   /**
-   * The owned top-level keys the writes of shared config files add, change or
-   * remove; absent when no write touched such a key.
+   * The keys the writes of shared config files add, change or remove (see
+   * `KeyOperation`); absent when no write touched a key.
    */
   keyOperations?: KeyOperation[];
+  /**
+   * Files removed instead of written (or, under `--dry-run`/`--check`, that
+   * would be): a file whose presence alone changes the tool's behavior left
+   * with an empty payload, or a shared config file Rulesync took its last
+   * content out of. Not counted in `count` or listed in `paths`, which are
+   * writes; absent when nothing was removed.
+   */
+  deletedPaths?: DeletedPath[];
+  /**
+   * Files whose write was refused (see `AiFile.describeWriteRefusal`): left as
+   * they are, with a warning, although they are not what this run would make
+   * them. Not counted in `count` or listed in `paths`; absent when no write was
+   * refused. Each is named the way its warning names it, from the working
+   * directory (absolute when outside it), so the same file under two output
+   * roots is two entries.
+   */
+  refusedPaths?: string[];
 };
+
+/**
+ * Whether a write leaves the files other than this run would make them: it
+ * wrote or removed something (or, under `--dry-run`/`--check`, would), or it
+ * refused a write and so left a file that is not up to date. `--check` fails
+ * on any of these.
+ */
+export function writeResultHasDiff(result: WriteResult): boolean {
+  return (
+    result.count > 0 ||
+    (result.deletedPaths?.length ?? 0) > 0 ||
+    (result.refusedPaths?.length ?? 0) > 0
+  );
+}
 
 /**
  * Result of feature generation, extending WriteResult with hasDiff.
@@ -25,6 +56,13 @@ export type WriteResult = {
 export type FeatureGenerateResult = WriteResult & {
   hasDiff: boolean;
   sourceLoadFailed: boolean;
+  /**
+   * The absolute path of every file the step generated in this run, whether
+   * it was written, left unchanged, or (under `--dry-run`/`--check`) would be
+   * written; unlike `paths`, which lists only the files that changed. Absent
+   * for steps that do not report it.
+   */
+  generatedFilePaths?: string[];
 };
 
 /**
@@ -35,12 +73,14 @@ export type FeatureCounts = {
   rulesCount: number;
   ignoreCount: number;
   mcpCount: number;
+  modelsCount: number;
   commandsCount: number;
   subagentsCount: number;
   skillsCount: number;
   hooksCount: number;
   permissionsCount: number;
   checksCount: number;
+  workflowsCount: number;
 };
 
 /**
@@ -59,12 +99,14 @@ export function calculateTotalCount(result: CountableResult): number {
     result.rulesCount +
     result.ignoreCount +
     result.mcpCount +
+    result.modelsCount +
     result.commandsCount +
     result.subagentsCount +
     result.skillsCount +
     result.hooksCount +
     result.permissionsCount +
     result.checksCount +
+    result.workflowsCount +
     (result.activationCount ?? 0) +
     (result.pluginManifestCount ?? 0)
   );
@@ -79,12 +121,14 @@ const FEATURE_COUNT_SPECS = [
   { key: "rulesCount", feature: "rules", label: "rules" },
   { key: "ignoreCount", feature: "ignore", label: "ignore files" },
   { key: "mcpCount", feature: "mcp", label: "MCP files" },
+  { key: "modelsCount", feature: "models", label: "models files" },
   { key: "commandsCount", feature: "commands", label: "commands" },
   { key: "subagentsCount", feature: "subagents", label: "subagents" },
   { key: "skillsCount", feature: "skills", label: "skills" },
   { key: "hooksCount", feature: "hooks", label: "hooks" },
   { key: "permissionsCount", feature: "permissions", label: "permissions" },
   { key: "checksCount", feature: "checks", label: "checks" },
+  { key: "workflowsCount", feature: "workflows", label: "workflows" },
 ] as const satisfies readonly { key: keyof FeatureCounts; feature: string; label: string }[];
 
 /**

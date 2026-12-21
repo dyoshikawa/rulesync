@@ -586,6 +586,30 @@ function applyToolsDisabled({
   };
 }
 
+/**
+ * Parse the existing Reasonix config a write merges into, naming the file in
+ * the error (the parser's own message is reduced by `formatError` to its
+ * reason and position, so a credential in the file is not echoed).
+ */
+function parseExistingReasonixConfig({
+  fileContent,
+  filePath,
+}: {
+  fileContent: string;
+  filePath: string;
+}): ReasonixConfig {
+  try {
+    return parseReasonixConfig(fileContent);
+  } catch (error) {
+    throw new Error(
+      `Failed to parse existing Reasonix config at ${filePath}: ${formatError(error)}`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
 function parseReasonixConfig(fileContent: string): ReasonixConfig {
   const parsed = smolToml.parse(fileContent || smolToml.stringify({}));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -685,7 +709,7 @@ export class ReasonixPermissions extends ToolPermissions {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const relativeFilePathForLog = toPosixPath(join(paths.relativeDirPath, paths.relativeFilePath));
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
-    const parsed = parseReasonixConfig(existingContent);
+    const parsed = parseExistingReasonixConfig({ fileContent: existingContent, filePath });
 
     const config = rulesyncPermissions.getJson();
     const { allow, ask, deny } = convertRulesyncToReasonixPermissions({ config, logger });

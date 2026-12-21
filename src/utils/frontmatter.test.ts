@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { z } from "zod/mini";
 
 import {
+  exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
+  inspectFrontmatterFence,
+  isFlowListValue,
+  isMarkdownFrontmatterBlock,
+  isSingleLineFlowListValue,
+  isSingleLineStringListValue,
   MAX_FRONTMATTER_DEPTH,
   MAX_FRONTMATTER_RAW_CHARS,
   MAX_FRONTMATTER_STRING_CHARS,
@@ -1311,6 +1317,140 @@ Body.`;
   });
 });
 
+describe("exceedsFrontmatterSizeLimitAfterQuoting", () => {
+  it("is true when more characters than the limit are not whitespace", () => {
+    expect(
+      exceedsFrontmatterSizeLimitAfterQuoting(
+        `description: ${"x".repeat(MAX_FRONTMATTER_RAW_CHARS)}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("is false for a block within the limit", () => {
+    expect(exceedsFrontmatterSizeLimitAfterQuoting("globs: *.ts")).toBe(false);
+  });
+
+  it("is false when blanks the quoting drops make up the excess", () => {
+    expect(
+      exceedsFrontmatterSizeLimitAfterQuoting(
+        `globs: *.ts${" ".repeat(MAX_FRONTMATTER_RAW_CHARS)}`,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("isSingleLineFlowListValue", () => {
+  it("accepts a whole flow list, with or without a trailing comment", () => {
+    expect(isSingleLineFlowListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isSingleLineFlowListValue('["*.ts"] # note')).toBe(true);
+    expect(isSingleLineFlowListValue("[]")).toBe(true);
+  });
+
+  it("rejects character-class globs and other values YAML does not read as a list", () => {
+    expect(isSingleLineFlowListValue("[a-z]/**/[0-9]")).toBe(false);
+    expect(isSingleLineFlowListValue("[abc]*.ts,src/[x]")).toBe(false);
+    expect(isSingleLineFlowListValue("[*.ts, *.md]")).toBe(false);
+    expect(isSingleLineFlowListValue("[a]: b")).toBe(false);
+    expect(isSingleLineFlowListValue("[abc")).toBe(false);
+    expect(isSingleLineFlowListValue("*.ts")).toBe(false);
+  });
+
+  it("agrees with the parser that reads the frontmatter block on tagged values", () => {
+    // js-yaml 4 and 5 disagree on these; the answer has to be the one the
+    // frontmatter is read with, or a value called a list fails the whole parse.
+    for (const value of [
+      "[!!binary YQ==]",
+      "[!!set {a}]",
+      "[!!str]",
+      "[!!timestamp 2001-01-01]",
+      '["*.ts", "*.md"]',
+    ]) {
+      const parse = (): unknown =>
+        parseFrontmatter(`---\nglobs: ${value}\n---\n`).frontmatter.globs;
+      if (isSingleLineFlowListValue(value)) {
+        expect(Array.isArray(parse()), value).toBe(true);
+      } else {
+        expect(parse, value).toThrow();
+      }
+    }
+    expect(isSingleLineFlowListValue("[!!binary YQ==]")).toBe(true);
+    expect(isSingleLineFlowListValue("[!!str]")).toBe(false);
+  });
+
+  it("does not hand YAML a value longer than the frontmatter block may be", () => {
+    const items = Array.from({ length: MAX_FRONTMATTER_RAW_CHARS / 2 }, () => "a");
+    const value = `[${items.join(",")}]`;
+
+    expect(value.length).toBeGreaterThan(MAX_FRONTMATTER_RAW_CHARS);
+    expect(isSingleLineFlowListValue(value)).toBe(false);
+  });
+});
+
+describe("isSingleLineStringListValue", () => {
+  it("accepts a one-line flow list of strings only", () => {
+    expect(isSingleLineStringListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isSingleLineStringListValue("[src/**, docs/**]")).toBe(true);
+    expect(isSingleLineStringListValue("[]")).toBe(true);
+    // A null item is dropped by parseFrontmatter, so it does not spoil the list.
+    expect(isSingleLineStringListValue("[a, null]")).toBe(true);
+    expect(isSingleLineStringListValue("[a, ~]")).toBe(true);
+    expect(isSingleLineStringListValue("[null]")).toBe(true);
+  });
+
+  it("refuses a list with an item YAML does not read as a string", () => {
+    expect(isSingleLineStringListValue("[1]")).toBe(false);
+    expect(isSingleLineStringListValue('["*.ts", true]')).toBe(false);
+    expect(isSingleLineStringListValue("[!!binary YQ==]")).toBe(false);
+    expect(isSingleLineStringListValue("[[a]]")).toBe(false);
+  });
+
+  it("refuses what is not a flow list at all", () => {
+    expect(isSingleLineStringListValue("[a-z]*.ts")).toBe(false);
+    expect(isSingleLineStringListValue("*.ts")).toBe(false);
+  });
+});
+
+describe("isMarkdownFrontmatterBlock", () => {
+  it.each([
+    ["---\n# Review\n...\n---\nbody"],
+    ["---\n# description: x\n---\nbody"],
+    ["---\nRead the diff first.\n---\nbody"],
+    ["---\n- one\n- two\n---\nbody"],
+  ])("reads %j as Markdown", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(true);
+  });
+
+  it.each([
+    ["---\ndescription: x\n---\nbody"],
+    ["---\ndescription:\n---\nbody"],
+    ["---\ndescription: ~\n---\nbody"],
+    ["---\n{}\n---\nbody"],
+    ["---\nnull\n---\nbody"],
+    ["---\n~\n---\nbody"],
+    ["---\n__proto__: x\n---\nbody"],
+    ["---\n\n---\nbody"],
+    ["---\n---\nbody"],
+    ["body"],
+  ])("reads %j as frontmatter or no block", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(false);
+  });
+});
+
+describe("isFlowListValue", () => {
+  it("accepts a whole flow list and the first line of a multi-line one", () => {
+    expect(isFlowListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isFlowListValue("[")).toBe(true);
+    expect(isFlowListValue('["*.ts",')).toBe(true);
+    expect(isFlowListValue('["a]",')).toBe(true);
+  });
+
+  it("rejects character-class globs and values that do not start with a bracket", () => {
+    expect(isFlowListValue("[abc]*.ts")).toBe(false);
+    expect(isFlowListValue("[a-z]/**/[0-9]")).toBe(false);
+    expect(isFlowListValue("src/[x]")).toBe(false);
+  });
+});
+
 describe("validateFrontmatterSchema", () => {
   const schema = z.looseObject({ description: z.string() });
 
@@ -1352,5 +1492,39 @@ describe("validateFrontmatterSchema", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("inspectFrontmatterFence", () => {
+  it("reads the fence the way parseFrontmatter splits the block", () => {
+    expect(inspectFrontmatterFence("Body only")).toBeUndefined();
+    expect(inspectFrontmatterFence("----\nnot a fence\n----")).toBeUndefined();
+    expect(inspectFrontmatterFence("---\na: 1\n---\nBody")).toEqual({
+      language: "",
+      yaml: true,
+      closed: true,
+    });
+    expect(inspectFrontmatterFence("\uFEFF---yaml\r\na: 1\r\n---\r\nBody")).toEqual({
+      language: "yaml",
+      yaml: true,
+      closed: true,
+    });
+    expect(inspectFrontmatterFence("---json\n{}\n---\nBody")).toEqual({
+      language: "json",
+      yaml: false,
+      closed: true,
+    });
+    // An empty block closes on the fence line's own line break.
+    expect(inspectFrontmatterFence("---\n---\nBody")?.closed).toBe(true);
+    expect(inspectFrontmatterFence("---\na: 1\nBody")?.closed).toBe(false);
+    expect(inspectFrontmatterFence("---")?.closed).toBe(false);
+  });
+
+  it("agrees with parseFrontmatter on whether a block is closed", () => {
+    for (const content of ["---\na: 1\n---\nBody", "---\na: 1\nb: 2", "---yaml \na: 1\n--- x\nB"]) {
+      const closed = inspectFrontmatterFence(content)?.closed;
+      // An unclosed block takes the rest of the file and leaves the body empty.
+      expect(parseFrontmatter(content).body === "").toBe(!closed);
+    }
   });
 });

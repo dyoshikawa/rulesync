@@ -15,6 +15,15 @@ import { join } from "node:path";
  */
 export const TRAE_DIR = ".trae";
 
+/**
+ * Global rules: Markdown files under `~/.trae/user_rules/` (read recursively, up to
+ * three nested directory levels), with the same frontmatter as project rules. The
+ * docs give only the path; the directory layout comes from Trae's own rule loader
+ * (`MultiRuleService` in the shipped workbench bundle), which also still reads a
+ * legacy single `~/.trae/user_rules.md` file.
+ */
+export const TRAE_USER_RULES_DIR_PATH = join(TRAE_DIR, "user_rules");
+
 /** Project MCP servers (`mcpServers` object), project scope only. */
 export const TRAE_MCP_FILE_NAME = "mcp.json";
 

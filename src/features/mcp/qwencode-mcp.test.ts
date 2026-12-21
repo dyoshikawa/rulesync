@@ -317,6 +317,23 @@ describe("QwencodeMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(".mcp.json"));
     });
 
+    it("should not echo a secret from a malformed .mcp.json in the warning", async () => {
+      await writeSettings({ server: { command: "node" } });
+      const secret = "sk-live-SECRET-0123456789";
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        `{"mcpServers": {"s": {"env": {"API_KEY": ${secret}}}}}`,
+      );
+      const logger = createMockLogger();
+
+      await QwencodeMcp.fromFile({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const warning = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
+      expect(warning).toContain(".mcp.json");
+      expect(warning).not.toContain("sk-live");
+    });
+
     it("should not read the project .mcp.json in global mode", async () => {
       await writeSettings({ globalServer: { command: "node" } });
       await writeProjectMcpJson({ claude: { command: "claude" } });

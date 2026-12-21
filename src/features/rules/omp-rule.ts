@@ -20,6 +20,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import { getOmpRulesyncOutputRoot, getPiLayoutDir } from "../../utils/omp.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -113,7 +114,9 @@ export class OmpRule extends ToolRule {
   }: {
     global?: boolean;
   } = {}): OmpRuleSettablePaths {
-    const dir = global ? this.layout.globalDir : this.layout.dir;
+    // oh-my-pi follows `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`
+    // in global scope (see `getOmpAgentDir`); its descendants do not.
+    const dir = getPiLayoutDir({ layout: this.layout, global: global ?? false });
     return {
       root: {
         relativeDirPath: join(dir, "."),
@@ -174,6 +177,7 @@ export class OmpRule extends ToolRule {
         body: fileContent.trim(),
         validate,
         root: true,
+        global,
       });
     }
 
@@ -193,6 +197,7 @@ export class OmpRule extends ToolRule {
       body: body.trim(),
       validate,
       root: false,
+      global,
     });
   }
 
@@ -261,6 +266,20 @@ export class OmpRule extends ToolRule {
     });
   }
 
+  /**
+   * Where the imported `.rulesync/` file is written: the native output root,
+   * or the rulesync home when oh-my-pi's agent directory has been moved by
+   * the environment in global scope.
+   */
+  protected getRulesyncOutputRoot(): string {
+    const layout = (this.constructor as typeof OmpRule).layout;
+    if (layout.toolTarget !== "omp") return this.getOutputRoot();
+    return getOmpRulesyncOutputRoot({
+      nativeOutputRoot: this.getOutputRoot(),
+      global: this.global,
+    });
+  }
+
   toRulesyncRule(): RulesyncRule {
     const scopedGlobs = normalizeGlobs(this.frontmatter.globs);
     const rulesyncFrontmatter: RulesyncRuleFrontmatter = this.isRoot()
@@ -276,7 +295,7 @@ export class OmpRule extends ToolRule {
         };
 
     return new RulesyncRule({
-      outputRoot: this.getOutputRoot(),
+      outputRoot: this.getRulesyncOutputRoot(),
       frontmatter: rulesyncFrontmatter,
       body: this.body,
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,

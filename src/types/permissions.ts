@@ -89,6 +89,99 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
 });
 
 /**
+ * The GitLab Duo CLI local sandbox policy, `~/.gitlab/duo/sandbox.json`
+ * (generally available in Duo CLI 10.8.0). The file is user-only — there is no
+ * project-level policy file — and Duo rejects any unknown key: an invalid file
+ * makes sandboxed workflows and stdio MCP servers refuse to start, so every
+ * level here is strict, surfacing a typo on the rulesync source instead.
+ *
+ * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
+ * @see https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/docs/developer/sandbox-user-config.md
+ */
+export const GitlabduoSandboxSchema = z.strictObject({
+  filesystem: z.optional(
+    z.strictObject({
+      allowRead: z.optional(z.array(z.string())),
+      denyRead: z.optional(z.array(z.string())),
+      allowWrite: z.optional(z.array(z.string())),
+      denyWrite: z.optional(z.array(z.string())),
+    }),
+  ),
+  network: z.optional(
+    z.strictObject({
+      allowedDomains: z.optional(z.array(z.string())),
+      deniedDomains: z.optional(z.array(z.string())),
+      // Read by Duo CLI 10.3.0 and later (macOS only).
+      allowLocalBinding: z.optional(z.boolean()),
+    }),
+  ),
+  srt: z.optional(
+    z.strictObject({
+      enableWeakerNestedSandbox: z.optional(z.boolean()),
+      ignoreViolations: z.optional(z.record(z.string(), z.array(z.string()))),
+    }),
+  ),
+});
+export type GitlabduoSandbox = z.infer<typeof GitlabduoSandboxSchema>;
+
+/**
+ * Tool-scoped override block for GitLab Duo CLI: the canonical tool-scoped
+ * `permission` block plus `sandbox`, the local sandbox policy written to
+ * `~/.gitlab/duo/sandbox.json` by `--global` generate (see
+ * {@link GitlabduoSandboxSchema}).
+ */
+const GitlabduoPermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  sandbox: z.optional(GitlabduoSandboxSchema),
+});
+
+/** The most domains Grok accepts in `[toolset.web_search] allowed_domains`. */
+export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
+
+/**
+ * The `[toolset.web_search]` / `[toolset.web_fetch]` domain lists of the Grok
+ * Build user config (`~/.grok/config.toml`). Grok reads `[toolset]` from the
+ * user config (plus managed config and requirements), never from a project
+ * `.grok/config.toml`, so Rulesync writes these in global mode only.
+ * `web_search.allowed_domains` (at most 5 entries) and
+ * `web_search.excluded_domains` are mutually exclusive: when both are set Grok
+ * keeps the allowlist and drops the blocklist with a warning. Either list is
+ * authoritative over the model's own per-call allowlist.
+ * `web_fetch.allowed_domains` replaces Grok's built-in `web_fetch` allowlist.
+ *
+ * An empty list removes that key from the user config on generate.
+ *
+ * @see https://docs.x.ai/build/settings/reference
+ */
+const GrokbuildToolsetOverrideSchema = z.looseObject({
+  web_search: z.optional(
+    z.looseObject({
+      allowed_domains: z.optional(z.array(z.string())),
+      excluded_domains: z.optional(z.array(z.string())),
+    }),
+  ),
+  web_fetch: z.optional(
+    z.looseObject({
+      allowed_domains: z.optional(z.array(z.string())),
+    }),
+  ),
+});
+export type GrokbuildToolsetOverride = z.infer<typeof GrokbuildToolsetOverrideSchema>;
+
+/**
+ * Tool-scoped override block for Grok Build (`grokbuild`): the canonical
+ * tool-scoped `permission` block plus the `toolset` domain lists, which have
+ * no canonical permission category (see {@link GrokbuildToolsetOverrideSchema}).
+ *
+ * @example
+ * { "toolset": { "web_search": { "excluded_domains": ["reddit.com"] } } }
+ */
+const GrokbuildPermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  toolset: z.optional(GrokbuildToolsetOverrideSchema),
+});
+
+/**
  * One Codewhale `[[rules]]` record of `~/.codewhale/permissions.toml`, written
  * verbatim. Codewhale parses the file with unknown fields denied, so a single
  * misspelled key would make it reject every rule in the file; the record is
@@ -119,12 +212,21 @@ export type CodewhalePermissionRule = z.infer<typeof CodewhalePermissionRuleSche
  * a project-scope `[auto_review]` table. Codewhale validates the table itself,
  * so only its shape (a table) is checked here.
  *
+ * `approval_policy` and `sandbox_mode` are the top-level keys of the same
+ * name in the `config.toml` of the active scope: the per-project
+ * `.codewhale/config.toml` overlay (where Codewhale applies only a value that
+ * tightens the user's posture) or the user `~/.codewhale/config.toml`. A value
+ * outside Codewhale's closed vocabulary is skipped with a warning on generate,
+ * so the schema only checks that each is a string.
+ *
  * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/CONFIGURATION.md
  */
 const CodewhalePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   rules: z.optional(z.array(CodewhalePermissionRuleSchema)),
   auto_review: z.optional(z.looseObject({})),
+  approval_policy: z.optional(z.string()),
+  sandbox_mode: z.optional(z.string()),
 });
 
 /**
@@ -411,6 +513,25 @@ const OmpPermissionsOverrideSchema = z.looseObject({
 });
 export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
 
+/**
+ * One `[[skills.config]]` entry of Kimi's user `config.toml`. Kimi requires
+ * `enabled` and exactly one non-empty `name` or `path`, and rejects the whole
+ * `[skills]` table otherwise, so the same rule is checked here.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.10.1/packages/agent-core-v2/src/features/skill/catalog/configSection.ts
+ */
+export const KimiCodeSkillConfigEntrySchema = z
+  .looseObject({
+    name: z.optional(z.string().check(z.minLength(1))),
+    path: z.optional(z.string().check(z.minLength(1))),
+    enabled: z.boolean(),
+  })
+  .check(
+    z.refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
+      message: 'A Kimi Code skills.config entry needs exactly one of "name" or "path"',
+    }),
+  );
+
 const KimiCodePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   defaultPermissionMode: z.optional(z.enum(["manual", "yolo", "auto"])),
@@ -449,6 +570,20 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
     z.looseObject({
       enabled: z.optional(z.array(z.string())),
       disabled: z.optional(z.array(z.string())),
+    }),
+  ),
+  /**
+   * Kimi's `[skills]` table (Kimi Code 2.10.1): `[[skills.config]]` entries
+   * that turn a discovered skill off (or back on) by `name` or by the absolute
+   * `path` of its `SKILL.md`, without editing the skill. The last matching
+   * entry wins. Global scope only, like the Codex CLI `skills` override.
+   *
+   * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#skills
+   * @see https://github.com/MoonshotAI/kimi-code/pull/6135
+   */
+  skills: z.optional(
+    z.looseObject({
+      config: z.optional(z.array(KimiCodeSkillConfigEntrySchema)),
     }),
   ),
 });
@@ -1394,43 +1529,45 @@ const TaktPermissionsOverrideSchema = z.looseObject({
   workflow_runtime_prepare: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   workflow_command_gates: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   workflow_system_commands: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
+  workflow_machine_checks: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   sync_conflict_resolver: z.optional(z.object({ auto_approve_tools: z.optional(z.boolean()) })),
   allow_git_hooks: z.optional(z.boolean()),
   allow_git_filters: z.optional(z.boolean()),
 });
 
 /**
- * Tool-scoped override block for Amp. Amp's `amp.permissions` array and sibling
- * settings carry shapes the canonical per-command allow/ask/deny model can't
- * express, so they are authored here and merged into the shared Amp settings
- * file, while the shared `permission` block continues to drive the canonical
- * `amp.permissions` (allow/ask/reject) + `amp.tools.disable` entries:
- * - `permissions` — extra `amp.permissions` entries with non-`cmd` matchers
- *   (`path`/`url`/`query`/…), regex/array match values, `context`
- *   (`thread`/`subagent`), `delegate` (+`to`), or `reject` (+`message`). These
- *   are appended AFTER the canonical-generated entries (Amp is first-match-wins,
- *   so generated allow/ask/reject rules take precedence; authored entries act as
- *   later fallbacks), preserving author order.
- * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`).
- * - `guardedFiles` — `amp.guardedFiles.allowlist` (globs allowed without
- *   confirmation).
- * - `dangerouslyAllowAll` — `amp.dangerouslyAllowAll` (disable all confirmation).
- * Kept `looseObject` (verbatim passthrough). Both project and global scope are
- * supported, except that `mcpPermissions` and `dangerouslyAllowAll` are written
- * only in global mode: Amp ignores both in workspace settings
- * (https://ampcode.com/docs/cli/settings), so project mode skips them with a
- * warning.
+ * Tool-scoped override block for Amp. It carries shapes the canonical
+ * per-command allow/ask/deny model can't express. The shared `permission`
+ * block drives `amp.tools.disable` and the rules of the generated
+ * `rulesync-permissions.ts` plugin (Amp removed its declarative
+ * `amp.permissions` setting on 2026-12-04, so tool use is controlled through a
+ * plugin `tool.call` handler):
+ * - `permissions` — extra rules in the legacy `amp.permissions` entry shape
+ *   with non-`cmd` matchers (`path`/`url`/`query`/…), regex/array match values,
+ *   or `reject` (+`message`). They are added to the plugin after the generated
+ *   rules of the same action (the plugin is first-match-wins, and every
+ *   `reject` precedes every `ask` and `allow`). `delegate` and `context`
+ *   entries are still accepted (import lifts them from an old settings file)
+ *   and handled fail-closed: `delegate` is enforced as `ask`, and `context` is
+ *   dropped from a `reject`/`ask` rule (an `allow` rule is skipped instead).
+ * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`),
+ *   written only in global mode: Amp ignores it in workspace settings
+ *   (https://ampcode.com/docs/cli/settings), so project mode skips it with a
+ *   warning.
+ * - `guardedFiles` / `dangerouslyAllowAll` — the deprecated
+ *   `amp.guardedFiles.allowlist` / `amp.dangerouslyAllowAll` settings. Import
+ *   still lifts them here so existing setups can migrate, but generate no
+ *   longer writes them and warns instead.
+ * Kept `looseObject` (verbatim passthrough).
  *
  * @example
- * { "dangerouslyAllowAll": false, "guardedFiles": { "allowlist": ["docs/**"] },
- *   "permissions": [{ "tool": "Bash", "action": "delegate", "to": "approve.sh" }] }
+ * { "permissions": [{ "tool": "Read", "action": "reject", "matches": { "path": "*.env" } }],
+ *   "mcpPermissions": [{ "matches": { "command": "npx" }, "action": "allow" }] }
  */
 const AmpPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
-  // Gone from the web docs: the legacy permissions appendix now redirects to
-  // https://ampcode.com/docs/tools#permissions, which only points at custom
-  // plugins. The shipped CLI still reads the key and lists it in its built-in
-  // settings reference (`amp --help`).
+  // The legacy `amp.permissions` entry shape, enforced through the generated
+  // plugin since Amp removed the setting (https://ampcode.com/docs/tools#permissions).
   permissions: z.optional(
     z.array(
       z.looseObject({
@@ -1684,6 +1821,9 @@ const CodexSandboxModeSchema = z.enum(["read-only", "workspace-write", "danger-f
 // Largest value of Codex's `u32` config fields.
 const CODEX_U32_MAX = 4_294_967_295;
 
+// Largest value of Codex's `u16` config fields (`mcp_oauth_callback_port`).
+const CODEX_U16_MAX = 65_535;
+
 /**
  * Codex CLI's reviewer for approval requests. `guardian_subagent` is a legacy
  * value Codex still accepts for backward compatibility, so it is included so
@@ -1757,6 +1897,17 @@ const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
  * - `auto_review` — the `[auto_review]` table that configures the reviewer
  *   `approvals_reviewer = "auto_review"` selects (`policy`, `extra_policy`,
  *   `timeout_ms`, …). A loose table, shallow-merged like `apps` / `tui`.
+ * - `agents` — the `[agents]` table: multi-agent settings such as
+ *   `max_concurrent_threads_per_session` and `default_subagent_model`, plus
+ *   custom role tables. Shallow-merged like `apps` / `tui`.
+ * - `skills` — the `[skills]` table, including the `[[skills.config]]` array
+ *   that enables or disables one skill by `name` or absolute `path`.
+ *   Shallow-merged, so an authored `config` array replaces the existing one.
+ * - `project_doc_max_bytes` / `project_doc_fallback_filenames` — how much of
+ *   `AGENTS.md` Codex reads, and which file names it tries when a directory
+ *   has no `AGENTS.md`.
+ * - `mcp_oauth_callback_port` / `mcp_oauth_callback_url` — the fixed port and
+ *   base URL of the local MCP OAuth login callback.
  * - `git_write_rules` — whether the managed profile's `:workspace_roots` table
  *   emits the default `.git` carve-out (`".git/**" = "write"`). Codex's
  *   `:workspace` baseline makes `.git` read-only, which denies basic git
@@ -1779,7 +1930,9 @@ const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
  * passthrough: only `CODEXCLI_OVERRIDE_KEYS`
  * (`src/constants/codexcli-paths.ts` — `approval_policy`, `sandbox_mode`,
  * `sandbox_workspace_write`, `apps`, `approvals_reviewer`, `auto_review`,
- * `tui`, `tools`) are emitted, and
+ * `tui`, `tools`, `agents`, `skills`, `project_doc_max_bytes`,
+ * `project_doc_fallback_filenames`, `mcp_oauth_callback_port`,
+ * `mcp_oauth_callback_url`) are emitted, and
  * `computeCodexcliOverridePatch` skips anything else with a warning.
  * `base_permission_profile`, `git_write_rules` and `bash_canonical_matching`
  * are consumed by the generators rather than written, as described above, and `permission` is the
@@ -1855,6 +2008,97 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    * @see https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs (`ToolsToml`)
    */
   tools: z.optional(z.looseObject({})),
+  /**
+   * The `[agents]` table of `config.toml`: the multi-agent settings (`enabled`,
+   * `max_concurrent_threads_per_session` and its legacy alias `max_threads`,
+   * `max_depth`, `default_subagent_model`, `default_subagent_reasoning_effort`,
+   * `interrupt_message`) and the custom role tables (`[agents.<name>]` with
+   * `description` / `config_file` / `nickname_candidates`) that sit beside
+   * them. Codex rejects the whole file when a setting has the wrong type, when
+   * a thread limit is `0`, or when both thread-limit spellings are set, so the
+   * settings are checked here; every other key must be a role table, whose
+   * known fields are checked and whose other fields pass through verbatim.
+   *
+   * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_toml.rs (`AgentsToml`)
+   */
+  agents: z.optional(
+    z
+      .catchall(
+        z.object({
+          enabled: z.optional(z.boolean()),
+          max_concurrent_threads_per_session: z.optional(z.int().check(z.positive())),
+          max_threads: z.optional(z.int().check(z.positive())),
+          max_depth: z.optional(z.int()),
+          default_subagent_model: z.optional(z.string()),
+          default_subagent_reasoning_effort: z.optional(z.string()),
+          interrupt_message: z.optional(z.boolean()),
+          // A removed setting Codex still accepts as a no-op, so older configs import.
+          job_max_runtime_seconds: z.optional(z.int().check(z.nonnegative())),
+        }),
+        // Codex reads every other key as a custom role table (`AgentRoleToml`).
+        z.looseObject({
+          description: z.optional(z.string()),
+          config_file: z.optional(z.string()),
+          nickname_candidates: z.optional(z.array(z.string())),
+        }),
+      )
+      .check(
+        // `max_threads` is a serde alias of `max_concurrent_threads_per_session`,
+        // so Codex fails on a duplicate field when both are set.
+        z.refine(
+          (agents) =>
+            agents.max_threads === undefined ||
+            agents.max_concurrent_threads_per_session === undefined,
+          {
+            message:
+              "Set only one of agents.max_concurrent_threads_per_session and its legacy alias agents.max_threads",
+          },
+        ),
+      ),
+  ),
+  /**
+   * The `[skills]` table of `config.toml`: `bundled.enabled`,
+   * `include_instructions`, `max_context_tokens` (a positive token budget) and
+   * the `[[skills.config]]` entries that enable or disable one skill by `name`
+   * or by `path` (an absolute path to a `SKILL.md`). Codex rejects the whole
+   * file when one of these has the wrong type, and every `[[skills.config]]`
+   * entry needs `enabled`, so they are checked here.
+   *
+   * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/skills_config.rs (`SkillsConfig`)
+   */
+  skills: z.optional(
+    z.looseObject({
+      bundled: z.optional(z.looseObject({ enabled: z.optional(z.boolean()) })),
+      include_instructions: z.optional(z.boolean()),
+      max_context_tokens: z.optional(z.int().check(z.positive())),
+      config: z.optional(
+        z.array(
+          z.looseObject({
+            path: z.optional(z.string()),
+            name: z.optional(z.string()),
+            enabled: z.boolean(),
+          }),
+        ),
+      ),
+    }),
+  ),
+  /**
+   * The byte budget Codex reads from `AGENTS.md` files when it builds project
+   * instructions (32 KiB by default; `0` disables project docs).
+   */
+  project_doc_max_bytes: z.optional(z.int().check(z.nonnegative())),
+  /** Extra file names Codex tries in a directory that has no `AGENTS.md`. */
+  project_doc_fallback_filenames: z.optional(z.array(z.string())),
+  /** A fixed port for the local MCP OAuth callback listener (a `u16`). */
+  mcp_oauth_callback_port: z.optional(z.int().check(z.nonnegative(), z.lte(CODEX_U16_MAX))),
+  /** A base callback URL for MCP OAuth login, such as the ingress URL of a remote development machine. */
+  mcp_oauth_callback_url: z.optional(
+    z.string().check(
+      z.refine((value) => /^https?:\/\//i.test(value), {
+        message: "mcp_oauth_callback_url must be an http(s) URL",
+      }),
+    ),
+  ),
   git_write_rules: z.optional(z.boolean()),
   bash_canonical_matching: z.optional(z.boolean()),
 });
@@ -1990,6 +2234,36 @@ const DevinPermissionsOverrideSchema = z.looseObject({
 });
 
 /**
+ * The values ZCode's `permission.mode` setting accepts (the default mode of a
+ * new session; a per-session mode switch overrides it). `guarded` arrived in
+ * ZCode 3.15.1. The runtime also accepts `auto`, but its `PermissionService`
+ * denies every tool call in that mode ("reserved but not implemented yet"),
+ * so it is not offered here.
+ */
+export const ZCODE_PERMISSION_MODES = ["plan", "build", "edit", "yolo", "guarded"] as const;
+export type ZcodePermissionMode = (typeof ZCODE_PERMISSION_MODES)[number];
+
+/**
+ * Tool-scoped override block for ZCode: the canonical tool-scoped
+ * `permission` block plus the scalar keys of the native `permission` block in
+ * `.zcode/config.json` / `~/.zcode/cli/config.json` that have no canonical
+ * category — `mode` (the default session mode, one of
+ * {@link ZCODE_PERMISSION_MODES}), `autoApproveHighRisk` and
+ * `allowMediumRiskInAuto`. A `mode` outside that list is skipped with a
+ * warning on generate, so the schema only checks that it is a string.
+ *
+ * @example
+ * { "mode": "edit", "autoApproveHighRisk": false }
+ */
+const ZcodePermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  mode: z.optional(z.string()),
+  autoApproveHighRisk: z.optional(z.boolean()),
+  allowMediumRiskInAuto: z.optional(z.boolean()),
+});
+export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSchema>;
+
+/**
  * Permissions configuration.
  * Keys are tool category names (e.g., "bash", "edit", "read", "webfetch").
  * Values are pattern-to-action mappings for that tool category.
@@ -2049,20 +2323,21 @@ export const PermissionsConfigSchema = z.looseObject({
   devin: z.optional(DevinPermissionsOverrideSchema),
   qoder: z.optional(QoderPermissionsOverrideSchema),
   copilotcli: z.optional(CopilotcliPermissionsOverrideSchema),
+  grokbuild: z.optional(GrokbuildPermissionsOverrideSchema),
   // Tools without tool-specific override keys still accept the canonical
   // tool-scoped `permission` block (see ToolScopedPermissionSchema).
   "antigravity-ide": z.optional(CanonicalPermissionsOverrideSchema),
   continue: z.optional(CanonicalPermissionsOverrideSchema),
+  fx: z.optional(CanonicalPermissionsOverrideSchema),
   copilot: z.optional(CopilotPermissionsOverrideSchema),
   codebuddy: z.optional(CodebuddyPermissionsOverrideSchema),
   commandcode: z.optional(CommandcodePermissionsOverrideSchema),
   lettacode: z.optional(CanonicalPermissionsOverrideSchema),
   crush: z.optional(CanonicalPermissionsOverrideSchema),
-  gitlabduo: z.optional(CanonicalPermissionsOverrideSchema),
+  gitlabduo: z.optional(GitlabduoPermissionsOverrideSchema),
   goose: z.optional(CanonicalPermissionsOverrideSchema),
   omp: z.optional(OmpPermissionsOverrideSchema),
   pool: z.optional(CanonicalPermissionsOverrideSchema),
-  grokbuild: z.optional(CanonicalPermissionsOverrideSchema),
   "kimi-code": z.optional(KimiCodePermissionsOverrideSchema),
   roo: z.optional(CanonicalPermissionsOverrideSchema),
   rovodev: z.optional(CanonicalPermissionsOverrideSchema),
@@ -2070,6 +2345,7 @@ export const PermissionsConfigSchema = z.looseObject({
   zoocode: z.optional(CanonicalPermissionsOverrideSchema),
   deepcode: z.optional(CanonicalPermissionsOverrideSchema),
   maki: z.optional(CanonicalPermissionsOverrideSchema),
+  zcode: z.optional(ZcodePermissionsOverrideSchema),
 });
 export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;
 

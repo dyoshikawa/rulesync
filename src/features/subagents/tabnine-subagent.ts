@@ -59,28 +59,21 @@ export class TabnineSubagent extends FrontmatterMarkdownToolSubagent<TabnineSuba
     "rulesyncSubagent" | "logger"
   >): TabnineSubagentFrontmatter {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const tabnineSection = rulesyncFrontmatter.tabnine ?? {};
 
     // Tabnine refuses to load an agent without a non-empty description, so a
     // canonical subagent that omits one gets a minimal fallback (the way the
     // Cline adapter does) rather than a file the tool would not load or an
     // error that aborts every other target's generation.
-    const merged = {
-      name: rulesyncFrontmatter.name,
-      description: rulesyncFrontmatter.description,
-      ...tabnineSection,
-    };
-    // Only a missing or empty description is filled in; a value of the wrong
-    // type is left for the constructor's schema check to report as invalid.
-    let description = merged.description;
-    if (description === undefined || description === "") {
-      description = rulesyncFrontmatter.name ? `${rulesyncFrontmatter.name} subagent` : "subagent";
-      logger?.warn(
-        `Tabnine CLI subagent ${rulesyncSubagent.getRelativeFilePath()} has no description, ` +
-          `which Tabnine requires; wrote ${JSON.stringify(description)} as a placeholder.`,
-      );
-    }
-    const tabnineSubagentFrontmatter = { ...merged, description } as TabnineSubagentFrontmatter;
-    return tabnineSubagentFrontmatter;
+    return this.withRequiredDescription({
+      frontmatter: {
+        name: rulesyncFrontmatter.name,
+        description: rulesyncFrontmatter.description,
+        ...this.getToolSection({ rulesyncSubagent, logger }),
+      },
+      toolLabel: "Tabnine CLI",
+      requiredBy: "Tabnine",
+      relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
+      logger,
+    }) as TabnineSubagentFrontmatter;
   }
 }

@@ -25,11 +25,11 @@ import { ContinueIgnore } from "./continue-ignore.js";
 import { CrushIgnore } from "./crush-ignore.js";
 import { CursorIgnore } from "./cursor-ignore.js";
 import { DevinIgnore } from "./devin-ignore.js";
-import { FirebenderIgnore } from "./firebender-ignore.js";
 import { GrokbuildIgnore } from "./grokbuild-ignore.js";
 import { HermesagentIgnore } from "./hermesagent-ignore.js";
 import { JunieIgnore } from "./junie-ignore.js";
 import { KiloIgnore } from "./kilo-ignore.js";
+import { KiroCliIgnore } from "./kiro-cli-ignore.js";
 import { KiroIgnore } from "./kiro-ignore.js";
 import { LettacodeIgnore } from "./lettacode-ignore.js";
 import { QoderIgnore } from "./qoder-ignore.js";
@@ -38,6 +38,7 @@ import { ReasonixIgnore } from "./reasonix-ignore.js";
 import { RooIgnore } from "./roo-ignore.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
 import { TabnineIgnore } from "./tabnine-ignore.js";
+import { TaktIgnore } from "./takt-ignore.js";
 import {
   ToolIgnore,
   ToolIgnoreForDeletionParams,
@@ -87,15 +88,13 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["continue", { class: ContinueIgnore }],
   ["crush", { class: CrushIgnore }],
   ["cursor", { class: CursorIgnore }],
-  // Firebender keeps its ignore list in the `ignore` key of `firebender.json`.
-  ["firebender", { class: FirebenderIgnore }],
   // Grok Build has no ignore file; the deny list goes into a sandbox profile.
   ["grokbuild", { class: GrokbuildIgnore }],
   ["hermesagent", { class: HermesagentIgnore }],
   ["junie", { class: JunieIgnore }],
   ["kilo", { class: KiloIgnore }],
   ["kiro", { class: KiroIgnore }],
-  ["kiro-cli", { class: KiroIgnore }],
+  ["kiro-cli", { class: KiroCliIgnore }],
   ["kiro-ide", { class: KiroIgnore }],
   // Letta Code reads `.letta/.lettaignore` from the project only.
   ["lettacode", { class: LettacodeIgnore }],
@@ -107,6 +106,9 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["zoocode", { class: RooIgnore }],
   ["devin", { class: DevinIgnore }],
   ["tabnine", { class: TabnineIgnore }],
+  // Takt has no ignore file; the patterns become Claude `Read(...)` denies in
+  // `.takt/config.yaml` (`provider_options.claude.permissions.deny`).
+  ["takt", { class: TaktIgnore }],
   // Trae reads `.trae/.ignore` from the project only.
   ["trae", { class: TraeIgnore }],
   ["vibe", { class: VibeIgnore }],
@@ -118,9 +120,6 @@ const ignoreProcessorToolTargets: ToolTarget[] = [...toolIgnoreFactories.keys()]
 const ignoreProcessorGlobalToolTargets: ToolTarget[] = [
   "continue",
   "devin",
-  // Firebender appends the personal `~/.firebender/firebender.json` `ignore`
-  // list to the project one. https://docs.firebender.com/api-reference/syntax
-  "firebender",
   "grokbuild",
   // Kilo's global ignore file is the legacy `~/.kilocode/.kilocodeignore`.
   "kilo",
@@ -149,6 +148,10 @@ export class IgnoreProcessor extends FeatureProcessor {
   private readonly getFactory: GetFactory;
   private readonly featureOptions: FeatureOptions | undefined;
   private readonly global: boolean;
+
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
 
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;

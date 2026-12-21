@@ -33,6 +33,7 @@ import { DeepagentsPermissions } from "./deepagents-permissions.js";
 import { DeepcodePermissions } from "./deepcode-permissions.js";
 import { DevinPermissions } from "./devin-permissions.js";
 import { FactorydroidPermissions } from "./factorydroid-permissions.js";
+import { FxPermissions } from "./fx-permissions.js";
 import { GitlabduoPermissions } from "./gitlabduo-permissions.js";
 import { GoosePermissions } from "./goose-permissions.js";
 import { GrokbuildPermissions } from "./grokbuild-permissions.js";
@@ -40,7 +41,7 @@ import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
-import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
+import { KiroCliScopedPermissions, KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
 import { MakiPermissions } from "./maki-permissions.js";
@@ -70,6 +71,7 @@ import { TraePermissions } from "./trae-permissions.js";
 import { VibePermissions } from "./vibe-permissions.js";
 import { WarpPermissions } from "./warp-permissions.js";
 import { WarpcliPermissions } from "./warpcli-permissions.js";
+import { ZcodePermissions } from "./zcode-permissions.js";
 import { ZedPermissions } from "./zed-permissions.js";
 import { ZoocodePermissions } from "./zoocode-permissions.js";
 
@@ -107,9 +109,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: AmpPermissions,
       meta: {
-        // Amp maps `deny` rules onto `amp.tools.disable` in the shared settings
-        // file: `.amp/settings.json` (project) and
-        // `~/.config/amp/settings.json` (global).
+        // Amp maps whole-tool `deny` rules onto `amp.tools.disable` in the
+        // shared settings file (`.amp/settings.json` / `~/.config/amp/settings.json`)
+        // and every rule onto the generated `rulesync-permissions.ts` plugin
+        // (`.amp/plugins/` / `~/.config/amp/plugins/`).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -345,6 +348,20 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "fx",
+    {
+      class: FxPermissions,
+      meta: {
+        // fx reads permission rules only from the user settings file
+        // `~/.fx/settings.json` (globally or per workspace there); a project
+        // `.fx.json` cannot define them.
+        // https://fx.sh/docs/configure-fx/permissions
+        supportsProject: false,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "gitlabduo",
     {
       class: GitlabduoPermissions,
@@ -402,7 +419,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: KimiCodePermissions,
       meta: {
-        supportsProject: false,
+        // Kimi Code reads `[[permission.rules]]` from the user
+        // `~/.kimi-code/config.toml` (global) and, since 2.6.0, from the
+        // project-local `.kimi-code/local.toml` (project).
+        supportsProject: true,
         supportsGlobal: true,
       },
     },
@@ -447,7 +467,9 @@ export const toolPermissionsFactories = new Map<
     // `~/.kiro/settings/permissions.yaml` (IDE 1.0 / CLI V3) in global scope.
     "kiro-cli",
     {
-      class: KiroScopedPermissions,
+      // `KiroCliScopedPermissions` only adds the `KIRO_HOME` relocation of the
+      // global file.
+      class: KiroCliScopedPermissions,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -503,7 +525,7 @@ export const toolPermissionsFactories = new Map<
       class: OmpPermissions,
       meta: {
         // `tools.approval` and `bash.patterns` in `.omp/config.yml` (project)
-        // and `~/.omp/agent/config.yml` (global, default profile).
+        // and `<agent dir>/config.yml` (global; `~/.omp/agent` by default).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -703,6 +725,21 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "zcode",
+    {
+      class: ZcodePermissions,
+      meta: {
+        // ZCode reads a `permission` block (`allowedTools`, `disallowedTools`,
+        // `mode`, ...) from `<project>/.zcode/config.json` and
+        // `~/.zcode/cli/config.json`, merged key by key with no trust step.
+        // Undocumented; taken from the shipped runtime's config schema and
+        // PermissionService (v3.14.3 through v4.2.0).
+        supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "zed",
     {
       class: ZedPermissions,
@@ -764,6 +801,10 @@ export const toolPermissionsFactories = new Map<
 export class PermissionsProcessor extends FeatureProcessor {
   private readonly toolTarget: PermissionsProcessorToolTarget;
   private readonly global: boolean;
+
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
 
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;

@@ -4,6 +4,7 @@ import type { Logger } from "../utils/logger.js";
 import { fetchFiles, formatFetchSummary } from "./fetch.js";
 import { GitHubClientError } from "./github-client.js";
 import { SkillSelectionCancelledError } from "./skill-prompt.js";
+import { redactSourceForLog } from "./source-credentials.js";
 
 export type FetchCommandOptions = FetchOptions & {
   source: string;
@@ -12,7 +13,7 @@ export type FetchCommandOptions = FetchOptions & {
 export async function fetchCommand(logger: Logger, options: FetchCommandOptions): Promise<void> {
   const { source, ...fetchOptions } = options;
 
-  logger.debug(`Fetching files from ${source}...`);
+  logger.debug(`Fetching files from ${redactSourceForLog(source)}...`);
 
   try {
     const summary = await fetchFiles({
@@ -36,7 +37,7 @@ export async function fetchCommand(logger: Logger, options: FetchCommandOptions)
         .filter((f) => f.status === "deleted")
         .map((f) => f.relativePath);
 
-      logger.captureData("source", source);
+      logger.captureData("source", redactSourceForLog(source));
       logger.captureData("path", fetchOptions.path);
       logger.captureData("created", createdFiles);
       logger.captureData("overwritten", overwrittenFiles);

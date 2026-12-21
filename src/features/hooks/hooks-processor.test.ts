@@ -31,9 +31,13 @@ import {
   CRUSH_HOOK_EVENTS,
   CURSOR_HOOK_EVENTS,
   DEEPAGENTS_HOOK_EVENTS,
+  DEEPCODE_HOOK_EVENTS,
   DEVIN_HOOK_EVENTS,
   FACTORYDROID_HOOK_EVENTS,
-  FIREBENDER_HOOK_EVENTS,
+  FREEHAND_HOOK_EVENTS,
+  FREEHAND_MATCHER_HOOK_EVENTS,
+  FX_HOOK_EVENTS,
+  FX_MATCHER_HOOK_EVENTS,
   GITLABDUO_HOOK_EVENTS,
   GOOSE_HOOK_EVENTS,
   GROKBUILD_HOOK_EVENTS,
@@ -63,8 +67,33 @@ import {
   ZCODE_HOOK_EVENTS,
   ZERO_HOOK_EVENTS,
   ZERO_MATCHER_EVENTS,
+  ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
+  AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
+  BOB_TO_CANONICAL_EVENT_NAMES,
+  CLAUDE_TO_CANONICAL_EVENT_NAMES,
+  CODEBUDDY_TO_CANONICAL_EVENT_NAMES,
+  CODEBUFF_TO_CANONICAL_EVENT_NAMES,
+  CODEXCLI_TO_CANONICAL_EVENT_NAMES,
+  COMMANDCODE_TO_CANONICAL_EVENT_NAMES,
+  CONTINUE_TO_CANONICAL_EVENT_NAMES,
+  CORTEXCODE_TO_CANONICAL_EVENT_NAMES,
+  DEEPCODE_TO_CANONICAL_EVENT_NAMES,
+  DEVIN_TO_CANONICAL_EVENT_NAMES,
+  FACTORYDROID_TO_CANONICAL_EVENT_NAMES,
+  FX_TO_CANONICAL_EVENT_NAMES,
+  GITLABDUO_TO_CANONICAL_EVENT_NAMES,
+  GOOSE_TO_CANONICAL_EVENT_NAMES,
+  GROKBUILD_TO_CANONICAL_EVENT_NAMES,
+  JUNIE_TO_CANONICAL_EVENT_NAMES,
+  LETTACODE_TO_CANONICAL_EVENT_NAMES,
+  OPENBITFUN_TO_CANONICAL_EVENT_NAMES,
+  OPENHANDS_TO_CANONICAL_EVENT_NAMES,
+  QODER_TO_CANONICAL_EVENT_NAMES,
+  TRAE_TO_CANONICAL_EVENT_NAMES,
+  ZCODE_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE } from "./antigravity-plugin-hooks.js";
 import { ClaudecodeHooks } from "./claudecode-hooks.js";
 import { CodexcliConfigToml, CodexcliHooks } from "./codexcli-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
@@ -448,6 +477,121 @@ describe("HooksProcessor", () => {
       expect(file?.getFileContent()).not.toContain("echo ignored");
     });
 
+    it.each(["qoder", "qodercn"] as const)(
+      "should not report a written matcher as skipped on queryEnd or an override-only native event (%s)",
+      async (toolTarget) => {
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            version: 1,
+            hooks: { queryEnd: [{ command: "on-end.sh", matcher: "error" }] },
+            // A native event this rulesync has no canonical name for, written
+            // verbatim with its matcher.
+            qoder: { hooks: { FutureEvent: [{ command: "future.sh", matcher: "x" }] } },
+          }),
+          validate: false,
+        });
+
+        const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget });
+        const [file] = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("Skipped matcher hook(s)"),
+        );
+        const hooks = JSON.parse(file?.getFileContent() ?? "{}").hooks;
+        expect(hooks.QueryEnd).toEqual([
+          { matcher: "error", hooks: [{ type: "command", command: "on-end.sh" }] },
+        ]);
+        expect(hooks.FutureEvent).toEqual([
+          { matcher: "x", hooks: [{ type: "command", command: "future.sh" }] },
+        ]);
+      },
+    );
+
+    it.each([
+      { toolTarget: "qoder", nativeEvent: "UserPromptSubmit" },
+      { toolTarget: "codebuddy", nativeEvent: "Stop" },
+    ] as const)(
+      "should still report a matcher on a matcher-less event written under its native name ($toolTarget)",
+      async ({ toolTarget, nativeEvent }) => {
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            version: 1,
+            hooks: {},
+            [toolTarget]: {
+              hooks: { [nativeEvent]: [{ command: "native.sh", matcher: "x" }] },
+            },
+          }),
+          validate: false,
+        });
+
+        const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget });
+        await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          `Skipped matcher hook(s) for ${toolTarget} (not supported): ${nativeEvent}`,
+        );
+      },
+    );
+
+    it("should not report a matcher on an override key CodeBuddy has no name for", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {},
+          codebuddy: { hooks: { FutureEvent: [{ command: "future.sh", matcher: "x" }] } },
+        }),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codebuddy",
+      });
+      const [file] = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("Skipped matcher hook(s)"),
+      );
+      expect(JSON.parse(file?.getFileContent() ?? "{}").hooks.FutureEvent).toEqual([
+        { matcher: "x", hooks: [{ type: "command", command: "future.sh" }] },
+      ]);
+    });
+
+    it("should skip queryEnd with the usual warning for targets other than Qoder", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { queryEnd: [{ command: "on-end.sh" }] },
+        }),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+      const [file] = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Skipped hook event(s) for claudecode (not supported): queryEnd",
+      );
+      expect(file?.getFileContent()).not.toContain("on-end.sh");
+    });
+
     it("should log warning when config has events not supported by target", async () => {
       const config = {
         version: 1,
@@ -628,6 +772,31 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("http-type"));
     });
 
+    it("should not warn about shared hooks a native-named codewhale.hooks key replaces", async () => {
+      const config = {
+        version: 1,
+        hooks: { stop: [{ type: "prompt", prompt: "summarize" }] },
+        codewhale: { hooks: { turn_end: [{ command: "echo native" }] } },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codewhale",
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(toolFiles[0]?.getFileContent()).toContain('event = "turn_end"');
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("prompt-type"));
+    });
+
     it("should skip the Bob Shell 2.1.0 events from the shared block and point to the bob override (issue #3074)", async () => {
       const config = {
         version: 1,
@@ -659,6 +828,79 @@ describe("HooksProcessor", () => {
         expect.stringMatching(
           /^Skipped hook event\(s\) for bob: sessionEnd, notification, permissionRequest\. They need Bob Shell 2\.1\.0 or later.*"bob\.hooks" override with the native name\(s\) SessionEnd, Notification, PermissionRequest\.$/,
         ),
+      );
+    });
+
+    it("should name the Agent Plugins 1.1.0 portable hooks route when antigravity-plugin skips beforeSubmitPrompt (issue #4342)", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          sessionStart: [{ command: "start.sh" }],
+          beforeSubmitPrompt: [{ command: "prompt.sh" }],
+          preToolUse: [{ command: "guard.sh", matcher: "Bash" }],
+          stop: [{ command: "stop.sh" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-plugin",
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      const parsed = JSON.parse(toolFiles[0]?.getFileContent() ?? "{}");
+      expect(Object.keys(parsed.rulesync).toSorted()).toEqual([
+        "PreToolUse",
+        "SessionStart",
+        "Stop",
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `Skipped hook event(s) for antigravity-plugin (not supported): beforeSubmitPrompt. ${ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE}`,
+      );
+    });
+
+    it("should keep the plain skip warning for events without a note, and for the other Antigravity targets (issue #4342)", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          beforeSubmitPrompt: [{ command: "prompt.sh" }],
+          sessionEnd: [{ command: "end.sh" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const pluginProcessor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-plugin",
+      });
+      await pluginProcessor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `Skipped hook event(s) for antigravity-plugin (not supported): beforeSubmitPrompt, sessionEnd. ${ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE}`,
+      );
+
+      const ideProcessor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-ide",
+      });
+      await ideProcessor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Skipped hook event(s) for antigravity-ide (not supported): beforeSubmitPrompt, sessionEnd",
       );
     });
 
@@ -867,7 +1109,7 @@ describe("HooksProcessor", () => {
       // The event list must be part of the same message, and must name only the
       // events that actually carry a disabled hook.
       expect(logger.warn).toHaveBeenCalledWith(
-        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
+        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / qwencode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
       );
     });
 
@@ -1213,17 +1455,18 @@ describe("HooksProcessor", () => {
         "antigravity-ide",
         "antigravity-plugin",
         "cursor",
-        "firebender",
         "claudecode",
         "claudecode-plugin",
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
+        "copilotcli-plugin",
         "kilo",
         "mimocode",
         "opencode",
@@ -1231,8 +1474,10 @@ describe("HooksProcessor", () => {
         "pi",
         "omp",
         "factorydroid",
+        "fx",
         "cline",
         "goose",
+        "kimi-code-plugin",
         "deepagents",
         "kiro",
         "kiro-cli",
@@ -1270,7 +1515,6 @@ describe("HooksProcessor", () => {
         "antigravity-cli",
         "antigravity-ide",
         "cursor",
-        "firebender",
         "claudecode",
         "codebuddy",
         "codebuff",
@@ -1289,12 +1533,15 @@ describe("HooksProcessor", () => {
         "omp",
         "gajaecode",
         "factorydroid",
+        "freehand",
+        "fx",
         "cline",
         "goose",
         "hermesagent",
         "jcode",
         "kimi-code",
         "deepagents",
+        "deepcode",
         "kiro-cli",
         "kiro-ide",
         "lettacode",
@@ -1341,19 +1588,22 @@ describe("HooksProcessor", () => {
         "antigravity-ide",
         "antigravity-plugin",
         "cursor",
-        "firebender",
         "claudecode",
         "claudecode-plugin",
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
+        "copilotcli-plugin",
         "factorydroid",
+        "fx",
         "goose",
+        "kimi-code-plugin",
         "deepagents",
         "kiro",
         "kiro-cli",
@@ -1390,7 +1640,6 @@ describe("HooksProcessor", () => {
         "antigravity-cli",
         "antigravity-ide",
         "cursor",
-        "firebender",
         "claudecode",
         "codebuddy",
         "codebuff",
@@ -1402,11 +1651,14 @@ describe("HooksProcessor", () => {
         "copilot",
         "copilotcli",
         "factorydroid",
+        "freehand",
+        "fx",
         "goose",
         "hermesagent",
         "jcode",
         "kimi-code",
         "deepagents",
+        "deepcode",
         "kiro-cli",
         "kiro-ide",
         "lettacode",
@@ -1738,6 +1990,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1747,6 +2000,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1757,6 +2011,8 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
+        unsupportedEventNotes: { beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE },
       },
     ],
     [
@@ -1769,15 +2025,6 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
-      "firebender",
-      {
-        meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
-        supportedEvents: FIREBENDER_HOOK_EVENTS,
-        supportedHookTypes: ["command"],
-        supportsMatcher: true,
-      },
-    ],
-    [
       "claudecode",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
@@ -1785,6 +2032,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "mcp_tool", "agent"],
         supportsMatcher: true,
         supportsPerHookIf: true,
+        toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1796,6 +2044,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookIf: true,
         dropsUnknownOverrideEvents: true,
+        toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1806,6 +2055,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "http", "prompt", "agent"],
         supportsMatcher: true,
         matcherEvents: CODEBUDDY_MATCHER_HOOK_EVENTS,
+        toolToCanonicalEventNames: CODEBUDDY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1816,6 +2066,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
+        toolToCanonicalEventNames: CODEBUFF_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1826,6 +2077,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: CODEWHALE_MATCHER_HOOK_EVENTS,
+        normalizeOverrideHooks: expect.any(Function),
       },
     ],
     [
@@ -1835,6 +2087,17 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: CODEXCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "mcp_tool"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: CODEXCLI_TO_CANONICAL_EVENT_NAMES,
+      },
+    ],
+    [
+      "codexcli-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+        supportedEvents: CODEXCLI_HOOK_EVENTS,
+        supportedHookTypes: ["command", "mcp_tool"],
+        supportsMatcher: true,
+        toolToCanonicalEventNames: CODEXCLI_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1844,6 +2107,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: OPENBITFUN_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: OPENBITFUN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1853,6 +2117,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: OPENHANDS_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: OPENHANDS_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1863,6 +2128,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse"],
+        toolToCanonicalEventNames: COMMANDCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1879,6 +2145,15 @@ describe("toolHooksFactories capability table", () => {
       "copilotcli",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: COPILOTCLI_HOOK_EVENTS,
+        supportedHookTypes: ["command", "prompt", "http"],
+        supportsMatcher: true,
+      },
+    ],
+    [
+      "copilotcli-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
         supportedEvents: COPILOTCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt", "http"],
         supportsMatcher: true,
@@ -1966,6 +2241,29 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsCommandRegex: true,
         supportsMatcher: true,
+        toolToCanonicalEventNames: FACTORYDROID_TO_CANONICAL_EVENT_NAMES,
+      },
+    ],
+    [
+      "freehand",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: FREEHAND_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: FREEHAND_MATCHER_HOOK_EVENTS,
+        dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
+      "fx",
+      {
+        meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: FX_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: FX_MATCHER_HOOK_EVENTS,
+        toolToCanonicalEventNames: FX_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1985,6 +2283,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: GOOSE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: GOOSE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2017,6 +2316,15 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
+      "kimi-code-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+        supportedEvents: KIMI_CODE_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+      },
+    ],
+    [
       "deepagents",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
@@ -2024,6 +2332,26 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
+      "deepcode",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: DEEPCODE_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: [
+          "preToolUse",
+          "postToolUse",
+          "permissionRequest",
+          "sessionStart",
+          "sessionEnd",
+          "preCompact",
+          "postCompact",
+          "subagentStart",
+        ],
+        toolToCanonicalEventNames: DEEPCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2065,6 +2393,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse", "postToolUseFailure", "permissionRequest"],
+        toolToCanonicalEventNames: LETTACODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2074,6 +2403,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: DEVIN_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: DEVIN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2083,6 +2413,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: DEVIN_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: DEVIN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2092,6 +2423,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: AUGMENTCODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2101,6 +2433,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: AUGMENTCODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2133,6 +2466,7 @@ describe("toolHooksFactories capability table", () => {
           },
           note: "They need Bob Shell 2.1.0 or later, and an older Bob Shell ignores the whole hooks block of a settings file that names them.",
         },
+        toolToCanonicalEventNames: BOB_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2155,6 +2489,7 @@ describe("toolHooksFactories capability table", () => {
           "preCompact",
           "configChange",
         ],
+        toolToCanonicalEventNames: CONTINUE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2176,6 +2511,7 @@ describe("toolHooksFactories capability table", () => {
           "notification",
           "setup",
         ],
+        toolToCanonicalEventNames: CORTEXCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2186,6 +2522,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "model"],
         supportsPerHookWhen: true,
         supportsMatcher: true,
+        toolToCanonicalEventNames: JUNIE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2195,6 +2532,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: GITLABDUO_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: GITLABDUO_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2214,6 +2552,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse", "notification"],
+        toolToCanonicalEventNames: TRAE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2275,7 +2614,9 @@ describe("toolHooksFactories capability table", () => {
           "setup",
           "preModelSwitch",
           "postModelSwitch",
+          "queryEnd",
         ],
+        toolToCanonicalEventNames: QODER_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2308,7 +2649,9 @@ describe("toolHooksFactories capability table", () => {
           "setup",
           "preModelSwitch",
           "postModelSwitch",
+          "queryEnd",
         ],
+        toolToCanonicalEventNames: QODER_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2318,6 +2661,8 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: QWENCODE_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt", "http", "function"],
         supportsMatcher: true,
+        supportsPerHookIf: true,
+        supportsPerHookEnabled: true,
       },
     ],
     [
@@ -2335,8 +2680,9 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: GROKBUILD_HOOK_EVENTS,
-        supportedHookTypes: ["command", "http"],
+        supportedHookTypes: ["command", "http", "prompt"],
         supportsMatcher: true,
+        toolToCanonicalEventNames: GROKBUILD_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2356,6 +2702,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         supportsPerHookEnabled: true,
+        toolToCanonicalEventNames: ZCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2366,6 +2713,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         supportsPerHookEnabled: true,
+        toolToCanonicalEventNames: ZCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [

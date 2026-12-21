@@ -11,11 +11,14 @@ import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
+import { AiderdeskMcp } from "./aiderdesk-mcp.js";
 import { AmpMcp } from "./amp-mcp.js";
 import { AntigravityCliMcp } from "./antigravity-cli-mcp.js";
 import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
 import { AntigravityPluginMcp } from "./antigravity-plugin-mcp.js";
 import { AugmentcodeMcp } from "./augmentcode-mcp.js";
+import { AugmentcodePluginMcp } from "./augmentcode-plugin-mcp.js";
+import { BbMcp } from "./bb-mcp.js";
 import { BobMcp } from "./bob-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClaudecodePluginMcp } from "./claudecode-plugin-mcp.js";
@@ -24,10 +27,17 @@ import { CodebuddyMcp } from "./codebuddy-mcp.js";
 import { CodebuffMcp } from "./codebuff-mcp.js";
 import { CodewhaleMcp } from "./codewhale-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
+import { CodexcliPluginMcp } from "./codexcli-plugin-mcp.js";
 import { CommandcodeMcp } from "./commandcode-mcp.js";
+import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
-import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import {
+  CopilotcliMcp,
+  dropOidcImportedFromOtherTools,
+  warnCopilotcliOidcNotWritten,
+} from "./copilotcli-mcp.js";
+import { CopilotcliPluginMcp } from "./copilotcli-plugin-mcp.js";
 import { CortexcodeMcp } from "./cortexcode-mcp.js";
 import { CrushMcp } from "./crush-mcp.js";
 import { CursorMcp } from "./cursor-mcp.js";
@@ -37,9 +47,11 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
-import { FirebenderMcp } from "./firebender-mcp.js";
+import { FreehandMcp } from "./freehand-mcp.js";
+import { FxMcp } from "./fx-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
+import { GitlabduoPluginMcp } from "./gitlabduo-plugin-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
 import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
@@ -47,6 +59,8 @@ import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
+import { KimiCodePluginMcp } from "./kimi-code-plugin-mcp.js";
+import { KiroCliMcp } from "./kiro-cli-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
 import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
@@ -63,6 +77,7 @@ import { QodercnMcp } from "./qodercn-mcp.js";
 import { QwencodeMcp } from "./qwencode-mcp.js";
 import { ReasonixMcp } from "./reasonix-mcp.js";
 import { RooMcp } from "./roo-mcp.js";
+import { RovoMcp } from "./rovo-mcp.js";
 import { RovodevMcp } from "./rovodev-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import { TabnineMcp } from "./tabnine-mcp.js";
@@ -80,6 +95,7 @@ import { VibeMcp } from "./vibe-mcp.js";
 import { VibePluginMcp } from "./vibe-plugin-mcp.js";
 import { WarpMcp } from "./warp-mcp.js";
 import { WarpcliMcp } from "./warpcli-mcp.js";
+import { WarpfactoryMcp } from "./warpfactory-mcp.js";
 import { XumMcp } from "./xum-mcp.js";
 import { ZcodeMcp } from "./zcode-mcp.js";
 import { ZcodePluginMcp } from "./zcode-plugin-mcp.js";
@@ -126,8 +142,11 @@ type ToolMcpFactory = {
     supportsProject: boolean;
     /** Whether the tool supports global (user-level) MCP configuration */
     supportsGlobal: boolean;
-    /** Whether the tool supports enabledTools per MCP server */
-    supportsEnabledTools: boolean;
+    /**
+     * Whether the tool supports enabledTools per MCP server. A per-scope object
+     * covers a target whose project and global files differ in format.
+     */
+    supportsEnabledTools: boolean | { project: boolean; global: boolean };
     /** Whether the tool supports disabledTools per MCP server */
     supportsDisabledTools: boolean;
   };
@@ -148,6 +167,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       // Both are the plugin's registry-key defaults; see the note in
       // `src/constants/aiassistant-paths.ts`.
       class: AiassistantMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // `.aider-desk/mcp-servers.json` (project) and
+      // `~/.aider-desk/mcp-servers.json` (global), `{ "mcpServers": { ... } }`.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/mcp-servers.md
+      class: AiderdeskMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -224,8 +258,9 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "augmentcode-plugin",
     {
       // An Auggie plugin declares its servers in a Claude-style `.mcp.json`
-      // (`mcpServers`) at the plugin root. https://docs.augmentcode.com/cli/plugins
-      class: ClaudecodeMcp,
+      // (`mcpServers`) at the plugin root, with stdio servers converted as for
+      // `.augment/settings.json`. https://docs.augmentcode.com/cli/plugins
+      class: AugmentcodePluginMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: false,
@@ -246,6 +281,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "bb",
+    {
+      // bb (0.51.0+) forwards the servers of the thread folder's `.mcp.json`
+      // (Claude Code's format, shared with `claudecode`) to every ACP agent it
+      // runs. It has no file-based user-level MCP config, so project only.
+      // https://github.com/get-bb/bb/blob/main/docs/configuration.md#custom-acp-agents
+      class: BbMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
@@ -364,6 +415,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "codexcli-plugin",
+    {
+      // A Codex Agent Plugins bundle declares its servers in `mcp.json` at the
+      // plugin root, which has no tool filters (those live in the user's
+      // `config.toml` under `plugins.<plugin>.mcp_servers.<server>`).
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
     "commandcode",
     {
       // Command Code reads the project `.mcp.json` at the repository root and
@@ -374,6 +441,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "commandcode-plugin",
+    {
+      // A Command Code Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://commandcode.ai/docs/plugins
+      class: CommandcodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
@@ -397,8 +479,13 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       class: CopilotMcp,
       meta: {
         supportsProject: true,
-        supportsGlobal: false,
-        supportsEnabledTools: false,
+        // `~/.copilot/mcp-config.json`, shared with `copilotcli`.
+        supportsGlobal: true,
+        // The global portable file reads it as the `tools` allowlist (the same
+        // writer as `copilotcli`). The project `.mcp.json` is shared with
+        // Claude Code and the other targets writing it, none of which emit a
+        // tool filter there, so project mode keeps the shared pass-through.
+        supportsEnabledTools: { project: false, global: true },
         supportsDisabledTools: false,
       },
     },
@@ -413,6 +500,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // Emitted as the documented per-server `tools` allowlist. There is no
         // `disabledTools` counterpart upstream.
         supportsEnabledTools: true,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // A Copilot CLI Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
     },
@@ -513,15 +615,31 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
-    "firebender",
+    "freehand",
     {
-      // Firebender reads the `mcpServers` key of the project-root
-      // `firebender.json` and of `~/.firebender/firebender.json`. Per-server
-      // tool filters are not part of the documented entry shape.
-      // https://docs.firebender.com/api-reference/syntax
-      class: FirebenderMcp,
+      // Freehand reads MCP servers only from `mcp_servers` in the user settings
+      // file `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`): "A
+      // repository cannot add servers", so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#mcp-servers
+      class: FreehandMcp,
       meta: {
-        supportsProject: true,
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      // fx reads user MCP servers from `~/.fx/mcp.json`. In a project it reads
+      // the shared `.mcp.json`, which other targets (claudecode) already
+      // write, so this target is global-only.
+      // https://fx.sh/docs/capabilities/mcp.md
+      class: FxMcp,
+      meta: {
+        supportsProject: false,
         supportsGlobal: true,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
@@ -557,6 +675,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "gitlabduo-plugin",
+    {
+      // A GitLab Duo CLI plugin declares its servers in an Agent Plugins
+      // `mcp.json` at the plugin root, which has no tool filters.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
@@ -682,7 +815,8 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     // (project) and `~/.kiro/settings/mcp.json` (global).
     "kiro-cli",
     {
-      class: KiroMcp,
+      // `KiroCliMcp` only adds the `KIRO_HOME` relocation of the global file.
+      class: KiroCliMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -940,6 +1074,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "rovo",
+    {
+      // Rovo CLI reads user servers from `~/.rovo/mcp.json` (the file
+      // `rovo mcp` opens), with `disabledMcpServers` and `mcpConfigPath` in
+      // `~/.rovo/config.yml`. Global-only: no project folder is documented.
+      // https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
+      class: RovoMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
     "rovodev",
     {
       class: RovodevMcp,
@@ -1084,6 +1234,25 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "warpfactory",
+    {
+      // Warp Factories grants MCP servers to every worker through the
+      // `mcpServers` map of the factory definition's `factory/factory.yaml`
+      // (`command` / `args` / `env`, `url` / `headers`, or a Warp-managed
+      // `warpId`). The file is the team's factory settings: only
+      // `mcpServers` is rulesync's, the file is never created or deleted, and
+      // there is no global scope.
+      // https://docs.warp.dev/factories/mcp/
+      class: WarpfactoryMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
     "xum",
     {
       // Xum reads `~/.xum/mcp.jsonc` (user) and the repo override
@@ -1146,6 +1315,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         supportsProject: true,
         supportsGlobal: false,
         supportsEnabledTools: false,
+        supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "kimi-code-plugin",
+    {
+      // A Kimi Code plugin declares its servers inline under `mcpServers` in
+      // its manifest (`kimi.plugin.json`), with the same server schema as
+      // `.kimi-code/mcp.json`.
+      // https://moonshotai.github.io/kimi-code/en/customization/plugins.html#mcp-servers-in-plugins
+      class: KimiCodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: true,
         supportsDisabledTools: true,
       },
     },
@@ -1294,6 +1479,10 @@ export class McpProcessor extends FeatureProcessor {
   private readonly toolTarget: McpProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
@@ -1425,7 +1614,14 @@ export class McpProcessor extends FeatureProcessor {
     });
     // Strip MCP server fields unsupported by the target tool
     const fieldsToStrip: string[] = [];
-    if (!factory.meta.supportsEnabledTools) fieldsToStrip.push("enabledTools");
+    const { supportsEnabledTools } = factory.meta;
+    const enabledToolsSupported =
+      typeof supportsEnabledTools === "boolean"
+        ? supportsEnabledTools
+        : this.global
+          ? supportsEnabledTools.global
+          : supportsEnabledTools.project;
+    if (!enabledToolsSupported) fieldsToStrip.push("enabledTools");
     if (!factory.meta.supportsDisabledTools) fieldsToStrip.push("disabledTools");
     warnStrippedMcpServerFields({
       mcpServers: targetedRulesyncMcp.getJson().mcpServers,
@@ -1434,6 +1630,12 @@ export class McpProcessor extends FeatureProcessor {
       logger: this.logger,
     });
     const filteredRulesyncMcp = targetedRulesyncMcp.stripMcpServerFields(fieldsToStrip);
+    warnCopilotcliOidcNotWritten({
+      rulesyncMcp: targetedRulesyncMcp,
+      toolTarget: this.toolTarget,
+      global: this.global,
+      logger: this.logger,
+    });
 
     const toolMcp = await factory.class.fromRulesyncMcp({
       outputRoot: this.outputRoot,
@@ -1466,9 +1668,16 @@ export class McpProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const toolMcps = toolFiles.filter((file): file is ToolMcp => file instanceof ToolMcp);
 
-    const rulesyncMcps = toolMcps.map((toolMcp) => {
-      return toolMcp.toRulesyncMcp();
-    });
+    // `oidc` turns on Copilot CLI's OIDC token injection, so only Copilot
+    // CLI's own config may bring it into the canonical source.
+    const rulesyncMcps = toolMcps.map((toolMcp) =>
+      dropOidcImportedFromOtherTools({
+        rulesyncMcp: toolMcp.toRulesyncMcp(),
+        toolTarget: this.toolTarget,
+        global: this.global,
+        logger: this.logger,
+      }),
+    );
 
     return rulesyncMcps;
   }

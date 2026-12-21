@@ -942,6 +942,33 @@ describe("OmpPermissions", () => {
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"~/d"'));
   });
 
+  it("should warn when it skips a reserved bash pattern on import", () => {
+    const logger = createLogger();
+    const json = new OmpPermissions({
+      outputRoot: testDir,
+      relativeDirPath: ".omp",
+      relativeFilePath: "config.yml",
+      fileContent: [
+        "bash:",
+        "  patterns:",
+        "    - match: __proto__",
+        "      approval: deny",
+        "    - match: git *",
+        "      approval: allow",
+        "",
+      ].join("\n"),
+    })
+      .toRulesyncPermissions({ logger: logger as never })
+      .getJson();
+
+    expect(json.permission).toEqual({ bash: { "git *": "allow" } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping imported oh-my-pi permission rule for "bash" pattern "__proto__"',
+      ),
+    );
+  });
+
   it("should keep a prompt bash policy so a critical command cannot skip an ask rule", async () => {
     const logger = createLogger();
     const source = { bash: { "*": "allow", "rm *": "ask" } };
@@ -1062,5 +1089,39 @@ describe("OmpPermissions", () => {
       .getJson();
 
     expect(imported.permission).toEqual(source);
+  });
+});
+
+describe("OmpPermissions with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes config.yml at the agent directory root and imports into the rulesync home", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpPermissions.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: ".",
+      relativeFilePath: "config.yml",
+    });
+
+    const permissions = new OmpPermissions({
+      outputRoot: "/rulesync-home/.omp/profiles/work/agent",
+      relativeDirPath: ".",
+      relativeFilePath: "config.yml",
+      fileContent: "tools:\n  approval:\n    read: allow\n",
+      global: true,
+    });
+    expect(permissions.toRulesyncPermissions().getOutputRoot()).toBe("/rulesync-home");
+    expect(permissions.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
   });
 });

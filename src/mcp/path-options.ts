@@ -1,6 +1,8 @@
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { redactSourceForLog } from "../lib/source-credentials.js";
+
 /**
  * Rejects a path option an MCP caller passed unless it stays inside the
  * project (`process.cwd()`).
@@ -178,17 +180,22 @@ export async function assertFileSourceWithinCwd(source: string): Promise<void> {
   const rawPath = /^file:\/\/(\/.*)$/isu.exec(trimmed)?.[1];
   if (rawPath === undefined || /[?#\\]/u.test(rawPath)) {
     throw new Error(
-      `A file:// source must be a plain file:/// URL without a host, '?', '#' or '\\': ${trimmed}`,
+      `A file:// source must be a plain file:/// URL without a host, '?', '#' or '\\': ${redactSourceForLog(trimmed)}`,
     );
   }
   let path: string;
   try {
     path = decodeURIComponent(rawPath);
   } catch (error) {
-    throw new Error(`A file:// source has invalid percent-encoding: ${trimmed}`, { cause: error });
+    throw new Error(
+      `A file:// source has invalid percent-encoding: ${redactSourceForLog(trimmed)}`,
+      { cause: error },
+    );
   }
   if (path.includes("\0")) {
-    throw new Error(`A file:// source must not contain a NUL character: ${trimmed}`);
+    throw new Error(
+      `A file:// source must not contain a NUL character: ${redactSourceForLog(trimmed)}`,
+    );
   }
   // `file:///C:/repo` names `C:/repo` on Windows.
   if (process.platform === "win32" && /^\/[a-z]:/iu.test(path)) {

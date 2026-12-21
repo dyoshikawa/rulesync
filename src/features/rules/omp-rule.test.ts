@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { GajaecodeRule } from "./gajaecode-rule.js";
 import { OmpRule } from "./omp-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -199,5 +200,77 @@ describe("OmpRule", () => {
       expect(OmpRule.isTargetedByRulesyncRule(buildRule({ targets: ["*"] }))).toBe(true);
       expect(OmpRule.isTargetedByRulesyncRule(buildRule({ targets: ["pi"] }))).toBe(false);
     });
+  });
+});
+
+describe("OmpRule with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("drops the .omp/agent prefix in global scope when OMP_PROFILE is set", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpRule.getSettablePaths({ global: true })).toEqual({
+      root: { relativeDirPath: ".", relativeFilePath: "AGENTS.md" },
+      nonRoot: { relativeDirPath: "rules" },
+    });
+    expect(OmpRule.getSettablePaths({ global: false }).root.relativeDirPath).toBe(".omp");
+
+    process.env.OMP_PROFILE = "";
+    expect(OmpRule.getSettablePaths({ global: true }).root.relativeDirPath).toBe(
+      join(".omp", "agent"),
+    );
+  });
+
+  it("recognizes the relocated root file for deletion", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(
+      OmpRule.forDeletion({
+        relativeDirPath: ".",
+        relativeFilePath: "AGENTS.md",
+        global: true,
+      }).isRoot(),
+    ).toBe(true);
+  });
+
+  it("imports back into the rulesync home rather than the agent directory", () => {
+    process.env.OMP_PROFILE = "work";
+    const rule = new OmpRule({
+      outputRoot: "/rulesync-home/.omp/profiles/work/agent",
+      relativeDirPath: ".",
+      relativeFilePath: "AGENTS.md",
+      frontmatter: {},
+      body: "Root",
+      root: true,
+      global: true,
+    });
+    expect(rule.toRulesyncRule().getOutputRoot()).toBe("/rulesync-home");
+  });
+
+  it("leaves the Gajae-Code descendant on its own layout", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(GajaecodeRule.getSettablePaths({ global: true }).root.relativeDirPath).toBe(
+      join(".gjc", "agent"),
+    );
+    const rule = new GajaecodeRule({
+      outputRoot: "/rulesync-home",
+      relativeDirPath: join(".gjc", "agent"),
+      relativeFilePath: "AGENTS.md",
+      frontmatter: {},
+      body: "Root",
+      root: true,
+      global: true,
+    });
+    expect(rule.toRulesyncRule().getOutputRoot()).toBe("/rulesync-home");
   });
 });

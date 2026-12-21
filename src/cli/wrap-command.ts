@@ -10,6 +10,7 @@ import {
   warnOnConflictingFlags,
   withFallbackLoggerTarget,
 } from "../utils/logger.js";
+import { formatParseErrorSafely } from "../utils/parse-error.js";
 
 export function createLogger({
   name,
@@ -85,7 +86,11 @@ export function wrapCommand({
       });
     } catch (error) {
       const code = error instanceof CLIError ? error.code : errorCode;
-      const errorArg = error instanceof Error ? error : formatError(error);
+      // A YAML, TOML or JSON syntax error that was not wrapped on its way up
+      // still carries a code frame of the file (which may hold a credential)
+      // in its message and stack; hand the logger the safe text instead.
+      const errorArg =
+        formatParseErrorSafely(error) ?? (error instanceof Error ? error : formatError(error));
       logger.error(errorArg, code);
       process.exit(error instanceof CLIError ? error.exitCode : 1);
     }

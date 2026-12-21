@@ -22,6 +22,7 @@ import {
   getOutputStyleRuleOptionWarnings,
   isDirectMarkdownChild,
   isOutputStyleChannel,
+  quoteFrontmatterValueForWarning,
   resolveTopLevelOutputStyleStem,
 } from "./output-style-paths.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -210,11 +211,9 @@ function warnInvalidKeepCodingInstructions({
   filePath: string;
   value: unknown;
 }): void {
-  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
-  const truncated = shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
   warnWithFallback(
     undefined,
-    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${truncated} is not true or false; importing it as false, as Qwen Code treats it.`,
+    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${quoteFrontmatterValueForWarning(value)} is not true or false; importing it as false, as Qwen Code treats it.`,
   );
 }
 
@@ -509,28 +508,12 @@ export class QwencodeRule extends ToolRule {
    * only with `channel: output-style`.
    */
   static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
-    const warnings = getOutputStyleRuleOptionWarnings({
+    return getOutputStyleRuleOptionWarnings({
       rules,
       sectionKey: "qwencode",
+      checkKeepCodingInstructions: true,
       isTargetedByRulesyncRule: (rule) => this.isTargetedByRulesyncRule(rule),
     });
-    for (const rule of rules) {
-      const frontmatter = rule.getFrontmatter();
-      const section = frontmatter.qwencode;
-      if (
-        frontmatter.root ||
-        !section ||
-        section.channel === "output-style" ||
-        section["keep-coding-instructions"] === undefined ||
-        !this.isTargetedByRulesyncRule(rule)
-      ) {
-        continue;
-      }
-      warnings.push(
-        `${stripControlCharacters(rule.getRelativeFilePath())} sets qwencode.keep-coding-instructions, which is read only with qwencode.channel: output-style; ignoring it.`,
-      );
-    }
-    return warnings;
   }
 
   static async fromFile({

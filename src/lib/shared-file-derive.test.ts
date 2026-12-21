@@ -83,6 +83,21 @@ describe("shared-file write derivation", () => {
     ]);
   });
 
+  it("derives the Claude Code settings keys in their .claude form whatever CLAUDE_CONFIG_DIR says", () => {
+    const original = process.env.CLAUDE_CONFIG_DIR;
+    const baseline = deriveSharedFileWriters({ minWriters: 1 }).map((writer) => writer.key);
+    try {
+      process.env.CLAUDE_CONFIG_DIR = "/xcode/ClaudeAgentConfig";
+      const keys = deriveSharedFileWriters({ minWriters: 1 }).map((writer) => writer.key);
+      expect(keys).toEqual(baseline);
+      expect(keys).toContain(".claude/settings.json");
+      expect(keys).not.toContain("settings.json");
+    } finally {
+      if (original === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = original;
+    }
+  });
+
   it("orders every writer pair of every shared file by dependsOn edges", () => {
     const steps = deriveSharedWriteSteps();
     const orderIndex = new Map<Feature, number>(
@@ -172,6 +187,7 @@ describe("shared-file write derivation", () => {
         ".config/goose/config.yaml": [
           "commands",
           "mcp",
+          "models",
         ],
         ".config/mimocode/mimocode.json": [
           "mcp",
@@ -180,6 +196,7 @@ describe("shared-file write derivation", () => {
         ],
         ".config/opencode/opencode.json": [
           "mcp",
+          "models",
           "permissions",
           "rules",
         ],
@@ -203,10 +220,9 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
-        ".firebender/firebender.json": [
-          "ignore",
+        ".freehand/config.json": [
+          "hooks",
           "mcp",
-          "subagents",
         ],
         ".github/copilot/settings.json": [
           "hooks",
@@ -221,13 +237,22 @@ describe("shared-file write derivation", () => {
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
+        ],
+        ".junie/config.json": [
+          "hooks",
+          "models",
         ],
         ".kimi-code/config.toml": [
           "hooks",
           "mcp",
           "permissions",
+        ],
+        ".kimi-plugin/plugin.json": [
+          "hooks",
+          "mcp",
         ],
         ".kiro/agents/default.json": [
           "hooks",
@@ -241,6 +266,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
           "rules",
+        ],
+        ".pi/agent/settings.json": [
+          "models",
+          "permissions",
         ],
         ".poolside/settings.yaml": [
           "hooks",
@@ -261,6 +290,7 @@ describe("shared-file write derivation", () => {
         ".qwen/settings.json": [
           "hooks",
           "mcp",
+          "models",
           "permissions",
         ],
         ".reasonix/config.toml": [
@@ -279,8 +309,10 @@ describe("shared-file write derivation", () => {
         ],
         ".takt/config.yaml": [
           "checks",
+          "ignore",
           "mcp",
           "permissions",
+          "rules",
         ],
         ".vibe/config.toml": [
           "mcp",
@@ -289,20 +321,27 @@ describe("shared-file write derivation", () => {
         ".zcode/cli/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zcode/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zed/settings.json": [
           "ignore",
           "mcp",
           "permissions",
         ],
+        "AGENTS.md": [
+          "checks",
+          "rules",
+        ],
         "AppData/Local/hermes/config.yaml": [
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
         ],
@@ -310,6 +349,10 @@ describe("shared-file write derivation", () => {
           "ignore",
           "mcp",
           "permissions",
+        ],
+        "config.json": [
+          "hooks",
+          "mcp",
         ],
         "config.toml": [
           "hooks",
@@ -320,6 +363,7 @@ describe("shared-file write derivation", () => {
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
         ],
@@ -332,17 +376,17 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
-        "firebender.json": [
-          "ignore",
-          "mcp",
-          "subagents",
-        ],
         "kilo.json": [
           "mcp",
           "rules",
         ],
+        "kimi.plugin.json": [
+          "hooks",
+          "mcp",
+        ],
         "opencode.json": [
           "mcp",
+          "models",
           "permissions",
           "rules",
         ],

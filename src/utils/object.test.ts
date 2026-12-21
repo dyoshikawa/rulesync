@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { compact } from "./object.js";
+import { compact, withoutKeys } from "./object.js";
 
 describe("compact", () => {
   it("drops undefined and null values", () => {
@@ -13,5 +13,13 @@ describe("compact", () => {
 
   it("returns an empty object when all values are nullish", () => {
     expect(compact({ a: undefined, b: null })).toEqual({});
+  });
+});
+
+describe("withoutKeys", () => {
+  it("drops the given keys and keeps the rest", () => {
+    const value = { a: 1, b: 2, c: 3 };
+    expect(withoutKeys(value, ["a", "c"])).toEqual({ b: 2 });
+    expect(value).toEqual({ a: 1, b: 2, c: 3 });
   });
 });

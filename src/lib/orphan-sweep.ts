@@ -8,11 +8,18 @@ import type { Logger } from "../utils/logger.js";
 export type DeletedPath = { path: string; kind: "file" | "directory" };
 
 /**
- * A top-level key a write of a shared config file adds, changes or removes,
- * among the keys Rulesync owns outright there; `path` is relative to the
- * output root like {@link DeletedPath.path}.
+ * A key a write of a shared config file adds, changes or removes: a top-level
+ * key Rulesync owns outright there, or a key below the top level of one it
+ * merges into. `keyPath` names it as segments from the document root, and
+ * `key` is its first segment; `path` is relative to the output root like
+ * {@link DeletedPath.path}.
  */
-export type KeyOperation = { action: "write" | "delete"; path: string; key: string };
+export type KeyOperation = {
+  action: "write" | "delete";
+  path: string;
+  key: string;
+  keyPath: readonly string[];
+};
 
 /**
  * What a deferred sweep wrote rather than deleted (or would, under
@@ -108,14 +115,23 @@ export type OrphanSweepPlan = {
    * (or, under `--dry-run`/`--check`, would have deleted), and `reportWritten`
    * the files it rewrote instead. Both are attributed to the feature of the
    * {@link forFeature} view the sweep was deferred through.
+   * `reportFailedRemoval` says whether the sweep could not delete a path it
+   * decided on (see {@link hasFailedRemoval}).
    */
   defer(params: {
     sweep: () => Promise<boolean>;
     reportDeleted?: () => readonly DeletedPath[];
     reportWritten?: () => SweepWrites;
+    reportFailedRemoval?: () => boolean;
   }): void;
   /** Run the deferred sweeps in registration order; true if anything changed. */
   run(): Promise<boolean>;
+  /**
+   * True once a sweep that already ran could not delete a file or directory it
+   * decided on: it warned about it, and the path is not among the deletions
+   * {@link getDeletedPathsByFeature} reports.
+   */
+  hasFailedRemoval(): boolean;
   /**
    * A view of this plan whose deferred sweeps report their deletions under
    * `feature`. Every other method acts on the shared plan unchanged.
@@ -143,8 +159,26 @@ export type OrphanSweepPlan = {
    */
   recordKeyOperations(operations: readonly KeyOperation[]): void;
   /**
+   * Record files a write removed instead of writing (or, under
+   * `--dry-run`/`--check`, would remove), attributed to the feature of the
+   * {@link forFeature} view they were recorded through and reported through
+   * {@link getDeletedPathsByFeature} beside the sweeps' deletions.
+   */
+  recordDeletedPaths(deleted: readonly DeletedPath[]): void;
+  /**
+   * Record files whose write was refused (see `AiFile.describeWriteRefusal`):
+   * left as they are, although they are not what this run would make them.
+   * Attributed to the feature of the {@link forFeature} view they were
+   * recorded through, like {@link recordDeletedPaths}.
+   */
+  recordRefusedPaths(paths: readonly string[]): void;
+  /**
+   * The recorded refused paths, keyed by feature, each listed once and sorted.
+   */
+  getRefusedPathsByFeature(): ReadonlyMap<string, readonly string[]>;
+  /**
    * The recorded key operations, keyed by feature and sorted within each by
-   * path and then key, so two previews of the same tree list them identically.
+   * path and then key path, so two previews of the same tree list them identically.
    */
   getKeyOperationsByFeature(): ReadonlyMap<string, readonly KeyOperation[]>;
 };
@@ -153,16 +187,41 @@ type DeferredSweep = {
   sweep: () => Promise<boolean>;
   reportDeleted?: () => readonly DeletedPath[];
   reportWritten?: () => SweepWrites;
+  reportFailedRemoval?: () => boolean;
   feature?: string;
 };
+
+/**
+ * Order key operations by path, then key path segment by segment, a key
+ * before the keys below it, so two previews of the same tree list them
+ * identically.
+ */
+function compareKeyOperations(a: KeyOperation, b: KeyOperation): number {
+  const left = [a.path, ...a.keyPath];
+  const right = [b.path, ...b.keyPath];
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const l = left[index]!;
+    const r = right[index]!;
+    if (l !== r) return l < r ? -1 : 1;
+  }
+  return left.length - right.length;
+}
 
 export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): OrphanSweepPlan {
   const generatedPaths = new Set<string>();
   const generatedTrees = new Set<string>();
   const deferredSweeps: DeferredSweep[] = [];
+  let failedRemoval = false;
   const deletedPathsByFeature = new Map<string, DeletedPath[]>();
   const sweepWrittenPathsByFeature = new Map<string, string[]>();
   const keyOperationsByFeature = new Map<string, KeyOperation[]>();
+  const refusedPathsByFeature = new Map<string, string[]>();
+  const addDeletedPaths = (feature: string, deleted: readonly DeletedPath[]): void => {
+    if (deleted.length === 0) return;
+    const existing = deletedPathsByFeature.get(feature) ?? [];
+    existing.push(...deleted);
+    deletedPathsByFeature.set(feature, existing);
+  };
   const addKeyOperations = (feature: string, operations: readonly KeyOperation[]): void => {
     if (operations.length === 0) return;
     const existing = keyOperationsByFeature.get(feature) ?? [];
@@ -277,20 +336,22 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
       );
       return items.filter((_, index) => !claimed[index]);
     },
-    defer({ sweep, reportDeleted, reportWritten }) {
-      deferredSweeps.push({ sweep, reportDeleted, reportWritten });
+    defer({ sweep, reportDeleted, reportWritten, reportFailedRemoval }) {
+      deferredSweeps.push({ sweep, reportDeleted, reportWritten, reportFailedRemoval });
     },
     async run() {
       let hasDiff = false;
-      for (const { sweep, reportDeleted, reportWritten, feature } of deferredSweeps) {
+      for (const {
+        sweep,
+        reportDeleted,
+        reportWritten,
+        reportFailedRemoval,
+        feature,
+      } of deferredSweeps) {
         if (await sweep()) hasDiff = true;
+        if (reportFailedRemoval?.() === true) failedRemoval = true;
         if (feature === undefined) continue;
-        const deleted = reportDeleted?.() ?? [];
-        if (deleted.length > 0) {
-          const existing = deletedPathsByFeature.get(feature) ?? [];
-          existing.push(...deleted);
-          deletedPathsByFeature.set(feature, existing);
-        }
+        addDeletedPaths(feature, reportDeleted?.() ?? []);
         const written = reportWritten?.();
         if (written !== undefined && written.paths.length > 0) {
           const existing = sweepWrittenPathsByFeature.get(feature) ?? [];
@@ -302,26 +363,57 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
       deferredSweeps.length = 0;
       return hasDiff;
     },
+    hasFailedRemoval() {
+      return failedRemoval;
+    },
     forFeature(feature) {
       return {
         ...plan,
-        defer({ sweep, reportDeleted, reportWritten }) {
-          deferredSweeps.push({ sweep, reportDeleted, reportWritten, feature });
+        defer({ sweep, reportDeleted, reportWritten, reportFailedRemoval }) {
+          deferredSweeps.push({
+            sweep,
+            reportDeleted,
+            reportWritten,
+            reportFailedRemoval,
+            feature,
+          });
         },
         recordKeyOperations(operations) {
           addKeyOperations(feature, operations);
+        },
+        recordDeletedPaths(deleted) {
+          addDeletedPaths(feature, deleted);
+        },
+        recordRefusedPaths(paths) {
+          if (paths.length === 0) return;
+          refusedPathsByFeature.set(feature, [
+            ...(refusedPathsByFeature.get(feature) ?? []),
+            ...paths,
+          ]);
         },
       };
     },
     // Like a deferred sweep's deletions, operations recorded outside a
     // feature view have no feature to be reported under.
     recordKeyOperations() {},
+    recordDeletedPaths() {},
+    recordRefusedPaths() {},
+    getRefusedPathsByFeature() {
+      return new Map(
+        [...refusedPathsByFeature].map(([feature, paths]) => [
+          feature,
+          [...new Set(paths)].toSorted(),
+        ]),
+      );
+    },
     getKeyOperationsByFeature() {
       return new Map(
         [...keyOperationsByFeature].map(([feature, operations]) => {
-          // Keyed path-first so the sort below orders by path, then key.
-          const unique = new Map(operations.map((op) => [`${op.path}\0${op.key}`, op] as const));
-          return [feature, [...unique.keys()].toSorted().map((key) => unique.get(key)!)];
+          // JSON-encoded so no key name can make two key paths collide.
+          const unique = new Map(
+            operations.map((op) => [JSON.stringify([op.path, ...op.keyPath]), op] as const),
+          );
+          return [feature, [...unique.values()].toSorted(compareKeyOperations)];
         }),
       );
     },

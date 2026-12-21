@@ -50,7 +50,10 @@ describe("GrokbuildIgnore", () => {
       ["tmp/", ["**/tmp/**"]],
       ["/secrets", ["secrets"]],
       ["//secrets", ["secrets"]],
-      ["/build/", ["build"]],
+      ["/build/", ["build/"]],
+      ["/build//", ["build/"]],
+      ["secrets/data/", ["secrets/data/"]],
+      ["/node_modules/", ["node_modules/"]],
       ["config/secrets.json", ["config/secrets.json"]],
       ["certs/**/*.key", ["certs/**/*.key", "certs/**/*.key/**"]],
       ["**/.ssh", ["**/.ssh", "**/.ssh/**"]],
@@ -67,6 +70,7 @@ describe("GrokbuildIgnore", () => {
       ["*.{pem,key}", /brace/],
       ["foo\\ bar*", /backslash/],
       ["a//b", /empty path segments/],
+      ["a//b/", /empty path segments/],
       ["../outside", /`\.` and `\.\.`/],
       ["**.log", /whole path segment/],
       ["logs/foo**", /whole path segment/],
@@ -260,7 +264,8 @@ describe("GrokbuildIgnore", () => {
           "[profiles.rulesync]",
           "deny = [",
           '  "**/*.pem", "**/*.pem/**", "**/tmp", "**/cache/**", "**/*.log/**", "secrets",',
-          '  "config/secrets.json", "/etc/shadow", "!keep", "#note", "**/a/b",',
+          '  "config/secrets.json", "/etc/shadow", "!keep", "#note", "**/a/b", "build/",',
+          '  "secrets/data/",',
           "]",
           "",
         ].join("\n"),
@@ -272,23 +277,33 @@ describe("GrokbuildIgnore", () => {
       expect(rulesyncIgnore.getRelativeDirPath()).toBe(RULESYNC_RELATIVE_DIR_PATH);
       expect(rulesyncIgnore.getRelativeFilePath()).toBe(RULESYNC_AIIGNORE_FILE_NAME);
       expect(rulesyncIgnore.getFileContent()).toBe(
-        ["*.pem", "tmp", "cache/", "*.log/", "/secrets", "config/secrets.json", "**/a/b"].join(
-          "\n",
-        ),
+        [
+          "*.pem",
+          "tmp",
+          "cache/",
+          "*.log/",
+          "/secrets",
+          "config/secrets.json",
+          "**/a/b",
+          "/build/",
+          "secrets/data/",
+        ].join("\n"),
       );
     });
 
     it("should round-trip generated entries back to equivalent patterns", async () => {
       const generated = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
-        rulesyncIgnore: rulesyncIgnoreOf("*.pem\n*.log/\n/secrets\nconfig/app.key\n"),
+        rulesyncIgnore: rulesyncIgnoreOf(
+          "*.pem\n*.log/\n/secrets\nconfig/app.key\n/build/\nsecrets/data/\n",
+        ),
       });
       await writeFileContent(generated.getFilePath(), generated.getFileContent());
 
       const imported = await GrokbuildIgnore.fromFile({ outputRoot: testDir });
 
       expect(imported.toRulesyncIgnore().getFileContent()).toBe(
-        "*.pem\n*.log/\n/secrets\nconfig/app.key",
+        "*.pem\n*.log/\n/secrets\nconfig/app.key\n/build/\nsecrets/data/",
       );
       expect(await readFileContent(generated.getFilePath())).toContain("[profiles.rulesync]");
     });

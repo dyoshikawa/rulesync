@@ -2,7 +2,11 @@ import { basename, join } from "node:path";
 
 import { z } from "zod/mini";
 
-import { JUNIE_AGENTS_DIR_PATH, JUNIE_ALT_AGENTS_DIR_PATH } from "../../constants/junie-paths.js";
+import {
+  JUNIE_AGENTS_DIR_PATH,
+  JUNIE_ALT_AGENTS_DIR_PATH,
+  JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+} from "../../constants/junie-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
@@ -12,8 +16,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import { firstNonHeadingParagraph } from "../../utils/markdown-paragraph.js";
-import { truncateText } from "../../utils/truncate.js";
+import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -52,6 +55,9 @@ export const JunieSubagentFrontmatterSchema = z.looseObject({
   model: z.optional(z.string()),
   permissionMode: z.optional(z.string()),
   reasoningLevel: z.optional(z.string()),
+  // Accepted by Junie as an alias of `reasoningLevel`, and preferred when both
+  // are set. Import folds it into `reasoningLevel` (see `toRulesyncSubagent`).
+  effort: z.optional(z.string()),
   maxTurns: z.optional(z.number()),
   // Agent Skills the subagent should utilize.
   skills: z.optional(z.union([z.string(), z.array(z.string())])),
@@ -60,32 +66,6 @@ export const JunieSubagentFrontmatterSchema = z.looseObject({
 });
 
 export type JunieSubagentFrontmatter = z.infer<typeof JunieSubagentFrontmatterSchema>;
-
-/** Junie truncates a body-derived subagent description to this many characters. */
-const JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH = 1024;
-
-/**
- * Junie's fallback when a subagent's frontmatter has no `description`: the
- * first non-heading paragraph of the body, truncated to 1,024 characters.
- * Returns `undefined` when the body has no such paragraph.
- *
- * @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
- */
-function deriveDescriptionFromBody(body: string): string | undefined {
-  const paragraph = firstNonHeadingParagraph(body);
-  if (paragraph === "") return undefined;
-  return truncateText({
-    text: paragraph,
-    maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
-    suffix: "",
-  });
-}
-
-function isMissingDescription(value: unknown): boolean {
-  return (
-    value === undefined || value === null || (typeof value === "string" && value.trim() === "")
-  );
-}
 
 /**
  * Junie's fallback subagent name: the file name without its `.agent.md` or
@@ -187,10 +167,14 @@ export class JunieSubagent extends ToolSubagent {
 
   toRulesyncSubagent(): RulesyncSubagent {
     // `name` is resolved (and normalized) by `getNormalizedName()` below.
-    const { name: _name, description, ...restFields } = this.frontmatter;
+    const { name: _name, description, effort, ...restFields } = this.frontmatter;
 
+    // Junie reads `effort` as an alias of `reasoningLevel` that wins when both
+    // are set, so import keeps the one value Junie uses, under the documented
+    // name.
     const junieSection: Record<string, unknown> = {
       ...restFields,
+      ...(effort !== undefined && { reasoningLevel: effort }),
     };
 
     const rulesyncFrontmatter: RulesyncSubagentFrontmatter = {
@@ -215,12 +199,13 @@ export class JunieSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const junieSection = this.filterToolSpecificSection(rulesyncFrontmatter.junie ?? {}, [
-      "name",
-      "description",
-    ]);
+    const junieSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "junie", logger }),
+      ["name", "description"],
+    );
 
     const rawJunieFrontmatter = {
       name: rulesyncFrontmatter.name,
@@ -293,9 +278,12 @@ export class JunieSubagent extends ToolSubagent {
     // applied before validation rather than failing a subagent Junie loads fine.
     let frontmatter = parsedFrontmatter;
     // A YAML null (`description:`) or a blank string counts as missing too.
-    if (isRecord(frontmatter) && isMissingDescription(frontmatter.description)) {
+    if (isRecord(frontmatter) && isMissingText(frontmatter.description)) {
       const { description: _missing, ...rest } = frontmatter;
-      const derived = deriveDescriptionFromBody(content);
+      const derived = deriveDescriptionFromBody({
+        body: content,
+        maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+      });
       frontmatter = derived === undefined ? rest : { ...rest, description: derived };
     }
 

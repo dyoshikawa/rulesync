@@ -113,6 +113,135 @@ describe("KiroIdeHooks", () => {
     });
   });
 
+  it("maps preCompact and postCompact to PreCompact and PostCompact and round-trips them", async () => {
+    const logger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          preCompact: [{ command: ".rulesync/hooks/snapshot.sh" }],
+          postCompact: [{ type: "prompt", prompt: "Restore the task list." }],
+        },
+      }),
+    });
+
+    const hooks = await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger,
+    });
+
+    const parsed = JSON.parse(hooks.getFileContent());
+    expect(parsed.hooks).toEqual([
+      {
+        name: "PreCompact",
+        trigger: "PreCompact",
+        action: { type: "command", command: ".rulesync/hooks/snapshot.sh" },
+        enabled: true,
+      },
+      {
+        name: "PostCompact",
+        trigger: "PostCompact",
+        action: { type: "agent", prompt: "Restore the task list." },
+        enabled: true,
+      },
+    ]);
+    // Both products run the compaction triggers, so kiro-ide has nothing to warn about.
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    const canonical = hooks.toRulesyncHooks().getJson();
+    expect(canonical.hooks.preCompact?.[0]).toMatchObject({
+      command: ".rulesync/hooks/snapshot.sh",
+    });
+    expect(canonical.hooks.postCompact?.[0]).toMatchObject({
+      type: "prompt",
+      prompt: "Restore the task list.",
+    });
+  });
+
+  it("keeps a matcher on PreCompact / PostCompact and warns that the IDE docs do not cover it", async () => {
+    const logger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          preCompact: [{ command: "./snapshot.sh", matcher: "auto" }],
+          postCompact: [{ command: "./restore.sh", matcher: "^manual$" }],
+        },
+      }),
+    });
+
+    const hooks = await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger,
+    });
+
+    const parsed = JSON.parse(hooks.getFileContent());
+    expect(parsed.hooks).toEqual([
+      expect.objectContaining({ trigger: "PreCompact", matcher: "auto" }),
+      expect.objectContaining({ trigger: "PostCompact", matcher: "^manual$" }),
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Kiro IDE\'s docs do not say whether it filters "PreCompact", "PostCompact" hooks by `matcher`',
+      ),
+    );
+  });
+
+  it("does not warn about compaction hooks without a matcher", async () => {
+    const logger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: { preCompact: [{ command: "./snapshot.sh" }] },
+      }),
+    });
+
+    await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("imports a matcher on PreCompact back into the canonical hook", () => {
+    const hooks = new KiroIdeHooks({
+      outputRoot: testDir,
+      relativeDirPath: join(".kiro", "hooks"),
+      relativeFilePath: "rulesync.json",
+      fileContent: JSON.stringify({
+        version: "v1",
+        hooks: [
+          {
+            name: "snapshot",
+            trigger: "PreCompact",
+            matcher: "^manual$",
+            action: { type: "command", command: "./snapshot.sh" },
+          },
+        ],
+      }),
+    });
+
+    const canonical = hooks.toRulesyncHooks().getJson();
+    expect(canonical.hooks.preCompact?.[0]).toMatchObject({
+      command: "./snapshot.sh",
+      matcher: "^manual$",
+    });
+  });
+
   it("skips a prompt hook on PermissionRequest with a warning", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",

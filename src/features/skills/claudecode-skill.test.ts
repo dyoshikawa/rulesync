@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -12,6 +13,7 @@ import {
   ClaudecodeSkill,
   type ClaudecodeSkillFrontmatter,
   ClaudecodeSkillFrontmatterSchema,
+  checkNestedSkillsRoot,
   deriveNestedSkillPaths,
 } from "./claudecode-skill.js";
 import { RulesyncSkill, type RulesyncSkillFrontmatterInput } from "./rulesync-skill.js";
@@ -720,6 +722,155 @@ describe("ClaudecodeSkill", () => {
     });
   });
 
+  // The nested scan follows no symbolic link and, since globby 17, reports every
+  // directory under its own name, so these paths are handed to the check directly:
+  // what it guards against is where a reported path leads, however it was spelled.
+  describe("checkNestedSkillsRoot", () => {
+    it("should accept a nested skills directory inside the project", async () => {
+      const outputRoot = join(testDir, "project");
+      const dirPath = join(outputRoot, "apps", "web", ".claude", "skills");
+      await ensureDir(dirPath);
+
+      expect(await checkNestedSkillsRoot({ outputRoot, dirPath })).toEqual({
+        realRelativeDirPath: "apps/web/.claude/skills",
+      });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a directory name holding a backslash",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        const dirPath = join(outputRoot, "back\\slash", ".claude", "skills");
+        await ensureDir(dirPath);
+
+        expect(await checkNestedSkillsRoot({ outputRoot, dirPath })).toEqual({
+          reason: expect.stringContaining("contains a backslash"),
+        });
+      },
+    );
+
+    it("should refuse a path nothing on disk answers to", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(outputRoot);
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "missing", ".claude", "skills"),
+        }),
+      ).toEqual({ reason: expect.stringContaining("could not be read") });
+    });
+
+    it("should refuse a path that climbs out of the project", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(join(outputRoot, "x"));
+      await ensureDir(join(testDir, "outside", ".claude", "skills"));
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "x", "..", "..", "outside", ".claude", "skills"),
+        }),
+      ).toEqual({ reason: "it resolves outside the project." });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a path that leads out of the project through a link",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        const outsideDir = join(testDir, "outside-home");
+        await ensureDir(join(outsideDir, ".claude", "skills"));
+        await ensureDir(join(outputRoot, "a"));
+        await symlink(outsideDir, join(outputRoot, "a", "b"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", "b", ".claude", "skills"),
+          }),
+        ).toEqual({ reason: "it resolves outside the project." });
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a path that leads into an excluded tree through a link",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "node_modules", "pkg", ".claude", "skills"));
+        await ensureDir(join(outputRoot, "a"));
+        await symlink(join(outputRoot, "node_modules", "pkg"), join(outputRoot, "a", "b"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", "b", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: expect.stringContaining(
+            'it resolves inside "node_modules", which the nested scan excludes',
+          ),
+        });
+      },
+    );
+
+    it("should refuse a path that folds into a root-only excluded directory", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(join(outputRoot, "x"));
+      await ensureDir(join(outputRoot, "dist", ".claude", "skills"));
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "x", "..", "dist", ".claude", "skills"),
+        }),
+      ).toEqual({
+        reason: expect.stringContaining(
+          'it resolves inside "dist", which the nested scan excludes',
+        ),
+      });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a skills link that resolves to no skills directory",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "node_modules", "skills"));
+        await ensureDir(join(outputRoot, "a", ".claude"));
+        await symlink(
+          join(outputRoot, "node_modules", "skills"),
+          join(outputRoot, "a", ".claude", "skills"),
+        );
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: 'it resolves to "node_modules/skills", which is not a .claude/skills directory.',
+        });
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a skills link that resolves onto the project root",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "a", ".claude"));
+        await symlink(outputRoot, join(outputRoot, "a", ".claude", "skills"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: "it resolves to the project root, which is not a .claude/skills directory.",
+        });
+      },
+    );
+  });
+
   describe("deriveNestedSkillPaths", () => {
     it("should derive a subtree glob from a nested root", () => {
       expect(deriveNestedSkillPaths(join("apps", "web", ".claude", "skills"))).toEqual([
@@ -798,6 +949,26 @@ describe("ClaudecodeSkill", () => {
       });
 
       expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("warns when the generated frontmatter is over Claude Code's 64 KB load limit", () => {
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const rulesyncSkill = new RulesyncSkill({
+        dirName: "huge",
+        frontmatter: { name: "huge", description: "x".repeat(70_000) },
+        body: "b",
+      });
+
+      const claudecodeSkill = ClaudecodeSkill.fromRulesyncSkill({ rulesyncSkill, logger });
+      ClaudecodeSkill.fromRulesyncSkill({ rulesyncSkill, global: true, logger });
+
+      expect(claudecodeSkill.getDirName()).toBe("huge");
+      // Only the project-scope copy warns; user-scope files are not limited.
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Claude Code skill "huge": its frontmatter is'),
+      );
     });
 
     it("should convert from RulesyncSkill without claudecode config", () => {
@@ -1354,7 +1525,7 @@ This is the skill body.`;
       expect(skill.getBody()).toBe("This is the skill body.");
     });
 
-    it("should warn about an empty description", async () => {
+    it("should report an empty description to its caller", async () => {
       // The diagnostic lives in the shared loader, so every target that reads a
       // skill directory reports it — not only the Agent Skills targets.
       const skillDir = join(testDir, ".claude", "skills", "empty-description-skill");
@@ -1364,16 +1535,19 @@ This is the skill body.`;
         ["---", "name: empty-description-skill", 'description: ""', "---", "", "Body."].join("\n"),
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
       const skill = await ClaudecodeSkill.fromDir({
         outputRoot: testDir,
         dirName: "empty-description-skill",
+        onEmptyDescription,
       });
 
       expect(skill.getBody()).toBe("Body.");
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("`description` is required and must not be empty"),
-      );
+      // The loader reports the fact and stays quiet: only the processor knows
+      // whether the skill is imported in the end, so the warning is its to give.
+      expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it("should load skill with allowed-tools", async () => {

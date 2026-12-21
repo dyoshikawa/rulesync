@@ -14,3 +14,11 @@ export function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {
   }
   return result as Partial<T>;
 }
+
+/** A shallow copy of `value` without the given keys. */
+export function withoutKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+}

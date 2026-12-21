@@ -31,13 +31,9 @@ export class MimocodeMcp extends OpencodeMcp {
   ];
 
   /**
-   * MiMo Code resolves a relative `instructions` entry against the project
-   * directory, not the config directory, so a global rule is written as a
-   * `~/`-rooted path (which MiMo Code expands to the home directory).
-   *
-   * @see https://github.com/XiaomiMiMo/MiMo-Code/blob/main/packages/cli/src/session/instruction.ts
+   * MiMo Code entries were always written `~/`-rooted, so a global
+   * `memories/...` entry is the user's (resolved against the project) and is
+   * not owned by rulesync.
    */
-  protected static override toGlobalInstructionEntry({ path }: { path: string }): string {
-    return `~/${path}`;
-  }
+  protected static override readonly legacyGlobalInstructionPrefixes: readonly string[] = [];
 }

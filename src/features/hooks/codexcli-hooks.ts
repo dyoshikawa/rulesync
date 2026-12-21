@@ -19,6 +19,8 @@ import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
@@ -31,9 +33,13 @@ import {
 } from "./tool-hooks-converter.js";
 import {
   ToolHooks,
+  type ToolHooksFromFileParams,
   type ToolHooksFromRulesyncHooksParams,
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
+
+/** The `[hooks]` sub-table of a Codex `config.toml` that is not a hook event. */
+const CODEXCLI_HOOKS_STATE_KEY = "state";
 
 /**
  * Canonical events whose Codex hooks never block, so Codex ignores
@@ -69,10 +75,18 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   ],
   // `additionalContextLimit` is the token threshold above which Codex saves the
   // hook's additional context to a file and passes the path instead of the text
-  // (default 2500). Per-handler field of `.codex/hooks.json` on command
-  // handlers, same name on either side. https://learn.chatgpt.com/docs/hooks
+  // (default 2500). Per-handler field of `.codex/hooks.json`, same name on
+  // either side. Command handlers have taken it from the start; `mcp_tool`
+  // handlers accept it since rust-v0.174.0 (openai/codex#63922) with a
+  // 1..=10000 range, see `describeMcpContextLimitClamp`.
+  // https://learn.chatgpt.com/docs/hooks
+  // https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/hooks.rs
   numberPassthroughFields: [
-    { canonical: "additionalContextLimit", tool: "additionalContextLimit", commandOnly: true },
+    {
+      canonical: "additionalContextLimit",
+      tool: "additionalContextLimit",
+      hookTypes: new Set(["command", "mcp_tool"]),
+    },
   ],
   // `async` runs a command hook in the background while Codex continues, with
   // the same input, matcher, trust review and timeout handling as a
@@ -155,19 +169,60 @@ function describeRejectedHandler(handler: Record<string, unknown>): string | und
 }
 
 /**
+ * The upper bound Codex puts on `additionalContextLimit` for `mcp_tool`
+ * handlers (`MAX_MCP_HOOK_CONTEXT_TOKENS`).
+ * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/hooks.rs
+ */
+const CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS = 10_000;
+
+/**
+ * Why the tool will not use this `mcp_tool` handler's `additionalContextLimit`
+ * as written, or `undefined` when it will. On `mcp_tool` handlers Codex takes
+ * 1..=10000 and replaces `0` or anything above 10000 with 10000 and a warning
+ * (openai/codex#63922), unlike `command` handlers where `0` turns spilling
+ * off. The value is still written as authored; this only explains the clamp.
+ * `toolName` names the tool in the explanation, since the handler filter is
+ * shared with the other tools that read a Codex-shaped `hooks.json`.
+ */
+function describeMcpContextLimitClamp({
+  handler,
+  toolName,
+}: {
+  handler: Record<string, unknown>;
+  toolName: string;
+}): string | undefined {
+  const limit = handler.additionalContextLimit;
+  if (handler.type !== "mcp_tool" || typeof limit !== "number") {
+    return undefined;
+  }
+  if (limit >= 1 && limit <= CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS) {
+    return undefined;
+  }
+  return (
+    `its "additionalContextLimit" ${limit} is outside the 1..=${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} ` +
+    `range ${toolName} accepts on "mcp_tool" hooks, so ${toolName} warns and uses ${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} instead`
+  );
+}
+
+/**
  * Drop the generated handlers Codex would refuse to load (or could never
  * run), and warn about the `mcp_tool` ones Codex loads but skips (`SessionEnd`
- * MCP hooks are skipped with a startup warning). Matcher groups left without
+ * MCP hooks are skipped with a startup warning) or whose
+ * `additionalContextLimit` Codex clamps. Matcher groups left without
  * handlers are removed. https://learn.chatgpt.com/docs/hooks
  */
 function filterCodexHandlers({
   hooks,
   toolLabel,
+  toolName,
   describeRejected,
   logger,
 }: {
   hooks: Record<string, unknown[]>;
+  /** The target the warnings are about (`Codex CLI`, `Codex CLI plugin`). */
   toolLabel: string;
+  /** The program whose behavior the warnings explain (`Codex`). */
+  toolName: string;
   describeRejected: (handler: Record<string, unknown>) => string | undefined;
   logger?: Logger;
 }): Record<string, unknown[]> {
@@ -189,6 +244,10 @@ function filterCodexHandlers({
           );
           return false;
         }
+        const clamp = describeMcpContextLimitClamp({ handler, toolName });
+        if (clamp !== undefined) {
+          logger?.warn(`A "mcp_tool" hook on ${toolLabel} "${eventName}": ${clamp}.`);
+        }
         if (eventName === "SessionEnd" && handler.type === "mcp_tool") {
           skippedSessionEndTools.push(`${String(handler.server)}/${String(handler.tool)}`);
         }
@@ -204,7 +263,7 @@ function filterCodexHandlers({
   }
   if (skippedSessionEndTools.length > 0) {
     logger?.warn(
-      `Codex CLI skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
+      `${toolName} skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
     );
   }
   return result;
@@ -225,6 +284,7 @@ export async function buildCodexStyleHooksFile({
   toolOverrideHooks,
   converterConfig,
   toolLabel,
+  toolName,
   describeRejected = describeRejectedHandler,
   preserveUnowned,
   logger,
@@ -235,7 +295,13 @@ export async function buildCodexStyleHooksFile({
   rulesyncHooks: RulesyncHooks;
   toolOverrideHooks: HooksConfig["hooks"] | undefined;
   converterConfig: ToolHooksConverterConfig;
+  /** The target the warnings are about (`Codex CLI`, `OpenBitFun`). */
   toolLabel: string;
+  /**
+   * The program whose loading behavior the warnings explain: `Codex` for the
+   * Codex CLI target and plugin, `OpenBitFun` for OpenBitFun.
+   */
+  toolName: string;
   /**
    * Why the tool would refuse to load (or could never run) a generated
    * handler, or `undefined` when it is fine; such handlers are dropped with a
@@ -255,6 +321,7 @@ export async function buildCodexStyleHooksFile({
       logger,
     }),
     toolLabel,
+    toolName,
     describeRejected,
     logger,
   });
@@ -292,6 +359,52 @@ export function codexStyleHooksToRulesyncContent({
 }
 
 /**
+ * The hook event arrays declared inline under `[hooks]` in a parsed Codex
+ * `config.toml` (`[[hooks.<Event>]]` matcher groups, the same shape as the
+ * `hooks` object of `hooks.json`). `[hooks.state]` is not an event: it holds
+ * the per-hook trust and enabled state Codex records in the user config, so it
+ * is skipped, as is any event without matcher groups.
+ * @see https://learn.chatgpt.com/docs/hooks
+ */
+function getInlineConfigTomlHooks(configToml: unknown): Record<string, unknown[]> {
+  if (!isPlainObject(configToml) || !isPlainObject(configToml.hooks)) {
+    return {};
+  }
+  const result: Record<string, unknown[]> = {};
+  for (const [eventName, groups] of Object.entries(configToml.hooks)) {
+    if (
+      eventName === CODEXCLI_HOOKS_STATE_KEY ||
+      PROTOTYPE_POLLUTION_KEYS.has(eventName) ||
+      !Array.isArray(groups) ||
+      groups.length === 0
+    ) {
+      continue;
+    }
+    result[eventName] = groups;
+  }
+  return result;
+}
+
+/**
+ * Read the inline `[hooks]` events of `.codex/config.toml`, or an empty object
+ * when the file is missing or is not valid TOML (the features that own the
+ * rest of that file report a parse error themselves).
+ */
+async function readInlineConfigTomlHooks(outputRoot: string): Promise<Record<string, unknown[]>> {
+  const content = await readFileContentOrNull(
+    join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME),
+  );
+  if (content === null) {
+    return {};
+  }
+  try {
+    return getInlineConfigTomlHooks(smolToml.parse(content));
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Build the content for `.codex/config.toml`, cleaning up the deprecated `codex_hooks` key.
  * Reads the existing file (if any), parses TOML, and returns the content without writing to
  * disk. The caller is responsible for writing via the normal write phase.
@@ -304,8 +417,10 @@ export function codexStyleHooksToRulesyncContent({
  */
 async function buildCodexConfigTomlContent({
   outputRoot,
+  logger,
 }: {
   outputRoot: string;
+  logger?: Logger;
 }): Promise<string> {
   const configPath = join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME);
   const existingContent = (await readFileContentOrNull(configPath)) ?? "";
@@ -318,6 +433,18 @@ async function buildCodexConfigTomlContent({
       {
         cause: error,
       },
+    );
+  }
+
+  // Codex also reads hooks declared inline under `[hooks]` in the same layer's
+  // `config.toml`, loads them together with `hooks.json`, and warns at
+  // startup; a hook declared in both runs twice. The inline table is the
+  // user's own content, so it is left in place and reported instead.
+  // https://learn.chatgpt.com/docs/hooks
+  const inlineEvents = Object.keys(getInlineConfigTomlHooks(configToml));
+  if (inlineEvents.length > 0) {
+    logger?.warn(
+      `${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} declares hooks inline under [hooks] (${inlineEvents.join(", ")}). Codex loads them together with the generated ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, warns at startup, and runs a hook declared in both places twice. Move them into .rulesync/hooks.json ("rulesync import" reads them) and remove the inline [hooks] events.`,
     );
   }
 
@@ -348,8 +475,14 @@ export class CodexcliConfigToml extends ToolFile {
     return { success: true, error: null };
   }
 
-  static async fromOutputRoot({ outputRoot }: { outputRoot: string }): Promise<CodexcliConfigToml> {
-    const fileContent = await buildCodexConfigTomlContent({ outputRoot });
+  static async fromOutputRoot({
+    outputRoot,
+    logger,
+  }: {
+    outputRoot: string;
+    logger?: Logger;
+  }): Promise<CodexcliConfigToml> {
+    const fileContent = await buildCodexConfigTomlContent({ outputRoot, logger });
     return new CodexcliConfigToml({
       outputRoot,
       relativeDirPath: CODEXCLI_DIR,
@@ -390,6 +523,7 @@ export class CodexcliHooks extends ToolHooks {
       toolOverrideHooks: rulesyncHooks.getJson().codexcli?.hooks,
       converterConfig: CODEXCLI_CONVERTER_CONFIG,
       toolLabel: "Codex CLI",
+      toolName: "Codex",
       preserveUnowned,
       logger,
     });
@@ -400,6 +534,52 @@ export class CodexcliHooks extends ToolHooks {
       relativeFilePath: paths.relativeFilePath,
       fileContent,
       ownedHookRefs: preserveUnowned ? owned : undefined,
+      validate,
+    });
+  }
+
+  /**
+   * Reads `.codex/hooks.json` and appends the hooks declared inline under
+   * `[hooks]` in the same layer's `config.toml`, which Codex loads as well, so
+   * an import sees every hook Codex runs. The inline matcher groups follow the
+   * `hooks.json` ones for each event. The returned instance only feeds the
+   * import; it is never written back.
+   * @see https://learn.chatgpt.com/docs/hooks
+   */
+  static override async fromFile(params: ToolHooksFromFileParams): Promise<ToolHooks> {
+    const toolHooks = await super.fromFile(params);
+    const { outputRoot = process.cwd(), validate = true, logger } = params;
+    const inlineHooks = await readInlineConfigTomlHooks(outputRoot);
+    const inlineEvents = Object.keys(inlineHooks);
+    if (inlineEvents.length === 0) {
+      return toolHooks;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(toolHooks.getFileContent());
+    } catch {
+      // Left for toRulesyncHooks to report with the file name.
+      return toolHooks;
+    }
+    if (!isPlainObject(parsed) || (parsed.hooks !== undefined && !isPlainObject(parsed.hooks))) {
+      // Left for toRulesyncHooks to handle as it does without inline hooks.
+      return toolHooks;
+    }
+    const fileHooks = isPlainObject(parsed.hooks) ? parsed.hooks : {};
+    const mergedHooks: Record<string, unknown> = { ...fileHooks };
+    for (const [eventName, groups] of Object.entries(inlineHooks)) {
+      const existing = mergedHooks[eventName];
+      mergedHooks[eventName] = [...(Array.isArray(existing) ? existing : []), ...groups];
+    }
+    logger?.info(
+      `Imported the hooks declared inline under [hooks] in ${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} (${inlineEvents.join(", ")}) together with ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}. "rulesync generate" writes them to ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, so remove the inline [hooks] events afterwards or Codex runs them twice.`,
+    );
+    const paths = this.getSettablePaths({ global: params.global });
+    return this.instantiate({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent: JSON.stringify({ ...parsed, hooks: mergedHooks }, null, 2),
       validate,
     });
   }
@@ -431,9 +611,9 @@ export class CodexcliHooks extends ToolHooks {
       logger?: Logger;
     } = {},
   ): Promise<ToolFile[]> {
-    const { outputRoot = process.cwd() } = params;
+    const { outputRoot = process.cwd(), logger } = params;
     return [
-      await CodexcliConfigToml.fromOutputRoot({ outputRoot }),
+      await CodexcliConfigToml.fromOutputRoot({ outputRoot, logger }),
       ...(await super.getAuxiliaryFiles(params)),
     ];
   }

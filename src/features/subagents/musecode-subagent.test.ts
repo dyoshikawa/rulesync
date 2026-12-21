@@ -137,6 +137,64 @@ describe("MusecodeSubagent", () => {
     expect(plugin.getFrontmatter().effort).toBeUndefined();
   });
 
+  it("warns in project scope when a key of the shared file comes from the gitlabduo block", () => {
+    const logger = createLogger();
+    const subagent = MusecodeSubagent.fromRulesyncSubagent({
+      relativeDirPath: PROJECT_DIR,
+      rulesyncSubagent: buildRulesyncSubagent({ gitlabduo: { tools: ["read_file"] } }),
+      logger,
+    }) as AntigravitySharedSubagent;
+
+    expect(subagent.getFrontmatter().tools).toEqual(["read_file"]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Subagent test-writer.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block",
+      ),
+    );
+  });
+
+  it("warns about a gitlabduo-only key once, however many writers of the shared file run", () => {
+    const logger = createLogger();
+    const rulesyncSubagent = buildRulesyncSubagent({ gitlabduo: { tools: ["read_file"] } });
+    for (const SubagentClass of [
+      MusecodeSubagent,
+      AntigravityIdeSubagent,
+      AntigravityCliSubagent,
+    ]) {
+      SubagentClass.fromRulesyncSubagent({
+        relativeDirPath: PROJECT_DIR,
+        rulesyncSubagent,
+        logger,
+      });
+    }
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("comes from the gitlabduo block"),
+    );
+  });
+
+  it("does not warn about the gitlabduo block when the musecode block overrides it, or in global scope", () => {
+    const logger = createLogger();
+    MusecodeSubagent.fromRulesyncSubagent({
+      relativeDirPath: PROJECT_DIR,
+      rulesyncSubagent: buildRulesyncSubagent({
+        gitlabduo: { tools: ["read_file"] },
+        musecode: { tools: ["Read"] },
+      }),
+      logger,
+    });
+    MusecodeSubagent.fromRulesyncSubagent({
+      relativeDirPath: GLOBAL_DIR,
+      rulesyncSubagent: buildRulesyncSubagent({ gitlabduo: { tools: ["read_file"] } }),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("warns when the name is not lowercase words joined by single hyphens", () => {
     const logger = createLogger();
     MusecodeSubagent.fromRulesyncSubagent({

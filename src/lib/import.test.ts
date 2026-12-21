@@ -47,6 +47,7 @@ const createMockProcessor = ({
   convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue(convertedFiles),
   writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
   warnForFoldImportDuplicationRisk: vi.fn().mockResolvedValue(undefined),
+  dropImportsDuplicatingSourceRules: vi.fn().mockImplementation(async (files: unknown[]) => files),
 });
 
 const createMockSkillsProcessor = () => ({
@@ -328,6 +329,67 @@ describe("importFromTool", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bad frontmatter"));
     });
 
+    it("should import only the tool files the duplicate check keeps", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      const kept = { file: "kept" };
+      const importProcessor = {
+        ...createMockProcessor(),
+        loadToolFiles: vi.fn().mockResolvedValue([kept, { file: "loop.md" }]),
+      };
+      const checkProcessor = {
+        ...createMockProcessor(),
+        dropImportsDuplicatingSourceRules: vi.fn().mockResolvedValue([kept]),
+      };
+      vi.mocked(RulesProcessor)
+        .mockImplementationOnce(function () {
+          return importProcessor as unknown as RulesProcessor;
+        })
+        .mockImplementationOnce(function () {
+          return checkProcessor as unknown as RulesProcessor;
+        });
+
+      await importFromTool({ logger, config: mockConfig as never, tool: "claudecode" });
+
+      expect(checkProcessor.dropImportsDuplicatingSourceRules).toHaveBeenCalledWith([
+        kept,
+        { file: "loop.md" },
+      ]);
+      expect(importProcessor.convertToolFilesToRulesyncFiles).toHaveBeenCalledWith([kept]);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("Skipped the"));
+    });
+
+    it("should import every file unchecked, with a warning, when the duplicate check throws", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      const loaded = [{ file: "loop.md" }];
+      const importProcessor = {
+        ...createMockProcessor(),
+        loadToolFiles: vi.fn().mockResolvedValue(loaded),
+      };
+      const checkProcessor = {
+        ...createMockProcessor(),
+        dropImportsDuplicatingSourceRules: vi.fn().mockRejectedValue(new Error("bad rule")),
+      };
+      vi.mocked(RulesProcessor)
+        .mockImplementationOnce(function () {
+          return importProcessor as unknown as RulesProcessor;
+        })
+        .mockImplementationOnce(function () {
+          return checkProcessor as unknown as RulesProcessor;
+        });
+
+      const result = await importFromTool({
+        logger,
+        config: mockConfig as never,
+        tool: "claudecode",
+      });
+
+      expect(result.rulesCount).toBe(1);
+      expect(checkProcessor.warnForFoldImportDuplicationRisk).toHaveBeenCalled();
+      expect(importProcessor.convertToolFilesToRulesyncFiles).toHaveBeenCalledWith(loaded);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("imported unchecked"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bad rule"));
+    });
+
     it("should return 0 when no tool files found", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
 
@@ -336,6 +398,7 @@ describe("importFromTool", () => {
         convertToolFilesToRulesyncFiles: vi.fn(),
         writeAiFiles: vi.fn(),
         warnForFoldImportDuplicationRisk: vi.fn().mockResolvedValue(undefined),
+        dropImportsDuplicatingSourceRules: vi.fn(),
       };
       vi.mocked(RulesProcessor).mockImplementation(function () {
         return mockProcessor as unknown as RulesProcessor;
@@ -353,6 +416,7 @@ describe("importFromTool", () => {
       // A no-op import (nothing found to import) must not warn about
       // fold-duplication risk — there is nothing being imported to duplicate.
       expect(mockProcessor.warnForFoldImportDuplicationRisk).not.toHaveBeenCalled();
+      expect(mockProcessor.dropImportsDuplicatingSourceRules).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("No rule files found for claudecode"),
       );

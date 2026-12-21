@@ -3,6 +3,7 @@ import {
   stripControlCharacters,
   stripControlCharactersKeepingLineFeedsAndTabs,
 } from "../utils/control-characters.js";
+import { redactSourceForLog } from "./source-credentials.js";
 import { parseSource } from "./source-parser.js";
 
 /** Number of releases printed when no filter option is given. */
@@ -150,12 +151,12 @@ export function parseRepository(source: string): { owner: string; repo: string }
   const parsed = parseSource(source);
   if (parsed.provider !== "github") {
     throw new Error(
-      `The release-notes command supports GitHub repositories only, but "${source}" resolves to ${parsed.provider}.`,
+      `The release-notes command supports GitHub repositories only, but "${redactSourceForLog(source)}" resolves to ${parsed.provider}.`,
     );
   }
   if (parsed.ref !== undefined || parsed.path !== undefined) {
     throw new Error(
-      `Invalid repository "${source}". Expected owner/repo without a ref ("@") or path (":") suffix; use --tag to select a single release.`,
+      `Invalid repository "${redactSourceForLog(source)}". Expected owner/repo without a ref ("@") or path (":") suffix; use --tag to select a single release.`,
     );
   }
   return { owner: parsed.owner, repo: parsed.repo };

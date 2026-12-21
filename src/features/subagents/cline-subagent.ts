@@ -139,9 +139,14 @@ export class ClineSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const clineSection = rulesyncFrontmatter.cline ?? {};
+    const clineSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: "cline",
+    });
 
     const clineFrontmatter: ClineSubagentFrontmatter = {
       name: rulesyncFrontmatter.name,

@@ -67,16 +67,14 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // the user's own patches sit beside the MCP rows rulesync writes.
   ".dsh/cordis.patch.yml",
   ".factory/settings.json",
-  // Firebender config: the project-root file (documented as version-controlled
-  // and shared with the team) and the personal one under `~/.firebender/`. Both
-  // carry the user's own settings (`rules`, `commands`, `worktrees`, ...)
-  // beside the `ignore`, `mcpServers` and `agents` keys rulesync writes.
-  "firebender.json",
-  ".firebender/firebender.json",
   ".grok/config.toml",
   // Grok sandbox profiles: rulesync owns only `[profiles.rulesync]`; the
   // user's own custom profiles sit beside it in both scopes.
   ".grok/sandbox.toml",
+  // Junie CLI config: the project file and the user one share the same
+  // `.junie/config.json` layout and carry the user's own Junie settings beside
+  // the default `model` (and, for the user file, the `hooks` block).
+  ".junie/config.json",
   // Letta Code settings: the project file and the user one share the same
   // `.letta/settings.json` layout and carry the user's own settings beside the
   // `hooks` and `permissions` blocks.
@@ -97,6 +95,10 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // (Bitbucket Cloud Agentic Pipelines), so neither is gitignored.
   ".rovodev/config.yml",
   ".rovodev/mcp.json",
+  // Rovo CLI's user files (`~/.rovo/`, global scope only), the same layout:
+  // listed so a global generate with no servers does not create them empty.
+  ".rovo/config.yml",
+  ".rovo/mcp.json",
   // Pool settings: the project file is documented as the shared, committed
   // team settings (`settings.local.yaml` is the untracked twin Pool leaves to
   // each developer), and the user one lives under `~/.config/poolside/`. Both
@@ -127,6 +129,10 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // whose id does not start with `rulesync-` and the file stays committable.
   ".zero/hooks.json",
   ".config/zero/hooks.json",
+  // Warp Factories: `factory/factory.yaml` defines the whole factory (Warp
+  // reads it from the committed repository); rulesync writes only its
+  // `mcpServers` map.
+  "factory/factory.yaml",
   "reasonix.toml",
   ".vscode/settings.json",
   ".zed/settings.json",
@@ -143,6 +149,11 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   ".mimocode/mimocode.jsonc",
   "opencode.json",
   "opencode.jsonc",
+  // Kimi Code plugin manifest (either location): the plugin author's `name`,
+  // `skills`, `systemPromptPath` and other keys sit beside the `mcpServers` and
+  // `hooks` keys rulesync writes, and it ships with the plugin.
+  "kimi.plugin.json",
+  ".kimi-plugin/plugin.json",
 ];
 
 /**

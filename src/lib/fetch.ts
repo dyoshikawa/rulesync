@@ -23,6 +23,9 @@ import { RulesyncPermissions } from "../features/permissions/rulesync-permission
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WORKFLOW_FILE_EXTENSION } from "../features/workflows/rulesync-workflow.js";
+import { replaceWorkflowFileExtension } from "../features/workflows/tool-workflow.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import {
   caseFoldIdentity,
   groupSpellingsByCaseFoldedIdentity,
@@ -211,7 +214,11 @@ async function convertFetchedFilesToRulesync(params: {
     {
       feature: "subagents",
       getTargets: () =>
-        SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }),
+        SubagentsProcessor.getToolTargets({
+          global: false,
+          includeSimulated: false,
+          importOnly: true,
+        }),
       createProcessor: () =>
         new SubagentsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },
@@ -220,6 +227,12 @@ async function convertFetchedFilesToRulesync(params: {
       getTargets: () => ChecksProcessor.getToolTargets({ global: false }),
       createProcessor: () =>
         new ChecksProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
+    },
+    {
+      feature: "workflows",
+      getTargets: () => WorkflowsProcessor.getToolTargets({ global: false }),
+      createProcessor: () =>
+        new WorkflowsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },
     {
       feature: "ignore",
@@ -2055,7 +2068,7 @@ async function fetchAndConvertToolFiles(params: {
   }
 }
 
-type DirFeature = "commands" | "subagents" | "skills" | "checks";
+type DirFeature = "commands" | "subagents" | "skills" | "checks" | "workflows";
 
 /**
  * Directory-based features whose rulesync paths (`<feature>/...`) map onto a
@@ -2078,7 +2091,11 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
   {
     feature: "subagents",
     resolve: (target) =>
-      SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }).includes(target)
+      SubagentsProcessor.getToolTargets({
+        global: false,
+        includeSimulated: false,
+        importOnly: true,
+      }).includes(target)
         ? SubagentsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
             .relativeDirPath
         : undefined,
@@ -2099,11 +2116,21 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
             .relativeDirPath
         : undefined,
   },
+  {
+    feature: "workflows",
+    resolve: (target) =>
+      WorkflowsProcessor.getToolTargets({ global: false }).includes(target)
+        ? WorkflowsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
+            .relativeDirPath
+        : undefined,
+  },
 ];
 
 type ToolPathMapping = {
   rules?: { root?: string; nonRoot?: string };
   dirs: Partial<Record<DirFeature, string>>;
+  /** File extension of the target's workflow scripts (`.dwf.ts` for ZCode). */
+  workflowFileExtension?: string;
 };
 
 /**
@@ -2134,6 +2161,10 @@ function getToolPathMapping(target: ToolTarget): ToolPathMapping {
     }
   }
 
+  if (mapping.dirs.workflows !== undefined) {
+    mapping.workflowFileExtension = WorkflowsProcessor.getFactory(target)?.class.getFileExtension();
+  }
+
   return mapping;
 }
 
@@ -2159,7 +2190,20 @@ function mapToToolPath(relativePath: string, toolPaths: ToolPathMapping): string
     const prefix = `${feature}/`;
     const toolDirPath = toolPaths.dirs[feature];
     if (relativePath.startsWith(prefix) && toolDirPath) {
-      return join(toolDirPath, relativePath.substring(prefix.length));
+      const restPath = relativePath.substring(prefix.length);
+      // A workflow keeps its name but takes the target's extension, so the
+      // processor that loads the temp tree finds it (`a.js` -> `a.dwf.ts`).
+      if (feature === "workflows" && toolPaths.workflowFileExtension) {
+        return join(
+          toolDirPath,
+          replaceWorkflowFileExtension({
+            fileName: restPath,
+            from: WORKFLOW_FILE_EXTENSION,
+            to: toolPaths.workflowFileExtension,
+          }),
+        );
+      }
+      return join(toolDirPath, restPath);
     }
   }
 

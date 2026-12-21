@@ -3,6 +3,13 @@ import { join } from "node:path";
 import { AGENTSMD_SKILLS_DIR_PATH } from "./agentsmd-paths.js";
 
 export const ROVODEV_DIR = ".rovodev";
+/**
+ * The user folder of Rovo CLI (`rovo`), the successor to Rovo Dev CLI: its
+ * migration guide moves the personal settings from `~/.rovodev` to `~/.rovo`,
+ * and `rovo config` / `rovo mcp` open `~/.rovo/config.yml` and `~/.rovo/mcp.json`.
+ * @see https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
+ */
+export const ROVO_DIR = ".rovo";
 export const ROVODEV_SKILLS_DIR_PATH = join(ROVODEV_DIR, "skills");
 export const ROVODEV_SUBAGENTS_DIR_PATH = join(ROVODEV_DIR, "subagents");
 export const ROVODEV_MODULAR_RULES_DIR_PATH = join(ROVODEV_DIR, ".rulesync", "modular-rules");

@@ -78,3 +78,35 @@ describe("OmpSkill", () => {
     expect(skill.getBody()).toBe("Test body");
   });
 });
+
+describe("OmpSkill with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes skills under the relocated agent directory and imports into the rulesync home", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpSkill.getSettablePaths({ global: true }).relativeDirPath).toBe("skills");
+
+    const skill = new OmpSkill({
+      outputRoot: "/rulesync-home/.omp/profiles/work/agent",
+      relativeDirPath: "skills",
+      dirName: "demo",
+      frontmatter: { name: "demo", description: "Demo" },
+      body: "Body",
+      validate: true,
+      global: true,
+    });
+    expect(skill.toRulesyncSkill().getOutputRoot()).toBe("/rulesync-home");
+  });
+});

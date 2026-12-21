@@ -112,8 +112,8 @@ const NEVER_CARRIED_ESCAPING_DIR_NAMES = new Set([
  * Whether an escaping real path passes through a directory only reachable by
  * escaping.
  *
- * Only the segments *past* the skill directory count. A global skill lives at
- * `~/.config/agents/skills/<name>` for Amp, Devin and Muse alike, so judging
+ * Only the segments *past* the skill directory count. A global skill lives
+ * under `~/.config/` (e.g. `~/.config/agents/skills/<name>` for Amp), so judging
  * the whole real path would refuse a link that never left the skills tree it
  * was already in -- the shared-directory case, reported as a credential.
  */

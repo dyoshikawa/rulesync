@@ -12,6 +12,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { RulesyncSubagent, type RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -95,18 +96,72 @@ export class FrontmatterMarkdownToolSubagent<
   /** The tool frontmatter emitted for a Rulesync subagent. */
   protected static toToolFrontmatter({
     rulesyncSubagent,
+    logger,
   }: Pick<
     ToolSubagentFromRulesyncSubagentParams,
     "rulesyncSubagent" | "logger"
   >): FrontmatterMarkdownToolSubagentFrontmatter {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const toolSection = rulesyncFrontmatter[this.getToolTarget()] ?? {};
 
     return {
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
-      ...toolSection,
+      ...this.getToolSection({ rulesyncSubagent, logger }),
     };
+  }
+
+  /**
+   * The `<toolTarget>:` section of the Rulesync subagent. A value that is not
+   * a mapping (a string, a list, ...) would spread its characters or indices
+   * into the frontmatter, so it is ignored with a warning instead.
+   */
+  protected static getToolSection({
+    rulesyncSubagent,
+    logger,
+  }: Pick<ToolSubagentFromRulesyncSubagentParams, "rulesyncSubagent" | "logger">): Record<
+    string,
+    unknown
+  > {
+    return this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: this.getToolTarget(),
+    });
+  }
+
+  /**
+   * Fill a missing or empty `description` for a tool that refuses to load a
+   * subagent without one, warning about the placeholder. The placeholder is
+   * built from the merged `name`, so a name set in the tool section is the one
+   * it names. A value of the wrong type is left for the schema check.
+   */
+  protected static withRequiredDescription({
+    frontmatter,
+    toolLabel,
+    requiredBy = toolLabel,
+    relativeFilePath,
+    logger,
+  }: {
+    frontmatter: Record<string, unknown>;
+    /** The tool named at the start of the warning. */
+    toolLabel: string;
+    /** The tool named as requiring the description; defaults to `toolLabel`. */
+    requiredBy?: string;
+    relativeFilePath: string;
+    logger?: Logger;
+  }): Record<string, unknown> {
+    const { description, name } = frontmatter;
+    if (description !== undefined && description !== "") {
+      return frontmatter;
+    }
+    const placeholder =
+      typeof name === "string" && name.trim() !== "" ? `${name} subagent` : "subagent";
+    warnWithFallback(
+      logger,
+      `${toolLabel} subagent ${relativeFilePath} has no description, which ${requiredBy} requires; ` +
+        `wrote ${JSON.stringify(placeholder)} as a placeholder.`,
+    );
+    return { ...frontmatter, description: placeholder };
   }
 
   getFrontmatter(): TFrontmatter {

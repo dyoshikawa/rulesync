@@ -7,6 +7,7 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
@@ -360,32 +361,6 @@ describe("SubagentsProcessor", () => {
       expect(poolProcessor.emitsToolFilesForEmptySource()).toBe(false);
     });
 
-    it("is true for firebender without a source directory only when deleting orphans", async () => {
-      // `--delete` sweeps `.firebender/agents/*.md` even without a source
-      // directory, so the registry must be rewritten in the same run.
-      const make = (toolTarget: "firebender" | "pool", deleteOrphans: boolean) =>
-        new SubagentsProcessor({
-          logger: createMockLogger(),
-          outputRoot: testDir,
-          toolTarget,
-          deleteOrphans,
-        });
-      const firebenderDelete = make("firebender", true);
-      const firebenderPlain = make("firebender", false);
-      const poolDelete = make("pool", true);
-
-      await firebenderDelete.loadRulesyncFiles();
-      await firebenderPlain.loadRulesyncFiles();
-      await poolDelete.loadRulesyncFiles();
-
-      expect(firebenderDelete.emitsToolFilesForEmptySource()).toBe(true);
-      expect(firebenderPlain.emitsToolFilesForEmptySource()).toBe(false);
-      expect(poolDelete.emitsToolFilesForEmptySource()).toBe(false);
-
-      const toolFiles = await firebenderDelete.convertRulesyncFilesToToolFiles([]);
-      expect(toolFiles.map((file) => file.getRelativeFilePath())).toEqual(["firebender.json"]);
-    });
-
     it("converts an empty source list into an agentless Pool settings patch", async () => {
       // Removing the last rulesync subagent must still write the aggregate so
       // the agents generated earlier are retracted from settings.yaml.
@@ -598,6 +573,40 @@ describe("SubagentsProcessor", () => {
     );
   });
 
+  it("applies the subagent limit to a tool that aggregates every subagent into one file", async () => {
+    const logger = createMockLogger();
+    const rooFactory = toolSubagentFactories.get("roo");
+    if (rooFactory === undefined) {
+      throw new Error("roo factory is missing");
+    }
+    const roo = new SubagentsProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "roo",
+      getFactory: () => ({ ...rooFactory, meta: { ...rooFactory.meta, maxSubagents: 1 } }),
+    });
+    const makeSubagent = (index: number) =>
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: `agent-${index}.md`,
+        frontmatter: { name: `agent-${index}`, description: "Agent", targets: ["*"] },
+        body: "Work.",
+      });
+
+    expect(await roo.convertRulesyncFilesToToolFiles([makeSubagent(0)])).toHaveLength(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(
+      await roo.convertRulesyncFilesToToolFiles([makeSubagent(0), makeSubagent(1)]),
+    ).toHaveLength(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "2 subagents target roo, which refuses to start a session with more than 1",
+      ),
+    );
+  });
+
   it("warns but still writes both OpenCode V2 agents that resolve to the same agent ID", async () => {
     const makeSubagent = (relativeFilePath: string, name: string) =>
       new RulesyncSubagent({
@@ -678,6 +687,39 @@ describe("SubagentsProcessor", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('both declare name "reviewer" for kimi-code'),
     );
+  });
+
+  it("aggregates Amp subagents into one plugin and sweeps only that plugin", async () => {
+    const logger = createMockLogger();
+    const amp = new SubagentsProcessor({ logger, outputRoot: testDir, toolTarget: "amp" });
+    const toolFiles = await amp.convertRulesyncFilesToToolFiles([
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "planner.md",
+        frontmatter: { name: "planner", targets: ["*"], amp: { model: "openai/gpt-5.5" } },
+        body: "Plan.",
+      }),
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "reviewer.md",
+        frontmatter: { name: "reviewer", targets: ["*"], amp: { model: "openai/gpt-5.5" } },
+        body: "Review.",
+      }),
+    ]);
+    expect(toolFiles).toHaveLength(1);
+    expect(toolFiles[0]?.getRelativePathFromCwd()).toBe(
+      join(".amp", "plugins", "rulesync-subagents.ts"),
+    );
+    expect(toolFiles[0]?.getFileContent()).toContain('"planner_subagent"');
+    expect(toolFiles[0]?.getFileContent()).toContain('"reviewer_subagent"');
+
+    await writeFileContent(join(testDir, ".amp", "plugins", "rulesync-subagents.ts"), "x");
+    await writeFileContent(join(testDir, ".amp", "plugins", "rulesync-hooks.ts"), "x");
+    await writeFileContent(join(testDir, ".amp", "plugins", "mine.ts"), "x");
+    const orphans = await amp.loadToolFiles({ forDeletion: true });
+    expect(orphans.map((file) => file.getRelativeFilePath())).toEqual(["rulesync-subagents.ts"]);
   });
 
   it("imports empty Roo and Pool aggregates without converting them to one agent", async () => {
@@ -2397,6 +2439,26 @@ Second global content`;
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("wraps every line at 80 columns without splitting inline code or changing the wording", () => {
+      const section = SubagentsProcessor.getSimulatedConventionSection();
+
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Subagents");
+      const paragraphs = section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "));
+      expect(paragraphs).toContain(
+        "Simulated subagents are specialized AI assistants that can be invoked to handle specific types of tasks. In this case, it can simply look like a custom slash command. Simulated subagents can be called by custom slash commands.",
+      );
+      // The paths are written with forward slashes on every platform.
+      expect(paragraphs).toContain(
+        "When users call a simulated subagent, it will look for the corresponding markdown file, `.rulesync/subagents/{subagent}.md` (or, for a subagent installed from a declared source, `.rulesync/subagents/.curated/{subagent}.md`), and execute its contents as the block of operations.",
+      );
+      expect(paragraphs).toContain(
+        "For example, if the user instructs `Call planner subagent to plan the refactoring`, you have to look for the markdown file, `.rulesync/subagents/planner.md`, and execute its contents as the block of operations.",
+      );
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should exclude simulated targets by default", () => {
       const toolTargets = SubagentsProcessor.getToolTargets();
@@ -2437,6 +2499,15 @@ Second global content`;
     it("should be callable without instance", () => {
       expect(() => SubagentsProcessor.getToolTargets()).not.toThrow();
     });
+
+    it("should leave non-importable targets out with importOnly", () => {
+      expect(SubagentsProcessor.getToolTargets()).toContain("amp");
+      expect(SubagentsProcessor.getToolTargets({ importOnly: true })).not.toContain("amp");
+      expect(SubagentsProcessor.getToolTargets({ global: true, importOnly: true })).not.toContain(
+        "amp",
+      );
+      expect(SubagentsProcessor.getToolTargets({ importOnly: true })).toContain("claudecode");
+    });
   });
 
   describe("getToolTargets with global: true", () => {
@@ -2445,6 +2516,7 @@ Second global content`;
 
       expect(Array.isArray(toolTargets)).toBe(true);
       expect(toolTargets).toEqual([
+        "amp",
         "antigravity-cli",
         "antigravity-ide",
         "augmentcode",
@@ -2463,7 +2535,7 @@ Second global content`;
         "deepagents",
         "devin",
         "factorydroid",
-        "firebender",
+        "fx",
         "goose",
         "hermesagent",
         "grokbuild",
@@ -2525,6 +2597,8 @@ Second global content`;
       expect(new Set(subagentsProcessorToolTargets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
+          "amp",
           "antigravity-cli",
           "antigravity-ide",
           "antigravity-plugin",
@@ -2541,13 +2615,14 @@ Second global content`;
           "commandcode",
           "copilot",
           "copilotcli",
+          "copilotcli-plugin",
           "cortexcode",
           "cursor",
           "deepagents",
           "devin",
           "devin-plugin",
           "factorydroid",
-          "firebender",
+          "fx",
           "gajaecode",
           "gitlabduo",
           "goose",
@@ -2582,6 +2657,7 @@ Second global content`;
           "theia",
           "vibe",
           "vibe-plugin",
+          "warpfactory",
           "xum",
           "zcode",
           "zero",

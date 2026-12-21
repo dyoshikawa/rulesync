@@ -35,4 +35,10 @@ export const CODEXCLI_OVERRIDE_KEYS = [
   "auto_review",
   "tui",
   "tools",
+  "agents",
+  "skills",
+  "project_doc_max_bytes",
+  "project_doc_fallback_filenames",
+  "mcp_oauth_callback_port",
+  "mcp_oauth_callback_url",
 ] as const;

@@ -7,6 +7,7 @@ import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -936,6 +937,36 @@ describe("CommandsProcessor", () => {
       expect(result).toEqual(mockRulesyncCommands);
     });
 
+    it("should never scan for copilot in global mode (no legacy global prompt tree)", async () => {
+      processor = new CommandsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "copilot",
+        global: true,
+      });
+
+      // A stray file in ~/.copilot/skills/ is left to the skills feature.
+      mockFindFilesByGlobs.mockResolvedValue([
+        join(testDir, ".copilot", "skills", "stray.prompt.md"),
+      ]);
+
+      expect(await processor.loadToolFiles()).toEqual([]);
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+      expect(mockFindFilesByGlobs).not.toHaveBeenCalled();
+    });
+
+    it("should still scan the legacy .github/prompts tree for copilot in project mode", async () => {
+      processor = new CommandsProcessor({ logger, outputRoot: testDir, toolTarget: "copilot" });
+      mockFindFilesByGlobs.mockResolvedValue([]);
+
+      await processor.loadToolFiles({ forDeletion: true });
+
+      expect(mockFindFilesByGlobs).toHaveBeenCalledWith(
+        "*.prompt.md",
+        expect.objectContaining({ cwd: join(testDir, ".github", "prompts") }),
+      );
+    });
+
     it("should throw error when file loading fails", async () => {
       const mockPaths = [
         join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "test1.md"),
@@ -1383,11 +1414,30 @@ describe("CommandsProcessor", () => {
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("wraps every line at 80 columns without splitting inline code or changing the wording", () => {
+      const section = CommandsProcessor.getSimulatedConventionSection();
+
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Custom Slash Commands");
+      expect(section).toContain(
+        "\nUsers can use the following syntax to invoke a custom command.\n",
+      );
+      expect(section).toContain("\n```txt\ns/<command> [arguments]\n```\n");
+      // The paths are written with forward slashes on every platform.
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "When users call a custom slash command, you have to look for the markdown file, `.rulesync/commands/{command}.md` (or, for a command installed from a declared source, `.rulesync/commands/.curated/{command}.md`), then execute the contents of that file as the block of operations.",
+      );
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should exclude simulated targets by default", () => {
       const targets = CommandsProcessor.getToolTargets();
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1402,13 +1452,16 @@ describe("CommandsProcessor", () => {
           "commandcode",
           "continue",
           "copilot",
+          "copilotcli-plugin",
+          "crush",
           "cursor",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
           "gitlabduo",
+          "gitlabduo-plugin",
           "grokbuild",
+          "hermesagent",
           "junie",
           "kilo",
           "kimi-code-plugin",
@@ -1438,6 +1491,7 @@ describe("CommandsProcessor", () => {
           "kimi-code",
           "zcode",
           "zcode-plugin",
+          "zed",
         ]),
       );
     });
@@ -1447,6 +1501,8 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1461,13 +1517,16 @@ describe("CommandsProcessor", () => {
           "commandcode",
           "continue",
           "copilot",
+          "copilotcli-plugin",
+          "crush",
           "cursor",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
           "gitlabduo",
+          "gitlabduo-plugin",
           "grokbuild",
+          "hermesagent",
           "junie",
           "kilo",
           "kimi-code-plugin",
@@ -1497,6 +1556,7 @@ describe("CommandsProcessor", () => {
           "kimi-code",
           "zcode",
           "zcode-plugin",
+          "zed",
         ]),
       );
     });
@@ -1507,6 +1567,8 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets({ global: true });
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1519,9 +1581,10 @@ describe("CommandsProcessor", () => {
           "codexcli",
           "commandcode",
           "continue",
+          "copilot",
+          "crush",
           "cursor",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
           "gitlabduo",
@@ -1551,6 +1614,7 @@ describe("CommandsProcessor", () => {
           "warp",
           "kimi-code",
           "zcode",
+          "zed",
         ]),
       );
     });
@@ -2042,7 +2106,12 @@ describe("CommandsProcessor Goose slash-command retraction", () => {
     expect(processor.getSweepWrites()).toEqual({
       paths: [".config/goose/config.yaml"],
       keyOperations: [
-        { action: "write", path: ".config/goose/config.yaml", key: "slash_commands" },
+        {
+          action: "write",
+          path: ".config/goose/config.yaml",
+          key: "slash_commands",
+          keyPath: ["slash_commands"],
+        },
       ],
     });
   });
@@ -2064,7 +2133,12 @@ describe("CommandsProcessor Goose slash-command retraction", () => {
     expect(processor.getSweepWrites()).toEqual({
       paths: [".config/goose/config.yaml"],
       keyOperations: [
-        { action: "write", path: ".config/goose/config.yaml", key: "slash_commands" },
+        {
+          action: "write",
+          path: ".config/goose/config.yaml",
+          key: "slash_commands",
+          keyPath: ["slash_commands"],
+        },
       ],
     });
   });

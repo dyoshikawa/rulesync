@@ -2,6 +2,7 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { z } from "zod/mini";
 
+import { AMP_SUBAGENTS_FILE_NAME } from "../../constants/amp-paths.js";
 import { POOL_SETTINGS_FILE_NAME } from "../../constants/pool-paths.js";
 import {
   CURATED_SUBAGENTS_FEATURE_SUBDIR,
@@ -34,9 +35,12 @@ import {
   isFileSystemError,
   splitPathSegments,
   subdirectoryDepthOf,
+  toPosixPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
+import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
+import { AmpSubagent } from "./amp-subagent.js";
 import { AntigravityCliSubagent } from "./antigravity-cli-subagent.js";
 import { AntigravityIdeSubagent } from "./antigravity-ide-subagent.js";
 import { AntigravityPluginSubagent } from "./antigravity-plugin-subagent.js";
@@ -51,6 +55,7 @@ import { CodewhaleSubagent } from "./codewhale-subagent.js";
 import { CodexCliSubagent } from "./codexcli-subagent.js";
 import { CommandcodeSubagent } from "./commandcode-subagent.js";
 import { CopilotSubagent } from "./copilot-subagent.js";
+import { CopilotcliPluginSubagent } from "./copilotcli-plugin-subagent.js";
 import { CopilotcliSubagent } from "./copilotcli-subagent.js";
 import { CortexcodeSubagent } from "./cortexcode-subagent.js";
 import { CursorSubagent } from "./cursor-subagent.js";
@@ -59,7 +64,7 @@ import { DeepcodeSubagent } from "./deepcode-subagent.js";
 import { DevinPluginSubagent } from "./devin-plugin-subagent.js";
 import { DevinSubagent } from "./devin-subagent.js";
 import { FactorydroidSubagent } from "./factorydroid-subagent.js";
-import { FirebenderSubagent } from "./firebender-subagent.js";
+import { FxSubagent } from "./fx-subagent.js";
 import { GajaecodeSubagent } from "./gajaecode-subagent.js";
 import { GitlabduoSubagent, GITLABDUO_MAX_SUBAGENTS } from "./gitlabduo-subagent.js";
 import { GooseSubagent } from "./goose-subagent.js";
@@ -102,6 +107,7 @@ import {
 import { TraeSubagent } from "./trae-subagent.js";
 import { VibePluginSubagent } from "./vibe-plugin-subagent.js";
 import { VibeSubagent } from "./vibe-subagent.js";
+import { WarpfactorySubagent } from "./warpfactory-subagent.js";
 import { XumSubagent } from "./xum-subagent.js";
 import { ZcodePluginSubagent } from "./zcode-plugin-subagent.js";
 import { ZcodeSubagent } from "./zcode-subagent.js";
@@ -127,12 +133,6 @@ type ToolSubagentFactory = {
       rulesyncSubagents: RulesyncSubagent[];
       global?: boolean;
       logger?: Logger;
-      /**
-       * Whether this run's `--delete` sweep will remove the orphaned files in
-       * the tool's subagent directory, so an aggregate that indexes those
-       * files (Firebender's `agents` registry) can drop them in the same run.
-       */
-      deleteOrphans?: boolean;
     }): ToolSubagent | ToolSubagent[] | Promise<ToolSubagent | ToolSubagent[]>;
     fromFile(params: ToolSubagentFromFileParams): Promise<ToolSubagent>;
     forDeletion(params: ToolSubagentForDeletionParams): ToolSubagent;
@@ -148,6 +148,16 @@ type ToolSubagentFactory = {
       global: boolean;
       logger?: Logger;
     }): Promise<ToolSubagent[]>;
+    /**
+     * Optional generation-time check for files already beside the generated
+     * ones that the tool would read as conflicting agents (e.g. a hand-written
+     * Codewhale Markdown profile sharing an id with a generated TOML profile).
+     * It only warns; every generated file is still written.
+     */
+    warnAboutConflictingFiles?(params: {
+      toolSubagents: readonly ToolSubagent[];
+      logger?: Logger;
+    }): Promise<void>;
     /**
      * Optional content-aware ownership filter for tools whose subagent files
      * share a directory with another feature's output (e.g. Reasonix subagent
@@ -174,6 +184,12 @@ type ToolSubagentFactory = {
     /** Whether the tool supports global (user-level) subagents */
     supportsGlobal: boolean;
     /**
+     * Whether the tool's subagent files can be imported back. Defaults to
+     * true; generated code that cannot be parsed (Amp's TypeScript plugin)
+     * sets it to false so import and convert skip the target.
+     */
+    supportsImport?: boolean;
+    /**
      * Whether `fromRulesyncSubagents` is invoked even when no rulesync subagent
      * targets the tool. Set by aggregating tools whose file is a shared config
      * the tool keeps for other purposes (Pool's `settings.yaml`): the empty
@@ -183,15 +199,6 @@ type ToolSubagentFactory = {
      * unset and rely on orphan deletion instead.
      */
     emitsEmptyAggregate?: boolean;
-    /**
-     * With {@link emitsEmptyAggregate}, also emit the empty aggregate when the
-     * rulesync subagents directory does not exist at all, as long as the run
-     * sweeps orphans (`--delete`). Set by a tool whose aggregate indexes
-     * per-agent files that the sweep deletes even without a source directory
-     * (Firebender's `agents` registry), so the index is not left pointing at
-     * files that are gone.
-     */
-    emitsEmptyAggregateOnDelete?: boolean;
     /**
      * File pattern for import (e.g., "*.md", "*.json").
      *
@@ -247,6 +254,17 @@ type ToolSubagentFactory = {
      * imported flat: only `.junie/agents/` is read one level deep.
      */
     importOnlyRootFilePattern?: string;
+    /**
+     * The tool reads its subagents from the committed repository (Warp
+     * Factories' `factory/workers/`), so the project directory is a committed
+     * output: the gitignore derivation skips it, and the `--delete` orphan
+     * sweep leaves it alone at project scope, because it routinely holds
+     * hand-written subagents that no `.rulesync/subagents/` source accounts
+     * for, and nothing on disk tells them apart from one rulesync generated
+     * earlier. Generation still overwrites the files it emits; a stale
+     * generated one has to be removed by hand.
+     */
+    committedOutput?: boolean;
     /**
      * The most subagents the tool loads before it refuses to start. When a run
      * targets more than this, the processor warns; every file is still written.
@@ -320,6 +338,46 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: true,
         supportsGlobal: false,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // AiderDesk delegates to agent profiles with `subagent.enabled: true`,
+      // one `.aider-desk/agents/<name>/config.json` each. Project only: the
+      // global `~/.aider-desk/agents/` holds AiderDesk's built-in profiles,
+      // which an orphan sweep would delete.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/subagents.md
+      class: AiderdeskSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        filePattern: "*/config.json",
+        // Profiles that are not enabled as subagents are the user's own: left
+        // out of import and of the orphan sweep.
+        skipInvalidFiles: true,
+      },
+    },
+  ],
+  [
+    "amp",
+    {
+      // Amp has no declarative subagent file: custom agents are created with
+      // `amp.createAgent` in a TypeScript plugin and exposed to the main agent
+      // through `amp.registerTool`. rulesync aggregates every targeted subagent
+      // into a rulesync-owned `rulesync-subagents.ts` plugin in `.amp/plugins/`
+      // (project) or `~/.config/amp/plugins/` (global), which cannot be
+      // imported back.
+      // https://ampcode.com/docs/plugin-api
+      class: AmpSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        supportsImport: false,
+        filePattern: AMP_SUBAGENTS_FILE_NAME,
       },
     },
   ],
@@ -487,14 +545,17 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     "codewhale",
     {
       // Codewhale reads TOML agent profiles from .codewhale/agents/ (project)
-      // and ~/.codewhale/agents/ (user).
-      // https://github.com/Hmbown/Codewhale/blob/main/docs/SUBAGENTS.md
+      // and ~/.codewhale/agents/ (user), and since v0.10.5 Markdown profiles
+      // with YAML frontmatter beside them. Rulesync writes TOML; import reads
+      // both, and orphan deletion stays on the TOML files rulesync writes.
+      // https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/SUBAGENTS.md
       class: CodewhaleSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
         filePattern: "*.toml",
+        importFilePatterns: ["*.toml", "*.md"],
       },
     },
   ],
@@ -548,6 +609,21 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
+        filePattern: "*.agent.md",
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/agents/*.agent.md`, the Agent Plugins 1.0
+      // location for Copilot CLI custom agents.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
         filePattern: "*.agent.md",
       },
     },
@@ -652,23 +728,20 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
-    "firebender",
+    "fx",
     {
-      // Firebender agents are Markdown files that only load once listed in
-      // the `agents` array of `firebender.json` (project root, or
-      // `~/.firebender/firebender.json`). rulesync writes them to
-      // .firebender/agents/ (project) and ~/.firebender/agents/ (global) and
-      // registers each one; the shared config file is never deleted, so an
-      // empty aggregate is what unregisters stale agents.
-      // https://docs.firebender.com/api-reference/agents
-      class: FirebenderSubagent,
+      // One agent profile per subagent: `.fx/agents/<name>/profile.json` plus
+      // `prompt.md` (project) and the same under `~/.fx/agents/` (user).
+      // Import reads `profile.json` and its sibling `prompt.md`; the orphan
+      // sweep covers both files.
+      // https://fx.sh/docs/configure-fx/agent-profiles.md
+      class: FxSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
-        emitsEmptyAggregate: true,
-        emitsEmptyAggregateOnDelete: true,
-        filePattern: "*.md",
+        filePattern: ["*/profile.json", "*/prompt.md"],
+        importFilePatterns: ["*/profile.json"],
       },
     },
   ],
@@ -1144,6 +1217,30 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
+    "warpfactory",
+    {
+      // Warp Factories workers: `factory/workers/<name>/worker.md`, YAML
+      // frontmatter plus the worker's prompt. A factory definition is a team
+      // resource read from the committed repository, so there is no global
+      // scope, and the tree is a committed output: not gitignored, and not
+      // swept by `--delete`, since it routinely holds hand-written workers
+      // (the factory's one foreman among them).
+      // https://docs.warp.dev/factories/factory-as-code/
+      class: WarpfactorySubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        filePattern: "*/worker.md",
+        // The v1alpha1 schema also accepts `workers/<name>/agent.md`, so
+        // import reads both (`worker.md` wins in a directory holding both);
+        // generation always writes `worker.md`.
+        importFilePatterns: ["*/worker.md", "*/agent.md"],
+        committedOutput: true,
+      },
+    },
+  ],
+  [
     "openbitfun",
     {
       // OpenBitFun custom agents are Markdown + YAML frontmatter under
@@ -1311,10 +1408,13 @@ export class SubagentsProcessor extends FeatureProcessor {
   private readonly toolTarget: SubagentsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
-  private readonly deleteOrphans: boolean;
   private readonly getFactory: GetFactory;
   /**
    * Whether the last `loadRulesyncFiles` found a `subagents/` directory under
@@ -1330,7 +1430,6 @@ export class SubagentsProcessor extends FeatureProcessor {
     global = false,
     getFactory = defaultGetFactory,
     dryRun = false,
-    deleteOrphans = false,
     logger,
   }: {
     outputRoot?: string;
@@ -1339,12 +1438,9 @@ export class SubagentsProcessor extends FeatureProcessor {
     global?: boolean;
     getFactory?: GetFactory;
     dryRun?: boolean;
-    /** Whether the run sweeps orphaned subagent files (`--delete`). */
-    deleteOrphans?: boolean;
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    this.deleteOrphans = deleteOrphans;
     const result = SubagentsProcessorToolTargetSchema.safeParse(toolTarget);
     if (!result.success) {
       throw new Error(
@@ -1361,10 +1457,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     if (meta.emitsEmptyAggregate !== true) {
       return false;
     }
-    return (
-      this.rulesyncSourceDirFound ||
-      (this.deleteOrphans && meta.emitsEmptyAggregateOnDelete === true)
-    );
+    return this.rulesyncSourceDirFound;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -1378,25 +1471,13 @@ export class SubagentsProcessor extends FeatureProcessor {
       if (!factory.class.isTargetedByRulesyncSubagent(rulesyncSubagent)) {
         return false;
       }
-      const path = rulesyncSubagent.getRelativeFilePath();
-      if (factory.meta.supportsNestedPaths !== true && /[/\\]/u.test(path)) {
-        this.logger.warn(
-          `Skipping nested subagent "${path}" for ${this.toolTarget}, which only supports flat subagent paths.`,
-        );
-        return false;
-      }
-      const { maxNestingDepth, excludedSubdirectories } = factory.meta;
-      if (maxNestingDepth !== undefined && subdirectoryDepthOf(path) > maxNestingDepth) {
-        this.logger.warn(
-          `Skipping nested subagent "${path}" for ${this.toolTarget}, which only reads subagents up to ${maxNestingDepth} subdirectory level(s) deep.`,
-        );
-        return false;
-      }
-      const topLevelDir = topLevelDirOf(path);
-      if (topLevelDir !== undefined && excludedSubdirectories?.includes(topLevelDir)) {
-        this.logger.warn(
-          `Skipping subagent "${path}" for ${this.toolTarget}, which does not read subagents from a "${topLevelDir}/" directory.`,
-        );
+      const skipWarning = SubagentsProcessor.getPathSkipWarning({
+        toolTarget: this.toolTarget,
+        meta: factory.meta,
+        relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
+      });
+      if (skipWarning !== undefined) {
+        this.logger.warn(skipWarning);
         return false;
       }
       return true;
@@ -1418,12 +1499,14 @@ export class SubagentsProcessor extends FeatureProcessor {
         rulesyncSubagents: targeted,
         global: this.global,
         logger: this.logger,
-        // The sweep is skipped when a source failed to load (see generate.ts),
-        // so the aggregate must not assume those files go away either.
-        deleteOrphans: this.deleteOrphans && !this.hasRulesyncSourceLoadFailure(),
       });
 
-      return Array.isArray(toolSubagents) ? toolSubagents : [toolSubagents];
+      const aggregated = Array.isArray(toolSubagents) ? toolSubagents : [toolSubagents];
+      this.warnAboutMaxSubagents({
+        count: targeted.length,
+        maxSubagents: factory.meta.maxSubagents,
+      });
+      return aggregated;
     }
 
     const toolSubagents = targeted.map((rulesyncSubagent) =>
@@ -1439,13 +1522,34 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.warnAboutDuplicateNames(toolSubagents);
     }
     this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
-    const { maxSubagents } = factory.meta;
-    if (maxSubagents !== undefined && toolSubagents.length > maxSubagents) {
+    await factory.class.warnAboutConflictingFiles?.({
+      toolSubagents,
+      logger: this.logger,
+    });
+    this.warnAboutMaxSubagents({
+      count: toolSubagents.length,
+      maxSubagents: factory.meta.maxSubagents,
+    });
+    return toolSubagents;
+  }
+
+  /**
+   * Warn when more subagents target the tool than it accepts in one session.
+   * The count is the number of targeted rulesync subagents, so a tool that
+   * aggregates them into one file is checked the same way as a one-to-one one.
+   */
+  private warnAboutMaxSubagents({
+    count,
+    maxSubagents,
+  }: {
+    count: number;
+    maxSubagents: number | undefined;
+  }): void {
+    if (maxSubagents !== undefined && count > maxSubagents) {
       this.logger.warn(
-        `${toolSubagents.length} subagents target ${this.toolTarget}, which refuses to start a session with more than ${maxSubagents}; narrow their \`targets\` to stay within the limit.`,
+        `${count} subagents target ${this.toolTarget}, which refuses to start a session with more than ${maxSubagents}; narrow their \`targets\` to stay within the limit.`,
       );
     }
-    return toolSubagents;
   }
 
   /**
@@ -1722,6 +1826,22 @@ export class SubagentsProcessor extends FeatureProcessor {
   }
 
   /**
+   * Whether the `--delete` orphan sweep must leave the tool's directory alone:
+   * a `committedOutput` target is not swept at project scope, because nothing
+   * on disk tells a hand-written subagent there apart from one rulesync
+   * generated.
+   */
+  private skipsOrphanSweep({
+    factory,
+    forDeletion,
+  }: {
+    factory: ToolSubagentFactory;
+    forDeletion: boolean;
+  }): boolean {
+    return forDeletion && factory.meta.committedOutput === true && !this.global;
+  }
+
+  /**
    * Implementation of abstract method from Processor
    * Load tool-specific subagent configurations and parse them into ToolSubagent instances
    */
@@ -1731,6 +1851,9 @@ export class SubagentsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
+    if (this.skipsOrphanSweep({ factory, forDeletion })) {
+      return [];
+    }
     const paths = factory.class.getSettablePaths({ global: this.global });
 
     // Orphan deletion must only ever target the canonical generation directory,
@@ -2034,10 +2157,28 @@ export class SubagentsProcessor extends FeatureProcessor {
   static getToolTargets({
     global = false,
     includeSimulated = false,
+    importOnly = false,
   }: {
     global?: boolean;
     includeSimulated?: boolean;
+    /** Keep only targets whose subagent files can be imported back. */
+    importOnly?: boolean;
   } = {}): ToolTarget[] {
+    const targets = SubagentsProcessor.getGenerationToolTargets({ global, includeSimulated });
+    return importOnly
+      ? targets.filter(
+          (target) => SubagentsProcessor.getFactory(target)?.meta.supportsImport !== false,
+        )
+      : targets;
+  }
+
+  private static getGenerationToolTargets({
+    global,
+    includeSimulated,
+  }: {
+    global: boolean;
+    includeSimulated: boolean;
+  }): ToolTarget[] {
     if (global) {
       return [...subagentsProcessorToolTargetsGlobal];
     }
@@ -2056,15 +2197,60 @@ export class SubagentsProcessor extends FeatureProcessor {
   /**
    * Convention section describing how simulated subagents are invoked, embedded
    * into a tool's root rule (e.g. AGENTS.md) by the rules feature.
+   *
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default), and its paths use forward slashes on every platform.
    */
   static getSimulatedConventionSection(): string {
     return `## Simulated Subagents
 
-Simulated subagents are specialized AI assistants that can be invoked to handle specific types of tasks. In this case, it can be appear something like custom slash commands simply. Simulated subagents can be called by custom slash commands.
+Simulated subagents are specialized AI assistants that can be invoked to handle
+specific types of tasks. In this case, it can simply look like a custom slash
+command. Simulated subagents can be called by custom slash commands.
 
-When users call a simulated subagent, it will look for the corresponding markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\` (or, for a subagent installed from a declared source, \`${join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\`), and execute its contents as the block of operations.
+When users call a simulated subagent, it will look for the corresponding
+markdown file, \`${toPosixPath(join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md"))}\` (or, for a subagent installed
+from a declared source, \`${toPosixPath(join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md"))}\`), and
+execute its contents as the block of operations.
 
-For example, if the user instructs \`Call planner subagent to plan the refactoring\`, you have to look for the markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")}\`, and execute its contents as the block of operations.`;
+For example, if the user instructs
+\`Call planner subagent to plan the refactoring\`, you have to look for the
+markdown file, \`${toPosixPath(join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"))}\`, and execute its contents as the
+block of operations.`;
+  }
+
+  /**
+   * Why `generate` does not write the rulesync subagent at `relativeFilePath`
+   * (relative to the subagents directory) for a tool, as the warning it logs,
+   * or `undefined` when the path is written. Nested paths are skipped for
+   * tools that read only a flat directory, sources deeper than the tool's
+   * `maxNestingDepth`, and sources under its `excludedSubdirectories`.
+   *
+   * Shared by generation and by `rulesync doctor`, so doctor checks exactly
+   * the subagents `generate` writes.
+   */
+  static getPathSkipWarning({
+    toolTarget,
+    meta,
+    relativeFilePath,
+  }: {
+    toolTarget: ToolTarget;
+    meta: ToolSubagentFactory["meta"];
+    relativeFilePath: string;
+  }): string | undefined {
+    const path = relativeFilePath;
+    if (meta.supportsNestedPaths !== true && /[/\\]/u.test(path)) {
+      return `Skipping nested subagent "${path}" for ${toolTarget}, which only supports flat subagent paths.`;
+    }
+    const { maxNestingDepth, excludedSubdirectories } = meta;
+    if (maxNestingDepth !== undefined && subdirectoryDepthOf(path) > maxNestingDepth) {
+      return `Skipping nested subagent "${path}" for ${toolTarget}, which only reads subagents up to ${maxNestingDepth} subdirectory level(s) deep.`;
+    }
+    const topLevelDir = topLevelDirOf(path);
+    if (topLevelDir !== undefined && excludedSubdirectories?.includes(topLevelDir)) {
+      return `Skipping subagent "${path}" for ${toolTarget}, which does not read subagents from a "${topLevelDir}/" directory.`;
+    }
+    return undefined;
   }
 
   /**

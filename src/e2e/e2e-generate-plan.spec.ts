@@ -6,7 +6,9 @@ import { GOOSE_GLOBAL_DIR, GOOSE_MCP_FILE_NAME } from "../constants/goose-paths.
 import { HERMESAGENT_CONFIG_FILE_NAME } from "../constants/hermesagent-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_MCP_RELATIVE_FILE_PATH,
+  RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import {
@@ -93,7 +95,7 @@ describe("E2E: generate --json mutation plan", () => {
     const firstRun = await runGenerateJson([]);
     expect(firstRun.success).toBe(true);
     expect(firstRun.data?.plan).toEqual({
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "rules", path: ".claude/rules/detail.md" },
         { action: "write", kind: "file", feature: "rules", path: "CLAUDE.md" },
@@ -103,7 +105,7 @@ describe("E2E: generate --json mutation plan", () => {
     // Retiring a source leaves its generated file as an orphan for `--delete`.
     await removeFile(join(rulesDir, "detail.md"));
     const expectedPlan = {
-      version: 2,
+      version: 4,
       operations: [
         { action: "delete", kind: "file", feature: "rules", path: ".claude/rules/detail.md" },
       ],
@@ -127,7 +129,7 @@ describe("E2E: generate --json mutation plan", () => {
 
     const settled = await runGenerateJson(["--check"]);
     expect(settled.success).toBe(true);
-    expect(settled.data?.plan).toEqual({ version: 2, operations: [] });
+    expect(settled.data?.plan).toEqual({ version: 4, operations: [] });
   });
 
   it("should report removing the last managed MCP server as a key deletion in a shared config", async () => {
@@ -145,7 +147,7 @@ describe("E2E: generate --json mutation plan", () => {
     const firstRun = await run([]);
     expect(firstRun.success).toBe(true);
     expect(firstRun.data?.plan).toEqual({
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".codex/config.toml" },
         {
@@ -154,13 +156,14 @@ describe("E2E: generate --json mutation plan", () => {
           feature: "mcp",
           path: ".codex/config.toml",
           key: "mcp_servers",
+          keyPath: ["mcp_servers"],
         },
       ],
     });
 
     await writeFileContent(mcpSourcePath, JSON.stringify({ mcpServers: {} }));
     const expectedPlan = {
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".codex/config.toml" },
         {
@@ -169,6 +172,7 @@ describe("E2E: generate --json mutation plan", () => {
           feature: "mcp",
           path: ".codex/config.toml",
           key: "mcp_servers",
+          keyPath: ["mcp_servers"],
         },
       ],
     };
@@ -186,7 +190,158 @@ describe("E2E: generate --json mutation plan", () => {
 
     const settled = await run(["--check"]);
     expect(settled.success).toBe(true);
-    expect(settled.data?.plan).toEqual({ version: 2, operations: [] });
+    expect(settled.data?.plan).toEqual({ version: 4, operations: [] });
+  });
+
+  it("should delete a shared config file once Rulesync took its last content out of it", async () => {
+    const testDir = getTestDir();
+    const configPath = join(testDir, ".codex", "config.toml");
+    const mcpSourcePath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    const run = (extraArgs: string[]) =>
+      runGenerateJson(extraArgs, { target: "codexcli", feature: "mcp" });
+
+    await writeFileContent(
+      mcpSourcePath,
+      JSON.stringify({ mcpServers: { foo: { type: "stdio", command: "foo" } } }),
+    );
+    expect((await run([])).success).toBe(true);
+    expect(await fileExists(configPath)).toBe(true);
+
+    await writeFileContent(mcpSourcePath, JSON.stringify({ mcpServers: {} }));
+    const expectedPlan = {
+      version: 4,
+      operations: [
+        {
+          action: "delete",
+          kind: "key",
+          feature: "mcp",
+          path: ".codex/config.toml",
+          key: "mcp_servers",
+          keyPath: ["mcp_servers"],
+        },
+        { action: "delete", kind: "file", feature: "mcp", path: ".codex/config.toml" },
+      ],
+    };
+
+    const preview = await run(["--dry-run"]);
+    expect(preview.data?.plan).toEqual(expectedPlan);
+    expect((await run(["--dry-run"])).data?.plan).toEqual(expectedPlan);
+    expect((await run(["--check"])).error?.details?.plan).toEqual(expectedPlan);
+    expect(await fileExists(configPath)).toBe(true);
+
+    const apply = await run([]);
+    expect(apply.success).toBe(true);
+    expect(apply.data?.plan).toEqual(expectedPlan);
+    // Nothing but the retracted key was in it, so the file goes too.
+    expect(await fileExists(configPath)).toBe(false);
+
+    const settled = await run(["--check"]);
+    expect(settled.success).toBe(true);
+    expect(settled.data?.plan).toEqual({ version: 4, operations: [] });
+  });
+
+  it("should preview two features merging into one shared file the way the real run writes it", async () => {
+    const testDir = getTestDir();
+    const settingsPath = join(testDir, ".claude", "settings.json");
+    const hooksSourcePath = join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+    const run = (extraArgs: string[]) =>
+      runGenerateJson(extraArgs, { target: "claudecode", feature: "hooks,permissions" });
+
+    await writeFileContent(
+      hooksSourcePath,
+      JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: "echo a" }] } }),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "git status": "allow" } } }),
+    );
+    expect((await run([])).success).toBe(true);
+
+    // Only the hooks change; the permissions step rewrites nothing.
+    await writeFileContent(
+      hooksSourcePath,
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "echo a" }, { command: "echo b" }] },
+      }),
+    );
+    const expectedPlan = {
+      version: 4,
+      operations: [
+        { action: "write", kind: "file", feature: "hooks", path: ".claude/settings.json" },
+        {
+          action: "write",
+          kind: "key",
+          feature: "hooks",
+          path: ".claude/settings.json",
+          key: "hooks",
+          keyPath: ["hooks"],
+        },
+      ],
+    };
+
+    expect((await run(["--dry-run"])).data?.plan).toEqual(expectedPlan);
+    expect((await run(["--check"])).error?.details?.plan).toEqual(expectedPlan);
+    const apply = await run([]);
+    expect(apply.success).toBe(true);
+    expect(apply.data?.plan).toEqual(expectedPlan);
+    expect(JSON.parse(await readFileContent(settingsPath)).permissions).toEqual({
+      allow: ["Bash(git status)"],
+    });
+  });
+
+  it("should report the keys below the merged Claude Code permissions block it changes", async () => {
+    const testDir = getTestDir();
+    const settingsPath = join(testDir, ".claude", "settings.json");
+    const permissionsSourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const run = (extraArgs: string[]) =>
+      runGenerateJson(extraArgs, { target: "claudecode", feature: "permissions" });
+
+    await writeFileContent(
+      permissionsSourcePath,
+      JSON.stringify({ permission: { bash: { "git status": "allow", "rm -rf *": "deny" } } }),
+    );
+    expect((await run([])).success).toBe(true);
+    // A setting the user keeps in the same block.
+    const settings = JSON.parse(await readFileContent(settingsPath));
+    settings.permissions.defaultMode = "plan";
+    await writeFileContent(settingsPath, JSON.stringify(settings, null, 2));
+
+    await writeFileContent(
+      permissionsSourcePath,
+      JSON.stringify({ permission: { bash: { "git status": "allow", "git diff": "allow" } } }),
+    );
+    const expectedPlan = {
+      version: 4,
+      operations: [
+        { action: "write", kind: "file", feature: "permissions", path: ".claude/settings.json" },
+        {
+          action: "write",
+          kind: "key",
+          feature: "permissions",
+          path: ".claude/settings.json",
+          key: "permissions",
+          keyPath: ["permissions", "allow"],
+        },
+        {
+          action: "delete",
+          kind: "key",
+          feature: "permissions",
+          path: ".claude/settings.json",
+          key: "permissions",
+          keyPath: ["permissions", "deny"],
+        },
+      ],
+    };
+
+    expect((await run(["--dry-run"])).data?.plan).toEqual(expectedPlan);
+    const apply = await run([]);
+    expect(apply.success).toBe(true);
+    expect(apply.data?.plan).toEqual(expectedPlan);
+    expect(JSON.parse(await readFileContent(settingsPath)).permissions).toEqual({
+      allow: ["Bash(git diff)", "Bash(git status)"],
+      defaultMode: "plan",
+    });
   });
 
   it("should report retracting the Qwen Code mcpServers key as a key deletion", async () => {
@@ -205,7 +360,7 @@ describe("E2E: generate --json mutation plan", () => {
 
     await writeFileContent(mcpSourcePath, JSON.stringify({ mcpServers: {} }));
     const expectedPlan = {
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".qwen/settings.json" },
         {
@@ -214,6 +369,7 @@ describe("E2E: generate --json mutation plan", () => {
           feature: "mcp",
           path: ".qwen/settings.json",
           key: "mcpServers",
+          keyPath: ["mcpServers"],
         },
       ],
     };
@@ -269,8 +425,16 @@ describe("E2E: generate --json mutation plan for rewrites the --delete sweep mak
         feature: "commands",
         path: gooseConfigPath,
         key: "slash_commands",
+        keyPath: ["slash_commands"],
       },
-      { action: "write", kind: "key", feature: "commands", path: hermesConfigPath, key: "plugins" },
+      {
+        action: "write",
+        kind: "key",
+        feature: "commands",
+        path: hermesConfigPath,
+        key: "plugins",
+        keyPath: ["plugins"],
+      },
     ];
 
     const preview = await run(["--dry-run"]);
@@ -294,6 +458,6 @@ describe("E2E: generate --json mutation plan for rewrites the --delete sweep mak
 
     const settled = await run(["--check"]);
     expect(settled.success).toBe(true);
-    expect(settled.data?.plan).toEqual({ version: 2, operations: [] });
+    expect(settled.data?.plan).toEqual({ version: 4, operations: [] });
   });
 });

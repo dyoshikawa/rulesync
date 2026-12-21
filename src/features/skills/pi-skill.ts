@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { PI_LAYOUT, type PiLayout } from "../../constants/pi-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { getPiLayoutDir } from "../../utils/omp.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   pickStandardSkillFields,
@@ -103,7 +104,10 @@ export class PiSkill extends ToolSkill {
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolSkillSettablePaths {
     return {
-      relativeDirPath: join(global ? this.layout.globalDir : this.layout.dir, "skills"),
+      relativeDirPath: join(
+        getPiLayoutDir({ layout: this.layout, global: global ?? false }),
+        "skills",
+      ),
     };
   }
 

@@ -464,7 +464,6 @@ describe("IgnoreProcessor", () => {
         "continue",
         "crush",
         "cursor",
-        "firebender",
         "grokbuild",
         "hermesagent",
         "junie",
@@ -480,6 +479,7 @@ describe("IgnoreProcessor", () => {
         "zoocode",
         "devin",
         "tabnine",
+        "takt",
         "trae",
         "vibe",
         "warp",
@@ -493,7 +493,6 @@ describe("IgnoreProcessor", () => {
       expect(IgnoreProcessor.getToolTargets({ global: true })).toEqual([
         "continue",
         "devin",
-        "firebender",
         "grokbuild",
         "kilo",
         "kiro",

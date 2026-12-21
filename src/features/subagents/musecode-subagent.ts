@@ -1,14 +1,11 @@
-import { isDeepStrictEqual } from "node:util";
-
 import {
   MUSECODE_GLOBAL_SUBAGENTS_DIR_PATH,
   MUSECODE_SUBAGENTS_DIR_PATH,
 } from "../../constants/musecode-paths.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { isPlainObject } from "../../utils/type-guards.js";
 import {
-  ANTIGRAVITY_SHARED_SUBAGENT_SECTION_KEYS,
   AntigravitySharedSubagent,
+  warnAboutOverriddenSharedSubagentKeys,
 } from "./antigravity-shared-subagent.js";
 import type {
   ToolSubagent,
@@ -116,33 +113,12 @@ export class MusecodeSubagent extends AntigravitySharedSubagent {
       );
     }
 
-    const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const musecodeSection = rulesyncFrontmatter.musecode;
-    if (!isPlainObject(musecodeSection)) {
-      return;
-    }
-    for (const key of Object.keys(musecodeSection)) {
-      if (key === "name" || key === "description") {
-        continue;
-      }
-      const overridingSection = ANTIGRAVITY_SHARED_SUBAGENT_SECTION_KEYS.toReversed().find(
-        (sectionKey) => {
-          const section = rulesyncFrontmatter[sectionKey];
-          return isPlainObject(section) && section[key] !== undefined;
-        },
-      );
-      if (overridingSection === undefined) {
-        continue;
-      }
-      const overridingValue = (rulesyncFrontmatter[overridingSection] as Record<string, unknown>)[
-        key
-      ];
-      if (!isDeepStrictEqual(overridingValue, musecodeSection[key])) {
-        logger?.warn(
-          `Muse Code subagent ${relativeFilePath}: '${key}' from the musecode block is ` +
-            `overridden by the ${overridingSection} block in the shared .agents/agents/ file.`,
-        );
-      }
-    }
+    warnAboutOverriddenSharedSubagentKeys({
+      rulesyncFrontmatter: rulesyncSubagent.getFrontmatter(),
+      toolTarget: "musecode",
+      toolLabel: "Muse Code",
+      relativeFilePath,
+      logger,
+    });
   }
 }

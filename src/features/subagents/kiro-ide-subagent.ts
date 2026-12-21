@@ -108,12 +108,13 @@ export class KiroIdeSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const kiroIdeSection = this.filterToolSpecificSection(rulesyncFrontmatter["kiro-ide"] ?? {}, [
-      "name",
-      "description",
-    ]);
+    const kiroIdeSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "kiro-ide", logger }),
+      ["name", "description"],
+    );
 
     const rawFrontmatter = {
       name: rulesyncFrontmatter.name,

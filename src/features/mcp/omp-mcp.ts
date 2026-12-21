@@ -4,6 +4,7 @@ import { OMP_LAYOUT, OMP_MCP_FILE_NAME, type OmpLayout } from "../../constants/o
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { getOmpRulesyncOutputRoot, getPiLayoutDir } from "../../utils/omp.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
@@ -153,7 +154,7 @@ function convertFromOmpFormat(mcpServers: McpServers): McpServers {
 /**
  * MCP generator for oh-my-pi (`omp`). Servers go to the `mcpServers` map of
  * `.omp/mcp.json` (project) or `~/.omp/agent/mcp.json` (global, default
- * profile). Other top-level keys of an existing file (`$schema`,
+ * profile; see `getOmpAgentDir` for the overrides). Other top-level keys of an existing file (`$schema`,
  * `disabledServers`, ...) are preserved. oh-my-pi expands `${VAR}` and
  * `${VAR:-default}` itself, the same syntax rulesync uses, so values are
  * written unchanged.
@@ -202,7 +203,9 @@ export class OmpMcp extends ToolMcp {
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolMcpSettablePaths {
     return {
-      relativeDirPath: global ? this.layout.globalDir : this.layout.dir,
+      // oh-my-pi follows its agent-directory overrides in global scope (see
+      // `getOmpAgentDir`); its descendants do not.
+      relativeDirPath: getPiLayoutDir({ layout: this.layout, global: global ?? false }),
       relativeFilePath: OMP_MCP_FILE_NAME,
     };
   }
@@ -266,12 +269,20 @@ export class OmpMcp extends ToolMcp {
 
   toRulesyncMcp(): RulesyncMcp {
     const mcpServers = isMcpServers(this.json.mcpServers) ? this.json.mcpServers : {};
+    const layout = (this.constructor as typeof OmpMcp).layout;
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify(
         this.toRulesyncMcpJson(convertFromOmpFormat(mcpServers)),
         null,
         2,
       ),
+      // A relocated oh-my-pi agent directory is not where `.rulesync/` belongs.
+      ...(layout.toolTarget === "omp" && {
+        outputRoot: getOmpRulesyncOutputRoot({
+          nativeOutputRoot: this.outputRoot,
+          global: this.global,
+        }),
+      }),
     });
   }
 

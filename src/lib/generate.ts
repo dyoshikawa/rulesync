@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { intersection } from "es-toolkit";
 
@@ -7,6 +7,7 @@ import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
   HERMESAGENT_CHECKS_PLUGIN_MANIFEST_PATH,
   HERMESAGENT_IGNORE_PLUGIN_MANIFEST_PATH,
+  HERMESAGENT_RULESYNC_COMMANDS_PLUGIN_MANIFEST_PATH,
   HERMESAGENT_RULESYNC_SUBAGENTS_PLUGIN_MANIFEST_PATH,
 } from "../constants/hermesagent-paths.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
@@ -15,18 +16,26 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
+import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
+import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
+import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
+import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
+import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import { AiDir } from "../types/ai-dir.js";
 import { AiFile } from "../types/ai-file.js";
 import { DirFeatureProcessor } from "../types/dir-feature-processor.js";
@@ -35,7 +44,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { stripControlCharacters } from "../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
   directoryExists,
@@ -52,10 +61,13 @@ import {
   formatPackagingTargetGlobalMessage,
   isPackagingToolTarget,
 } from "../utils/plugin-root.js";
-import type { FeatureGenerateResult } from "../utils/result.js";
+import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
+import { type FeatureGenerateResult, writeResultHasDiff } from "../utils/result.js";
+import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
+import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
 import {
   createOrphanSweepPlan,
@@ -66,6 +78,7 @@ import {
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
+import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -74,6 +87,8 @@ export type GenerateResult = {
   ignorePaths: string[];
   mcpCount: number;
   mcpPaths: string[];
+  modelsCount: number;
+  modelsPaths: string[];
   commandsCount: number;
   commandsPaths: string[];
   subagentsCount: number;
@@ -86,6 +101,8 @@ export type GenerateResult = {
   permissionsPaths: string[];
   checksCount: number;
   checksPaths: string[];
+  workflowsCount: number;
+  workflowsPaths: string[];
   activationCount: number;
   activationPaths: string[];
   pluginManifestCount: number;
@@ -104,19 +121,41 @@ export type GenerateResult = {
    */
   sourceLoadFailedFeatures: GenerationStepId[];
   /**
+   * True when the `--delete` orphan sweep (or `--retire-targets`) could not
+   * delete a file or directory it decided on. Each one was warned about, and
+   * none is in `deletedPathsByFeature`; `hasDiff` is set, since the outputs
+   * are not up to date. Never set under `--dry-run` or `--check`, which delete
+   * nothing.
+   */
+  hasFailedRemoval: boolean;
+  /**
    * The paths the `--delete` orphan sweep removed — or, under `--dry-run` and
    * `--check`, would remove — per feature, relative to the output root like
-   * the `*Paths` lists above and sorted. A feature that deleted nothing is
-   * absent.
+   * the `*Paths` lists above and sorted, together with the files a write
+   * removed instead of writing them (with or without `--delete`): a shared
+   * config file Rulesync took its last content out of, or a file whose
+   * presence alone changes the tool's behavior left with an empty payload.
+   * A feature that deleted nothing is absent.
    */
   deletedPathsByFeature: Partial<Record<GenerationStepId, readonly DeletedPath[]>>;
   /**
-   * The top-level keys Rulesync owns outright in a shared config file (see
-   * `diffSharedConfigOwnedKeys`) that this run's writes added, changed or
-   * removed — or, under `--dry-run` and `--check`, would — per feature, sorted
-   * by path and then key. A feature that touched no such key is absent.
+   * The keys of shared config files (see `diffSharedConfigOwnedKeys`) that
+   * this run's writes added, changed or removed — or, under `--dry-run` and
+   * `--check`, would — per feature, sorted by path and then key path: a key
+   * Rulesync owns outright as `[key]`, a key it merges into at the deepest key
+   * the write touched. A feature that touched no key is absent.
    */
   keyOperationsByFeature: Partial<Record<GenerationStepId, readonly KeyOperation[]>>;
+  /**
+   * The files whose write was refused (see `AiFile.describeWriteRefusal`) per
+   * feature, sorted: left as they are, with a warning, although they are not
+   * what this run would make them, so `hasDiff` is set and `--check` fails on
+   * them. A feature that refused nothing is absent. Unlike the `*Paths` lists
+   * above, each path is named the way its warning names it: relative to the
+   * working directory when the file is inside it, absolute otherwise, so the
+   * same file under two output roots is listed for each.
+   */
+  refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
 };
 
 /**
@@ -159,8 +198,11 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   const writeResult = await processor.writeAiFiles(filesToCheck);
   totalCount += writeResult.count;
   allPaths.push(...writeResult.paths);
-  if (writeResult.count > 0) hasDiff = true;
+  // A refused write counts too: the file is not what this run would make it.
+  if (writeResultHasDiff(writeResult)) hasDiff = true;
   sweepPlan.recordKeyOperations(writeResult.keyOperations ?? []);
+  sweepPlan.recordDeletedPaths(writeResult.deletedPaths ?? []);
+  sweepPlan.recordRefusedPaths(writeResult.refusedPaths ?? []);
 
   // Registered even when the write was a no-op (unchanged content), a dry run, or
   // skipped for root-file ownership: what protects a path from a sibling target's
@@ -190,10 +232,13 @@ async function processFeatureGeneration<T extends AiFile>(params: {
           }),
           toolFiles,
         );
-        return orphanCount > 0;
+        // A file that could not be deleted is not in the count, and is still
+        // a change this run owes.
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -202,6 +247,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
     paths: allPaths,
     hasDiff,
     sourceLoadFailed: processor.hasRulesyncSourceLoadFailure(),
+    generatedFilePaths: toolFiles.map((f) => f.getFilePath()),
   };
 }
 
@@ -248,8 +294,10 @@ async function processDirFeatureGeneration(params: {
   processor: DirFeatureProcessor;
   toolDirs: AiDir[];
   sweepPlan: OrphanSweepPlan;
+  /** The list form of `preserveUnownedSkills`, shared by every target of the run. */
+  preservedSkills: PreservedSkillNames;
 }): Promise<FeatureGenerateResult> {
-  const { config, processor, toolDirs, sweepPlan } = params;
+  const { config, processor, toolDirs, sweepPlan, preservedSkills } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -305,16 +353,32 @@ async function processDirFeatureGeneration(params: {
     // records which of them an earlier run wrote: a skill another installer put
     // in a shared root and a stale one Rulesync generated look the same. The
     // in-directory sweep below still runs, since a directory this run
-    // generates owns its whole tree either way.
+    // generates owns its whole tree either way. The list form keeps only the
+    // skills it names, so a skill removed from `.rulesync/skills/` is still
+    // swept while the named third-party ones stay.
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
+        // Every name on disk under the swept skills directories counts as
+        // found, swept or not — a linked skill, a hidden one, a command's skill
+        // — and so does every name this run generated, even when a preview
+        // (`--dry-run`, `--check`) has not written it. A `<name>.md` counts
+        // under its stem only for a tool whose skills can be flat files (see
+        // `listSweepRootEntryNames`).
+        if (preservedSkills.hasNames()) {
+          preservedSkills.observe([
+            ...toolDirs.map((d) => d.getDirName()),
+            ...(await processor.listSweepRootEntryNames()),
+          ]);
+        }
         const orphanDirCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanAiDirs(
-              await sweepPlan.rejectClaimed({
-                items: await processor.loadToolDirsToDelete(),
-                getPath: (d) => d.getDirPath(),
+              await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "directory",
+                preserved: preservedSkills,
               }),
               toolDirs,
             );
@@ -326,13 +390,11 @@ async function processDirFeatureGeneration(params: {
         const orphanFileCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanFlatFiles({
-              existingFlatFiles: await sweepPlan.rejectClaimed({
-                items: await processor.loadToolFlatFilesToDelete(),
-                // The directory stands in for a candidate that names no file, so
-                // the key is always a real path. Nothing is lost by it: such a
-                // candidate is not deletable either way — the sweep refuses it,
-                // and a claim on the shared root drops it before that.
-                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              existingFlatFiles: await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "flatFile",
+                preserved: preservedSkills,
               }),
               generatedDirs: toolDirs,
             });
@@ -363,9 +425,14 @@ async function processDirFeatureGeneration(params: {
           isClaimed: (path) => sweepPlan.isGeneratedExactly({ path }),
         });
 
-        return orphanDirCount + orphanFileCount + orphanInDirCount > 0;
+        // A directory that could not be deleted is in none of the counts, and
+        // is still a change this run owes: the outputs are not up to date.
+        return (
+          orphanDirCount + orphanFileCount + orphanInDirCount > 0 || processor.hasFailedRemoval()
+        );
       },
       reportDeleted: () => processor.getRemovedPaths(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -404,10 +471,11 @@ async function processEmptyFeatureGeneration(params: {
         ).filter((f) => !skipFilePaths?.has(f.getRelativePathFromCwd()));
 
         const orphanCount = await processor.removeOrphanAiFiles(filesToDelete, []);
-        return orphanCount > 0;
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -603,12 +671,14 @@ export async function inspectInputRoots(inputRoots: readonly string[]): Promise<
 type GenerationStepId =
   | "ignore"
   | "mcp"
+  | "models"
   | "commands"
   | "subagents"
   | "skills"
   | "hooks"
   | "permissions"
   | "checks"
+  | "workflows"
   | "rules";
 
 type GenerationStep = {
@@ -713,6 +783,21 @@ export function resolveExecutionOrder(steps: GenerationStep[]): GenerationStep[]
   return ordered;
 }
 
+/** Whether any input root holds a permissions source the permissions step can load. */
+async function hasRulesyncPermissionsSource(config: Config): Promise<boolean> {
+  const relativePaths = getRulesyncSourceCandidates({
+    paths: RulesyncPermissions.getSettablePaths(),
+  }).map((candidate) => candidate.relativeFilePath);
+  for (const root of config.getInputRoots()) {
+    for (const relativePath of relativePaths) {
+      if (await fileExists(join(root, relativePath))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 type GenerationStepMeta = Readonly<Omit<GenerationStep, "run">>;
 
 const SHARED_WRITE_STEPS = deriveSharedWriteSteps();
@@ -739,6 +824,7 @@ const sharedWriteMeta = (
 export const GENERATION_STEP_GRAPH: readonly GenerationStepMeta[] = [
   { id: "ignore", ...sharedWriteMeta("ignore") },
   { id: "mcp", ...sharedWriteMeta("mcp") },
+  { id: "models", ...sharedWriteMeta("models") },
   { id: "commands", ...sharedWriteMeta("commands") },
   { id: "subagents", ...sharedWriteMeta("subagents") },
   { id: "skills" },
@@ -756,6 +842,7 @@ export const GENERATION_STEP_GRAPH: readonly GenerationStepMeta[] = [
     dependsOn: [...(sharedWriteMeta("checks").dependsOn ?? []), "skills"],
   },
   { id: "permissions", ...sharedWriteMeta("permissions") },
+  { id: "workflows" },
   {
     id: "rules",
     ...sharedWriteMeta("rules"),
@@ -843,6 +930,65 @@ async function warnSkillSubagentNameCollisions(params: {
   }
 }
 
+/**
+ * Create the root manifests the Agent Plugins packaging targets need in each
+ * of their output roots (project mode only), after the features were written.
+ */
+async function ensurePackagingPluginManifests({
+  config,
+  logger,
+  resultsById,
+}: {
+  config: Config;
+  logger: Logger;
+  resultsById: ReadonlyMap<GenerationStepId, FeatureGenerateResult>;
+}): Promise<FeatureGenerateResult> {
+  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
+        ? config.getOutputRoots("antigravity-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
+        ? config.getOutputRoots("copilotcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
+        ? config.getOutputRoots("commandcode-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const codexcliPluginManifestResult = await ensureCodexcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("codexcli-plugin")
+        ? config.getOutputRoots("codexcli-plugin")
+        : [],
+    // Only when this run generates hooks for the target; otherwise the
+    // manifest step falls back to the hooks file already on disk.
+    generatedHooksFilePaths: config.getFeatures("codexcli-plugin").includes("hooks")
+      ? (resultsById.get("hooks")?.generatedFilePaths ?? [])
+      : undefined,
+    deleteOrphans: config.getDelete(),
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  return mergePluginManifestResults([
+    antigravityPluginManifestResult,
+    copilotcliPluginManifestResult,
+    commandcodePluginManifestResult,
+    codexcliPluginManifestResult,
+  ]);
+}
+
 async function collectHermesProjectPluginNames({
   config,
   resultsById,
@@ -857,7 +1003,7 @@ async function collectHermesProjectPluginNames({
   const outputRoots = config.getOutputRoots("hermesagent");
   const enabledFeatures = config.getFeatures("hermesagent");
   const descriptors: ReadonlyArray<{
-    feature: "ignore" | "subagents" | "checks";
+    feature: "ignore" | "subagents" | "commands" | "checks";
     pluginName: HermesProjectPluginName;
     manifestPath: string;
   }> = [
@@ -870,6 +1016,11 @@ async function collectHermesProjectPluginNames({
       feature: "subagents",
       pluginName: "rulesync-subagents",
       manifestPath: HERMESAGENT_RULESYNC_SUBAGENTS_PLUGIN_MANIFEST_PATH,
+    },
+    {
+      feature: "commands",
+      pluginName: "rulesync-commands",
+      manifestPath: HERMESAGENT_RULESYNC_COMMANDS_PLUGIN_MANIFEST_PATH,
     },
     {
       feature: "checks",
@@ -905,6 +1056,34 @@ async function collectHermesProjectPluginNames({
 }
 
 /**
+ * A sweep can also rewrite shared config to follow the files it removed
+ * (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
+ * writes belong to the feature that swept, so they are counted and listed
+ * with its other writes — and therefore reach the mutation plan. A path the
+ * step already wrote is not counted twice, and a feature with no step result
+ * is ignored. Updates `resultsById` in place.
+ */
+export function mergeSweepWrittenPaths({
+  resultsById,
+  sweepWrittenPathsByFeature,
+}: {
+  resultsById: Map<GenerationStepId, FeatureGenerateResult>;
+  sweepWrittenPathsByFeature: ReadonlyMap<string, readonly string[]>;
+}): void {
+  for (const [feature, sweptPaths] of sweepWrittenPathsByFeature) {
+    const result = resultsById.get(feature as GenerationStepId);
+    if (!result) continue;
+    const newPaths = [...new Set(sweptPaths)].filter((path) => !result.paths.includes(path));
+    resultsById.set(feature as GenerationStepId, {
+      ...result,
+      count: result.count + newPaths.length,
+      paths: [...result.paths, ...newPaths],
+      hasDiff: result.hasDiff || newPaths.length > 0,
+    });
+  }
+}
+
+/**
  * Generate configuration files for AI tools.
  * @throws Error if generation fails
  */
@@ -915,8 +1094,12 @@ export async function generate(params: {
   // Every write is checked against links on its way, and those checks look up
   // the same ancestor directories over and over; one run shares what it found.
   // Every target loads the same source skills too, so the run loads each once.
+  // A preview remembers what each write would have left, so a later write of
+  // the same file decides the way it would after the real write.
   return await withWriteLandingCache(() =>
-    withRulesyncSkillCache(() => generateInWriteLandingScope(params)),
+    withRulesyncSkillCache(() =>
+      withPreviewWriteOverlay(() => generateInWriteLandingScope(params)),
+    ),
   );
 }
 
@@ -934,6 +1117,18 @@ async function generateInWriteLandingScope(params: {
   // the MCP server keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  // A feature without a source runs nothing, so it is left out of what an
+  // adapter sharing a file with it sees as taking part (Takt ignore keeps the
+  // `Read(...)` entries a running permissions step will reconcile).
+  const permissionsSourceExists = await hasRulesyncPermissionsSource(config);
+  for (const toolTarget of config.getTargets()) {
+    recordRunFeatures(
+      toolTarget,
+      config
+        .getFeatures(toolTarget)
+        .filter((feature) => feature !== "permissions" || permissionsSourceExists),
+    );
+  }
 
   for (const toolTarget of config.getTargets()) {
     // In global mode the output root is the home directory, so the plugin root
@@ -962,6 +1157,7 @@ async function generateInWriteLandingScope(params: {
   const runners: Record<GenerationStepId, () => Promise<FeatureGenerateResult>> = {
     ignore: () => generateIgnoreCore({ config, logger, sweepPlan: sweepPlan.forFeature("ignore") }),
     mcp: () => generateMcpCore({ config, logger, sweepPlan: sweepPlan.forFeature("mcp") }),
+    models: () => generateModelsCore({ config, logger, sweepPlan: sweepPlan.forFeature("models") }),
     commands: () =>
       generateCommandsCore({ config, logger, sweepPlan: sweepPlan.forFeature("commands") }),
     subagents: () =>
@@ -978,6 +1174,8 @@ async function generateInWriteLandingScope(params: {
     permissions: () =>
       generatePermissionsCore({ config, logger, sweepPlan: sweepPlan.forFeature("permissions") }),
     checks: () => generateChecksCore({ config, logger, sweepPlan: sweepPlan.forFeature("checks") }),
+    workflows: () =>
+      generateWorkflowsCore({ config, logger, sweepPlan: sweepPlan.forFeature("workflows") }),
     rules: () =>
       generateRulesCore({
         config,
@@ -1015,21 +1213,15 @@ async function generateInWriteLandingScope(params: {
   // which is the safer of the two failure modes for a destructive operation.
   const sweepHasDiff = await sweepPlan.run();
 
-  // A sweep can also rewrite shared config to follow the files it removed
-  // (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
-  // writes belong to the feature that swept, so they are counted and listed
-  // with its other writes — and therefore reach the mutation plan.
-  for (const [feature, sweptPaths] of sweepPlan.getSweepWrittenPathsByFeature()) {
-    const result = resultsById.get(feature as GenerationStepId);
-    if (!result) continue;
-    const newPaths = sweptPaths.filter((path) => !result.paths.includes(path));
-    resultsById.set(feature as GenerationStepId, {
-      ...result,
-      count: result.count + newPaths.length,
-      paths: [...result.paths, ...newPaths],
-      hasDiff: result.hasDiff || newPaths.length > 0,
-    });
-  }
+  // Checked only now, after every target has written and every sweep has
+  // removed what it removes, so the MCP files compared are the ones this run
+  // leaves on disk.
+  await warnCopilotcliMcpShadowing({ config, logger, mcpResult: resultsById.get("mcp") });
+
+  mergeSweepWrittenPaths({
+    resultsById,
+    sweepWrittenPathsByFeature: sweepPlan.getSweepWrittenPathsByFeature(),
+  });
 
   const activationResult = await activateHermesProjectPlugins({
     pluginNames: await collectHermesProjectPluginNames({ config, resultsById }),
@@ -1039,13 +1231,10 @@ async function generateInWriteLandingScope(params: {
 
   // Written after the sweep, which never claims the manifest, so `--delete`
   // cannot remove one this run just created.
-  const pluginManifestResult = await ensureAntigravityPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
-        ? config.getOutputRoots("antigravity-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
+  const pluginManifestResult = await ensurePackagingPluginManifests({
+    config,
     logger,
+    resultsById,
   });
 
   if (!skillsResult) {
@@ -1081,18 +1270,24 @@ async function generateInWriteLandingScope(params: {
     ignorePaths: get("ignore").paths,
     mcpCount: get("mcp").count,
     mcpPaths: get("mcp").paths,
+    modelsCount: get("models").count,
+    modelsPaths: get("models").paths,
     commandsCount: get("commands").count,
     commandsPaths: get("commands").paths,
     subagentsCount: get("subagents").count,
     subagentsPaths: get("subagents").paths,
-    skillsCount: skillsResult.count,
-    skillsPaths: skillsResult.paths,
+    // From the merged step result, not `skillsResult`, so a sweep's config
+    // rewrite under the skills feature is counted and listed as well.
+    skillsCount: get("skills").count,
+    skillsPaths: get("skills").paths,
     hooksCount: get("hooks").count,
     hooksPaths: get("hooks").paths,
     permissionsCount: get("permissions").count,
     permissionsPaths: get("permissions").paths,
     checksCount: get("checks").count,
     checksPaths: get("checks").paths,
+    workflowsCount: get("workflows").count,
+    workflowsPaths: get("workflows").paths,
     activationCount: activationResult.count,
     activationPaths: activationResult.paths,
     pluginManifestCount: pluginManifestResult.count,
@@ -1101,8 +1296,10 @@ async function generateInWriteLandingScope(params: {
     hasDiff,
     sourceLoadFailed: sourceLoadFailedFeatures.length > 0,
     sourceLoadFailedFeatures,
+    hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
+    refusedPathsByFeature: Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),
   };
 }
 
@@ -1227,6 +1424,8 @@ function createSkippedRootFileCheck({
     verify: async ({ isOwnerProcessed, createOwnerProcessor }) => {
       let count = 0;
       const paths: string[] = [];
+      const refusedPaths: string[] = [];
+      let hasDiff = false;
       let sourceLoadFailed = false;
 
       for (const [outputRoot, skipped] of skippedByRoot) {
@@ -1267,10 +1466,12 @@ function createSkippedRootFileCheck({
           const result = await expected.processor.writeAiFiles([expected.toolFile]);
           count += result.count;
           paths.push(...result.paths);
+          refusedPaths.push(...(result.refusedPaths ?? []));
+          if (writeResultHasDiff(result)) hasDiff = true;
         }
       }
 
-      return { count, paths, hasDiff: count > 0, sourceLoadFailed };
+      return { count, paths, refusedPaths, hasDiff, sourceLoadFailed };
     },
   };
 }
@@ -1310,6 +1511,70 @@ async function loadConfigFileSkills({
     }
   }
   return skills;
+}
+
+/**
+ * Whether the `claudecode` target writes rules into the output root of
+ * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
+ * that target then leaves the non-root rules claudecode writes there out of
+ * its own output. Every condition leans toward keeping that target's own
+ * copy, since a dropped copy loses the rule for it:
+ *
+ * - claudecode generates rules in this run, so the files are written now (a
+ *   claudecode target of the configuration file alone does not count:
+ *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - The output root is the project root: Amp reads `.claude/rules/` at the
+ *   workspace root only.
+ * - No other target that writes the same root file or non-root directory
+ *   (`agentsmd` writes `AGENTS.md` and `.agents/memories/` too) generates
+ *   rules into that root, in this run or in a run over the configuration
+ *   file's targets: its files would otherwise lose their references, or be
+ *   swept as this target's orphans.
+ *
+ * Project scope only.
+ */
+function getClaudecodeRulesCoTarget({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): ClaudecodeRulesCoTarget | undefined {
+  if (config.getGlobal() || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+    return undefined;
+  }
+  const resolvedOutputRoot = resolve(outputRoot);
+  if (resolvedOutputRoot !== resolve(process.cwd())) {
+    return undefined;
+  }
+  const writesIntoOutputRoot = (target: ToolTarget): boolean =>
+    config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
+  const claudecode: ToolTarget = "claudecode";
+  if (
+    !config.getTargets().includes(claudecode) ||
+    !config.getFeatures(claudecode).includes("rules") ||
+    !writesIntoOutputRoot(claudecode)
+  ) {
+    return undefined;
+  }
+  const otherRuleTargets = new Set<ToolTarget>([
+    ...config.getTargets().filter((target) => config.getFeatures(target).includes("rules")),
+    ...config
+      .getConfigFileTargets()
+      .filter((target) => config.getConfigFileFeatures(target).includes("rules")),
+  ]);
+  for (const otherTarget of otherRuleTargets) {
+    if (otherTarget === toolTarget || otherTarget === claudecode) continue;
+    if (
+      writesIntoOutputRoot(otherTarget) &&
+      RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget })
+    ) {
+      return undefined;
+    }
+  }
+  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
 }
 
 async function generateRulesCore(params: {
@@ -1367,6 +1632,7 @@ async function generateRulesCore(params: {
       featureOptions,
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+      claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });
@@ -1391,6 +1657,7 @@ async function generateRulesCore(params: {
     : new Map<string, ToolTarget>();
 
   const skippedRootFileCheck = createSkippedRootFileCheck({ rootFileOwner });
+  const generateWarningScans = new Map<unknown, Map<string, Promise<string[]>>>();
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1407,6 +1674,7 @@ async function generateRulesCore(params: {
       });
 
       const rulesyncFiles = await processor.loadRulesyncFiles();
+      await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();
       if (isCheck) {
@@ -1475,6 +1743,7 @@ async function generateRulesCore(params: {
     });
     totalCount += skippedResult.count;
     allPaths.push(...skippedResult.paths);
+    sweepPlan.recordRefusedPaths(skippedResult.refusedPaths ?? []);
     if (skippedResult.hasDiff) hasDiff = true;
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
@@ -1524,16 +1793,14 @@ async function generateIgnoreCore(params: {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
       try {
         const processor = new IgnoreProcessor({
-          // Pass `outputRoot` verbatim. The legacy
+          // Pass `outputRoot` as the other processors receive it. The legacy
           // `outputRoot === process.cwd() ? "." : outputRoot` heuristic was a
           // leftover from before `outputRoots` was always resolved to absolute
           // paths in `ConfigResolver`; with that change it is now consistent
           // to pass the same `outputRoot` value the other processors receive.
-          // No `resolveToolOutputRoot` either: the tools with a home override
-          // (hermesagent, kimi-code, deepagents — see `TOOL_HOME_ENV_VARS`)
-          // are not global ignore targets, so there is nothing to redirect.
-          // Route through it if that ever changes.
-          outputRoot,
+          // `resolveToolOutputRoot` redirects a global ignore target with a home
+          // override — today only `kiro-cli` through `KIRO_HOME`.
+          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
           inputRoots: config.getInputRoots(),
           toolTarget,
           global,
@@ -1606,6 +1873,7 @@ async function generateFileFeatureCore(params: {
 
   let totalCount = 0;
   const allPaths: string[] = [];
+  const generatedFilePaths: string[] = [];
   let hasDiff = false;
   let sourceLoadFailed = false;
 
@@ -1642,12 +1910,13 @@ async function generateFileFeatureCore(params: {
 
       totalCount += result.count;
       allPaths.push(...result.paths);
+      generatedFilePaths.push(...(result.generatedFilePaths ?? []));
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
   }
 
-  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
+  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed, generatedFilePaths };
 }
 
 type FeatureCoreParams = {
@@ -1671,22 +1940,65 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
   });
 }
 
-function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+function generateModelsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
   const { config } = params;
   return generateFileFeatureCore({
     ...params,
+    featureName: "models",
+    supportedTargets: ModelsProcessor.getToolTargets({ global: config.getGlobal() }),
+    createProcessor: (options) => new ModelsProcessor(options),
+  });
+}
+
+function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config } = params;
+  const supportedTargets = CommandsProcessor.getToolTargets({
+    global: config.getGlobal(),
+    includeSimulated: config.getSimulateCommands(),
+  });
+  return generateFileFeatureCore({
+    ...params,
     featureName: "commands",
-    supportedTargets: CommandsProcessor.getToolTargets({
-      global: config.getGlobal(),
-      includeSimulated: config.getSimulateCommands(),
-    }),
+    supportedTargets,
     simulatedTargets: CommandsProcessor.getToolTargetsSimulated(),
     createProcessor: (options) =>
       new CommandsProcessor({
         ...options,
         flattenedCommandNaming: config.getFlattenedCommandNaming(),
+        runToolTargets: getCommandsRunToolTargets({
+          config,
+          supportedTargets,
+          outputRoot: options.outputRoot,
+        }),
       }),
   });
+}
+
+/**
+ * The targets that generate commands into `outputRoot` in this run, so a
+ * target whose output collides with another's (Zed and Antigravity both emit
+ * commands into `.agents/skills/`) can defer to it regardless of target order.
+ */
+function getCommandsRunToolTargets({
+  config,
+  supportedTargets,
+  outputRoot,
+}: {
+  config: Config;
+  supportedTargets: ToolTarget[];
+  outputRoot: string;
+}): ToolTarget[] {
+  return intersection(config.getTargets(), supportedTargets).filter(
+    (toolTarget) =>
+      config.getFeatures(toolTarget).includes("commands") &&
+      config
+        .getOutputRoots(toolTarget)
+        .some(
+          (root) =>
+            resolveToolOutputRoot({ outputRoot: root, toolTarget, global: config.getGlobal() }) ===
+            outputRoot,
+        ),
+  );
 }
 
 function generateSubagentsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
@@ -1699,8 +2011,7 @@ function generateSubagentsCore(params: FeatureCoreParams): Promise<FeatureGenera
       includeSimulated: config.getSimulateSubagents(),
     }),
     simulatedTargets: SubagentsProcessor.getToolTargetsSimulated(),
-    createProcessor: (options) =>
-      new SubagentsProcessor({ ...options, deleteOrphans: config.getDelete() }),
+    createProcessor: (options) => new SubagentsProcessor(options),
   });
 }
 
@@ -1722,6 +2033,16 @@ function generateChecksCore(params: FeatureCoreParams): Promise<FeatureGenerateR
     featureName: "checks",
     supportedTargets: ChecksProcessor.getToolTargets({ global: config.getGlobal() }),
     createProcessor: (options) => new ChecksProcessor(options),
+  });
+}
+
+function generateWorkflowsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config } = params;
+  return generateFileFeatureCore({
+    ...params,
+    featureName: "workflows",
+    supportedTargets: WorkflowsProcessor.getToolTargets({ global: config.getGlobal() }),
+    createProcessor: (options) => new WorkflowsProcessor(options),
   });
 }
 
@@ -1750,6 +2071,7 @@ async function generateSkillsCore(params: {
     featureName: "skills",
     logger,
   });
+  const preservedSkills = new PreservedSkillNames({ names: config.getPreservedSkillNames() });
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1786,6 +2108,7 @@ async function generateSkillsCore(params: {
         processor,
         toolDirs,
         sweepPlan,
+        preservedSkills,
       });
 
       totalCount += result.count;
@@ -1793,6 +2116,23 @@ async function generateSkillsCore(params: {
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
+  }
+
+  // Queued after every target's sweep, so it sees what all of them found: a
+  // listed name no swept skills directory holds is most likely a typo, and
+  // would otherwise silently protect nothing.
+  if (config.getDelete() && preservedSkills.hasNames()) {
+    sweepPlan.defer({
+      sweep: async () => {
+        for (const name of preservedSkills.getUnmatchedNames()) {
+          logger.warn(
+            `"preserveUnownedSkills" lists ${quoteForLog(name)}, but no skill of that name was ` +
+              "found in the skills directories swept by this run; check the name for a typo.",
+          );
+        }
+        return false;
+      },
+    });
   }
 
   return { count: totalCount, paths: allPaths, skills: allSkills, hasDiff, sourceLoadFailed };

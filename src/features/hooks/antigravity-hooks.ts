@@ -247,14 +247,26 @@ function splitShellWords(command: string): string[] {
  * with a path separator that is not absolute, home-relative, variable-based,
  * a Windows drive path, a URL or package specifier (`jsr:@std/x`), or an npm
  * scope (`@scope/pkg`) — e.g. `scripts/check.mjs` or `scripts\check.mjs`. A
- * bare command name (`node`, `npx`) or an option (`--flag=a/b`) is not one.
- * This is a heuristic: a relative file without a separator (`node check.mjs`)
- * is missed, and an argument such as `grep foo/bar` is flagged.
+ * bare command name (`node`, `npx`) or a bare option (`--verbose`) is not one;
+ * an option's value after `=` (`--import=./hook.mjs`) and the path of a
+ * `file:` URL (`file:./x.mjs`) are checked like a word. This is a heuristic: a
+ * relative file without a separator (`node check.mjs`) or in an option's
+ * separate value word is missed, and an argument such as `grep foo/bar` or
+ * `--loader=ts-node/esm` is flagged.
  */
 function isRelativePathWord(word: string): boolean {
   // A redirection's target (`2>/dev/null`, `<input.txt`) is read for the word
-  // after the operator, and an assignment (`DIR=/opt/hooks`) for its value.
-  const value = word.replace(/^\d*[<>]+&?/, "").replace(/^[A-Za-z_][A-Za-z0-9_]*=/, "");
+  // after the operator, an assignment (`DIR=/opt/hooks`) or an option
+  // (`--import=./hook.mjs`) for its value, and a `file:` URL for its path.
+  let value = word.replace(/^\d*[<>]+&?/, "").replace(/^[A-Za-z_][A-Za-z0-9_]*=/, "");
+  if (value.startsWith("-")) {
+    const equals = value.indexOf("=");
+    if (equals === -1) {
+      return false;
+    }
+    value = value.slice(equals + 1);
+  }
+  value = value.replace(/^file:/i, "");
   if (value === "" || value.startsWith("-") || value.startsWith("@")) {
     return false;
   }
@@ -265,6 +277,23 @@ function isRelativePathWord(word: string): boolean {
     return false;
   }
   return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:)/.test(value);
+}
+
+/**
+ * Whether a hook command looks like it uses a relative path. A command that
+ * starts with `cd` to a parent (`..`), absolute, home-relative or
+ * variable-based directory moves to a directory of its own choosing first, so
+ * the paths after it are not judged against the hooks directory. Any other
+ * `cd` target (`cd tools && ./run.sh`) is itself resolved against the hooks
+ * directory, so the command is flagged.
+ */
+function commandUsesRelativePath(command: string): boolean {
+  const words = splitShellWords(command);
+  if (words[0] === "cd" && words[1] !== undefined) {
+    const target = words[1].replace(/;$/, "");
+    return !/^(?:\.\.(?:[\\/]|$)|[\\/~$%]|[A-Za-z]:)/.test(target);
+  }
+  return words.some(isRelativePathWord);
 }
 
 /** Every `command` string in an Antigravity event map, in order. */
@@ -295,7 +324,10 @@ function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string
  * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
  * cannot anchor such a path without a documented variable, so it warns once
  * per target on a project-scope generate, naming the commands its heuristic
- * flags.
+ * flags. A command that starts with `cd` to a parent, absolute or
+ * variable-based directory (`cd .. && node scripts/a.mjs`,
+ * `cd "$(git rev-parse --show-toplevel)" && ...`) sets its own working
+ * directory, so it is not flagged.
  * https://antigravity.google/docs/hooks
  */
 function warnRelativeAntigravityCommands({
@@ -326,8 +358,7 @@ function warnRelativeAntigravityCommands({
   const relative = [
     ...new Set(
       collectAntigravityCommands(eventMap).filter(
-        (command) =>
-          !overrideCommands.has(command) && splitShellWords(command).some(isRelativePathWord),
+        (command) => !overrideCommands.has(command) && commandUsesRelativePath(command),
       ),
     ),
   ];

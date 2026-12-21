@@ -2,6 +2,7 @@ import { sharedConfigFileKey } from "../features/shared/shared-config-gateway.js
 import type { Feature } from "../types/features.js";
 import { PROCESSOR_REGISTRY } from "../types/processor-registry.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { withCanonicalClaudecodePaths } from "../utils/claudecode-config-dir.js";
 
 export type SharedWritePath = {
   readonly relativeDirPath: string;
@@ -31,11 +32,16 @@ export const SHARED_WRITE_FEATURE_ORDER = [
   "commands",
   "subagents",
   "mcp",
+  // `models` owns OpenCode's provider map and default `model` outright — no
+  // other feature writes those keys — so its position is not a conflict
+  // decision either.
+  "models",
   "hooks",
-  // `checks` only reaches a shared file for Takt, where it owns
-  // `workflow_overrides` outright — no other feature writes that key — so its
-  // position here is not a conflict decision. It sits next to the other
-  // blocks that shape how the agent runs rather than at either end.
+  // `checks` reaches two shared files. In Takt's `.takt/config.yaml` it owns
+  // `workflow_overrides` outright — no other feature writes that key. In the
+  // root `AGENTS.md` it owns only the marked Codex review section, and it has
+  // to write before `rules`: `rules` rewrites the whole file and keeps the
+  // section it finds there, so a full generate ends with both.
   "checks",
   "permissions",
   "rules",
@@ -48,6 +54,7 @@ export const SHARED_WRITE_FEATURE_ORDER = [
  *
  * - `commands`: standalone per-command files (e.g. `.claude/commands/*.md`).
  * - `skills`: standalone per-skill directories (e.g. `.claude/skills/<name>/`).
+ * - `workflows`: standalone per-workflow scripts (e.g. `.claude/workflows/*.js`).
  *
  * Kept as an explicit list — not an implicit "everything not in
  * {@link SHARED_WRITE_FEATURE_ORDER}" — so that adding a new `Feature` forces a
@@ -56,7 +63,10 @@ export const SHARED_WRITE_FEATURE_ORDER = [
  * this list or `SHARED_WRITE_FEATURE_ORDER`. That closes the drift where a
  * feature which later starts writing a shared file is silently forgotten.
  */
-export const NON_SHARED_WRITE_FEATURES = ["skills"] as const satisfies readonly Feature[];
+export const NON_SHARED_WRITE_FEATURES = [
+  "skills",
+  "workflows",
+] as const satisfies readonly Feature[];
 
 // Deprecated aliases; a guard for the day one diverges from its canonical
 // target's paths. A no-op today: each has a class of its own (`*LegacyRule`)
@@ -149,7 +159,17 @@ const collectFactoryPaths = (factory: { class: FactoryClass }): SharedWritePath[
  */
 export const deriveSharedFileWriters = ({
   minWriters = 2,
-}: { minWriters?: number } = {}): SharedFileWriter[] => {
+}: { minWriters?: number } = {}): SharedFileWriter[] =>
+  // Derived with `CLAUDE_CONFIG_DIR` switched off, so the keys always take the
+  // canonical `.claude/...` form the ownership declarations use, whatever the
+  // environment of the process that loads this module.
+  withCanonicalClaudecodePaths(() => deriveSharedFileWritersFromRegistry({ minWriters }));
+
+const deriveSharedFileWritersFromRegistry = ({
+  minWriters,
+}: {
+  minWriters: number;
+}): SharedFileWriter[] => {
   const byKey = new Map<string, Map<Feature, Set<ToolTarget>>>();
   const pathByKey = new Map<string, SharedWritePath>();
 

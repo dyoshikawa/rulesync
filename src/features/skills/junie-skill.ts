@@ -100,12 +100,17 @@ export class JunieSkill extends ToolSkill {
     return this.validateMainFileFrontmatterAndDirName(JunieSkillFrontmatterSchema);
   }
 
+  /**
+   * Keys beyond `name`/`description` (such as `skill-dependencies`) are lifted
+   * into the `junie` section so they survive the round-trip.
+   */
   toRulesyncSkill(): RulesyncSkill {
-    const frontmatter = this.getFrontmatter();
+    const { name, description, ...section } = this.getFrontmatter();
     const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
-      name: frontmatter.name,
-      description: frontmatter.description,
+      name,
+      description,
       targets: ["*"],
+      ...(Object.keys(section).length > 0 && { junie: section }),
     };
 
     return this.toRulesyncSkillWith(rulesyncFrontmatter);
@@ -120,7 +125,10 @@ export class JunieSkill extends ToolSkill {
     const settablePaths = JunieSkill.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
 
+    // The `junie` section is spread first so the canonical `name` and
+    // `description` win over a stray same-named key in it.
     const junieFrontmatter: JunieSkillFrontmatter = {
+      ...rulesyncFrontmatter.junie,
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
     };

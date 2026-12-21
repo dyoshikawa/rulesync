@@ -65,3 +65,31 @@ export const ZCODE_HOOKS_EVENTS_KEY = "events";
 // observed in the v3.14.3 runtime, not yet documented.
 // @see https://zcode.z.ai/en/docs/subagents
 export const ZCODE_AGENTS_DIR_PATH = join(ZCODE_DIR, "agents");
+
+// Permissions live under the `permission` key of the same config.json files
+// (`<project>/.zcode/config.json` and `~/.zcode/cli/config.json`):
+// `{ mode?, allowedTools?, disallowedTools?, autoApproveHighRisk?,
+// allowMediumRiskInAuto? }`. The docs do not name these keys; they come from
+// the config-file schema and the `PermissionService` of the shipped runtime
+// (`resources/glm/zcode.cjs`, unchanged from v3.14.3 to v4.2.0 apart from the
+// `guarded` mode added in v3.15.1). A project file's `permission` block is
+// merged over the user one without a workspace trust step.
+// @see https://zcode.z.ai/en/docs/safety-confirm
+export const ZCODE_PERMISSION_CONFIG_KEY = "permission";
+export const ZCODE_ALLOWED_TOOLS_KEY = "allowedTools";
+export const ZCODE_DISALLOWED_TOOLS_KEY = "disallowedTools";
+
+// Saved dynamic workflows: one `<name>.dwf.ts` script each, under
+// `<project>/.zcode/workflows/` and `~/.zcode/workflows/`. The script format is
+// the one Claude Code uses (`export const meta = {...}` followed by a body that
+// calls `agent()` / `parallel()` / `pipeline()` / `phase()`). A project
+// workflow wins over a global one of the same name.
+// @see https://zcode.z.ai/en/docs/workflow
+export const ZCODE_WORKFLOWS_DIR_PATH = join(ZCODE_DIR, "workflows");
+export const ZCODE_WORKFLOW_FILE_EXTENSION = ".dwf.ts";
+// A saved workflow file starts with a YAML metadata block wrapped in these
+// markers (`description`, optional `whenToUse` and `args`), then the script.
+// Observed in the v4.2.0 runtime (`resources/glm/zcode.cjs`,
+// `serializeSavedWorkflow` / `parseSavedWorkflow`).
+export const ZCODE_WORKFLOW_METADATA_BLOCK_START = "/* zcode-workflow";
+export const ZCODE_WORKFLOW_METADATA_BLOCK_END = "*/";

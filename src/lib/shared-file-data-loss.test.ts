@@ -13,10 +13,13 @@ import { ReasonixIgnore } from "../features/ignore/reasonix-ignore.js";
 import { RulesyncIgnore } from "../features/ignore/rulesync-ignore.js";
 import { KiloMcp } from "../features/mcp/kilo-mcp.js";
 import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
+import { PiModels } from "../features/models/pi-models.js";
 import { ClaudecodePermissions } from "../features/permissions/claudecode-permissions.js";
 import { KiloPermissions } from "../features/permissions/kilo-permissions.js";
+import { PiPermissions } from "../features/permissions/pi-permissions.js";
 import { ReasonixPermissions } from "../features/permissions/reasonix-permissions.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
+import { rulesyncModelsFixture } from "../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../utils/file.js";
 
@@ -240,6 +243,37 @@ describe("shared output file data-loss regressions", () => {
         bash: { "rm *": "deny" },
       });
       expect(Object.keys(kilo.permission).at(-1)).toBe("github_delete_repo");
+    });
+  });
+
+  describe("~/.pi/agent/settings.json (models before permissions)", () => {
+    it("keeps the models default when permissions writes defaultTools afterward", async () => {
+      const [settings] = await PiModels.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+      });
+      await writeFileContent(settings!.getFilePath(), settings!.getFileContent());
+
+      const permissions = await PiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global: true,
+        rulesyncPermissions: new RulesyncPermissions({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify({ permission: {}, pi: { defaultTools: ["read"] } }),
+        }),
+      });
+      await writeFileContent(permissions.getFilePath(), permissions.getFileContent());
+
+      const written = JSON.parse(
+        await readFileContent(join(testDir, ".pi", "agent", "settings.json")),
+      );
+      expect(written).toMatchObject({
+        defaultProvider: "local",
+        defaultModel: "ollama/qwen3-coder:30b",
+        defaultTools: ["read"],
+      });
     });
   });
 });

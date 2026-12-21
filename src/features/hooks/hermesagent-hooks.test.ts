@@ -177,7 +177,7 @@ describe("HermesagentHooks", () => {
       });
     });
 
-    it("drops matcher (with a warning) on events other than pre_tool_call/post_tool_call", async () => {
+    it("drops matcher (with a warning) on events other than pre_tool_call/on_tool_start/post_tool_call", async () => {
       const warnSpy = vi.spyOn(logger, "warn");
       const rulesyncHooks = rulesyncHooksFrom({
         version: 1,
@@ -278,7 +278,9 @@ describe("HermesagentHooks", () => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       // The names `VALID_HOOKS` grew by between v2026.8.3 (23) and v0.23.4
       // (50), minus `transform_api_error_classification`, which shell hooks may
-      // not register for (covered by its own case below).
+      // not register for (covered by its own case below). v0.23.5 through
+      // v1.0.7 added only `on_tool_start` and the Python-plugin-only
+      // `pre_background_review`, which also have their own cases below.
       const addedEvents = [
         "agent_loop_stopped",
         "on_room_member_activity",
@@ -330,21 +332,57 @@ describe("HermesagentHooks", () => {
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not documented"));
     });
 
-    it("warns that transform_api_error_classification is Python-plugin-only", async () => {
+    it("emits the v1.0.0 on_tool_start event with its matcher and no warning (#4204)", async () => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       const rulesyncHooks = rulesyncHooksFrom({
         version: 1,
         hooks: {},
         hermesagent: {
-          hooks: { transform_api_error_classification: [{ command: "classify.sh" }] },
+          hooks: { on_tool_start: [{ command: "trace.sh", matcher: "terminal" }] },
         },
       });
 
-      await HermesagentHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
+      const hooks = await HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks,
+        logger,
+      });
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toEqual({
+        on_tool_start: [{ command: "trace.sh", matcher: "terminal" }],
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { event: "transform_api_error_classification", command: "classify.sh" },
+      // Added to VALID_HOOKS and SHELL_UNSUPPORTED_HOOKS together in v1.0.5 (#4354).
+      { event: "pre_background_review", command: "review.sh" },
+    ])("warns that $event is Python-plugin-only", async ({ event, command }) => {
+      const warnSpy = vi.spyOn(logger, "warn").mockClear();
+      const rulesyncHooks = rulesyncHooksFrom({
+        version: 1,
+        hooks: {},
+        hermesagent: {
+          hooks: { [event]: [{ command }] },
+        },
+      });
+
+      const hooks = await HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks,
+        logger,
+      });
 
       // It IS in VALID_HOOKS, but `SHELL_UNSUPPORTED_HOOKS` subtracts it from the
-      // shell-hook allow-list, so Hermes refuses the registration.
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Python-plugin-only"));
+      // shell-hook allow-list, so Hermes refuses the registration. The entry is
+      // still emitted, as for any other authored event.
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toEqual({ [event]: [{ command }] });
+      expect(warnSpy).toHaveBeenCalledWith(
+        `Hermes hook event "${event}" is Python-plugin-only; Hermes Agent refuses it for shell hooks, so the generated entry will never run.`,
+      );
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not documented"));
     });
 
@@ -359,7 +397,7 @@ describe("HermesagentHooks", () => {
       await HermesagentHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v0.23.4'),
+        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v1.0.7'),
       );
     });
 
@@ -609,6 +647,23 @@ hooks:
       expect(json.hermesagent?.hooks).toEqual({
         pre_verify: [{ type: "command", command: "verify.sh" }],
         transform_tool_result: [{ type: "command", command: "redact.sh" }],
+      });
+    });
+
+    it("imports on_tool_start with its matcher under hermesagent override (#4204)", () => {
+      const hooks = new HermesagentHooks({
+        outputRoot: ".",
+        fileContent: `hooks:
+  on_tool_start:
+    - command: trace.sh
+      matcher: terminal
+`,
+      });
+
+      const json = hooks.toRulesyncHooks().getJson();
+      expect(json.hooks).toEqual({});
+      expect(json.hermesagent?.hooks).toEqual({
+        on_tool_start: [{ type: "command", command: "trace.sh", matcher: "terminal" }],
       });
     });
 
