@@ -81,6 +81,7 @@ describe("tool targets", () => {
         "takt",
         "theia",
         "trae",
+        "traecn",
         "vibe",
         "warp",
         "xum",

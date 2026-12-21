@@ -53,6 +53,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Takt                      | takt               | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    | ✅ 🌏  |           |
 | Theia AI                  | theia              |  ✅   |        |    ✅    |        |    ✅    |    ✅     | ✅ 🌏  |       |             |        |           |
 | Trae                      | trae               | ✅ 🌏 |   ✅   |    ✅    |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Trae CN                   | traecn             | ✅ 🌏 |        |          |        |          |           |        |       |             |        |           |
 | Tabnine CLI ⚠️            | tabnine            | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Continue ⚠️               | continue           | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
 | Snowflake Cortex Code     | cortexcode         |  ✅   |        |    🌏    |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |           |

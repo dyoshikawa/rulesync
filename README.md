@@ -135,6 +135,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Takt                      |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |       |     ✅      |   ✅   |           |
 | Theia AI                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |       |             |        |           |
 | Trae                      |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| Trae CN                   |  ✅   |        |     |        |          |           |        |       |             |        |           |
 | Tabnine CLI ⚠️            |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Continue ⚠️               |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |  ✅   |     ✅      |        |           |
 | Snowflake Cortex Code     |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
