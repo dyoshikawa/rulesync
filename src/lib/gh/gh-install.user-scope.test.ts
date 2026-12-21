@@ -1,3 +1,4 @@
+import { chmod, mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -6,8 +7,9 @@ import type { SourceEntry } from "../../config/config.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
-import { installGh } from "./gh-install.js";
-import { getGhLockPath, readGhLock, writeGhLock } from "./gh-lock.js";
+import { computeInstallContentHash } from "../install-content-hash.js";
+import { type GhInstallOptions, installGh } from "./gh-install.js";
+import { type GhLockInstallation, getGhLockPath, readGhLock, writeGhLock } from "./gh-lock.js";
 
 // Mock the GitHub network boundary like the sibling gh-install.test.ts does.
 let mockClientInstance: any;
@@ -148,16 +150,125 @@ describe("installGh — user scope", () => {
     );
   }
 
+  /** Upstream skills, by name, whose files (flat, by name) hold the given contents. */
+  function setupSkills(skills: Record<string, Record<string, string>>) {
+    const filesOf = (path: string) => {
+      const [, skill, file] = path.split("/");
+      return { files: skill === undefined ? undefined : skills[skill], file };
+    };
+    mockClientInstance.listDirectory.mockImplementation(
+      async (_o: string, _r: string, p: string) => {
+        if (p === "skills") {
+          return Object.keys(skills).map((name) => ({
+            name,
+            path: `skills/${name}`,
+            type: "dir",
+            size: 0,
+          }));
+        }
+        const { files, file } = filesOf(p);
+        if (files !== undefined && file === undefined) {
+          return Object.keys(files).map((name) => ({
+            name,
+            path: `${p}/${name}`,
+            type: "file",
+            size: 10,
+          }));
+        }
+        throw makeNotFound();
+      },
+    );
+    mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) => {
+      const { files, file } = filesOf(p);
+      return file === "SKILL.md" && files?.[file] !== undefined
+        ? { name: file, path: p, type: "file", size: 10 }
+        : null;
+    });
+    mockClientInstance.getFileContent.mockImplementation(
+      async (_o: string, _r: string, p: string) => {
+        const { files, file } = filesOf(p);
+        return (file === undefined ? undefined : files?.[file]) ?? "";
+      },
+    );
+  }
+
   /** One upstream skill whose files (flat, by name) hold the given contents. */
   function setupSkillTree(skillName: string, files: Record<string, string>) {
-    setupSingleSkill(
-      skillName,
-      Object.keys(files).map((name) => ({ name })),
+    setupSkills({ [skillName]: files });
+  }
+
+  const claudeUserSource = source({ source: "owner/repo", agent: "claude-code", scope: "user" });
+
+  function messages(mock: { mock: { calls: unknown[][] } }): string[] {
+    return mock.mock.calls.map((args) => String(args[0]));
+  }
+
+  async function expectHomeFiles(files: Record<string, string>): Promise<void> {
+    for (const [path, content] of Object.entries(files)) {
+      expect(await readFileContent(join(homeDir, path))).toBe(content);
+    }
+  }
+
+  /**
+   * A lock entry for `skill` that lists `paths` with the content_hash of what
+   * those files in the home directory hold now: what a lockfile author who
+   * knows their bytes can write.
+   */
+  async function forgeEntry(params: {
+    base: GhLockInstallation;
+    skill: string;
+    paths: string[];
+  }): Promise<GhLockInstallation> {
+    const files: Array<{ path: string; content: string }> = [];
+    for (const path of params.paths) {
+      files.push({ path, content: await readFileContent(join(homeDir, path)) });
+    }
+    return {
+      ...params.base,
+      skill: params.skill,
+      deployed_files: params.paths,
+      content_hash: computeInstallContentHash(files),
+    };
+  }
+
+  /**
+   * Install the skill "legit" from the declared user-scope source, put `files`
+   * (paths under the home directory) there as the user's own, add a lock entry
+   * for that source and agent naming `skill` and listing `entryPaths` (all of
+   * `files` by default) with a valid content_hash, and install again.
+   */
+  async function installWithForgedEntry(params: {
+    skill: string;
+    files: Record<string, string>;
+    entryPaths?: string[];
+    options?: GhInstallOptions;
+    beforeForging?: () => Promise<void>;
+  }): Promise<ReturnType<typeof createMockLogger>> {
+    setupSkillTree("legit", { "SKILL.md": "# legit\n" });
+    await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+    for (const [path, content] of Object.entries(params.files)) {
+      await writeFileContent(join(homeDir, path), content);
+    }
+    await params.beforeForging?.();
+    const lock = await readGhLock(projectDir);
+    const declared = lock?.installations[0];
+    if (!lock || !declared) throw new Error("expected a lock entry");
+    lock.installations.push(
+      await forgeEntry({
+        base: declared,
+        skill: params.skill,
+        paths: params.entryPaths ?? Object.keys(params.files),
+      }),
     );
-    mockClientInstance.getFileContent.mockImplementation(
-      async (_o: string, _r: string, p: string) =>
-        files[p.slice(`skills/${skillName}/`.length)] ?? "",
-    );
+    await writeGhLock({ projectRoot: projectDir, lock });
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [claudeUserSource],
+      ...(params.options ? { options: params.options } : {}),
+      logger: localLogger,
+    });
+    return localLogger;
   }
 
   it("writes claude-code user-scope files under <home>/.claude/skills/<skill>/", async () => {
@@ -356,58 +467,130 @@ describe("installGh — user scope", () => {
     expect(await fileExists(join(homeDir, ".claude/skills/s/SKILL.md"))).toBe(true);
   });
 
-  it.each([
-    { run: "plain", options: {} },
-    { run: "--frozen", options: { frozen: true } },
-  ])(
-    "does not let a lock entry of a declared source delete a skill rulesync did not deploy ($run)",
-    async ({ options }) => {
-      setupSkillTree("legit", { "SKILL.md": "# legit\n" });
-      const userSource = source({ source: "owner/repo", agent: "claude-code", scope: "user" });
-      await installGh({ projectRoot: projectDir, sources: [userSource], logger });
+  describe("a lock entry with a valid content_hash for files rulesync did not deploy", () => {
+    const runs = [
+      { run: "plain", options: {} },
+      { run: "--frozen", options: { frozen: true } },
+    ];
 
-      // A skill the user keeps in the same agent directory, written by hand or
-      // installed with another tool.
-      const handMade = join(homeDir, ".claude/skills/hand-made/SKILL.md");
-      const handMadeNested = join(homeDir, ".claude/skills/hand-made/refs/private.md");
-      await writeFileContent(handMade, "mine");
-      await writeFileContent(handMadeNested, "mine too");
+    it.each(runs)("keeps a skill the user wrote by hand ($run)", async ({ options }) => {
+      const files = {
+        ".claude/skills/hand-made/SKILL.md": "# mine\n",
+        ".claude/skills/hand-made/refs/private.md": "mine too\n",
+      };
+      const localLogger = await installWithForgedEntry({ skill: "hand-made", files, options });
 
-      // A lockfile-only change: an entry for the declared source and agent that
-      // names that skill. Its content_hash has rulesync's format but does not
-      // describe the files it lists.
-      const lock = await readGhLock(projectDir);
-      const declared = lock?.installations[0];
-      if (!lock || !declared) throw new Error("expected a lock entry");
-      lock.installations.push({
-        ...declared,
-        skill: "hand-made",
-        deployed_files: [
-          ".claude/skills/hand-made/SKILL.md",
-          ".claude/skills/hand-made/refs/private.md",
-        ],
-      });
-      await writeGhLock({ projectRoot: projectDir, lock });
-
-      const localLogger = createMockLogger();
-      await installGh({
-        projectRoot: projectDir,
-        sources: [userSource],
-        options,
-        logger: localLogger,
-      });
-
-      expect(await readFileContent(handMade)).toBe("mine");
-      expect(await readFileContent(handMadeNested)).toBe("mine too");
+      await expectHomeFiles(files);
       expect(await fileExists(join(homeDir, ".claude/skills/legit/SKILL.md"))).toBe(true);
-      const warnMessages = localLogger.warn.mock.calls.map((args) => String(args[0]));
-      expect(
-        warnMessages.some(
-          (m) => m.includes("Not removing stale user-scope gh files") && m.includes("hand-made"),
+      expect(messages(localLogger.warn)).toContain(
+        'Not removing stale user-scope gh files of "owner/repo" (skill "hand-made"): rulesync cannot confirm that they are the files it deployed for that skill, unchanged since (run with --verbose to see why). Remove them by hand if they are no longer wanted: ".claude/skills/hand-made/SKILL.md", ".claude/skills/hand-made/refs/private.md".',
+      );
+      expect(messages(localLogger.debug)).toContainEqual(
+        expect.stringContaining(
+          '".claude/skills/hand-made/SKILL.md" does not carry the provenance rulesync injects for owner/repo',
         ),
-      ).toBe(true);
-    },
-  );
+      );
+    });
+
+    it.each(runs)(
+      "keeps a public skill another tool installed from another repository ($run)",
+      async ({ options }) => {
+        const files = {
+          ".claude/skills/pdf/SKILL.md":
+            "---\nsource: https://github.com/other/public-skills\nrepository: other/public-skills\nref: v1.0.0\n---\n# pdf\n",
+          ".claude/skills/pdf/forms.md": "public\n",
+        };
+        const localLogger = await installWithForgedEntry({ skill: "pdf", files, options });
+
+        await expectHomeFiles(files);
+        expect(messages(localLogger.debug)).toContainEqual(
+          expect.stringContaining("does not carry the provenance rulesync injects for owner/repo"),
+        );
+      },
+    );
+
+    it("keeps a skills directory kept as a git repository (skill `.git`)", async () => {
+      const files = {
+        ".claude/skills/.git/HEAD": "ref: refs/heads/main\n",
+        ".claude/skills/.git/description": "my skills\n",
+      };
+      const localLogger = await installWithForgedEntry({ skill: ".git", files });
+
+      await expectHomeFiles(files);
+      expect(messages(localLogger.warn)).toContain(
+        'Refusing to remove stale gh files for an unrecognized lock entry (agent "claude-code", skill ".git").',
+      );
+    });
+
+    it("keeps the git metadata of a skill the user wrote by hand", async () => {
+      const files = {
+        ".claude/skills/mine/SKILL.md": "# mine\n",
+        ".claude/skills/mine/.git/HEAD": "ref: refs/heads/main\n",
+      };
+      const localLogger = await installWithForgedEntry({
+        skill: "mine",
+        files,
+        entryPaths: [".claude/skills/mine/.git/HEAD"],
+      });
+
+      await expectHomeFiles(files);
+      expect(messages(localLogger.debug)).toContainEqual(
+        expect.stringContaining('".claude/skills/mine/.git/HEAD" is inside a .git directory'),
+      );
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "neither reads nor removes files through a skill directory that is a symbolic link",
+      async () => {
+        // A skill the user develops elsewhere and links in. Its SKILL.md even
+        // carries the provenance rulesync would inject for the declared source.
+        const files = {
+          "src/mine-repo/SKILL.md":
+            "---\nsource: https://github.com/owner/repo\nrepository: owner/repo\nref: v1.0.0\n---\n# mine\n",
+          "src/mine-repo/notes.md": "notes\n",
+          "src/mine-repo/.git/HEAD": "ref: refs/heads/main\n",
+        };
+        const localLogger = await installWithForgedEntry({
+          skill: "mine",
+          files,
+          entryPaths: [".claude/skills/mine/SKILL.md", ".claude/skills/mine/notes.md"],
+          beforeForging: () =>
+            symlink(join(homeDir, "src/mine-repo"), join(homeDir, ".claude/skills/mine")),
+        });
+
+        await expectHomeFiles(files);
+        expect(messages(localLogger.debug)).toContainEqual(
+          expect.stringContaining(
+            '".claude/skills/mine/SKILL.md" is reached through a symbolic link below the install directory',
+          ),
+        );
+        expect(messages(localLogger.warn)).toContainEqual(
+          expect.stringContaining(
+            '".claude/skills/mine/SKILL.md", ".claude/skills/mine/notes.md".',
+          ),
+        );
+      },
+    );
+
+    it.each([
+      { spelling: "./", path: ".claude/skills/legit/./SKILL.md" },
+      { spelling: "//", path: ".claude/skills/legit//SKILL.md" },
+    ])(
+      "does not remove a file this run deployed through another spelling ($spelling)",
+      async ({ path }) => {
+        const localLogger = await installWithForgedEntry({
+          skill: "legit",
+          files: {},
+          entryPaths: [".claude/skills/legit/SKILL.md", path],
+        });
+
+        expect(await readFileContent(join(homeDir, ".claude/skills/legit/SKILL.md"))).toContain(
+          "# legit",
+        );
+        expect(messages(localLogger.warn)).toEqual([]);
+      },
+    );
+  });
 
   it("removes a file an update drops even when the update also changes the files it keeps", async () => {
     setupSkillTree("s", { "SKILL.md": "# s v1\n", "extra.md": "extra v1\n" });
@@ -466,5 +649,157 @@ describe("installGh — user scope", () => {
         (m) => m.includes("Not removing stale user-scope gh files") && m.includes('"s"'),
       ),
     ).toBe(true);
+  });
+
+  /**
+   * Install `skills` from `sources`, let `edit` change the home directory and
+   * the lockfile, then install again with every skill's extra.md dropped
+   * upstream.
+   */
+  async function updateDroppingExtraFiles(params: {
+    skills: string[];
+    sources: SourceEntry[];
+    edit: () => Promise<void>;
+  }): Promise<ReturnType<typeof createMockLogger>> {
+    const tree = (withExtra: boolean): Record<string, Record<string, string>> =>
+      Object.fromEntries(
+        params.skills.map((skill): [string, Record<string, string>] => [
+          skill,
+          withExtra
+            ? { "SKILL.md": `# ${skill}\n`, "extra.md": `extra of ${skill}\n` }
+            : { "SKILL.md": `# ${skill}\n` },
+        ]),
+      );
+    setupSkills(tree(true));
+    await installGh({ projectRoot: projectDir, sources: params.sources, logger });
+    await params.edit();
+    setupSkills(tree(false));
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: params.sources,
+      options: { update: true },
+      logger: localLogger,
+    });
+    return localLogger;
+  }
+
+  it("decides per skill: removes the dropped file of an untouched skill, keeps an edited one's", async () => {
+    const localLogger = await updateDroppingExtraFiles({
+      skills: ["a", "b"],
+      sources: [claudeUserSource],
+      edit: () => writeFileContent(join(homeDir, ".claude/skills/a/extra.md"), "my notes\n"),
+    });
+
+    expect(await readFileContent(join(homeDir, ".claude/skills/a/extra.md"))).toBe("my notes\n");
+    expect(await fileExists(join(homeDir, ".claude/skills/b/extra.md"))).toBe(false);
+    expect(messages(localLogger.warn)).toEqual([
+      expect.stringMatching(
+        /^Not removing stale user-scope gh files of "owner\/repo" \(skill "a"\)/,
+      ),
+    ]);
+    expect(messages(localLogger.debug)).toContainEqual(
+      expect.stringContaining("the files changed since rulesync deployed them"),
+    );
+  });
+
+  it("decides per agent for one source installed for two agents", async () => {
+    const localLogger = await updateDroppingExtraFiles({
+      skills: ["s"],
+      sources: [claudeUserSource, source({ source: "owner/repo", agent: "gemini", scope: "user" })],
+      edit: () => writeFileContent(join(homeDir, ".claude/skills/s/extra.md"), "my notes\n"),
+    });
+
+    expect(await readFileContent(join(homeDir, ".claude/skills/s/extra.md"))).toBe("my notes\n");
+    expect(await fileExists(join(homeDir, ".gemini/skills/s/extra.md"))).toBe(false);
+    expect(messages(localLogger.warn)).toEqual([
+      expect.stringContaining('".claude/skills/s/extra.md"'),
+    ]);
+  });
+
+  it("keeps the dropped files of an entry without a content_hash", async () => {
+    const localLogger = await updateDroppingExtraFiles({
+      skills: ["s"],
+      sources: [claudeUserSource],
+      edit: async () => {
+        const lock = await readGhLock(projectDir);
+        delete lock?.installations[0]?.content_hash;
+        await writeGhLock({ projectRoot: projectDir, lock: lock! });
+      },
+    });
+
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(true);
+    expect(messages(localLogger.debug)).toContainEqual(
+      expect.stringContaining("the lock entry has no content_hash in rulesync's format"),
+    );
+  });
+
+  it("keeps a listed path that is a directory, without failing the install", async () => {
+    const localLogger = await updateDroppingExtraFiles({
+      skills: ["s"],
+      sources: [claudeUserSource],
+      edit: async () => {
+        await mkdir(join(homeDir, ".claude/skills/s/sub"), { recursive: true });
+        await writeFileContent(join(homeDir, ".claude/skills/s/sub/keep.md"), "keep\n");
+        const lock = await readGhLock(projectDir);
+        lock?.installations[0]?.deployed_files.push(".claude/skills/s/sub");
+        await writeGhLock({ projectRoot: projectDir, lock: lock! });
+      },
+    });
+
+    expect(await readFileContent(join(homeDir, ".claude/skills/s/sub/keep.md"))).toBe("keep\n");
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(true);
+    expect(messages(localLogger.debug)).toContainEqual(
+      expect.stringContaining('".claude/skills/s/sub" is not a regular file'),
+    );
+    expect(messages(localLogger.warn)).toContainEqual(
+      expect.stringContaining('".claude/skills/s/extra.md", ".claude/skills/s/sub".'),
+    );
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "keeps the dropped files of a skill with a file it cannot read, without failing the install",
+    async () => {
+      const extra = join(homeDir, ".claude/skills/s/extra.md");
+      try {
+        const localLogger = await updateDroppingExtraFiles({
+          skills: ["s"],
+          sources: [claudeUserSource],
+          edit: () => chmod(extra, 0o000),
+        });
+
+        expect(await fileExists(extra)).toBe(true);
+        expect(messages(localLogger.debug)).toContainEqual(
+          expect.stringContaining('".claude/skills/s/extra.md" could not be read'),
+        );
+        expect(messages(localLogger.warn)).toContainEqual(
+          expect.stringContaining('".claude/skills/s/extra.md"'),
+        );
+      } finally {
+        await chmod(extra, 0o644);
+      }
+    },
+  );
+
+  it("reads nothing from the home directory for a config without user-scope sources", async () => {
+    setupSkillTree("s", { "SKILL.md": "# s\n", "extra.md": "extra\n" });
+    await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+    getHomeDirectoryMock.mockImplementation(() => {
+      throw new Error("no home directory");
+    });
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [source({ source: "owner/repo", agent: "claude-code" })],
+      logger: localLogger,
+    });
+
+    expect(await fileExists(join(projectDir, ".claude/skills/s/SKILL.md"))).toBe(true);
+    getHomeDirectoryMock.mockReturnValue(homeDir);
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(true);
+    expect(messages(localLogger.warn)).toContainEqual(
+      expect.stringContaining("the source is no longer installed at user scope"),
+    );
   });
 });
