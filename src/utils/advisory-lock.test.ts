@@ -8,6 +8,7 @@ import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   ADVISORY_LOCK_HELPERS,
   ALLOW_UNLOCKED_WRITES_ENV,
+  type AdvisoryLockHandle,
   type AdvisoryLockHelperSpec,
   AdvisoryLockLostError,
   AdvisoryLockTimeoutError,
@@ -47,6 +48,24 @@ const availableFallbackHelper = hasPerl
     : hasFlock
       ? ADVISORY_LOCK_HELPERS.flock
       : undefined;
+
+/**
+ * Wait until Node has seen the killed helper exit, which is what makes
+ * `assertHeld` throw; polling keeps a loaded runner from failing on a fixed
+ * delay that turned out too short.
+ */
+async function waitUntilLockLost(lock: AdvisoryLockHandle): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      lock.assertHeld();
+    } catch {
+      return;
+    }
+    if (Date.now() > deadline) throw new Error("The helper exit was never observed.");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 describe("withAdvisoryLock", () => {
   let testDir: string;
@@ -180,12 +199,26 @@ describe("withAdvisoryLock", () => {
             // its own detached process group (keeping it out of terminal SIGINT).
             expect(() => process.kill(-pid!, 0)).not.toThrow();
             process.kill(-pid!, "SIGKILL");
-            await new Promise((r) => setTimeout(r, 100));
-            expect(() => lock.assertHeld()).toThrow(AdvisoryLockLostError);
+            await waitUntilLockLost(lock);
+            // What a writer's `beforeRename` check does before replacing a file.
+            lock.assertHeld();
             return "should-not-succeed";
           },
         }),
       ).rejects.toThrow(AdvisoryLockLostError);
+    });
+
+    it("does not fail an action that completed before the helper exited", async () => {
+      const target = lockPath();
+      const result = await withAdvisoryLock({
+        lockPath: target,
+        action: async (lock) => {
+          process.kill(-lock.helperPid!, "SIGKILL");
+          await waitUntilLockLost(lock);
+          return "done";
+        },
+      });
+      expect(result).toBe("done");
     });
 
     it.skipIf(!hasPerl)("coordinates mutual exclusion with darwin perl helper", async () => {

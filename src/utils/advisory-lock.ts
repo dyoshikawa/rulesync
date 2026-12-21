@@ -103,6 +103,21 @@ export class AdvisoryLockLostError extends Error {
   }
 }
 
+/**
+ * Whether `error` means the advisory lock could not be held for the write:
+ * no helper (or Windows without the unlocked opt-out), a timeout, or a lock
+ * lost before the file was replaced. In each case the file is left as it was.
+ */
+export function isAdvisoryLockError(
+  error: unknown,
+): error is AdvisoryLockUnavailableError | AdvisoryLockTimeoutError | AdvisoryLockLostError {
+  return (
+    error instanceof AdvisoryLockUnavailableError ||
+    error instanceof AdvisoryLockTimeoutError ||
+    error instanceof AdvisoryLockLostError
+  );
+}
+
 export function isUnlockedWritesAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   const value = env[ALLOW_UNLOCKED_WRITES_ENV]?.trim().toLowerCase();
   return value === "1" || value === "true";
@@ -409,9 +424,11 @@ export async function withAdvisoryLock<T>(params: {
     });
   }
   try {
-    const result = await action(acquired.handle);
-    acquired.handle.assertHeld();
-    return result;
+    // No `assertHeld()` after `action`: the writer checks it right before its
+    // rename (`beforeRename`), which is the only unsafe window. A helper that
+    // dies after the rename has not lost anything, so reporting the
+    // completed write as failed would be wrong.
+    return await action(acquired.handle);
   } finally {
     await acquired.release();
   }
