@@ -104,4 +104,22 @@ describe("MemoizingGitHubClient", () => {
     expect(resolveRefToSha).toHaveBeenCalledTimes(1);
     expect(listExecutablePaths).toHaveBeenCalledTimes(1);
   });
+
+  it("holds commit comparisons, one per base and head", async () => {
+    const compareCommits = vi
+      .spyOn(GitHubClient.prototype, "compareCommits")
+      .mockImplementation(async ({ head }) => (head === "main" ? "ahead" : "diverged"));
+    const client = new MemoizingGitHubClient();
+
+    for (let round = 0; round < 2; round += 1) {
+      expect(
+        await client.compareCommits({ owner: "org", repo: "repo", base: "sha", head: "main" }),
+      ).toBe("ahead");
+      expect(
+        await client.compareCommits({ owner: "org", repo: "repo", base: "sha", head: "dev" }),
+      ).toBe("diverged");
+    }
+
+    expect(compareCommits).toHaveBeenCalledTimes(2);
+  });
 });
