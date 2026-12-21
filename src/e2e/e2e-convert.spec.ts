@@ -366,7 +366,8 @@ This rule is converted to multiple tools.
       ).rejects.toMatchObject({
         code: 1,
         stderr: expect.stringContaining(
-          `Invalid hooks in ${join(".cursor", "hooks.json")}: the "failClosed" of a "preToolUse" hook is not a boolean`,
+          // Rulesync prints the path with `/` on every platform.
+          'Invalid hooks in .cursor/hooks.json: the "failClosed" of a "preToolUse" hook is not a boolean',
         ),
       });
       expect(await fileExists(join(testDir, plugin))).toBe(false);
@@ -377,7 +378,8 @@ This rule is converted to multiple tools.
   it.each([
     {
       from: "grokbuild",
-      file: join(".grok", "hooks", "rulesync.json"),
+      // As Rulesync prints it, with `/` on every platform.
+      file: ".grok/hooks/rulesync.json",
       content: {
         hooks: {
           PreToolUse: [{ hooks: [{ type: "command", command: "echo guard", failClosed: "true" }] }],
@@ -386,7 +388,7 @@ This rule is converted to multiple tools.
     },
     {
       from: "devin",
-      file: join(".devin", "hooks.v1.json"),
+      file: ".devin/hooks.v1.json",
       content: {
         PreToolUse: [
           {

@@ -708,7 +708,8 @@ describe("E2E: hooks", () => {
   it.each([
     {
       target: "cursor",
-      file: join(".cursor", "hooks.json"),
+      // As Rulesync prints it, with `/` on every platform.
+      file: ".cursor/hooks.json",
       content: {
         version: 1,
         hooks: { preToolUse: [{ command: "echo guard", failClosed: "true" }] },
@@ -716,7 +717,7 @@ describe("E2E: hooks", () => {
     },
     {
       target: "devin",
-      file: join(".devin", "hooks.v1.json"),
+      file: ".devin/hooks.v1.json",
       content: {
         PreToolUse: [
           {

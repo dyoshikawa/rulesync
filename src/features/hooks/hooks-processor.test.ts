@@ -1505,7 +1505,8 @@ describe("HooksProcessor", () => {
           const conversion = processor.convertToolFilesToRulesyncFiles([cursorHooksWith(hooks)]);
 
           await expect(conversion).rejects.toThrow(
-            `Invalid hooks in ${join(".cursor", "hooks.json")}: the "failClosed" of a "${event}" hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
+            // Rulesync prints the path with `/` on every platform.
+            `Invalid hooks in .cursor/hooks.json: the "failClosed" of a "${event}" hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
           );
         },
       );
