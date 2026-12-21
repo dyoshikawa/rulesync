@@ -2800,9 +2800,9 @@ enabled = true
       await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     // Roo Code maps only shell commands, so the categories the Claude Code
-    // import produced stay in place. Its `bash` adds `npm `; a generate would
-    // not have written the `git *` glob allow (literal text in Roo Code), so
-    // its absence there is no change made in Roo Code, and it stays.
+    // import produced stay in place. Its `bash` adds `npm `; the `git *` glob
+    // allow is literal text in Roo Code, which its import never reads back,
+    // so its absence there is no change made in Roo Code, and it stays.
     expect(content.permission.bash).toEqual({ "npm ": "allow", "git *": "allow" });
     expect(content.permission.edit).toEqual({ "src/**": "allow" });
     expect(content.permission.read).toEqual({ ".env": "deny" });
