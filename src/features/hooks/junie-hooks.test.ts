@@ -325,6 +325,27 @@ describe("JunieHooks", () => {
       expect((def as Record<string, unknown>).blockOnError).toBeUndefined();
     });
 
+    it("should keep a non-boolean blockOnError as failClosed, for the schema to reject", () => {
+      const junieHooks = new JunieHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".junie",
+        relativeFilePath: "config.json",
+        fileContent: JSON.stringify({
+          hooks: {
+            PreToolUse: [
+              { hooks: [{ type: "command", command: "guard.sh", blockOnError: "true" }] },
+            ],
+          },
+        }),
+        validate: false,
+      });
+
+      const rulesyncHooks = junieHooks.toRulesyncHooks();
+
+      expect(rulesyncHooks.getJson().hooks.preToolUse?.[0]?.failClosed).toBe("true");
+      expect(rulesyncHooks.validate().success).toBe(false);
+    });
+
     it("should throw error with descriptive message when content contains invalid JSON", () => {
       const junieHooks = new JunieHooks({
         outputRoot: testDir,

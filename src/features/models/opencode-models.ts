@@ -9,6 +9,7 @@ import { z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
@@ -25,6 +26,12 @@ import {
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
+import {
+  defaultUnlessSkipped,
+  isImportableBaseUrl,
+  type ToolEnvReference,
+  urlRestImportRefusal,
+} from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -199,6 +206,13 @@ const isOpencodeNativePackage = (pkg: string): boolean =>
 
 // Matches OpenCode's `{env:VAR}` reference with a plain variable name.
 const OPENCODE_ENV_REFERENCE_PATTERN = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+// OpenCode resolves `{env:VAR}` anywhere in its config, so an imported URL may
+// take one as a query value, as it may a `${VAR}`.
+const OPENCODE_ENV_REFERENCE: ToolEnvReference = {
+  pattern: OPENCODE_ENV_REFERENCE_PATTERN,
+  form: "{env:VAR}",
+};
 
 function pickLimit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
   if (!limit) return undefined;
@@ -797,14 +811,35 @@ function fromOpencodeV2Model(modelKey: string, model: OpencodeV2Model): Rulesync
   };
 }
 
-function fromOpencodeV1Providers(
-  providers: Record<string, OpencodeV1Provider>,
-): Record<string, RulesyncModelProvider> {
+function fromOpencodeV1Providers({
+  providers,
+  skippedProviderIds,
+  logger,
+}: {
+  providers: Record<string, OpencodeV1Provider>;
+  skippedProviderIds?: Set<string>;
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     // Tool files are untrusted input: `out[id] = ...` on `__proto__` would
     // set the prototype instead of an entry.
     if (isPrototypePollutionKey(id)) continue;
+    const baseURL = provider.options?.baseURL ?? provider.api;
+    if (
+      baseURL !== undefined &&
+      !isImportableBaseUrl({
+        label: "OpenCode models",
+        providerId: id,
+        field: provider.options?.baseURL === undefined ? "api" : "options.baseURL",
+        baseUrl: baseURL,
+        toolEnvReference: OPENCODE_ENV_REFERENCE,
+        skippedProviderIds,
+        logger,
+      })
+    ) {
+      continue;
+    }
     const models: Record<string, RulesyncModel> = {};
     for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
       if (isPrototypePollutionKey(modelKey)) continue;
@@ -814,9 +849,7 @@ function fromOpencodeV1Providers(
     const env = pickEnvNames(provider.env) ?? fromOpencodeV1ApiKey(provider.options?.apiKey);
     out[id] = {
       ...(provider.name !== undefined && { name: provider.name }),
-      ...((provider.options?.baseURL ?? provider.api) !== undefined && {
-        api: provider.options?.baseURL ?? provider.api,
-      }),
+      ...(baseURL !== undefined && { api: baseURL }),
       ...(env !== undefined && { env }),
       ...(provider.npm !== undefined && { npm: provider.npm }),
       ...(Object.keys(models).length > 0 && { models }),
@@ -825,12 +858,33 @@ function fromOpencodeV1Providers(
   return out;
 }
 
-function fromOpencodeV2Providers(
-  providers: Record<string, OpencodeV2Provider>,
-): Record<string, RulesyncModelProvider> {
+function fromOpencodeV2Providers({
+  providers,
+  skippedProviderIds,
+  logger,
+}: {
+  providers: Record<string, OpencodeV2Provider>;
+  skippedProviderIds?: Set<string>;
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     if (isPrototypePollutionKey(id)) continue;
+    const baseURL = provider.settings?.baseURL;
+    if (
+      baseURL !== undefined &&
+      !isImportableBaseUrl({
+        label: "OpenCode models",
+        providerId: id,
+        field: "settings.baseURL",
+        baseUrl: baseURL,
+        toolEnvReference: OPENCODE_ENV_REFERENCE,
+        skippedProviderIds,
+        logger,
+      })
+    ) {
+      continue;
+    }
     const models: Record<string, RulesyncModel> = {};
     for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
       if (isPrototypePollutionKey(modelKey)) continue;
@@ -842,7 +896,7 @@ function fromOpencodeV2Providers(
     const env = pickEnvNames(provider.env) ?? fromOpencodeV1ApiKey(provider.settings?.apiKey);
     out[id] = {
       ...(provider.name !== undefined && { name: provider.name }),
-      ...(provider.settings?.baseURL !== undefined && { api: provider.settings.baseURL }),
+      ...(baseURL !== undefined && { api: baseURL }),
       ...(env !== undefined && { env }),
       ...(npm !== undefined && { npm }),
       ...(Object.keys(models).length > 0 && { models }),
@@ -856,8 +910,9 @@ function fromOpencodeV2Providers(
  * OpenCode 2.x-only, it goes on a copy of the imported provider in the
  * `opencode` block (which replaces the shared provider wholesale for that
  * target), so the shared provider stays free of it. A `discovery` OpenCode
- * would reject (an unknown `format` or a `path` on another host) is not
- * imported, with a warning.
+ * would reject (an unknown `format` or a `path` on another host), or whose
+ * `path` may hold a key as a base URL may (see {@link urlRestImportRefusal}),
+ * is not imported, with a warning that does not show the path.
  */
 function fromOpencodeV2Discoveries({
   providers,
@@ -876,6 +931,16 @@ function fromOpencodeV2Discoveries({
     if (!parsed.success) {
       logger?.warn(
         `OpenCode models: not importing the \`discovery\` of provider "${id}": OpenCode rejects it (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host).`,
+      );
+      continue;
+    }
+    const refusal =
+      parsed.data.path === undefined
+        ? undefined
+        : urlRestImportRefusal({ url: parsed.data.path, toolEnvReference: OPENCODE_ENV_REFERENCE });
+    if (refusal !== undefined) {
+      logger?.warn(
+        `OpenCode models: not importing the \`discovery\` of provider ${quoteForLog(id)}: its \`path\` is written ${refusal.reason}. The provider is imported without it; to keep it, set it by hand on the provider in the \`opencode\` block of .rulesync/models.jsonc.`,
       );
       continue;
     }
@@ -1100,18 +1165,38 @@ export class OpencodeModels extends ToolModels {
 
   /**
    * Reads both the V2 `providers` map and the V1 `provider` map (OpenCode 2.x
-   * accepts either); a V2 entry wins over a V1 entry with the same id.
+   * accepts either); a V2 entry wins over a V1 entry with the same id. The V1
+   * entry is not read at all then, so it cannot stand in for a V2 entry that
+   * is skipped for its base URL.
    */
   toRulesyncModels(): RulesyncModels {
-    const defaultValue = fromOpencodeDefault(this.json.model);
+    const v2Providers = this.json.providers ?? {};
+    const v1Providers = Object.fromEntries(
+      Object.entries(this.json.provider ?? {}).filter(([id]) => !Object.hasOwn(v2Providers, id)),
+    );
+    const skippedProviderIds = new Set<string>();
     const providers = {
-      ...fromOpencodeV1Providers(this.json.provider ?? {}),
-      ...fromOpencodeV2Providers(this.json.providers ?? {}),
+      ...fromOpencodeV1Providers({
+        providers: v1Providers,
+        skippedProviderIds,
+        logger: this.logger,
+      }),
+      ...fromOpencodeV2Providers({
+        providers: v2Providers,
+        skippedProviderIds,
+        logger: this.logger,
+      }),
     };
+    const defaultValue = defaultUnlessSkipped({
+      label: "OpenCode models",
+      defaultValue: fromOpencodeDefault(this.json.model),
+      skippedProviderIds,
+      logger: this.logger,
+    });
     const blockProviders =
       (this.constructor as typeof OpencodeModels).layout.configVersion === "v2"
         ? fromOpencodeV2Discoveries({
-            providers: this.json.providers ?? {},
+            providers: v2Providers,
             imported: providers,
             logger: this.logger,
           })

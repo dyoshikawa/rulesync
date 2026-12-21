@@ -466,6 +466,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
+        refuseNonBooleanFailClosed: true,
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

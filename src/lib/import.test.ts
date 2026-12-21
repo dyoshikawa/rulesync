@@ -943,6 +943,17 @@ describe("importFromTool", () => {
       );
     });
 
+    it("should have the hooks processor refuse a fail-closed flag that is not a boolean", async () => {
+      mockConfig.getFeatures.mockReturnValue(["hooks"]);
+      vi.mocked(HooksProcessor.getToolTargets).mockReturnValue(["cursor"]);
+
+      await importFromTool({ logger, config: mockConfig as never, tool: "cursor" });
+
+      expect(HooksProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "cursor", refuseNonBooleanFailClosed: true }),
+      );
+    });
+
     it("should import hooks when feature is enabled and tool is importable", async () => {
       mockConfig.getFeatures.mockReturnValue(["hooks"]);
       vi.mocked(HooksProcessor.getToolTargets).mockReturnValue(["claudecode"]);
