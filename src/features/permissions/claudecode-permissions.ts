@@ -19,7 +19,7 @@ import {
   SHARED_CONFIG_OWNERSHIP,
 } from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   collectTrustAffectingSandboxPaths,
   isNonEmptyList,
@@ -1494,6 +1494,21 @@ export class ClaudecodePermissions extends ToolPermissions {
       ...params,
       fileContent: params.fileContent ?? "{}",
     });
+  }
+
+  /**
+   * A `write`, `notebookedit` or `glob` rule with a path is written as
+   * `Edit(...)` or `Read(...)` (see {@link CLAUDE_PATH_RULE_ALIASES}), so it
+   * comes back as part of `edit` or `read`.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    const toolName = toClaudeToolName(category);
+    return {
+      overrideKey: category,
+      foldedKeys: Object.entries(CLAUDE_PATH_RULE_ALIASES)
+        .filter(([, alias]) => alias === toolName)
+        .map(([aliased]) => toCanonicalToolName(aliased)),
+    };
   }
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolPermissionsSettablePaths {

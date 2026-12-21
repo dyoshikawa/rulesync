@@ -381,6 +381,7 @@ async function mergeIntoExistingPermissions({
             existing: document,
             imported: file.getJson(),
             toolTarget: tool,
+            categoryScope: PermissionsProcessor.getImportedCategoryScope(tool),
             logger,
           })
         : document,

@@ -57,7 +57,7 @@ import { QwencodePermissions } from "./qwencode-permissions.js";
 import { ReasonixPermissions } from "./reasonix-permissions.js";
 import { RooPermissions } from "./roo-permissions.js";
 import { RovodevPermissions } from "./rovodev-permissions.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { TabninePermissions } from "./tabnine-permissions.js";
 import { TaktPermissions } from "./takt-permissions.js";
 import type {
@@ -93,6 +93,8 @@ type ToolPermissionsFactory = {
     getAuxiliaryFiles?(
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
+    /** See `ToolPermissions.importedCategoryScope`. */
+    importedCategoryScope(category: string): PermissionCategoryScope;
   };
   meta: {
     supportsProject: boolean;
@@ -943,6 +945,18 @@ export class PermissionsProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const permissions = toolFiles.filter((f): f is ToolPermissions => f instanceof ToolPermissions);
     return permissions.map((p) => p.toRulesyncPermissions({ logger: this.logger }));
+  }
+
+  /**
+   * How `toolTarget`'s own `{tool}.permission` block names a category its
+   * import reads back, for `RulesyncPermissions.mergeImportedJson`.
+   */
+  static getImportedCategoryScope(
+    toolTarget: ToolTarget,
+  ): ((category: string) => PermissionCategoryScope) | undefined {
+    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const factory = result.success ? toolPermissionsFactories.get(result.data) : undefined;
+    return factory ? (category) => factory.class.importedCategoryScope(category) : undefined;
   }
 
   /**

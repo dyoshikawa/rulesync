@@ -21,6 +21,7 @@ import { isRecord, toRecord } from "../../utils/type-guards.js";
 import {
   lowerOpencodeV2Mcp,
   mergeOpencodeConfigValues,
+  opencodeV2PermissionKeysSharingAction,
   setOwnEntry,
   toOpencodeV2PermissionAction,
   toOpencodeV2PermissionRules,
@@ -37,7 +38,7 @@ import {
   orderIntegerLikeRestrictionsLast,
   restateAllToolsRestrictionsLast,
 } from "./last-match-restate.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import {
   collapseRulesToSingleAction,
@@ -478,6 +479,27 @@ type OpencodePermissionsConfig = z.infer<typeof OpencodePermissionsConfigSchema>
 export class OpencodePermissions extends ToolPermissions {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
+
+  /**
+   * The block names a category by the OpenCode key generate writes it under
+   * (`task` for `agent`, `<server>_<tool>` for an MCP tool), and its value
+   * replaces that key's. In the V2 layout the other keys OpenCode V2 reads as
+   * the same action (`subagent` beside `task`, `write` beside `edit`) are
+   * written beside it and come back with it.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    const overrideKey =
+      toOpencodeMcpPermissionKey(category) ??
+      lookupOwn({ record: CANONICAL_TO_OPENCODE_PERMISSION_KEYS, key: category }) ??
+      category;
+    return {
+      overrideKey,
+      foldedKeys:
+        this.layout.configVersion === "v2"
+          ? opencodeV2PermissionKeysSharingAction(overrideKey)
+          : [],
+    };
+  }
 
   private readonly json: OpencodePermissionsConfig;
 

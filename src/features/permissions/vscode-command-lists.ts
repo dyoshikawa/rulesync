@@ -1,4 +1,5 @@
 import type { PermissionAction } from "../../types/permissions.js";
+import { matchesGlob } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 
@@ -115,6 +116,53 @@ function prefixDenyGlob(pattern: string): string {
   return `${pattern.replaceAll("[", "?")}*`;
 }
 
+/**
+ * The deny globs an import adds for the literal prefix deny `pattern`:
+ * `<deny> *` for targets that read a pattern word by word, the
+ * {@link prefixDenyGlob}, and, when that one had to rewrite a `[`, the prefix
+ * followed by `*` as written too, provided a canonical glob reads its brackets
+ * literally (no closed class): where `?` is not a wildcard, the rewritten glob
+ * names only the prefix spelled with a literal `?`.
+ */
+function prefixDenyGlobs(pattern: string): string[] {
+  const stem = pattern.trimEnd();
+  if (pattern.endsWith("*") || stem.length === 0) {
+    return [];
+  }
+  const raw = `${pattern}*`;
+  const rewritten = prefixDenyGlob(pattern);
+  return [`${stem} *`, rewritten, ...(raw !== rewritten && matchesGlob(raw, pattern) ? [raw] : [])];
+}
+
+/**
+ * Whether `pattern` is a `<words>*` glob an import added beside a `<words>` or
+ * `<words> *` rule at least as strict (see {@link importVscodeCommandLists}).
+ * A target that cannot write the glob still enforces those words, and loses
+ * only the commands that merely start with the same letters (`rmdir` for
+ * `rm*`), so it can skip the glob without the warning a rule it drops gets.
+ */
+export function isPrefixGlobBesideWords({
+  pattern,
+  action,
+  rules,
+}: {
+  pattern: string;
+  action: PermissionAction;
+  rules: Record<string, PermissionAction>;
+}): boolean {
+  if (action === "allow" || !pattern.endsWith("*") || pattern.endsWith(" *")) {
+    return false;
+  }
+  const words = pattern.slice(0, -1);
+  if (words.trim().length === 0 || /[*?[]/.test(words)) {
+    return false;
+  }
+  return [words, `${words} *`].some((rule) => {
+    const ruleAction = Object.hasOwn(rules, rule) ? rules[rule] : undefined;
+    return ruleAction === "deny" || (ruleAction === "ask" && action === "ask");
+  });
+}
+
 /** The literal (prefix) deny entries, minus the bare wildcard. */
 function collectLiteralDenies({
   rules,
@@ -157,6 +205,7 @@ function isCoveredByLiteralDeny({
   return literalDenies.some(
     (deny) =>
       pattern === prefixDenyGlob(deny) ||
+      pattern === `${deny}*` ||
       (pattern.endsWith(" *") && pattern.slice(0, -2).trimEnd() === deny.trimEnd()),
   );
 }
@@ -172,13 +221,13 @@ function isCoveredByLiteralDeny({
  *   natively but would only block the exact command `python` canonically, so a
  *   broad allow beside it would auto-approve what the native config blocked.
  *   Each deny that does not already end in `*` is imported as itself, plus
- *   the {@link prefixDenyGlob} `<deny>*`, which names every command the native
- *   entry matched, and `<deny> *` for targets that read a pattern word by word
- *   (Codex CLI turns `python *` into a `python` prefix rule but reads
- *   `python*` as one literal word). The Roo Code lineage also
- *   ignores letter case, which a canonical glob does not, so a command spelled
- *   with other capitals (`PYTHON x.py`) is covered only by targets that match
- *   case-insensitively themselves.
+ *   the {@link prefixDenyGlobs}: `<deny>*`, which names every command the
+ *   native entry matched, and `<deny> *` for targets that read a pattern word
+ *   by word (Codex CLI turns `python *` into a `python` prefix rule but reads
+ *   `python*` as one literal word). The Roo Code lineage also ignores letter
+ *   case, which a canonical glob does not, so a command spelled with other
+ *   capitals (`PYTHON x.py`) is covered only by targets that match
+ *   case-insensitively themselves; the import says so.
  * - An allow holding glob syntax (`npm *`) is literal prefix text natively and
  *   approves almost nothing, but canonically it is a wildcard. Such an allow is
  *   not imported (with a warning) rather than imported wider than it matched.
@@ -213,11 +262,23 @@ export function importVscodeCommandLists({
   }
   for (const pattern of denied) {
     rules[pattern] = "deny";
-    const stem = pattern.trimEnd();
-    if (!pattern.endsWith("*") && stem.length > 0) {
-      rules[`${stem} *`] = "deny";
-      rules[prefixDenyGlob(pattern)] = "deny";
+    for (const glob of prefixDenyGlobs(pattern)) {
+      rules[glob] = "deny";
     }
+  }
+  const caseFolded = isRooLineage
+    ? denied.filter((pattern) => pattern.toLowerCase() !== pattern.toUpperCase())
+    : [];
+  if (caseFolded.length > 0) {
+    const count = caseFolded.length;
+    warnWithFallback(
+      logger,
+      `${toolLabel}: ${toolLabel} ignores letter case when it matches commands, so the deny ` +
+        `${pluralize(count, "pattern", "patterns")} ${formatPatterns(caseFolded)} also ` +
+        `${pluralize(count, "blocks", "block")} the same commands spelled with other capitals. ` +
+        `The imported rulesync patterns keep the letters as written, so a target that compares ` +
+        `case-sensitively does not block those spellings.`,
+    );
   }
   if (skippedAllows.length > 0) {
     const count = skippedAllows.length;

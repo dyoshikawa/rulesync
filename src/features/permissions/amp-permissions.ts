@@ -26,7 +26,7 @@ import {
 } from "./amp-permissions-plugin.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
-import { isStricterAction } from "./single-action-collapse.js";
+import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
   ToolPermissions,
   type ToolPermissionsAuxiliaryFilesParams,
@@ -126,42 +126,153 @@ function isCanonicalAmpEntry(entry: AmpPermissionEntry): boolean {
   );
 }
 
+/** Where a regular expression stops being literal text. */
+const REGEX_METACHARACTERS = /[.*+?^${}()|[\]\\]/;
+
 /**
- * The `cmd` globs a restricting entry's `matches` names, or `undefined` for the
- * whole tool, with the reason the result covers more calls than the matcher
- * did, if it does. A `/regex/` has no glob form and other matcher keys have no
- * canonical pattern, so both widen the restriction rather than drop it.
+ * Literal characters a canonical glob would read as syntax (`*`, `?`, a
+ * `[...]` class), or that a translator may (`\`, braces).
  */
-function restrictionCmdPatterns(matches: unknown): {
+const GLOB_SYNTAX_CHARACTERS = /[*?[\]\\{}]/;
+
+/**
+ * The character of a regular expression `body` at `index` as plain text a
+ * canonical glob can spell (an escaped punctuation character counts), and
+ * where the next atom starts. `literal` is `undefined` for a construct, an
+ * escape such as `\s`, or a character a glob would read as syntax.
+ */
+function readRegexLiteral(body: string, index: number): { literal?: string; next: number } {
+  const character = body[index] ?? "";
+  const escaped = character === "\\" ? body[index + 1] : undefined;
+  const next = index + (escaped === undefined ? 1 : 2);
+  const literal =
+    escaped === undefined
+      ? REGEX_METACHARACTERS.test(character)
+        ? undefined
+        : character
+      : /^[^\dA-Za-z]$/.test(escaped)
+        ? escaped
+        : undefined;
+  return literal === undefined || GLOB_SYNTAX_CHARACTERS.test(literal)
+    ? { next }
+    : { literal, next };
+}
+
+/**
+ * A canonical glob covering every value an Amp `/regex/` pattern matches, and
+ * whether it covers exactly those. The plugin tests the expression anywhere in
+ * the value, so the glob starts and ends with `*` unless `^` or `$` pins that
+ * end; in between, literal text is kept and `.*` becomes `*` (`/^rm /` is
+ * `rm *`, `/rm -rf/` is `*rm -rf*`). At the first construct a glob cannot
+ * spell (a class, a quantified atom, `\s`, a group) the glob ends with `*`,
+ * covering more than the expression. Alternation pins down no common text, and
+ * neither does a glob of nothing but `*`: both are `undefined`, the whole tool.
+ */
+function regexToCoveringGlob(pattern: string): { glob: string; exact: boolean } | undefined {
+  const body = pattern.slice(1, -1);
+  if (body.includes("|")) return undefined;
+  let index = body.startsWith("^") ? 1 : 0;
+  let glob = index === 1 ? "" : "*";
+  let exact = true;
+  let endPinned = false;
+  while (index < body.length) {
+    const character = body[index] ?? "";
+    if (character === "$" && index === body.length - 1) {
+      endPinned = true;
+      break;
+    }
+    if (character === "." && body[index + 1] === "*") {
+      glob += "*";
+      index += body[index + 2] === "?" ? 3 : 2;
+      continue;
+    }
+    const { literal, next } = readRegexLiteral(body, index);
+    if (literal === undefined || /^[*+?{]$/.test(body[next] ?? "")) {
+      glob += "*";
+      exact = false;
+      endPinned = true;
+      break;
+    }
+    glob += literal;
+    index = next;
+  }
+  if (!endPinned) glob += "*";
+  glob = glob.replace(/\*{2,}/g, "*");
+  return /^\**$/.test(glob) ? undefined : { glob, exact };
+}
+
+/**
+ * What a restricting entry's `matches` comes to in canonical patterns:
+ * `patterns` is `undefined` for the whole tool, `widenedBecause` says why the
+ * result covers more calls than the matcher did, and `reproducedForAmp`
+ * whether Amp's own generate would rebuild the matcher's reach from it (a
+ * `cmd` glob does; a pattern from a `path` matcher becomes a `cmd` matcher
+ * there, which never fires for a file tool).
+ *
+ * A `cmd` matcher gives its globs, and a `path` matcher (on a file tool) its
+ * path globs; a `/regex/` among them is read as the glob that covers it (see
+ * {@link regexToCoveringGlob}). Amp requires every matcher key to match, so
+ * the other keys are left out, which covers more. A matcher with no usable
+ * patterns, or a regex no glob narrower than the whole tool covers, gives the
+ * whole tool, as Amp's plugin does with an unusable matcher.
+ */
+function restrictionPatterns(matches: unknown): {
   patterns?: string[];
-  widenedBecause?: string;
+  widenedBecause: string[];
+  reproducedForAmp: boolean;
 } {
-  if (matches === undefined) return {};
-  if (!isPlainObject(matches)) return { widenedBecause: 'its "matches" is not an object' };
-  const others = Object.keys(matches).filter((key) => key !== "cmd");
-  const othersReason =
-    others.length > 0
-      ? `rulesync patterns cannot express its ${others.map((key) => JSON.stringify(key)).join(", ")} matcher`
-      : undefined;
-  const cmd = matches.cmd;
-  if (cmd === undefined) {
-    return othersReason === undefined ? {} : { widenedBecause: othersReason };
+  if (matches === undefined) return { widenedBecause: [], reproducedForAmp: true };
+  if (!isPlainObject(matches)) {
+    return { widenedBecause: ['its "matches" is not an object'], reproducedForAmp: false };
   }
-  const patterns = typeof cmd === "string" ? [cmd] : cmd;
-  if (
-    !Array.isArray(patterns) ||
-    patterns.length === 0 ||
-    !patterns.every((pattern): pattern is string => typeof pattern === "string")
-  ) {
-    return { widenedBecause: 'its "cmd" matcher is not a string or a list of strings' };
+  const keys = Object.keys(matches);
+  if (keys.length === 0) return { widenedBecause: [], reproducedForAmp: true };
+  const key = keys.includes("cmd") ? "cmd" : keys.includes("path") ? "path" : undefined;
+  const widenedBecause: string[] = [];
+  const others = keys.filter((other) => other !== key);
+  if (others.length > 0) {
+    widenedBecause.push(
+      `rulesync patterns cannot express its ${others.map((other) => JSON.stringify(other)).join(", ")} matcher`,
+    );
   }
-  if (patterns.some(isRegexPattern)) {
-    return {
-      widenedBecause:
-        'its "cmd" matcher is a regular expression, which a rulesync pattern cannot express',
-    };
+  if (key === undefined) return { widenedBecause, reproducedForAmp: false };
+  const value = matches[key];
+  const list = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(list) || !list.every((pattern) => typeof pattern === "string")) {
+    widenedBecause.push(`its "${key}" matcher is not a string or a list of strings`);
+    return { widenedBecause, reproducedForAmp: false };
   }
-  return { patterns, ...(othersReason !== undefined && { widenedBecause: othersReason }) };
+  if (list.length === 0) {
+    widenedBecause.push(
+      `its "${key}" matcher is an empty list, which Amp's plugin applies to every call`,
+    );
+    return { widenedBecause, reproducedForAmp: false };
+  }
+  const globs: string[] = [];
+  for (const pattern of list) {
+    if (!isRegexPattern(pattern)) {
+      globs.push(pattern);
+      continue;
+    }
+    const covering = regexToCoveringGlob(pattern);
+    if (covering === undefined) {
+      widenedBecause.push(
+        `its "${key}" pattern ${JSON.stringify(pattern)} is a regular expression no rulesync pattern narrower than the whole tool covers`,
+      );
+      return { widenedBecause, reproducedForAmp: false };
+    }
+    if (!covering.exact) {
+      widenedBecause.push(
+        `its "${key}" pattern ${JSON.stringify(pattern)} is a regular expression, read as the wider ${JSON.stringify(covering.glob)}`,
+      );
+    }
+    globs.push(covering.glob);
+  }
+  return {
+    patterns: uniq(globs),
+    widenedBecause,
+    reproducedForAmp: key === "cmd" && widenedBecause.length === 0,
+  };
 }
 
 /**
@@ -172,20 +283,20 @@ function restrictionCmdPatterns(matches: unknown): {
  * such an entry may be what kept a later, broader allow off a command, and that
  * allow does reach the shared block, which every other tool reads. `reject`
  * becomes `deny`, and `ask` and `delegate` (which the plugin enforces as `ask`)
- * become `ask`, on each `cmd` glob of the entry, or on the whole tool when it
- * names none. An `allow` adds nothing: it is left out rather than widened.
+ * become `ask`, on each pattern of the entry (see {@link restrictionPatterns}),
+ * or on the whole tool when it names none. An `allow` adds nothing: it is left
+ * out rather than widened.
  */
 function toCanonicalRestriction(entry: AmpPermissionEntry):
   | {
       entries: AmpPermissionEntry[];
       widenedBecause: string[];
+      reproducedForAmp: boolean;
     }
   | undefined {
   if (entry.action === "allow") return undefined;
   const action: AmpManagedAction = entry.action === "reject" ? "reject" : "ask";
-  const widenedBecause: string[] = [];
-  const { patterns, widenedBecause: matcherReason } = restrictionCmdPatterns(entry.matches);
-  if (matcherReason !== undefined) widenedBecause.push(matcherReason);
+  const { patterns, widenedBecause, reproducedForAmp } = restrictionPatterns(entry.matches);
   if (entry.context !== undefined) widenedBecause.push('its "context" limit is not kept');
   return {
     entries:
@@ -193,7 +304,31 @@ function toCanonicalRestriction(entry: AmpPermissionEntry):
         ? [{ tool: entry.tool, action }]
         : patterns.map((cmd) => ({ tool: entry.tool, action, matches: { cmd } })),
     widenedBecause,
+    reproducedForAmp: reproducedForAmp && entry.context === undefined,
   };
+}
+
+/**
+ * Amp's own rules for the categories of `tools`, for the `amp.permission`
+ * overlay: the canonical entries and disabled tools alone, without the
+ * restrictions imported for the other tools. A category the shared block does
+ * not carry (a reserved name it skipped) gets none.
+ */
+function ampOwnCategories({
+  tools,
+  shared,
+  own,
+}: {
+  tools: ReadonlySet<string>;
+  shared: PermissionsConfig["permission"];
+  own: PermissionsConfig["permission"];
+}): PermissionsConfig["permission"] {
+  const overlay: PermissionsConfig["permission"] = {};
+  for (const tool of tools) {
+    if (!Object.hasOwn(shared, tool)) continue;
+    overlay[tool] = lookupOwn({ record: own, key: tool }) ?? {};
+  }
+  return overlay;
 }
 
 function toDisableList(value: unknown): string[] {
@@ -400,21 +535,35 @@ export class AmpPermissions extends ToolPermissions {
     // (see `toCanonicalRestriction`).
     const canonicalEntries = allPermissions.filter(isCanonicalAmpEntry);
     const overrideEntries = allPermissions.filter((entry) => !isCanonicalAmpEntry(entry));
+    // Tools whose restriction Amp's own generate would not rebuild from the
+    // shared rule (a widened one would even disable the tool through
+    // `amp.tools.disable`): Amp gets its own rules for them in `amp.permission`.
+    const ampOwnTools = new Set<string>();
     const restrictions = overrideEntries.flatMap((entry) => {
       const restriction = toCanonicalRestriction(entry);
       if (restriction === undefined) return [];
+      if (!restriction.reproducedForAmp) ampOwnTools.add(entry.tool);
       warnWidenedRestriction({ entry, ...restriction, logger });
       return restriction.entries;
     });
 
+    const disable = toDisableList(json[AMP_TOOLS_DISABLE_KEY]);
     const config = convertAmpToRulesync({
-      disable: toDisableList(json[AMP_TOOLS_DISABLE_KEY]),
+      disable,
       permissions: [...restrictions, ...canonicalEntries],
     });
 
     const ampOverride: Record<string, unknown> = {};
     if (overrideEntries.length > 0) {
       ampOverride.permissions = overrideEntries;
+    }
+    const ampOwnPermission = ampOwnCategories({
+      tools: ampOwnTools,
+      shared: config.permission,
+      own: convertAmpToRulesync({ disable, permissions: canonicalEntries }).permission,
+    });
+    if (Object.keys(ampOwnPermission).length > 0) {
+      ampOverride.permission = ampOwnPermission;
     }
     if (Array.isArray(json[AMP_MCP_PERMISSIONS_KEY])) {
       ampOverride.mcpPermissions = json[AMP_MCP_PERMISSIONS_KEY];
@@ -551,7 +700,7 @@ function warnWidenedRestriction({
       : `every "${entry.tool}" call`;
   warnWithFallback(
     logger,
-    `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}, which covers more than the entry did because ${widenedBecause.join(" and ")}. Amp applied the entry before the allows that follow it, and every tool reads the shared block, so the restriction is widened there rather than dropped; the entry itself stays in the "permissions" list of the "amp" block for Amp. Narrow the shared rule in .rulesync/permissions.jsonc if it is wider than you want.`,
+    `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}, which covers more than the entry did because ${widenedBecause.join(" and ")}. Amp applied the entry before the allows that follow it, so the other tools get the wider rule rather than none. Amp itself keeps the entry in the "permissions" list of the "amp" block and its own rules for "${entry.tool}" in "amp.permission", so its behavior does not change. Narrow the shared rule in .rulesync/permissions.jsonc if it is wider than you want for the other tools.`,
   );
 }
 
@@ -828,6 +977,15 @@ function convertAmpToRulesync({
     const action: PermissionAction =
       entry.action === "reject" ? "deny" : entry.action === "ask" ? "ask" : "allow";
     assign(entry.tool, pattern, action);
+  }
+
+  // The restrictions were added first, for Amp's first-match order. Targets
+  // that let the last matching rule win (OpenCode, Kilo, MiMo Code) read the
+  // order the other way round, so each category is ordered allow, ask, deny:
+  // there every restriction then follows the allows it has to override, and
+  // Amp's own generate sorts by action anyway.
+  for (const [tool, rules] of Object.entries(permission)) {
+    permission[tool] = sortRulesByActionPriority(rules);
   }
 
   return { permission };

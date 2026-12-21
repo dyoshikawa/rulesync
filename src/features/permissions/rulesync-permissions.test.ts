@@ -14,6 +14,7 @@ import { PermissionsConfigSchema } from "../../types/permissions.js";
 import { permissionsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger, type Logger } from "../../utils/logger.js";
+import { PermissionsProcessor } from "./permissions-processor.js";
 import {
   PERMISSION_OVERRIDE_KEY_ALIASES,
   RulesyncPermissions,
@@ -1129,7 +1130,9 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     };
     const merged = RulesyncPermissions.mergeImportedJson({
       existing,
-      imported: { permission: { bash: { "rm *": "allow" }, read: { ".env": "deny" } } },
+      imported: {
+        permission: { bash: { "rm *": "allow", "git *": "allow" }, read: { ".env": "deny" } },
+      },
       toolTarget: "qodercn",
       logger,
     });
@@ -1139,6 +1142,23 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       qoder: existing.qoder,
     });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("qoder.permission.bash"));
+  });
+
+  it("does not warn about a scoped category whose qodercn value is the qoder block's own", () => {
+    const logger = createMockLogger();
+    const existing = {
+      permission: { bash: { "rm *": "deny" } },
+      qoder: { permission: { bash: { "rm *": "allow" } } },
+    };
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing,
+      imported: { permission: { bash: { "rm *": "allow" } } },
+      toolTarget: "qodercn",
+      logger,
+    });
+
+    expect(merged).toEqual(existing);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("does not create the shared qoder block on a qodercn import", () => {
@@ -1233,12 +1253,17 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
 
   it("resolves the importing tool's own block through the override key aliases", () => {
     const merged = RulesyncPermissions.mergeImportedJson({
-      existing: { permission: {}, kiro: { permission: { bash: { "*": "ask" } } } },
+      existing: {
+        permission: {},
+        kiro: { permission: { bash: { "*": "ask" } }, staleSetting: true },
+      },
       imported: { permission: { bash: { "git *": "allow" } } },
       toolTarget: "kiro-cli",
     });
 
-    // `kiro.permission` scoped `bash` to Kiro, so the imported `bash` goes back there.
+    // The aliased `kiro` block is the importing tool's own, so it is replaced:
+    // `staleSetting` is gone, and `kiro.permission` scoped `bash` to Kiro, so
+    // the imported `bash` goes back there.
     expect(merged).toEqual({
       permission: {},
       kiro: { permission: { bash: { "git *": "allow" } } },
@@ -1333,6 +1358,197 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     });
 
     expect(merged).toEqual({ permission: { bash: { "git *": "allow" } }, vibe });
+  });
+
+  // OpenCode's block names categories by OpenCode's own keys: `task` is what
+  // the shared `agent` is written as, and `github_delete_repo` what
+  // `mcp__github__delete_repo` is. The import reads them back under the
+  // canonical names, which must still find the block.
+  it("sends OpenCode's agent and MCP categories back under the block's task and MCP keys", () => {
+    const logger = createMockLogger();
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: {
+          agent: { "*": "deny" },
+          mcp__github__delete_repo: { "*": "deny" },
+        },
+        opencode: { permission: { task: "allow", github_delete_repo: "allow" } },
+      },
+      imported: {
+        permission: {
+          agent: { "*": "allow" },
+          mcp__github__delete_repo: { "*": "allow" },
+        },
+      },
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+      logger,
+    });
+
+    expect(merged).toEqual({
+      permission: {
+        agent: { "*": "deny" },
+        mcp__github__delete_repo: { "*": "deny" },
+      },
+      opencode: {
+        permission: { task: { "*": "allow" }, github_delete_repo: { "*": "allow" } },
+      },
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  // OpenCode V2 reads `subagent` as the same action as the `task` key the
+  // shared `agent` is written as, so the import mixes the two.
+  it("splits an OpenCode V2 category between the shared block and a block key it folds", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { agent: { explore: "deny" } },
+        opencode: { permission: { subagent: { "*": "allow" } } },
+      },
+      imported: { permission: { agent: { explore: "deny", "*": "allow" } } },
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+    });
+
+    expect(merged).toEqual({
+      permission: { agent: { explore: "deny" } },
+      opencode: { permission: { subagent: { "*": "allow" } } },
+    });
+  });
+
+  // Claude Code writes a `write` path rule as `Edit(...)`, which comes back as
+  // `edit` beside the shared `edit` rules.
+  it("returns a Claude Code write path rule read back as edit to claudecode.permission.write", () => {
+    const logger = createMockLogger();
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { edit: { "**/.env": "deny", "*": "ask" } },
+        claudecode: { permission: { write: { "docs/**": "allow" } } },
+      },
+      imported: { permission: { edit: { "**/.env": "deny", "*": "ask", "docs/**": "allow" } } },
+      toolTarget: "claudecode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("claudecode"),
+      logger,
+    });
+
+    expect(merged).toEqual({
+      permission: { edit: { "**/.env": "deny", "*": "ask" } },
+      claudecode: { permission: { write: { "docs/**": "allow" } } },
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("adds no empty shared category when every folded rule was the block's", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { claudecode: { permission: { write: { "docs/**": "allow" } } } },
+      imported: { permission: { edit: { "docs/**": "allow" } } },
+      toolTarget: "claudecode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("claudecode"),
+    });
+
+    expect(merged).toEqual({
+      permission: {},
+      claudecode: { permission: { write: { "docs/**": "allow" } } },
+    });
+  });
+
+  it("returns a Kiro edit rule read back as write to kiro.permission.edit", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { write: { "**/.env": "deny" } },
+        kiro: { permission: { edit: { "docs/**": "allow" } } },
+      },
+      imported: { permission: { write: { "**/.env": "deny", "docs/**": "allow" } } },
+      toolTarget: "kiro-cli",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("kiro-cli"),
+    });
+
+    expect(merged).toEqual({
+      permission: { write: { "**/.env": "deny" } },
+      kiro: { permission: { edit: { "docs/**": "allow" } } },
+    });
+  });
+
+  // A tool whose folds the mapping does not know: the scoped `write` came back
+  // under some other name, so a looser shared category may be its rules.
+  it("keeps a shared category an import would loosen while a block key is unaccounted for", () => {
+    const logger = createMockLogger();
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { edit: { "*": "ask" } },
+        copilot: { permission: { write: { "docs/**": "allow" } } },
+      },
+      imported: { permission: { edit: { "*": "ask", "docs/**": "allow" } } },
+      toolTarget: "copilot",
+      logger,
+    });
+
+    expect(merged).toEqual({
+      permission: { edit: { "*": "ask" } },
+      copilot: { permission: { edit: { "*": "ask", "docs/**": "allow" } } },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('kept the shared "permission.edit" rules'),
+    );
+  });
+
+  it("warns when an import loosens a shared deny every tool reads", () => {
+    const logger = createMockLogger();
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { bash: { "rm *": "deny", "*": "ask" } } },
+      imported: { permission: { bash: { "*": "ask", "git *": "allow" } } },
+      toolTarget: "codexcli",
+      logger,
+    });
+
+    expect(merged).toEqual({ permission: { bash: { "*": "ask", "git *": "allow" } } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('loosened the shared "permission.bash"'),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"rm *": deny -> no rule'));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"git *": allow inside "*": ask'),
+    );
+  });
+
+  it("does not warn when an import keeps every shared restriction", () => {
+    const logger = createMockLogger();
+    RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { bash: { "rm *": "deny", "git *": "allow" } } },
+      imported: { permission: { bash: { "rm*": "deny", "git *": "allow", "npm *": "allow" } } },
+      toolTarget: "codexcli",
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  // Amp's import writes its own rules for a category into `amp.permission`
+  // when the shared rule it imports for the other tools is wider. On the next
+  // import that block key exists, but the shared value still goes to the
+  // shared block: the import already said which value is the tool's own.
+  it("keeps the shared value beside a category the import put in the tool's own block", () => {
+    const firstImport = {
+      permission: { edit_file: { "*": "allow", "**/.env": "deny" } },
+      amp: { permission: { edit_file: { "*": "allow" } } },
+    };
+    const once = RulesyncPermissions.mergeImportedJson({
+      existing: {},
+      imported: firstImport,
+      toolTarget: "amp",
+    });
+    const changed = {
+      ...firstImport,
+      permission: { edit_file: { "*": "allow", "**/.env": "deny", "**/*.pem": "deny" } },
+    };
+    const twice = RulesyncPermissions.mergeImportedJson({
+      existing: once,
+      imported: changed,
+      toolTarget: "amp",
+    });
+
+    expect(once).toEqual(firstImport);
+    expect(twice).toEqual(changed);
   });
 
   it("is idempotent when the same document is imported twice", () => {

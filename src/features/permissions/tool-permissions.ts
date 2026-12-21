@@ -2,7 +2,7 @@ import type { AiFileFromFileParams, AiFileParams, ValidationResult } from "../..
 import type { PermissionsConfig } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { Logger } from "../../utils/logger.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 
 export type ToolPermissionsFromRulesyncPermissionsParams = Omit<
   AiFileParams,
@@ -44,6 +44,18 @@ export type ToolPermissionsAuxiliaryFilesParams = {
 export abstract class ToolPermissions extends ToolFile {
   static getSettablePaths(_options?: { global?: boolean }): ToolPermissionsSettablePaths {
     throw new Error("Please implement this method in the subclass.");
+  }
+
+  /**
+   * The keys of this tool's `{tool}.permission` block a canonical category
+   * read back from the tool's files can carry rules of (see
+   * {@link PermissionCategoryScope}), so a re-import returns them to that
+   * block rather than to the shared one. By default the block names each
+   * category canonically and generate folds no block key into another
+   * category; a translator that does either overrides this.
+   */
+  static importedCategoryScope(category: string): PermissionCategoryScope {
+    return { overrideKey: category, foldedKeys: [] };
   }
 
   validate(): ValidationResult {

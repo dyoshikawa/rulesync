@@ -633,6 +633,38 @@ describe("RooPermissions", () => {
       expect(bash["? -f x ]*"]).toBe("deny");
     });
 
+    // `?` is a wildcard in rulesync's glob but literal in some targets'
+    // patterns, so the prefix is also kept as written where a canonical glob
+    // reads its bracket literally.
+    it("keeps an unclosed bracket of a prefix deny as written beside the rewritten glob", async () => {
+      await writeSettings(testDir, { [DENIED_KEY]: ["test [ -f"] });
+
+      const permissions = await RooPermissions.fromFile({ outputRoot: testDir });
+
+      expect(JSON.parse(permissions.toRulesyncPermissions().getFileContent())).toEqual({
+        permission: {
+          bash: {
+            "test [ -f": "deny",
+            "test [ -f *": "deny",
+            "test ? -f*": "deny",
+            "test [ -f*": "deny",
+          },
+        },
+      });
+    });
+
+    it("warns that the imported denies keep their letter case where Roo Code ignores it", async () => {
+      const logger = createMockLogger();
+      await writeSettings(testDir, { [DENIED_KEY]: ["rm", "../"] });
+
+      const permissions = await RooPermissions.fromFile({ outputRoot: testDir });
+      permissions.toRulesyncPermissions({ logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('deny pattern "rm" also'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("letter case"));
+    });
+
     it("does not import an allow holding glob syntax wider than it matched", async () => {
       const logger = createMockLogger();
       await writeSettings(testDir, { [ALLOWED_KEY]: ["*", "npm *", "git status"] });
@@ -717,7 +749,7 @@ describe("RooPermissions", () => {
     it("folds the globs an imported prefix deny gains back into it without a warning", async () => {
       const settings = {
         [ALLOWED_KEY]: ["*"],
-        [DENIED_KEY]: ["python", "git push", "git ", "[ -f x ]"],
+        [DENIED_KEY]: ["python", "git push", "git ", "[ -f x ]", "test [ -f"],
       };
       await writeSettings(testDir, settings);
       const imported = (
