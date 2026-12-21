@@ -1,5 +1,4 @@
-import { join } from "node:path";
-
+import { TRAECN_USER_RULES_DIR_PATH } from "../../constants/trae-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { TraeRule } from "./trae-rule.js";
 
@@ -12,6 +11,6 @@ import { TraeRule } from "./trae-rule.js";
  * https://docs.trae.cn/ide_rules.
  */
 export class TraecnRule extends TraeRule {
-  protected static override globalUserRulesDirPath = join(".trae-cn", "user_rules");
+  protected static override globalUserRulesDirPath = TRAECN_USER_RULES_DIR_PATH;
   protected static override readonly toolTarget: ToolTarget = "traecn";
 }

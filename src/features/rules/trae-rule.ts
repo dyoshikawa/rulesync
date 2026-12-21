@@ -387,7 +387,7 @@ export class TraeRule extends ToolRule {
       frontmatter: {
         ...frontmatter,
         ...(subprojectPath !== undefined && {
-          targets: [(this.constructor as typeof TraeRule).toolTarget ?? "trae"],
+          targets: [(this.constructor as typeof TraeRule).toolTarget],
           agentsmd: { subprojectPath },
         }),
         ...(Object.keys(trae).length > 0 && { trae }),
