@@ -34,17 +34,27 @@ const GIT_HISTORY_TIMEOUT_MS = 300_000;
 /**
  * The depths a clone is deepened to, one after the other, to find a locked
  * commit among the ancestors of the ref's tip, before its whole history is
- * fetched. A lockfile is usually a few commits behind, so most checks stop at
- * the first step instead of downloading a large repository's history.
+ * fetched. A depth counts generations from the tip, not commits: a history
+ * with many merges holds far more commits than that within it. A lockfile is
+ * usually a few generations behind, so most checks stop at the first step
+ * instead of downloading a large repository's history.
  */
 const HISTORY_DEPTHS = [64, 512, 4096] as const;
 
 /**
  * The filters a history fetch asks for, in turn: commits alone, then commits
- * and trees for a server that refuses the `tree` filter, then the clone's own
- * filter for one that refuses an explicit filter at all.
+ * and trees, the clone's own filter, for a server that refuses the `tree`
+ * filter. A fetch without `--filter` would ask for the clone's filter again,
+ * so there is no third step.
  */
-const HISTORY_FETCH_FILTERS = ["--filter=tree:0", "--filter=blob:none", undefined] as const;
+const HISTORY_FETCH_FILTERS = ["--filter=tree:0", "--filter=blob:none"] as const;
+
+/**
+ * What git prints when the server refuses a filter it was asked for. A server
+ * that ignores filters altogether only makes the client warn ("filtering not
+ * recognized by server, ignoring"), which this must not match.
+ */
+const FILTER_REFUSED_PATTERN = /filter '[^']*' not supported|tree filter allows max depth/;
 
 /** Room for `git rev-list` to list a history deepened to the last of {@link HISTORY_DEPTHS}. */
 const REV_LIST_MAX_BUFFER = 64 * 1024 * 1024;
@@ -502,7 +512,7 @@ async function fetchHistory(params: {
         args: [
           "fetch",
           "--no-tags",
-          ...(filter === undefined ? [] : [filter]),
+          filter,
           depth === undefined ? "--unshallow" : `--depth=${depth}`,
           "origin",
         ],
@@ -511,9 +521,18 @@ async function fetchHistory(params: {
       return;
     } catch (error) {
       // e.g. "fatal: filter 'tree' not supported" from a server that allows
-      // some filters only. Any other failure is not retried.
+      // some filters only. Any other failure, a timeout above all, is not
+      // retried.
       const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : "";
-      if (index === HISTORY_FETCH_FILTERS.length - 1 || !/filter/i.test(stderr)) {
+      const stopped =
+        error instanceof Error &&
+        (("killed" in error && error.killed === true) ||
+          ("signal" in error && typeof error.signal === "string"));
+      if (
+        index === HISTORY_FETCH_FILTERS.length - 1 ||
+        stopped ||
+        !FILTER_REFUSED_PATTERN.test(stderr)
+      ) {
         throw error;
       }
     }

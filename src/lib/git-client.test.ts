@@ -474,48 +474,32 @@ describe("git-client", () => {
       expect(ancestryCall?.[2]).toMatchObject({ env: { GIT_NO_LAZY_FETCH: "1" } });
     });
 
-    it.each([
-      {
-        name: "the tree filter",
+    it("asks for commits and trees again when the server refuses the tree filter", async () => {
+      mockHistory({
+        tip: "b".repeat(40),
+        foundAfterFetches: 1,
         refusedFilters: ["--filter=tree:0"],
-        fetches: ["--filter=tree:0 --depth=64", "--filter=blob:none --depth=64"],
-      },
-      {
-        name: "any filter",
+      });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+        "-C /tmp/test fetch --no-tags --filter=blob:none --depth=64 origin",
+      ]);
+      expect(gitCommands()).toContain(`-C /tmp/test checkout --detach ${SHA}`);
+    });
+
+    it("fails once the server refuses the clone's own filter too", async () => {
+      mockHistory({
+        tip: "b".repeat(40),
+        foundAfterFetches: 1,
         refusedFilters: ["--filter=tree:0", "--filter=blob:none"],
-        fetches: ["--filter=tree:0 --depth=64", "--filter=blob:none --depth=64", "--depth=64"],
-      },
-    ])(
-      "falls back to fewer filters for a server that refuses $name",
-      async ({ refusedFilters, fetches }) => {
-        mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1, refusedFilters });
-
-        await fetchSkillFiles({
-          url: "https://example.com/repo.git",
-          ref: "main",
-          resolvedRef: SHA,
-          skillsPath: "skills",
-        });
-
-        expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual(
-          fetches.map((args) => `-C /tmp/test fetch --no-tags ${args} origin`),
-        );
-        expect(gitCommands()).toContain(`-C /tmp/test checkout --detach ${SHA}`);
-      },
-    );
-
-    it("does not retry a history fetch that failed for another reason", async () => {
-      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
-      const answer = mockExecFileAsync.getMockImplementation();
-      mockExecFileAsync.mockImplementation(async (file: string, args: string[]) => {
-        if (args.includes("fetch")) {
-          throw Object.assign(new Error("Command failed: git fetch"), {
-            killed: true,
-            signal: "SIGTERM",
-            stderr: "",
-          });
-        }
-        return answer?.(file, args);
       });
 
       await expect(
@@ -528,8 +512,55 @@ describe("git-client", () => {
       ).rejects.toThrow(GitClientError);
       expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
         historyFetch("--depth=64"),
+        "-C /tmp/test fetch --no-tags --filter=blob:none --depth=64 origin",
       ]);
     });
+
+    // A server that ignores filters makes every filtered fetch print this warning.
+    const IGNORED_FILTER_WARNING = "warning: filtering not recognized by server, ignoring\n";
+
+    it.each([
+      {
+        name: "a dropped connection after the server ignored the filter",
+        failure: { code: 128, stderr: `${IGNORED_FILTER_WARNING}fatal: early EOF\n` },
+      },
+      {
+        name: "a timeout after the server ignored the filter",
+        failure: { killed: true, signal: "SIGTERM", stderr: IGNORED_FILTER_WARNING },
+      },
+      {
+        name: "a timeout, whatever was printed before it",
+        failure: {
+          killed: true,
+          signal: "SIGTERM",
+          stderr: "fatal: filter 'tree' not supported\n",
+        },
+      },
+    ])(
+      "does not retry a history fetch that failed for another reason: $name",
+      async ({ failure }) => {
+        mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
+        const answer = mockExecFileAsync.getMockImplementation();
+        mockExecFileAsync.mockImplementation(async (file: string, args: string[]) => {
+          if (args.includes("fetch")) {
+            throw Object.assign(new Error("Command failed: git fetch"), failure);
+          }
+          return answer?.(file, args);
+        });
+
+        await expect(
+          fetchSkillFiles({
+            url: "https://example.com/repo.git",
+            ref: "main",
+            resolvedRef: SHA,
+            skillsPath: "skills",
+          }),
+        ).rejects.toThrow(GitClientError);
+        expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+          historyFetch("--depth=64"),
+        ]);
+      },
+    );
 
     it("goes straight to the depth that held the commit when the same commit is checked again", async () => {
       const fetch = () =>
