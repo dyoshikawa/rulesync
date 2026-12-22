@@ -4,7 +4,6 @@ import {
   advanceMatch,
   contentsOf,
   isMatch,
-  literalPrefix,
   parseSearchPattern,
   type SearchPattern,
   startMatch,
@@ -43,7 +42,7 @@ describe("search-pattern", () => {
     ["{*,*/*,*/*/*}.md", ["a.md", "d/a.md", "d/e/a.md"], ["d/e/f/a.md", ".d/a.md"]],
     ["{a,b}*{c,d}", ["ac", "b-d"], ["ab", "cd"]],
     ["constructor/*", ["constructor/a"], ["toString/a"]],
-    ["$a+b^@#%,~&=;:<>", ["$a+b^@#%,~&=;:<>"], ["$a+b"]],
+    ["$a+b^@#%,~&=;<>", ["$a+b^@#%,~&=;<>"], ["$a+b"]],
   ])("should match %s", (pattern, matching, others) => {
     for (const path of matching) {
       expect({ path, matches: matches(pattern, path) }).toEqual({ path, matches: true });
@@ -91,6 +90,10 @@ describe("search-pattern", () => {
     "@(a).md",
     "a|b",
     "!a",
+    "/a/*.md",
+    "//server/share/*.md",
+    "C:/a/*.md",
+    "C:a",
     "a!b",
     "a\\*b",
     "a**",
@@ -98,6 +101,8 @@ describe("search-pattern", () => {
     "**.md",
     "a/***",
     "**/**",
+    "*.*",
+    "**/*.*",
     "a/**/**/b",
     "",
     "a//b",
@@ -127,26 +132,6 @@ describe("search-pattern", () => {
     expect(() => parseSearchPattern({ pattern, dot: false })).toThrow(
       /^Unsupported file search pattern /,
     );
-  });
-
-  it.each([
-    ["linux", "/a/b/*.md", "/", ["a", "b"]],
-    ["linux", "C:/a/*.md", "", ["C:", "a"]],
-    ["win32", "C:/a/b/*.md", "C:/", ["a", "b"]],
-    ["win32", "//server/share/a/*.md", "//server/share/", ["a"]],
-    ["win32", "/a/*.md", "/", ["a"]],
-    ["win32", "a/*.md", "", ["a"]],
-  ] as const)("should split the root off an absolute pattern (%s, %s)", (...args) => {
-    const [platform, pattern, root, prefix] = args;
-    const [parsed] = parseSearchPattern({ pattern, dot: false, platform });
-    expect(parsed?.root).toBe(root);
-    expect(parsed && literalPrefix(parsed)).toEqual(prefix);
-  });
-
-  it("should refuse a drive-relative pattern on Windows", () => {
-    expect(() =>
-      parseSearchPattern({ pattern: "C:a/*.md", dot: false, platform: "win32" }),
-    ).toThrow("drive-relative");
   });
 
   it("should not slow down on a hostile name", () => {

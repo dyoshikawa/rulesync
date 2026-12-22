@@ -189,12 +189,12 @@ export function parseWildmatch(pattern: string, ignoreCase: boolean): RuleSegmen
   const segments: RuleSegment[] = [];
   let tokens: Token[] = [];
   let segmentStart = 0;
-  const closeSegment = (end: number): void => {
-    segments.push(
-      /^\*{2,}$/.test(pattern.slice(segmentStart, end))
-        ? { kind: "anyDepth" }
-        : { kind: "name", tokens },
-    );
+  const closeSegment = (end: number, needsName: boolean): void => {
+    if (/^\*{2,}$/.test(pattern.slice(segmentStart, end))) {
+      segments.push({ kind: "anyDepth" }, ...(needsName ? [ANY_NAME] : []));
+    } else {
+      segments.push({ kind: "name", tokens });
+    }
     tokens = [];
   };
   let index = 0;
@@ -203,7 +203,8 @@ export function parseWildmatch(pattern: string, ignoreCase: boolean): RuleSegmen
     // An escaped separator is a separator.
     const separatorLength = character === "/" ? 1 : pattern.startsWith("\\/", index) ? 2 : 0;
     if (separatorLength > 0) {
-      closeSegment(index);
+      // Only a plain `/` lets the `**` before it stand for no directory.
+      closeSegment(index, separatorLength === 2);
       index += separatorLength;
       segmentStart = index;
     } else if (character === "*") {
@@ -231,12 +232,9 @@ export function parseWildmatch(pattern: string, ignoreCase: boolean): RuleSegmen
       index += character === "\\" ? 2 : 1;
     }
   }
-  closeSegment(pattern.length);
-  if (segments.at(-1)?.kind === "anyDepth") {
-    // `dir/**` is what `dir` holds, not `dir` itself, so a last `**` stands for
-    // at least one name.
-    segments.push(ANY_NAME);
-  }
+  // `dir/**` is what `dir` holds, not `dir` itself, so a last `**` stands for
+  // at least one name.
+  closeSegment(pattern.length, true);
   return segments;
 }
 

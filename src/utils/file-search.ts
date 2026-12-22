@@ -14,7 +14,9 @@ import {
   advanceMatch,
   canContinue,
   contentsOf,
+  endsInAnyDepth,
   endsInDirectoryName,
+  endsInLiteral,
   entersAnyDepth,
   hasWildcard,
   isMatch,
@@ -23,7 +25,6 @@ import {
   type MatchState,
   parseSearchPattern,
   type SearchPattern,
-  spellPattern,
   startMatch,
 } from "./search-pattern.js";
 
@@ -103,7 +104,7 @@ function parseWithContents({
 }): SearchPattern[] {
   const parsed = parseSearchPattern({ pattern, dot });
   const namesDirectory =
-    !pattern.endsWith("/**") && isDirectoryAt(resolve(cwd, pattern), followSymbolicLinks);
+    !pattern.endsWith("/**") && isDirectoryAt(join(cwd, pattern), followSymbolicLinks);
   return parsed.flatMap((one) =>
     namesDirectory || endsInDirectoryName(one) ? [one, contentsOf(one)] : [one],
   );
@@ -113,10 +114,10 @@ function parseWithContents({
  * The absolute paths of the entries `patterns` match, in no particular order and
  * posix-separated on every platform (`C:/project/a.md`).
  *
- * A pattern starting with `!` excludes from the results of the patterns before
- * it, `ignore` from those of every pattern; a directory either one matches is
- * not read. Each pattern is searched for on its own, so one walk's record of
- * where it has been never cuts another one short.
+ * `ignore` leaves out what its patterns match, whatever `dot` says; see
+ * {@link cutsTree} for the directories that are then not read either. Each
+ * pattern is searched for on its own, so one walk's record of where it has been
+ * never cuts another one short.
  */
 export function searchFiles({
   patterns,
@@ -136,44 +137,31 @@ export function searchFiles({
   const parse = (pattern: string, matchesDot: boolean): SearchPattern[] =>
     parseWithContents({ pattern, dot: matchesDot, cwd: root, followSymbolicLinks });
 
+  if (ignore.some((pattern) => pattern.includes("{"))) {
+    throw new Error("Unsupported file search: an `ignore` pattern cannot hold braces.");
+  }
+  if (patterns.some((pattern) => pattern.endsWith("**"))) {
+    // Whether `dir/**` includes `dir` itself is clear for an exclusion only.
+    throw new Error("Unsupported file search: a pattern cannot end in `**`; add `/*`.");
+  }
+  const hidden = ignore.flatMap((pattern) => parse(pattern, true));
+  // A hidden directory is only kept from being read when `dot` is set or the
+  // exclusion spells its dot out.
+  const cut = hidden.filter(cutsTree).map((pattern) => ({ ...pattern, dot }));
   const found = new Set<string>();
-  for (const { included, excluded } of groupByExclusions(patterns)) {
-    // Whatever `dot` says, nothing an exclusion matches is reported.
-    const hidden = [...ignore, ...excluded].flatMap((pattern) =>
-      parse(pattern, true).map((parsed) => ({ parsed, cutsTree: cutsTree({ pattern, parsed }) })),
-    );
-    // A hidden directory is only kept from being read, too, when `dot` is set
-    // or the exclusion spells its dot out.
-    const cut = hidden.filter((one) => one.cutsTree).map(({ parsed }) => ({ ...parsed, dot }));
-    const parsed = included.flatMap((pattern) => parse(pattern, dot));
-    // Paths named outright come first where the order shows, which is only in
-    // which of several failures is reported.
-    const searched = followSymbolicLinks
-      ? parsed
-      : [...parsed.filter((one) => !hasWildcard(one)), ...parsed.filter(hasWildcard)];
-    // Without links to follow, patterns starting in different directories are
-    // searched for from `cwd` as soon as one of them has to be: a directory an
-    // earlier part of a pattern names is then read only where it exists.
-    const fromCwd =
-      !followSymbolicLinks &&
-      searched.some((pattern) => pattern.root === "" && pattern.literalPrefixLength === 0);
-    for (const pattern of searched) {
-      const params = {
-        pattern,
-        cwd: root,
-        hidden: startExclusions(
-          hidden.map((exclusion) => exclusion.parsed),
-          pattern,
-        ),
-        cut: startExclusions(cut, pattern),
-        found,
-        options: walkOptions,
-      };
-      if (hasWildcard(pattern)) {
-        walk({ ...params, fromCwd: fromCwd && pattern.root === "" });
-      } else {
-        lookUp(params);
-      }
+  for (const pattern of patterns.flatMap((spelled) => parse(spelled, dot))) {
+    const params = {
+      pattern,
+      cwd: root,
+      hidden: hidden.map(startExclusion),
+      cut: cut.map(startExclusion),
+      found,
+      options: walkOptions,
+    };
+    if (hasWildcard(pattern)) {
+      walk(params);
+    } else {
+      lookUp(params);
     }
   }
   return found;
@@ -184,49 +172,12 @@ export function searchFiles({
  * for `dir/**` and `dir`, while `*.md` or `**\/a*` only leave out what they
  * name: a file inside a directory called `notes.md` is still found.
  */
-function cutsTree({ pattern, parsed }: { pattern: string; parsed: SearchPattern }): boolean {
-  return /[^/]\/\*\*$/.test(spellPattern(parsed)) || !/[*{][^/]*$/.test(pattern);
+function cutsTree(pattern: SearchPattern): boolean {
+  return endsInAnyDepth(pattern) ? pattern.segments.length > 1 : endsInLiteral(pattern);
 }
 
-/**
- * The runs of patterns to search for, each with the `!` patterns that follow
- * it, without their `!`: an exclusion covers what comes before it.
- */
-function groupByExclusions(
-  patterns: readonly string[],
-): { included: string[]; excluded: string[] }[] {
-  const groups: { included: string[]; excluded: string[] }[] = [];
-  let excluded: string[] = [];
-  for (const pattern of patterns.toReversed()) {
-    if (pattern.startsWith("!")) {
-      excluded = [pattern.slice(1), ...excluded];
-    } else if (groups[0]?.excluded.length === excluded.length) {
-      groups[0].included.unshift(pattern);
-    } else {
-      groups.unshift({ included: [pattern], excluded });
-    }
-  }
-  if (groups.length === 0) {
-    throw new Error("A file search needs at least one pattern that does not start with `!`.");
-  }
-  return groups;
-}
-
-function startExclusions(excluded: readonly SearchPattern[], searched: SearchPattern): Exclusions {
-  return excluded.map((pattern) => {
-    if (pattern.root !== "" && pattern.root !== searched.root) {
-      throw new Error(
-        `Unsupported file search exclusion ${JSON.stringify(spellPattern(pattern))}: an absolute exclusion needs an absolute pattern below the same root.`,
-      );
-    }
-    const state = startMatch(pattern);
-    return {
-      pattern,
-      // Below an absolute pattern a relative exclusion sees the whole path, so
-      // only one starting with `**` can match anything there.
-      state: pattern.root === "" && searched.root !== "" ? advanceMatch(pattern, state, "") : state,
-    };
-  });
+function startExclusion(pattern: SearchPattern): Exclusions[number] {
+  return { pattern, state: startMatch(pattern) };
 }
 
 function advanceExclusions(exclusions: Exclusions, name: string): Exclusions {
@@ -259,7 +210,7 @@ type SearchParams = {
 
 /** Find what a pattern without a wildcard names, without reading a directory. */
 function lookUp({ pattern, cwd, hidden, found, options }: SearchParams): void {
-  const path = resolve(cwd, spellPattern(pattern));
+  const path = join(cwd, ...literalPrefix(pattern));
   const entry = readOrSkip(() => {
     const stats = lstatSync(path);
     return stats.isSymbolicLink() && options.followSymbolicLinks ? statSync(path) : stats;
@@ -285,23 +236,20 @@ type PendingDirectory = {
   realAncestors: readonly string[];
 };
 
-/** The directory a walk starts in: `cwd`, or the one the literal start of the pattern names. */
+/** The directory a walk starts in, named by the literal start of the pattern. */
 function startDirectory({
   pattern,
   cwd,
   hidden,
   cut,
-  fromCwd,
-}: Pick<SearchParams, "pattern" | "cwd" | "hidden" | "cut"> & {
-  fromCwd: boolean;
-}): PendingDirectory {
-  const prefix = fromCwd ? [] : literalPrefix(pattern);
+}: Pick<SearchParams, "pattern" | "cwd" | "hidden" | "cut">): PendingDirectory {
+  const prefix = literalPrefix(pattern);
   const state = prefix.reduce(
     (reached, name) => advanceMatch(pattern, reached, name),
     startMatch(pattern),
   );
   return {
-    path: resolve(cwd, pattern.root, ...prefix),
+    path: join(cwd, ...prefix),
     state,
     hidden: prefix.reduce(advanceExclusions, hidden),
     cut: prefix.reduce(advanceExclusions, cut),
@@ -332,17 +280,9 @@ function openDirectory(
   return entries && { entries, realAncestors: realPaths };
 }
 
-function walk({
-  pattern,
-  cwd,
-  hidden,
-  cut,
-  found,
-  fromCwd,
-  options,
-}: SearchParams & { fromCwd: boolean }): void {
+function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void {
   const { type, followSymbolicLinks } = options;
-  const pending = [startDirectory({ pattern, cwd, hidden, cut, fromCwd })];
+  const pending = [startDirectory({ pattern, cwd, hidden, cut })];
   // Breadth first; the array grows while it is read.
   for (const directory of pending) {
     const { entries, realAncestors } = openDirectory(directory, options) ?? NOTHING_OPENED;

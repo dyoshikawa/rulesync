@@ -160,11 +160,12 @@ function matchesGitDirectory({
   if (spelled === undefined) {
     return false;
   }
-  let pattern = expandHome(spelled);
+  let pattern = toPosix(expandHome(spelled.replaceAll(/\\(.)/gs, "$1")));
   if (pattern.startsWith("./")) {
-    pattern = dirname(realPathOf(configPath)) + pattern.slice(1);
+    // The directory is a path, not a pattern: a `[` in it stands for itself.
+    pattern =
+      toPosix(dirname(realPathOf(configPath))).replaceAll(/[\\*?[]/g, "\\$&") + pattern.slice(1);
   }
-  pattern = toPosix(pattern);
   if (!isAbsolute(pattern)) {
     pattern = `**/${pattern}`;
   }
@@ -187,6 +188,7 @@ function toPosix(path: string): string {
 
 type ConfigEntry = {
   section: string;
+  /** As written, with its backslash escapes. */
   subsection: string | undefined;
   key: string;
   /** `undefined` for a key without `=`. */
@@ -203,7 +205,7 @@ function parseConfig(content: string): ConfigEntry[] {
     if (rest.startsWith("[")) {
       const header = /^\[\s*([\w.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/.exec(rest);
       section = header?.[1]?.toLowerCase() ?? "";
-      subsection = header?.[2]?.replaceAll(/\\(["\\])/g, "$1");
+      subsection = header?.[2];
       rest = header === null ? "" : rest.slice(header[0].length).trim();
     }
     const entry = /^([A-Za-z][\w-]*)\s*(?:=\s*(.*)|[#;].*)?$/.exec(rest);

@@ -118,10 +118,21 @@ describe("gitIgnoresCase", () => {
     expect(await readsWith(`gitdir:${posixTestDir}/`)).toBe(true);
     expect(await readsWith(`gitdir:${posixTestDir}/.git`)).toBe(true);
     expect(await readsWith("gitdir:.git")).toBe(true);
+    expect(await readsWith("gitdir:\\.g\\*")).toBe(true);
     expect(await readsWith("gitdir:.GIT")).toBe(false);
     expect(await readsWith("gitdir/i:.GIT")).toBe(true);
     expect(await readsWith("gitdir:/somewhere/else/")).toBe(false);
     expect(await readsWith("onbranch:main")).toBe(false);
+  });
+
+  it("should not read the directory of a config as a pattern", async () => {
+    await write("[a] {b}/.git/on", "[core]\n\tignorecase = true\n");
+    await write("[a] {b}/.git/config", '[includeIf "gitdir:./"]\n\tpath = on\n');
+    // The condition names what is below the Git directory, not the directory itself.
+    expect(gitIgnoresCase(join(testDir, "[a] {b}"))).toBe(false);
+    await write("[a] {b}/config", '[includeIf "gitdir:./.git"]\n\tpath = .git/on\n');
+    await write("[a] {b}/.git/config", "[include]\n\tpath = ../config\n");
+    expect(gitIgnoresCase(join(testDir, "[a] {b}"))).toBe(true);
   });
 
   it.skipIf(process.platform === "win32")("should resolve a link to a directory", async () => {

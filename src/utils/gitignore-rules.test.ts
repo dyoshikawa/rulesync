@@ -47,6 +47,12 @@ describe("gitignore-rules", () => {
     ["a\\ \t", ["a \t"], ["a "]],
     ["a\\", [], ["a", "a\\"]],
     ["a\\/b", ["a/b"], ["a"]],
+    // Only a plain `/` lets the `**` before it stand for no directory
+    ["**\\/a", ["b/a", "b/c/a"], ["a"]],
+    ["a/**\\/b", ["a/c/b", "a/c/d/b"], ["a/b"]],
+    ["**\\/**", ["a/b", "a/b/c"], ["a"]],
+    ["x/***\\/ab", ["x/y/ab"], ["x/ab"]],
+    ["**/***\\/a", ["b/a"], ["a"]],
     // Git reads a line up to its first NUL
     ["a\0", ["a"], ["a\0"]],
     ["a\0b", ["a"], ["b", "ab"]],
@@ -82,6 +88,13 @@ describe("gitignore-rules", () => {
   it("should let the last matching rule decide", () => {
     expect(judge("a*\n!ab\n", "ab")).toBe(false);
     expect(judge("!ab\na*\n", "ab")).toBe(true);
+  });
+
+  it("should read an escaped separator in a negated rule the same way", () => {
+    expect(judge("a\n!**\\/a\n", "a")).toBe(true);
+    expect(judge("a\n!**\\/a\n", "b/a")).toBe(false);
+    expect(judge("b\n!a/**\\/b\n", "a/b")).toBe(true);
+    expect(judge("b\n!a/**\\/b\n", "a/c/b")).toBe(false);
   });
 
   it("should end a negated rule at a NUL as well", () => {

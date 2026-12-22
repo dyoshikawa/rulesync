@@ -1,4 +1,4 @@
-import { posix, win32 } from "node:path";
+import { extname } from "node:path/posix";
 
 /**
  * The glob patterns `findFilesByGlobs` searches with, parsed and matched
@@ -11,15 +11,15 @@ import { posix, win32 } from "node:path";
  * - `*` matches any run of characters within one path segment;
  * - `**` as a whole segment matches any number of segments, including none;
  * - `{a,b}` stands for each of its alternatives, which may contain `*` and `/`;
- * - a leading `!` turns the pattern into an exclusion;
  * - every other character stands for itself, and names are compared
  *   case-sensitively.
  *
  * Unless `dot` is set, neither wildcard matches a name that starts with a dot;
  * a pattern that spells the dot out (`.claude/*.md`) does.
  *
- * Anything else that means something in another glob dialect (`?`, `[a-z]`,
- * `(a|b)`, `a**`, nested braces ...) is refused with an error, because a
+ * A pattern is relative to that directory. An absolute one, and anything that
+ * means something in another glob dialect (`!a`, `?`, `[a-z]`, `(a|b)`, `a**`,
+ * nested braces ...), is refused with an error, because a
  * pattern read differently from what its author meant would silently find the
  * wrong files.
  */
@@ -27,8 +27,8 @@ import { posix, win32 } from "node:path";
 /** Invisible characters, which no pattern of ours holds other than by mistake. */
 const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
-/** Characters with a meaning in other glob dialects and none in this one. */
-const UNSUPPORTED_CHARACTERS = /[\\?[\]()|!{}"'`]/;
+/** Characters with a meaning in other glob dialects, or in a Windows drive, and none here. */
+const UNSUPPORTED_CHARACTERS = /[\\?[\]()|!{}"'`:]/;
 
 /** Most patterns one pattern may stand for once its braces are written out. */
 const MAX_BRACE_ALTERNATIVES = 64;
@@ -52,8 +52,6 @@ type NameSegment = {
 type PatternSegment = NameSegment | { kind: "anyDepth" };
 
 export type SearchPattern = {
-  /** `/`, `C:/` or `//server/share/` for an absolute pattern, `""` otherwise. */
-  root: string;
   segments: readonly PatternSegment[];
   /** How many leading segments are literal names. */
   literalPrefixLength: number;
@@ -123,6 +121,9 @@ function parseSegment(pattern: string, segment: string): PatternSegment {
   if (INVISIBLE_CHARACTERS.test(segment) || segment.trim() !== segment) {
     throw invalidPattern(pattern, "a segment holds an invisible character or a space at its end");
   }
+  if (segment === "*.*") {
+    throw invalidPattern(pattern, "`*.*` is ambiguous for a name that ends in a dot; use `*`");
+  }
   if (segment.includes("**")) {
     throw invalidPattern(pattern, "`**` must be a whole path segment");
   }
@@ -139,31 +140,9 @@ function spellSegment(segment: PatternSegment): string {
   return segment.kind === "anyDepth" ? "**" : segment.pieces.join("*");
 }
 
-/**
- * Parse one brace-free pattern. An absolute one keeps its root apart: `/`, and
- * on Windows also a drive (`C:/`) or a share (`//server/share/`).
- */
-function parseExpanded({
-  pattern,
-  dot,
-  platform,
-}: {
-  pattern: string;
-  dot: boolean;
-  platform: NodeJS.Platform;
-}): SearchPattern {
-  const root =
-    platform === "win32"
-      ? win32.parse(pattern).root.replaceAll("\\", "/")
-      : posix.parse(pattern).root;
-  if (root !== "" && !root.endsWith("/")) {
-    throw invalidPattern(pattern, "a drive-relative path is not supported");
-  }
-  // `//server` is a share only on Windows, where `root` then holds more than the slashes.
-  const segments = pattern
-    .slice(root.length)
-    .split("/")
-    .map((segment) => parseSegment(pattern, segment));
+/** Parse one brace-free pattern. */
+function parseExpanded(pattern: string, dot: boolean): SearchPattern {
+  const segments = pattern.split("/").map((segment) => parseSegment(pattern, segment));
   if (
     segments.some(
       ({ kind }, index) => kind === "anyDepth" && segments[index + 1]?.kind === "anyDepth",
@@ -173,7 +152,6 @@ function parseExpanded({
   }
   const firstWildcard = segments.findIndex((segment) => !isLiteral(segment));
   return {
-    root,
     segments,
     literalPrefixLength: firstWildcard === -1 ? segments.length : firstWildcard,
     dot,
@@ -184,22 +162,18 @@ function parseExpanded({
 export function parseSearchPattern({
   pattern,
   dot,
-  platform = process.platform,
 }: {
   pattern: string;
   dot: boolean;
-  platform?: NodeJS.Platform;
 }): SearchPattern[] {
-  const parsed = expandBraces(pattern).map((expanded) =>
-    parseExpanded({ pattern: expanded, dot, platform }),
-  );
+  const parsed = expandBraces(pattern).map((expanded) => parseExpanded(expanded, dot));
   const [first] = parsed;
   if (first !== undefined && parsed.length > 1) {
     // Alternatives are searched one after the other. Ones that name a file
     // outright, or that start in different directories, are clearer as
     // patterns of their own, so they are not given a meaning here.
-    const base = searchBase(first);
-    if (parsed.some((one) => !hasWildcard(one) || searchBase(one) !== base)) {
+    const base = literalPrefix(first).join("/");
+    if (parsed.some((one) => !hasWildcard(one) || literalPrefix(one).join("/") !== base)) {
       throw invalidPattern(
         pattern,
         "every brace alternative needs a wildcard and the same leading directories; pass them as separate patterns instead",
@@ -217,16 +191,6 @@ export function hasWildcard(pattern: SearchPattern): boolean {
 /** The names of the directories a search for `pattern` starts below. */
 export function literalPrefix(pattern: SearchPattern): string[] {
   return pattern.segments.slice(0, pattern.literalPrefixLength).map(spellSegment);
-}
-
-/** The path a search for `pattern` starts at, posix-separated. */
-function searchBase(pattern: SearchPattern): string {
-  return pattern.root + literalPrefix(pattern).join("/");
-}
-
-/** A pattern as it was spelled, posix-separated. */
-export function spellPattern(pattern: SearchPattern): string {
-  return pattern.root + pattern.segments.map(spellSegment).join("/");
 }
 
 /** The pattern for everything below what `pattern` names, at any depth. */
@@ -248,7 +212,7 @@ export function endsInDirectoryName(pattern: SearchPattern): boolean {
     return false;
   }
   const name = spellSegment(last);
-  return name.startsWith(".") || posix.extname(name) === "";
+  return name.startsWith(".") || extname(name) === "";
 }
 
 function matchesName(segment: NameSegment, name: string, dot: boolean): boolean {
@@ -256,10 +220,6 @@ function matchesName(segment: NameSegment, name: string, dot: boolean): boolean 
   const first = pieces[0] ?? "";
   if (pieces.length === 1) {
     return name === first;
-  }
-  if (name === "") {
-    // Only the segment before the leading `/` of an absolute path is empty.
-    return pieces.every((piece) => piece === "");
   }
   if (first === "" && !(dot ? STARTS_VISIBLE_OR_DOT : STARTS_VISIBLE).test(name)) {
     return false;
@@ -363,4 +323,14 @@ export function canContinue(pattern: SearchPattern, state: MatchState): boolean 
 /** Whether the path read so far has reached a `**`. */
 export function entersAnyDepth(pattern: SearchPattern, state: MatchState): boolean {
   return state.some((position) => pattern.segments[position]?.kind === "anyDepth");
+}
+
+/** Whether `pattern` is `dir/**`. */
+export function endsInAnyDepth(pattern: SearchPattern): boolean {
+  return pattern.segments.at(-1)?.kind === "anyDepth";
+}
+
+/** Whether the last segment of `pattern` names exactly one name. */
+export function endsInLiteral(pattern: SearchPattern): boolean {
+  return isLiteral(pattern.segments.at(-1));
 }

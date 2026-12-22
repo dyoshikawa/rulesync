@@ -114,15 +114,14 @@ describe("file-search", () => {
       ).toEqual([]);
     });
 
-    it("should refuse to search for exclusions only or for an unsupported pattern", () => {
-      expect(() => search(testDir, "!a.md")).toThrow("needs at least one pattern");
+    it("should refuse an unsupported pattern", () => {
+      expect(() => search(testDir, "!a.md")).toThrow("Unsupported file search pattern");
       expect(() => search(testDir, "a?.md")).toThrow("Unsupported file search pattern");
+      expect(() => search(testDir, "a/**")).toThrow("cannot end in `**`");
       expect(() => search(testDir, "*.md", { ignore: ["a?.md"] })).toThrow(
         "Unsupported file search pattern",
       );
-      expect(() => search(testDir, "*.md", { ignore: ["/a/**"] })).toThrow(
-        "Unsupported file search exclusion",
-      );
+      expect(() => search(testDir, "*.md", { ignore: ["{a,b}/**"] })).toThrow("cannot hold braces");
     });
 
     it("should find nothing in a missing directory and refuse a file as one", () => {
@@ -427,7 +426,7 @@ describe("file-search", () => {
             : Array.from({ length: 1 + random.below(3) }, () =>
                 random.pick(NAMES_IN_PATTERNS),
               ).join("/");
-          if (pattern.includes("**/**")) {
+          if (pattern.includes("**/**") || pattern.endsWith("**")) {
             continue;
           }
           const type = random.pick(["file", "dir", "all"] as const);
@@ -489,7 +488,7 @@ describe("file-search", () => {
         return [
           random.chance(25) ? "!" : "",
           random.chance(30) ? "/" : "",
-          segments.join("/"),
+          segments.join(random.chance(15) ? "\\/" : "/"),
           random.chance(50) ? "/" : "",
           random.pick(["", "", "", "  ", "\\ ", "\t"]),
         ].join("");
