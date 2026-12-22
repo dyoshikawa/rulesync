@@ -12,8 +12,7 @@ import {
   SOURCE_PREFETCH_CONCURRENCY_LIMIT,
 } from "../constants/rulesync-paths.js";
 import type { GitHubFileEntry, ParsedSource } from "../types/fetch.js";
-import { Semaphore } from "../utils/concurrency.js";
-import { mapWithConcurrency } from "../utils/concurrency.js";
+import { Semaphore, mapWithConcurrency } from "../utils/concurrency.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
