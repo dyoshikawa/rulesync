@@ -51,21 +51,11 @@ function toggleRow(params: { state: CheckboxState; row: number }): CheckboxActio
 }
 
 /** What Ctrl held together with a letter does. */
-function applyControlKey(params: { state: CheckboxState; name: string }): CheckboxAction {
-  const { state, name } = params;
-  switch (name) {
-    case "c":
-    case "d":
-      return { kind: "cancel" };
-    case "z":
-      return { kind: "suspend" };
-    case "n":
-      return moveActive({ state, offset: 1 });
-    case "p":
-      return moveActive({ state, offset: -1 });
-    default:
-      return { kind: "ignore" };
+function controlAction(name: string): CheckboxAction {
+  if (name === "c" || name === "d") {
+    return { kind: "cancel" };
   }
+  return { kind: name === "z" ? "suspend" : "ignore" };
 }
 
 /**
@@ -93,7 +83,7 @@ export function applyKey(params: {
     return toggleRow({ state, row: state.active });
   }
   if (key.ctrl === true) {
-    return applyControlKey({ state, name });
+    return controlAction(name);
   }
   if (name === shortcuts.all) {
     // Everything, unless everything is what is checked already.
@@ -105,9 +95,6 @@ export function applyKey(params: {
       kind: "update",
       state: { ...state, checked: state.checked.map((isChecked) => !isChecked) },
     };
-  }
-  if (name === "j" || name === "k") {
-    return moveActive({ state, offset: name === "k" ? -1 : 1 });
   }
   if (/^[1-9]$/u.test(name)) {
     return toggleRow({ state, row: Number(name) - 1 });
@@ -173,9 +160,6 @@ type Style = "bold" | "dim" | "cyan" | "green" | "blue";
 
 type Segment = Readonly<{ text: string; style?: Style }>;
 
-/** One line of a frame, with the columns it takes: SGR codes have no width. */
-export type FrameLine = Readonly<{ text: string; width: number }>;
-
 export type ViewOptions = Readonly<{
   columns: number;
   rows: number;
@@ -193,7 +177,7 @@ export type ViewOptions = Readonly<{
  * the terminal, so it is never broken onto a line that carries no pointer and
  * no checkbox of the prompt's.
  */
-function composeLine(params: { segments: readonly Segment[]; options: ViewOptions }): FrameLine {
+function composeLine(params: { segments: readonly Segment[]; options: ViewOptions }): string {
   const { segments, options } = params;
   let width = 0;
   let line = "";
@@ -214,7 +198,7 @@ function composeLine(params: { segments: readonly Segment[]; options: ViewOption
       break;
     }
   }
-  return { text: line, width };
+  return line;
 }
 
 /** The key help, broken between two entries where the terminal is too narrow for it. */
@@ -222,7 +206,7 @@ function helpLines(params: {
   shortcuts: CheckboxShortcuts;
   glyphs: Glyphs;
   options: ViewOptions;
-}): FrameLine[] {
+}): string[] {
   const { shortcuts, glyphs, options } = params;
   const entries: Array<[key: string, effect: string]> = [
     [glyphs.arrows, "navigate"],
@@ -266,10 +250,10 @@ export function renderPrompt(params: {
   state: CheckboxState;
   shortcuts: CheckboxShortcuts;
   options: ViewOptions;
-}): FrameLine[] {
+}): string[] {
   const { message, labels, state, shortcuts, options } = params;
   const glyphs = options.unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
-  const compose = (segments: readonly Segment[]): FrameLine => composeLine({ segments, options });
+  const compose = (segments: readonly Segment[]): string => composeLine({ segments, options });
 
   const header =
     options.rows >= 2
@@ -310,7 +294,7 @@ export function renderSubmitted(params: {
   labels: readonly string[];
   state: CheckboxState;
   options: ViewOptions;
-}): FrameLine[] {
+}): string[] {
   const { message, labels, state, options } = params;
   const glyphs = options.unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
   const selected = labels.filter((_label, index) => state.checked[index] === true);
@@ -339,14 +323,12 @@ export function renderSubmitted(params: {
  * The control sequence that puts the cursor back on the first line of a frame
  * and clears everything from there down.
  *
- * Counted in the rows the frame takes at the width the terminal has now, since
- * a window narrowed after the frame was drawn has broken its lines in two.
+ * It climbs one row per line of the frame and never more, although a window
+ * narrowed since then may have broken some of the lines in two. Not every
+ * terminal breaks them, and none says how wide it drew them, so a higher climb
+ * could clear what was printed above the prompt, warnings included. A leftover
+ * line of the prompt is the better mistake.
  */
-export function eraseFrame(params: { frame: readonly FrameLine[]; columns: number }): string {
-  const { frame, columns } = params;
-  const height = frame.reduce(
-    (total, { width }) => total + Math.max(1, Math.ceil(width / columns)),
-    0,
-  );
-  return `\r${height > 1 ? `\u001b[${height - 1}A` : ""}\u001b[J`;
+export function eraseFrame(frame: readonly string[]): string {
+  return `\r${frame.length > 1 ? `\u001b[${frame.length - 1}A` : ""}\u001b[J`;
 }

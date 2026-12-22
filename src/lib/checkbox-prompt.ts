@@ -1,10 +1,10 @@
+import { constants } from "node:os";
 import { type Key, emitKeypressEvents } from "node:readline";
 import { PassThrough } from "node:stream";
 
 import {
   type CheckboxShortcuts,
   type CheckboxState,
-  type FrameLine,
   type ViewOptions,
   applyKey,
   eraseFrame,
@@ -44,12 +44,34 @@ const SHOW_CURSOR = "\u001b[?25h";
 const FALLBACK_COLUMNS = 80;
 const FALLBACK_ROWS = 24;
 
+/** How long the keyboard has to be quiet before the prompt is shown. */
+const TYPE_AHEAD_QUIET_MS = 50;
+
+/**
+ * Listens for the errors of a terminal that is gone. Without a listener, the
+ * next thing written to it would end the process with a stack trace.
+ */
+function ignoreError(): void {}
+
 /**
  * The signals that end the process while the prompt is open. Ctrl+C is not one
  * of them — raw mode delivers it as a key — but a `kill` from outside is, and
  * so are a closed terminal and, on Windows, Ctrl+Break.
  */
-const TERMINATION_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const;
+const TERMINATION_SIGNALS: readonly NodeJS.Signals[] =
+  process.platform === "win32"
+    ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]
+    : ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
+
+/** End the process by a signal nobody handles. */
+function dieOf(signal: NodeJS.Signals): void {
+  try {
+    process.kill(process.pid, signal);
+  } catch {
+    // Windows can raise only some of the signals it delivers.
+    process.exit(128 + constants.signals[signal]);
+  }
+}
 
 /**
  * The width set by the `CLI_WIDTH` environment variable, for a terminal that
@@ -121,17 +143,23 @@ export function checkboxPrompt(params: {
 
   return new Promise((resolve, reject) => {
     let state: CheckboxState = { active: 0, checked: choices.map(({ checked }) => checked) };
-    let frame: readonly FrameLine[] | undefined;
+    let frame: readonly string[] | undefined;
     let labels: readonly string[] = [];
     let labelledColumns: number | undefined;
     let isOpen = true;
+    // Whether the user has the question on screen, and keys can answer it.
+    let isShown = false;
+    let hasTypedAhead = false;
     let isSuspended = false;
+    let expectsContinue = false;
 
     const wasRaw = input.isRaw === true;
     const wasFlowing = input.readableFlowing === true;
     // Key bytes are decoded on a stream of the prompt's own, because
     // `emitKeypressEvents` leaves its listener on the stream it is given. The
-    // decoder holds on to a key whose bytes arrive in several chunks.
+    // decoder holds on to a key whose bytes arrive in several chunks. It is
+    // handed the bytes as an event, not through its buffer, so that a key is
+    // judged by the moment it was read at.
     const decoder = new PassThrough();
 
     const setRawMode = (mode: boolean): void => {
@@ -148,16 +176,20 @@ export function checkboxPrompt(params: {
       color: output.hasColors?.() ?? false,
     });
 
-    // One write per frame, so a terminal never shows a half-drawn list.
-    const draw = (render: (options: ViewOptions) => readonly FrameLine[]): void => {
-      const options = viewOptions();
-      if (labelledColumns !== options.columns) {
-        labels = labelsAt(options.columns);
-        labelledColumns = options.columns;
+    const layOutLabels = (columns: number): void => {
+      if (labelledColumns !== columns) {
+        labels = labelsAt(columns);
+        labelledColumns = columns;
       }
+    };
+
+    // One write per frame, so a terminal never shows a half-drawn list.
+    const draw = (render: (options: ViewOptions) => readonly string[]): void => {
+      const options = viewOptions();
+      layOutLabels(options.columns);
       const next = render(options);
-      const erase = frame === undefined ? "" : eraseFrame({ frame, columns: options.columns });
-      output.write(`${HIDE_CURSOR}${erase}${next.map(({ text }) => text).join("\r\n")}`);
+      const erase = frame === undefined ? "" : eraseFrame(frame);
+      output.write(`${HIDE_CURSOR}${erase}${next.join("\r\n")}`);
       frame = next;
     };
 
@@ -171,7 +203,14 @@ export function checkboxPrompt(params: {
       } catch {
         // The terminal is gone, and its mode with it.
       }
-      output.write(`${frame === undefined ? "" : "\r\n"}${SHOW_CURSOR}`);
+      // The listener stays behind when the write fails: the terminal is gone,
+      // and whatever the program writes to it next fails as well.
+      output.on("error", ignoreError);
+      output.write(`${frame === undefined ? "" : "\r\n"}${SHOW_CURSOR}`, (error) => {
+        if (!error) {
+          output.off("error", ignoreError);
+        }
+      });
     };
 
     /** Put everything back. Only the first call does anything. */
@@ -223,7 +262,9 @@ export function checkboxPrompt(params: {
       // and Node skips a change to the mode it believes is already set.
       setRawMode(false);
       setRawMode(true);
-      drawPrompt();
+      if (isShown) {
+        drawPrompt();
+      }
     };
 
     /**
@@ -239,6 +280,7 @@ export function checkboxPrompt(params: {
       // The shell prints below the frame, so the next one starts afresh.
       frame = undefined;
       isSuspended = true;
+      expectsContinue = true;
       process.kill(0, "SIGTSTP");
       // Runs once the process is continued — or right away where nothing could
       // stop it, which is a process no shell has job control over.
@@ -254,6 +296,9 @@ export function checkboxPrompt(params: {
 
     const onKey = (key: Key): void => {
       const action = applyKey({ state, key, shortcuts });
+      if (!isShown && action.kind !== "cancel") {
+        return;
+      }
       switch (action.kind) {
         case "update":
           state = action.state;
@@ -273,20 +318,53 @@ export function checkboxPrompt(params: {
       }
     };
 
-    const onData = (chunk: Buffer | string): void => void decoder.write(chunk);
-    const onEnd = (): void => void decoder.end();
-    const onResize = (): void => guarded(() => !isSuspended && drawPrompt());
-    const onContinue = (): void => guarded(resume);
+    const onData = (chunk: Buffer | string): void => {
+      hasTypedAhead = true;
+      decoder.emit("data", Buffer.from(chunk));
+    };
+    const onEnd = (): void => fail(new CheckboxPromptCancelledError());
+    const onResize = (): void => guarded(() => isShown && !isSuspended && drawPrompt());
+    const onContinue = (): void =>
+      guarded(() => {
+        if (!expectsContinue) {
+          // Stopped by someone else, so the shell has printed below the frame
+          // with no chance to let go of it first.
+          frame = undefined;
+        }
+        expectsContinue = false;
+        resume();
+      });
 
     const onSignal = (signal: NodeJS.Signals): void => {
       close();
       if (process.listenerCount(signal) === 0) {
         // Nobody else is listening, so the process ends the way it would have
         // without the prompt, exit status included.
-        process.kill(process.pid, signal);
+        dieOf(signal);
         return;
       }
       reject(new CheckboxPromptCancelledError());
+    };
+
+    const show = (): void => {
+      isShown = true;
+      drawPrompt();
+    };
+
+    /**
+     * Show the prompt once nothing typed before it is left to read.
+     *
+     * Those keys were not meant for a question nobody had seen, and an enter
+     * among them would write files on the strength of it. They wait in the
+     * terminal until it is read, and nothing says how many there are, so it is
+     * read until it stays quiet. The turn after the timer is for a process that
+     * was busy meanwhile: its timer fires before the terminal is read again.
+     */
+    const showOnceQuiet = (): void => {
+      hasTypedAhead = false;
+      setTimeout(() => {
+        setImmediate(() => guarded(hasTypedAhead ? showOnceQuiet : show));
+      }, TYPE_AHEAD_QUIET_MS);
     };
 
     guarded(() => {
@@ -300,22 +378,26 @@ export function checkboxPrompt(params: {
 
       emitKeypressEvents(decoder);
       decoder.on("keypress", (_text: string | undefined, key: Key) => guarded(() => onKey(key)));
-      // After the keys that came before it: an answer followed by the end of the
-      // input is still an answer.
-      decoder.on("error", fail);
-      decoder.on("end", () => fail(new CheckboxPromptCancelledError()));
 
       if (input.readableEnded === true || input.destroyed === true) {
         fail(new CheckboxPromptCancelledError());
         return;
       }
       setRawMode(true);
-      drawPrompt();
+      // Ahead of the wait, so that no key is typed while they are worked out.
+      layOutLabels(terminalColumns(output));
+      if (input.isTTY !== true) {
+        // Piped input is written ahead of the question by nature.
+        show();
+      }
       input.on("error", fail);
       input.on("end", onEnd);
       input.on("close", onEnd);
       input.on("data", onData);
       input.resume();
+      if (!isShown) {
+        showOnceQuiet();
+      }
     });
   });
 }

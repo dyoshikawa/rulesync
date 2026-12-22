@@ -42,17 +42,13 @@ function linesOf(params: {
     state,
     shortcuts: SHORTCUTS,
     options: { ...PLAIN, ...options },
-  }).map(({ text }) => text);
+  });
 }
 
 describe("applyKey", () => {
   it.each<[string, Key, CheckboxState]>([
     ["down", { name: "down" }, stateOf({ active: 1, checked: "-x-" })],
     ["up, coming out at the bottom", { name: "up" }, stateOf({ active: 2, checked: "-x-" })],
-    ["j", { name: "j" }, stateOf({ active: 1, checked: "-x-" })],
-    ["k", { name: "k" }, stateOf({ active: 2, checked: "-x-" })],
-    ["Ctrl+N", { name: "n", ctrl: true }, stateOf({ active: 1, checked: "-x-" })],
-    ["Ctrl+P", { name: "p", ctrl: true }, stateOf({ active: 2, checked: "-x-" })],
     ["space", { name: "space" }, stateOf({ checked: "xx-" })],
     ["a digit", { name: "2" }, stateOf({ active: 1, checked: "---" })],
     ["the shortcut for all", { name: "a" }, stateOf({ checked: "xxx" })],
@@ -82,6 +78,8 @@ describe("applyKey", () => {
     ["a digit past the end of the list", { name: "9" }, "ignore"],
     ["zero", { name: "0" }, "ignore"],
     ["a plain c", { name: "c" }, "ignore"],
+    ["j", { name: "j" }, "ignore"],
+    ["Ctrl+N", { name: "n", ctrl: true }, "ignore"],
     ["a key without a name", { sequence: "\u00e9" }, "ignore"],
   ])("should answer %s with its action", (_description, key, expected) => {
     expect(press({ state: stateOf({ checked: "-x-" }), key })).toBe(expected);
@@ -158,10 +156,11 @@ describe("renderPrompt", () => {
             shortcuts: SHORTCUTS,
             options: { columns, rows: 24, unicode, color },
           });
-          for (const { text, width } of frame) {
+          for (const text of frame) {
             // oxlint-disable-next-line no-control-regex
-            expect(displayWidthOf(text.replaceAll(/\u001b\[\d+m/gu, ""))).toBe(width);
-            expect(width).toBeLessThanOrEqual(columns);
+            expect(displayWidthOf(text.replaceAll(/\u001b\[\d+m/gu, ""))).toBeLessThanOrEqual(
+              columns,
+            );
           }
         }
       }
@@ -208,7 +207,7 @@ describe("renderSubmitted", () => {
       labels: params.labels,
       state: stateOf({ checked: params.checked }),
       options: { ...PLAIN, columns: params.columns ?? 80 },
-    }).map(({ text }) => text);
+    });
 
   it("should name what was selected", () => {
     expect(render({ labels: ["a", "b", "c"], checked: "x-x" })).toEqual([
@@ -232,19 +231,11 @@ describe("renderSubmitted", () => {
 });
 
 describe("eraseFrame", () => {
-  const line = (width: number): { text: string; width: number } => ({ text: "", width });
-
   it("should go back to the first line and clear from there", () => {
-    expect(eraseFrame({ frame: [line(10), line(0), line(80)], columns: 80 })).toBe(
-      "\r\u001b[2A\u001b[J",
-    );
+    expect(eraseFrame(["one", "", "three"])).toBe("\r\u001b[2A\u001b[J");
   });
 
   it("should stay on the line of a frame that has only one", () => {
-    expect(eraseFrame({ frame: [line(10)], columns: 80 })).toBe("\r\u001b[J");
-  });
-
-  it("should count the lines a narrowed window has broken in two", () => {
-    expect(eraseFrame({ frame: [line(41), line(10)], columns: 40 })).toBe("\r\u001b[2A\u001b[J");
+    expect(eraseFrame(["one"])).toBe("\r\u001b[J");
   });
 });
