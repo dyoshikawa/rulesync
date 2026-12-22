@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { stat } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -106,6 +107,7 @@ describe("checkboxPrompt", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -207,6 +209,54 @@ describe("checkboxPrompt", () => {
     terminal.input.write("\r");
     await expect(answer).resolves.toEqual(["pdf"]);
     await expectRestored();
+  });
+
+  it("should wait for the typing to stop before the question is shown", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setImmediate"] });
+    const deliver = (): Promise<void> => new Promise((resolve) => process.nextTick(resolve));
+    const answer = open({ terminal, checked: ["pdf"] });
+    const onAnswer = vi.fn();
+    void answer.then(onAnswer);
+    await deliver();
+
+    for (const key of ["a", " ", "i", "\u001b[B", "a", " ", "\r"]) {
+      vi.advanceTimersByTime(20);
+      terminal.input.write(key);
+      await deliver();
+      expect(terminal.written).toBe("");
+    }
+    vi.advanceTimersByTime(200);
+    await deliver();
+    vi.useRealTimers();
+    await settleStreams();
+    expect(terminal.written).toContain("Pick");
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    terminal.input.write("\r");
+    await expect(answer).resolves.toEqual(["pdf"]);
+  });
+
+  it("should drop what waited in the terminal while the process was busy", async () => {
+    const answer = open({ terminal, checked: ["pdf"] });
+    // Delivered the way a terminal delivers its bytes, by the turn of the event
+    // loop that comes after the timers, and the timer is overdue by then.
+    stat(process.cwd(), () => terminal.input.write("a\r"));
+    const busyUntil = Date.now() + 120;
+    while (Date.now() < busyUntil);
+    await terminal.shown();
+    terminal.input.write("\r");
+    await expect(answer).resolves.toEqual(["pdf"]);
+  });
+
+  it("should not draw when continued before the question was shown", async () => {
+    const answer = open({ terminal });
+    process.emit("SIGCONT", "SIGCONT");
+    await settleStreams();
+    expect(terminal.written).toBe("");
+    expect(terminal.input.isRaw).toBe(true);
+    await terminal.shown();
+    terminal.input.write("\r");
+    await answer;
   });
 
   it("should be cancelled by Ctrl+C before the question was shown", async () => {

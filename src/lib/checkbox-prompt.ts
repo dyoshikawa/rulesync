@@ -328,8 +328,9 @@ export function checkboxPrompt(params: {
       guarded(() => {
         if (!expectsContinue) {
           // Stopped by someone else, so the shell has printed below the frame
-          // with no chance to let go of it first.
-          frame = undefined;
+          // with no chance to let go of it first. The next one takes over the
+          // line the cursor is on and nothing above it.
+          frame = [];
         }
         expectsContinue = false;
         resume();
