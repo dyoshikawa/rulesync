@@ -8,6 +8,7 @@ import {
 } from "../../constants/deepcode-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import { isPermissionAction, type PermissionAction } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
@@ -1054,6 +1055,16 @@ export class DeepcodePermissions extends ToolPermissions {
       validate: true,
       global,
     });
+  }
+
+  /**
+   * DeepCode applies the last match among each tool's patterns sorted by
+   * specificity, and that sort is stable, so the order of equally specific
+   * patterns in `security.permissions` decides between them: a file holding
+   * the generated rules in another order is not up to date.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return [["security", "permissions"]];
   }
 
   toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {

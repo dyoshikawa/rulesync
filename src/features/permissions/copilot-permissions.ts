@@ -18,6 +18,7 @@ import {
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -27,6 +28,7 @@ import {
   applySharedConfigPatch,
   parseSharedConfig,
   sharedConfigFileKey,
+  VSCODE_SETTINGS_ORDERED_KEYS,
 } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -625,6 +627,17 @@ export class CopilotPermissions extends ToolPermissions {
       ...params,
       fileContent: params.fileContent ?? "{}",
     });
+  }
+
+  /**
+   * VS Code lets the last matching glob of `chat.tools.edits.autoApprove` and
+   * the first matching pattern of `chat.tools.urls.autoApprove` win, and the
+   * `false` entries are written where they win (see `buildAutoApproveValue`), so a
+   * file holding the same entries in another order is not up to date. The
+   * terminal map checks denials first, so its order does not count.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return VSCODE_SETTINGS_ORDERED_KEYS.map((key) => [key]);
   }
 
   static getSettablePaths(_options: { global?: boolean } = {}): ToolPermissionsSettablePaths {

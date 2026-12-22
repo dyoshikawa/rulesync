@@ -10,6 +10,7 @@ import {
   MAX_FILE_SIZE,
   MAX_FILE_SIZE_MB,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
+  RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH,
   SOURCE_PREFETCH_CONCURRENCY_LIMIT,
 } from "../constants/rulesync-paths.js";
 import type { GitHubFileEntry, ParsedSource } from "../types/fetch.js";
@@ -50,6 +51,7 @@ import {
   shouldSkipFile,
   shouldSkipSkill,
   shouldUseRootFallback,
+  type VerifiedSha,
   writeSkillAndComputeIntegrity,
 } from "./sources-artifacts.js";
 import {
@@ -81,6 +83,8 @@ type GithubPrefetchTarget = {
   parsed: ParsedSource;
   ref: string;
   locked: LockedSource | undefined;
+  /** Whether `ref` is the locked commit, checked before anything is fetched at it. */
+  refFromLock: boolean;
 };
 
 /**
@@ -100,6 +104,9 @@ type NameClaim = {
  * name, so later sources download nothing a name decides.
  */
 const ANY_NAME = Symbol("any name");
+
+/** A declared ref that names a commit rather than a branch or tag. */
+const FULL_COMMIT_SHA_PATTERN = /^[0-9a-fA-F]{40}$/;
 
 type ClaimedNames = string[] | typeof ANY_NAME;
 
@@ -310,13 +317,9 @@ async function prefetchGithubSource(params: {
   fileClaims: Record<SourceFileFeature, ClaimSlot>;
 }): Promise<void> {
   const { sourceEntry, lockKey, lock, context, skillClaim, fileClaims } = params;
-  const parsedFromSource = parseSource(sourceEntry.source);
-  const parsed: ParsedSource = {
-    ...parsedFromSource,
-    ref: sourceEntry.ref ?? parsedFromSource.ref,
-  };
+  const parsed = parseGithubSourceEntry(sourceEntry);
   const locked = getLockedSource(lock, lockKey);
-  const ref = await resolvePrefetchRef({ parsed, locked, context });
+  const { ref, fromLock: refFromLock } = await resolvePrefetchRef({ parsed, locked, context });
   const filters = getSourceFilters(sourceEntry);
   // Settled rather than all: a failure on one side must not return while the
   // other side's requests are still running outside the concurrency bound.
@@ -324,7 +327,13 @@ async function prefetchGithubSource(params: {
     filters.skills === undefined
       ? undefined
       : prefetchGithubSkills({
-          target: { sourceEntry: { ...sourceEntry, skills: filters.skills }, parsed, ref, locked },
+          target: {
+            sourceEntry: { ...sourceEntry, skills: filters.skills },
+            parsed,
+            ref,
+            locked,
+            refFromLock,
+          },
           claim: skillClaim,
           context,
         }),
@@ -338,6 +347,7 @@ async function prefetchGithubSource(params: {
               parsed,
               ref,
               locked,
+              refFromLock,
             },
             // Mirrors `fetchSingleSource`: a feature fetched after another one
             // of the same source re-fetches on `--update` at the ref the
@@ -360,21 +370,44 @@ async function resolvePrefetchRef(params: {
   parsed: ParsedSource;
   locked: LockedSource | undefined;
   context: GithubPrefetchContext;
-}): Promise<string> {
+}): Promise<{ ref: string; fromLock: boolean }> {
   const { parsed, locked, context } = params;
   if (
     locked &&
     !context.updateSources &&
     lockedRefMatchesDeclared({ locked, declaredRef: parsed.ref })
   ) {
-    return locked.resolvedRef;
+    return { ref: locked.resolvedRef, fromLock: true };
   }
   const { client, semaphore } = context;
   const requestedRef =
     parsed.ref ??
     (await withSemaphore(semaphore, () => client.getDefaultBranch(parsed.owner, parsed.repo)));
-  return withSemaphore(semaphore, () =>
+  const ref = await withSemaphore(semaphore, () =>
     client.resolveRefToSha(parsed.owner, parsed.repo, requestedRef),
+  );
+  return { ref, fromLock: false };
+}
+
+/**
+ * The serial pass's {@link assertLockedGithubCommitInHistory} for a prefetch
+ * target, asked through the same client and holding one request slot.
+ */
+async function assertPrefetchTargetInHistory(params: {
+  target: GithubPrefetchTarget;
+  context: GithubPrefetchContext;
+}): Promise<void> {
+  const { target, context } = params;
+  if (!target.refFromLock) {
+    return;
+  }
+  await withSemaphore(context.semaphore, () =>
+    assertLockedGithubCommitInHistory({
+      parsed: target.parsed,
+      lockedSha: target.ref,
+      sourceKey: redactSourceForLog(target.sourceEntry.source),
+      client: context.client,
+    }),
   );
 }
 
@@ -404,6 +437,7 @@ async function prefetchGithubSkills(params: {
     claim.settle(lockedSkillNames);
     return;
   }
+  await assertPrefetchTargetInHistory({ target, context });
   const skillFilter = sourceEntry.skills ?? ["*"];
   const isWildcard = isWildcardSelection(skillFilter);
   const entries = await withSemaphore(semaphore, () =>
@@ -523,6 +557,7 @@ async function prefetchGithubFiles(params: {
     claim.settle(getLockedFileNames(locked, feature));
     return;
   }
+  await assertPrefetchTargetInHistory({ target, context });
   const entries = await withSemaphore(context.semaphore, () =>
     context.client.listDirectory(
       parsed.owner,
@@ -573,7 +608,11 @@ async function prefetchFileContents(params: {
  * Resolve a GitHub source's ref to a commit SHA, preferring the locked SHA for
  * deterministic fetches and otherwise resolving the declared ref or default
  * branch. Returns the on-disk `ref` (SHA when freshly resolved, else locked
- * ref), the resolved SHA, and the requested ref.
+ * ref), the resolved SHA, the requested ref, and whether the SHA was read from
+ * the lockfile: such a commit is checked with
+ * {@link assertLockedGithubCommitInHistory} before anything is fetched at it,
+ * and recorded with the ref that check returns rather than the requested ref
+ * the lock names.
  */
 export async function resolveGithubFetchRef(params: {
   parsed: ParsedSource;
@@ -582,7 +621,12 @@ export async function resolveGithubFetchRef(params: {
   sourceKey: string;
   client: GitHubClient;
   logger: Logger;
-}): Promise<{ ref: string; resolvedSha: string; requestedRef: string | undefined }> {
+}): Promise<{
+  ref: string;
+  resolvedSha: string;
+  requestedRef: string | undefined;
+  fromLock: boolean;
+}> {
   const { parsed, locked, updateSources, sourceKey, client, logger } = params;
   if (locked && !updateSources && lockedRefMatchesDeclared({ locked, declaredRef: parsed.ref })) {
     // Use the locked SHA for deterministic fetching
@@ -591,13 +635,104 @@ export async function resolveGithubFetchRef(params: {
       ref: locked.resolvedRef,
       resolvedSha: locked.resolvedRef,
       requestedRef: locked.requestedRef ?? parsed.ref,
+      fromLock: true,
     };
   }
   // Resolve the ref (or default branch) to a SHA
   const requestedRef = parsed.ref ?? (await client.getDefaultBranch(parsed.owner, parsed.repo));
   const resolvedSha = await client.resolveRefToSha(parsed.owner, parsed.repo, requestedRef);
   logger.debug(`Resolved ${sourceKey} ref "${requestedRef}" to SHA: ${resolvedSha}`);
-  return { ref: resolvedSha, resolvedSha, requestedRef };
+  return { ref: resolvedSha, resolvedSha, requestedRef, fromLock: false };
+}
+
+/**
+ * Parse a GitHub source with the `ref` it declares. A ref holding `:` or `..`
+ * is refused: no branch or tag name holds either, and in the compare API they
+ * would name a fork's branch (`owner:branch`) or another comparison.
+ */
+function parseGithubSourceEntry(sourceEntry: SourceEntry): ParsedSource {
+  const parsedFromSource = parseSource(sourceEntry.source);
+  const ref = sourceEntry.ref ?? parsedFromSource.ref;
+  if (ref !== undefined && (ref.includes(":") || ref.includes(".."))) {
+    throw new Error(
+      `Invalid ref ${quoteForLog(ref)} for ${redactSourceForLog(sourceEntry.source)}: a branch, tag or commit name holds neither ":" nor "..".`,
+    );
+  }
+  return { ...parsedFromSource, ref };
+}
+
+/**
+ * Check that a commit read from the lockfile is the tip of the ref the source
+ * declares, or of the repository's default branch when it declares none, or
+ * one of its ancestors, before anything is fetched at it; a source that
+ * declares a full commit SHA must be locked to that commit. Returns the ref
+ * it was checked against, which the lockfile records.
+ *
+ * The ref comes from the manifest or the repository, never from the lock: the
+ * lock is as easy to edit as the commit it pins, and a locked `requestedRef`
+ * equal to the commit, or a cross-repository `fork:branch`, would vouch for any
+ * commit. GitHub serves the commits of pull-request refs and of the whole fork
+ * network through the repository, so a lockfile edited to pin one of them would
+ * otherwise install its files under the source's name. As in gh and apm mode,
+ * such a commit fails the source, under `--frozen` too.
+ *
+ * Curated files the lock still vouches for are reused without this check, so
+ * an install that fetches nothing needs no network.
+ */
+async function assertLockedGithubCommitInHistory(params: {
+  parsed: ParsedSource;
+  lockedSha: string;
+  sourceKey: string;
+  client: GitHubClient;
+}): Promise<string> {
+  const { parsed, lockedSha, sourceKey, client } = params;
+  const pinError = (pin: { detail: string; cause?: unknown }): Error =>
+    new Error(
+      `${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${sourceKey} to ${lockedSha}, but ${pin.detail}. Run 'rulesync install --update' to re-resolve it.`,
+      pin.cause === undefined ? undefined : { cause: pin.cause },
+    );
+  if (parsed.ref !== undefined && FULL_COMMIT_SHA_PATTERN.test(parsed.ref)) {
+    if (parsed.ref.toLowerCase() !== lockedSha.toLowerCase()) {
+      throw pinError({ detail: `the source declares the commit ${parsed.ref}` });
+    }
+    return parsed.ref;
+  }
+  const historyRef = parsed.ref ?? (await client.getDefaultBranch(parsed.owner, parsed.repo));
+  let status: string;
+  try {
+    // The ref is the base and the locked commit the head: GitHub lists the
+    // commits the head has that the base lacks, none for an ancestor, where
+    // the other way round would list every commit made since the pin.
+    status = await client.compareCommits({
+      owner: parsed.owner,
+      repo: parsed.repo,
+      base: historyRef,
+      head: lockedSha,
+    });
+  } catch (error) {
+    // Not found, or nothing to compare: GitHub knows no such commit or ref in
+    // this repository's network. Other failures (rate limits, the network)
+    // say nothing about the lock.
+    if (
+      error instanceof GitHubClientError &&
+      (error.statusCode === 404 || error.statusCode === 422)
+    ) {
+      throw pinError({
+        detail: `GitHub could not compare it with ${quoteForLog(historyRef)}, which may have been deleted (${formatError(error)})`,
+        cause: error,
+      });
+    }
+    throw new Error(
+      `Failed to check the commit ${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${sourceKey} to (${lockedSha}) against ${quoteForLog(historyRef)}: ${formatError(error)}`,
+      { cause: error },
+    );
+  }
+  if (status !== "identical" && status !== "behind") {
+    throw pinError({
+      detail: `that commit is not in the history of ${quoteForLog(historyRef)} (${status})`,
+    });
+  }
+  return historyRef;
 }
 
 /**
@@ -617,8 +752,15 @@ export async function fetchFilesViaGithub(params: {
   updateSources: boolean;
   forceRefetch: boolean;
   frozen: boolean;
+  /** See {@link VerifiedSha}. */
+  verifiedSha: VerifiedSha;
   logger: Logger;
-}): Promise<{ count: number; fetchedNames: string[]; updatedLock: SourcesLock }> {
+}): Promise<{
+  count: number;
+  fetchedNames: string[];
+  updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
+}> {
   const {
     feature,
     sourceEntry,
@@ -631,14 +773,11 @@ export async function fetchFilesViaGithub(params: {
     updateSources,
     forceRefetch,
     frozen,
+    verifiedSha,
     logger,
   } = params;
   const noun = getFileFeatureNoun(feature);
-  const parsedFromSource = parseSource(sourceEntry.source);
-  const parsed: ParsedSource = {
-    ...parsedFromSource,
-    ref: sourceEntry.ref ?? parsedFromSource.ref,
-  };
+  const parsed = parseGithubSourceEntry(sourceEntry);
   if (parsed.provider === "gitlab") {
     throw new Error(
       `GitLab sources are not yet supported: "${redactSourceForLog(sourceEntry.source)}".`,
@@ -647,7 +786,12 @@ export async function fetchFilesViaGithub(params: {
   const sourceKey = redactSourceForLog(sourceEntry.source);
   const locked = getLockedSource(lock, lockKey);
   const lockedNames = locked ? getLockedFileNames(locked, feature) : [];
-  const { ref, resolvedSha, requestedRef } = await resolveGithubFetchRef({
+  const {
+    ref,
+    resolvedSha,
+    requestedRef: resolvedRequestedRef,
+    fromLock,
+  } = await resolveGithubFetchRef({
     parsed,
     locked,
     updateSources,
@@ -672,8 +816,19 @@ export async function fetchFilesViaGithub(params: {
     }))
   ) {
     logger.debug(`SHA unchanged for ${sourceKey} ${feature}, skipping re-fetch.`);
-    return { count: 0, fetchedNames: lockedNames, updatedLock: lock };
+    return { count: 0, fetchedNames: lockedNames, updatedLock: lock, verifiedSha };
   }
+  // A locked commit is recorded with the ref it was checked against, not
+  // with the one the lock names.
+  const requestedRef =
+    fromLock && resolvedSha !== verifiedSha
+      ? await assertLockedGithubCommitInHistory({
+          parsed,
+          lockedSha: resolvedSha,
+          sourceKey,
+          client,
+        })
+      : resolvedRequestedRef;
 
   const featurePath = resolveFileFeatureSourcePath(sourceEntry, feature);
   let entries: GitHubFileEntry[];
@@ -748,6 +903,7 @@ export async function fetchFilesViaGithub(params: {
     count: result.fetchedNames.length,
     fetchedNames: result.fetchedNames,
     updatedLock: result.updatedLock,
+    verifiedSha: resolvedSha,
   };
 }
 
@@ -1100,11 +1256,14 @@ export async function fetchSource(params: {
   alreadyFetchedSkillNames: Set<string>;
   updateSources: boolean;
   frozen: boolean;
+  /** See {@link VerifiedSha}. */
+  verifiedSha: VerifiedSha;
   logger: Logger;
 }): Promise<{
   skillCount: number;
   fetchedSkillNames: string[];
   updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
 }> {
   const {
     sourceEntry,
@@ -1115,15 +1274,12 @@ export async function fetchSource(params: {
     alreadyFetchedSkillNames,
     updateSources,
     frozen,
+    verifiedSha,
     logger,
   } = params;
   const { lock } = params;
 
-  const parsedFromSource = parseSource(sourceEntry.source);
-  const parsed: ParsedSource = {
-    ...parsedFromSource,
-    ref: sourceEntry.ref ?? parsedFromSource.ref,
-  };
+  const parsed = parseGithubSourceEntry(sourceEntry);
 
   if (parsed.provider === "gitlab") {
     throw new Error(
@@ -1136,7 +1292,12 @@ export async function fetchSource(params: {
   const lockedSkillNames = locked ? getLockedSkillNames(locked) : [];
 
   // Resolve the ref to a commit SHA
-  const { ref, resolvedSha, requestedRef } = await resolveGithubFetchRef({
+  const {
+    ref,
+    resolvedSha,
+    requestedRef: resolvedRequestedRef,
+    fromLock,
+  } = await resolveGithubFetchRef({
     parsed,
     locked,
     updateSources,
@@ -1163,8 +1324,20 @@ export async function fetchSource(params: {
       skillCount: 0,
       fetchedSkillNames: lockedSkillNames,
       updatedLock: lock,
+      verifiedSha,
     };
   }
+  // A locked commit is recorded with the ref it was checked against, not
+  // with the one the lock names.
+  const requestedRef =
+    fromLock && resolvedSha !== verifiedSha
+      ? await assertLockedGithubCommitInHistory({
+          parsed,
+          lockedSha: resolvedSha,
+          sourceKey,
+          client,
+        })
+      : resolvedRequestedRef;
 
   // Determine which skills to fetch
   const skillFilter = sourceEntry.skills ?? ["*"];
@@ -1270,5 +1443,6 @@ export async function fetchSource(params: {
     skillCount: result.fetchedNames.length,
     fetchedSkillNames: result.fetchedNames,
     updatedLock: result.updatedLock,
+    verifiedSha: resolvedSha,
   };
 }

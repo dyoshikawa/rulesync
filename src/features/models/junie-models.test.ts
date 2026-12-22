@@ -820,6 +820,45 @@ describe("Junie models mapping", () => {
     expect(messages.every((m) => !m.includes("target="))).toBe(true);
   });
 
+  it("drops a default that names a provider whose every profile is skipped for its baseUrl", async () => {
+    const endpoint = "h.example.com/v1/chat/completions";
+    // Assembled so the secret scanner does not take the fixture for a real URL.
+    const credentialUrl = `https://${["svc", "LITERAL"].join(":")}@${endpoint}`;
+    const profile = (baseUrl: string) =>
+      JSON.stringify({ id: "gpt-4o", baseUrl, apiType: "OpenAICompletion" });
+    await writeFileContent(join(testDir, PROFILES_DIR, "gw.json"), profile(credentialUrl));
+    await writeFileContent(join(testDir, PROFILES_DIR, "mixed--a.json"), profile(credentialUrl));
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "mixed--b.json"),
+      profile(`https://${endpoint}`),
+    );
+    const importWithDefault = async (model: string) => {
+      await writeFileContent(join(testDir, CONFIG_PATH), JSON.stringify({ model }));
+      const logger = createMockLogger();
+      const json = (await JunieModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+      return { json, logger };
+    };
+
+    const skipped = await importWithDefault("custom:gw");
+
+    expect(Object.keys(skipped.json.providers ?? {})).toEqual(["mixed"]);
+    expect(skipped.json.default).toBeUndefined();
+    expect(skipped.logger.warn).toHaveBeenCalledWith(
+      'Junie models: the default model names provider "gw", which is skipped for its base URL, so the default is not imported or converted either.',
+    );
+    expect(JSON.stringify(skipped.json)).not.toContain("LIT");
+
+    // The provider is imported through its other profile, so the default stays.
+    const kept = await importWithDefault("custom:mixed--a");
+
+    expect(kept.json.default).toEqual({ provider: "mixed", model: "a" });
+    expect(kept.logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("the default model names provider"),
+    );
+  });
+
   it("imports a baseUrl query string only when every parameter is on the allow list, and never prints it", async () => {
     const endpoint = "https://h.example.com/v1/chat/completions";
     const refused = [

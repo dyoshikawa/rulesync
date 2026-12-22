@@ -81,6 +81,7 @@ import { QodercnCommand } from "./qodercn-command.js";
 import { QwencodeCommand } from "./qwencode-command.js";
 import { ReasonixCommand } from "./reasonix-command.js";
 import { RooCommand } from "./roo-command.js";
+import { RovoCommand } from "./rovo-command.js";
 import { RovodevCommand } from "./rovodev-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import { TabnineCommand } from "./tabnine-command.js";
@@ -1037,6 +1038,22 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: true,
+      },
+    },
+  ],
+  [
+    // Rovo CLI, the successor to Rovo Dev CLI, reads the same saved prompts
+    // from `~/.rovo/prompts.yml` and `~/.rovo/prompts/`, not `~/.rovodev/`.
+    // Global-only, like the rest of the `rovo` target.
+    "rovo",
+    {
+      class: RovoCommand,
+      meta: {
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
       },
     },
   ],

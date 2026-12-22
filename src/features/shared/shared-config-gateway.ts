@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
-
 import { uniq } from "es-toolkit";
 import { dump } from "js-yaml";
 import {
@@ -22,6 +20,7 @@ import { THEIA_MCP_SERVERS_KEY } from "../../constants/theia-paths.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import type { Feature } from "../../types/features.js";
 import { type BoundedWalk, createBoundedWalk } from "../../utils/bounded-walk.js";
+import { structuredValuesEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { parseJson5 } from "../../utils/json5.js";
@@ -349,12 +348,17 @@ export function stringifySharedConfig({
  * when the edit path inserts them (the whole-document writer keeps the order
  * `document` states, so the caller places them there itself). A key the file
  * already has stays where the file put it.
+ *
+ * `orderedKeys` names the root keys whose objects' key order carries meaning
+ * (see {@link SharedConfigFileDeclaration.orderedKeys}): the edit path writes
+ * them in `document`'s order rather than the file's.
  */
 export function serializeSharedConfig({
   format,
   document,
   existingContent,
   leadingKeys = [],
+  orderedKeys = [],
   filePath,
   logger,
 }: {
@@ -362,6 +366,7 @@ export function serializeSharedConfig({
   document: SharedConfigDocument;
   existingContent: string;
   leadingKeys?: readonly string[];
+  orderedKeys?: readonly string[];
   filePath?: string | undefined;
   logger?: Logger | undefined;
 }): string {
@@ -434,7 +439,7 @@ export function serializeSharedConfig({
     // a large patch grows into the same quadratic cost that a large file
     // taking a small patch starts in.
     const span = Math.max(existingContent.length, whole.length);
-    const cost = countJsoncEdits({ base, next: document, depth: 0 });
+    const cost = countJsoncEdits({ base, next: document, depth: 0, orderedKeys });
     if (cost.written > JSONC_EDIT_WRITTEN_BYTES) {
       return wholeBecause("its changed keys write more new text than editing in place can afford");
     }
@@ -449,6 +454,7 @@ export function serializeSharedConfig({
       path: [],
       options: { formattingOptions: detectJsoncFormattingOptions({ text: existingContent, root }) },
       leadingKeys,
+      orderedKeys,
     });
   } catch (error) {
     if (error instanceof Json5EditRefusedError) throw error;
@@ -600,6 +606,13 @@ type SharedConfigFileDeclaration = {
    * wrote is theirs to keep.
    */
   readonly ensuredKeys?: Readonly<Record<string, unknown>>;
+  /**
+   * Top-level keys whose objects' key order carries meaning at every depth,
+   * such as a permission block the tool reads last-match-wins. Editing a JSONC
+   * file in place keeps the order the file already has, so where the written
+   * order differs, the object that differs is replaced whole instead.
+   */
+  readonly orderedKeys?: readonly string[];
   readonly features: Partial<Record<Feature, SharedConfigConflictPolicy>>;
 };
 
@@ -1022,6 +1035,24 @@ const AMP_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * The `permission` map OpenCode 1.x and its forks (MiMo Code, Kilo) and fx
+ * apply last-match-wins, in key order across keys and within each key: the
+ * `orderedKeys` of their config files, and the ordered paths their permission
+ * files compare.
+ */
+export const PERMISSION_MAP_ORDERED_KEYS: readonly string[] = ["permission"];
+
+/**
+ * The Copilot auto-approve maps VS Code reads in order: the first matching
+ * URL pattern wins, and the last matching edits glob. The `orderedKeys` of
+ * `.vscode/settings.json`, and the ordered paths Copilot permissions compare.
+ */
+export const VSCODE_SETTINGS_ORDERED_KEYS: readonly string[] = [
+  "chat.tools.urls.autoApprove",
+  "chat.tools.edits.autoApprove",
+];
+
+/**
  * OpenCode config (`opencode.json`, or the preferred `opencode.jsonc` twin —
  * both resolve here via the settable paths), shared by the project and global
  * spellings. `tools` is retracted when the generated MCP servers yield no tool
@@ -1031,6 +1062,7 @@ const AMP_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  */
 const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
     // `provider` (OpenCode V1) and `providers` (OpenCode V2), plus the shared
@@ -1048,6 +1080,7 @@ const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  */
 const MIMOCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
     permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
@@ -1090,6 +1123,9 @@ const REASONIX_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 const DEEPCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "json",
   invalidRootPolicy: "error",
+  // DeepCode breaks a tie between equally specific `security.permissions`
+  // rules by their order.
+  orderedKeys: ["security"],
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
     permissions: { kind: "replace-owned-keys", ownedKeys: ["security"] },
@@ -1306,6 +1342,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // own adapter explicitly retracts it (patch value `undefined`).
   ".vscode/settings.json": {
     format: "jsonc",
+    orderedKeys: VSCODE_SETTINGS_ORDERED_KEYS,
     // A general-purpose user file we promise to preserve untouched apart from
     // the managed keys. Refuse to read-modify-write a file we could not
     // fully parse (fail-closed), so a partial JSONC parse can never silently
@@ -1571,6 +1608,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   ".fx/settings.json": {
     format: "json",
     invalidRootPolicy: "error",
+    orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
     features: {
       permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
     },
@@ -1785,6 +1823,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // too — each key it retracts is spelled out as `undefined`.
   "kilo.json": {
     format: "jsonc",
+    orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
     features: {
       mcp: KILO_MCP_POLICY,
       rules: { kind: "replace-owned-keys", ownedKeys: ["instructions"] },
@@ -1795,6 +1834,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // goes through the same codec and ownership enforcement.
   ".config/kilo/kilo.json": {
     format: "jsonc",
+    orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
     features: {
       mcp: KILO_MCP_POLICY,
     },
@@ -2026,6 +2066,7 @@ function serializeDeclaredSharedConfig({
     document: withEnsuredKeys({ document, ensuredKeys }),
     existingContent,
     leadingKeys: Object.keys(ensuredKeys),
+    orderedKeys: declaration.orderedKeys,
     filePath,
     logger,
   });
@@ -2191,7 +2232,8 @@ function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): Set<string> 
  * Compare one value of the document before and after a write. Two plain
  * objects are compared key by key, sorted, so the change is reported at the
  * deepest key it touches; anything else (arrays, scalars, or a value that
- * changed type) is compared whole.
+ * changed type) is compared whole. An `ordered` value is compared whole, its
+ * key order included, so a write that only reorders it is reported too.
  */
 function diffSharedConfigValue({
   keyPath,
@@ -2199,6 +2241,7 @@ function diffSharedConfigValue({
   after,
   operations,
   whole = false,
+  ordered = false,
 }: {
   keyPath: string[];
   before: { present: boolean; value: unknown };
@@ -2206,6 +2249,8 @@ function diffSharedConfigValue({
   operations: SharedConfigKeyOperation[];
   /** Compare the value whole even when both sides are objects. */
   whole?: boolean;
+  /** A value whose key order carries meaning (see `SharedConfigFileDeclaration.orderedKeys`). */
+  ordered?: boolean;
 }): void {
   const key = keyPath[0] ?? "";
   if (!after.present) {
@@ -2216,11 +2261,17 @@ function diffSharedConfigValue({
     operations.push({ action: "write", key, keyPath });
     return;
   }
-  if (!whole && isPlainObject(before.value) && isPlainObject(after.value)) {
+  if (!whole && !ordered && isPlainObject(before.value) && isPlainObject(after.value)) {
     diffSharedConfigObject({ keyPath, before: before.value, after: after.value, operations });
     return;
   }
-  if (!isDeepStrictEqual(before.value, after.value)) {
+  if (
+    !structuredValuesEquivalent({
+      expected: after.value,
+      existing: before.value,
+      orderedKeyPaths: ordered ? [[]] : [],
+    })
+  ) {
     operations.push({ action: "write", key, keyPath });
   }
 }
@@ -2231,6 +2282,7 @@ function diffSharedConfigObject({
   after,
   operations,
   wholeKeys,
+  orderedKeys,
 }: {
   keyPath: string[];
   before: Record<string, unknown>;
@@ -2238,6 +2290,8 @@ function diffSharedConfigObject({
   operations: SharedConfigKeyOperation[];
   /** Keys of this object compared whole even when both sides are objects. */
   wholeKeys?: ReadonlySet<string>;
+  /** Keys of this object compared whole, key order included. */
+  orderedKeys?: ReadonlySet<string>;
 }): void {
   for (const key of uniq([...Object.keys(before), ...Object.keys(after)]).toSorted()) {
     diffSharedConfigValue({
@@ -2246,6 +2300,7 @@ function diffSharedConfigObject({
       after: { present: Object.hasOwn(after, key), value: after[key] },
       operations,
       whole: wholeKeys?.has(key) ?? false,
+      ordered: orderedKeys?.has(key) ?? false,
     });
   }
 }
@@ -2254,10 +2309,11 @@ function diffSharedConfigObject({
  * What a write of a gateway-managed shared file does to its keys, sorted by
  * key path: `write` for a key the new content adds or changes, `delete` for
  * one it removes. A top-level key Rulesync owns outright there (see
- * {@link whollyOwnedKeys}) is reported whole. Every other key is one the
- * write merges into, leaving the user's entries as they are, so whatever
- * differs there is Rulesync's change, and it is reported at the deepest key it
- * touches: a removed `permissions.deny` of `.claude/settings.json` is a
+ * {@link whollyOwnedKeys}) is reported whole, and so is a key whose order the
+ * tool reads (`orderedKeys`), which a write that only reorders it changes too.
+ * Every other key is one the write merges into, leaving the user's entries as
+ * they are, so whatever differs there is Rulesync's change, and it is reported
+ * at the deepest key it touches: a removed `permissions.deny` of `.claude/settings.json` is a
  * `delete` of `["permissions", "deny"]`. Returns an empty list for an
  * undeclared file, and for content either side of which cannot be read as a
  * document — the file-level write still describes that case.
@@ -2292,6 +2348,7 @@ export function diffSharedConfigOwnedKeys({
     after,
     operations,
     wholeKeys: whollyOwnedKeys(declaration),
+    orderedKeys: new Set(declaration.orderedKeys),
   });
   return operations;
 }

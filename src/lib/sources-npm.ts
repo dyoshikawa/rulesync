@@ -135,9 +135,45 @@ function npmPackageBaseName(packageName: string): string {
 }
 
 /**
- * Resolve the version to fetch for an npm source: the locked version when
- * available (deterministic re-fetch), otherwise the declared `ref` (exact
- * version or dist-tag, defaulting to "latest") resolved via the packument.
+ * Matches an exact semver version. npm refuses a dist-tag that reads as a
+ * semver range, which every exact version does, so a `ref` like this names a
+ * version and never a tag.
+ */
+const EXACT_NPM_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** The version or dist-tag an npm source declares: its `ref`, else `latest`. */
+export function getDeclaredNpmVersion(sourceEntry: SourceEntry): string {
+  return sourceEntry.ref ?? "latest";
+}
+
+/**
+ * Whether an npm lock entry was written for the version or dist-tag the source
+ * declares now, so its locked version may be reused. A declared ref that
+ * differs from the entry's `requestedVersion` is resolved afresh (and fails
+ * `--frozen`), as for git sources, and an entry that records no
+ * `requestedVersion` still matches. A declared exact version must also be the
+ * version the entry resolved to: that needs no registry request to check, and
+ * it keeps an edit of the lockfile alone from pinning another published
+ * version, which a matching `requestedVersion` written beside it would not.
+ */
+export function npmLockedVersionMatchesDeclared(params: {
+  locked: NpmLockedSource;
+  declaredVersion: string;
+}): boolean {
+  const { locked, declaredVersion } = params;
+  if (locked.requestedVersion !== undefined && locked.requestedVersion !== declaredVersion) {
+    return false;
+  }
+  return (
+    !EXACT_NPM_VERSION_PATTERN.test(declaredVersion) || locked.resolvedVersion === declaredVersion
+  );
+}
+
+/**
+ * Resolve the version to fetch for an npm source: the locked version when the
+ * lock entry was written for the declared `ref` (deterministic re-fetch),
+ * otherwise the declared `ref` (exact version or dist-tag, defaulting to
+ * "latest") resolved via the packument.
  */
 export function resolveNpmFetchVersion(params: {
   sourceEntry: SourceEntry;
@@ -145,10 +181,11 @@ export function resolveNpmFetchVersion(params: {
   updateSources: boolean;
 }): { lockedVersion: string | undefined; requestedVersion: string | undefined } {
   const { sourceEntry, locked, updateSources } = params;
-  if (locked && !updateSources) {
+  const declaredVersion = getDeclaredNpmVersion(sourceEntry);
+  if (locked && !updateSources && npmLockedVersionMatchesDeclared({ locked, declaredVersion })) {
     return { lockedVersion: locked.resolvedVersion, requestedVersion: locked.requestedVersion };
   }
-  return { lockedVersion: undefined, requestedVersion: sourceEntry.ref ?? "latest" };
+  return { lockedVersion: undefined, requestedVersion: declaredVersion };
 }
 
 /**

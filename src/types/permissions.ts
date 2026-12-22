@@ -1544,7 +1544,7 @@ const TaktPermissionsOverrideSchema = z.looseObject({
  * plugin `tool.call` handler):
  * - `permissions` — extra rules in the legacy `amp.permissions` entry shape
  *   with non-`cmd` matchers (`path`/`url`/`query`/…), regex/array match values,
- *   or `reject` (+`message`). They are added to the plugin after the generated
+ *   or `reject` (+`message`). They are added to the plugin before the generated
  *   rules of the same action (the plugin is first-match-wins, and every
  *   `reject` precedes every `ask` and `allow`). `delegate` and `context`
  *   entries are still accepted (import lifts them from an old settings file)

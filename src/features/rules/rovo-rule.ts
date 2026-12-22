@@ -1,4 +1,4 @@
-import { ROVO_DIR } from "../../constants/rovodev-paths.js";
+import { ROVO_DIR, ROVO_PRODUCT_NAME, ROVO_TOOL_TARGET } from "../../constants/rovodev-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { RovodevRule } from "./rovodev-rule.js";
 
@@ -13,6 +13,6 @@ import { RovodevRule } from "./rovodev-rule.js";
  */
 export class RovoRule extends RovodevRule {
   protected static override readonly globalConfigDir = ROVO_DIR;
-  protected static override readonly toolTarget: ToolTarget = "rovo";
-  protected static override readonly displayName = "Rovo CLI";
+  protected static override readonly toolTarget: ToolTarget = ROVO_TOOL_TARGET;
+  protected static override readonly displayName = ROVO_PRODUCT_NAME;
 }

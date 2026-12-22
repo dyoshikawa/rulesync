@@ -9,6 +9,7 @@ import {
 } from "../../constants/rovodev-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
@@ -44,6 +45,12 @@ export type RovodevCommandParams = {
  * @see https://support.atlassian.com/rovo/docs/rovo-dev-cli-commands/
  */
 export class RovodevCommand extends ToolCommand {
+  /** The user-level config directory; Rovo CLI reads `~/.rovo/`. */
+  protected static readonly globalConfigDir: string = ROVODEV_DIR;
+  protected static readonly toolTarget: ToolTarget = "rovodev";
+  /** The product named in messages. */
+  protected static readonly displayName: string = "Rovo Dev";
+
   private readonly name: string;
   private readonly description: string;
   private readonly body: string;
@@ -62,10 +69,15 @@ export class RovodevCommand extends ToolCommand {
     }
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolCommandSettablePaths {
     return {
-      relativeDirPath: ROVODEV_PROMPTS_DIR_PATH,
+      relativeDirPath: global ? join(this.globalConfigDir, "prompts") : ROVODEV_PROMPTS_DIR_PATH,
     };
+  }
+
+  /** The folder holding `prompts.yml`, the parent of the content-file folder. */
+  protected static getManifestDirPath({ global = false }: { global?: boolean } = {}): string {
+    return global ? this.globalConfigDir : ROVODEV_DIR;
   }
 
   getName(): string {
@@ -82,10 +94,11 @@ export class RovodevCommand extends ToolCommand {
 
   validate(): ValidationResult {
     if (!this.name) {
+      const { displayName } = this.constructor as typeof RovodevCommand;
       return {
         success: false,
         error: new Error(
-          `${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: Rovo Dev saved-prompt name must not be empty`,
+          `${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${displayName} saved-prompt name must not be empty`,
         ),
       };
     }
@@ -118,7 +131,7 @@ export class RovodevCommand extends ToolCommand {
     const name = basename(relativeFilePath, ".md");
     const paths = this.getSettablePaths({ global });
 
-    return new RovodevCommand({
+    return new this({
       outputRoot,
       name,
       description: rulesyncFrontmatter.description ?? "",
@@ -133,7 +146,7 @@ export class RovodevCommand extends ToolCommand {
   static isTargetedByRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
     return this.isTargetedByRulesyncCommandDefault({
       rulesyncCommand,
-      toolTarget: "rovodev",
+      toolTarget: this.toolTarget,
     });
   }
 
@@ -147,9 +160,17 @@ export class RovodevCommand extends ToolCommand {
     const filePath = join(outputRoot, paths.relativeDirPath, relativeFilePath);
     const body = (await readFileContent(filePath)).trim();
     const name = basename(relativeFilePath, ".md");
-    const description = await lookupPromptDescription({ outputRoot, relativeFilePath, name });
+    const description = await lookupPromptDescription({
+      manifestPath: join(
+        outputRoot,
+        this.getManifestDirPath({ global }),
+        ROVODEV_PROMPTS_FILE_NAME,
+      ),
+      relativeFilePath,
+      name,
+    });
 
-    return new RovodevCommand({
+    return new this({
       outputRoot,
       name,
       description,
@@ -167,7 +188,7 @@ export class RovodevCommand extends ToolCommand {
     relativeFilePath,
     global = false,
   }: ToolCommandForDeletionParams): RovodevCommand {
-    return new RovodevCommand({
+    return new this({
       outputRoot,
       name: basename(relativeFilePath, ".md"),
       description: "",
@@ -181,10 +202,10 @@ export class RovodevCommand extends ToolCommand {
 
   /**
    * Rebuilds `.rovodev/prompts.yml` (project) / `~/.rovodev/prompts.yml`
-   * (global) from every `RovodevCommand` generated in this pass. The `prompts`
-   * array is fully replaced with the current set of rulesync-managed prompts
-   * (mirrors `RovodevMcp` fully replacing `mcpServers`); any other top-level
-   * key in an existing manifest is preserved.
+   * (global; `~/.rovo/prompts.yml` for `rovo`) from every command generated in
+   * this pass. The `prompts` array is fully replaced with the current set of
+   * rulesync-managed prompts (mirrors `RovodevMcp` fully replacing
+   * `mcpServers`); any other top-level key in an existing manifest is preserved.
    */
   static async getAuxiliaryFiles({
     toolCommands,
@@ -196,13 +217,14 @@ export class RovodevCommand extends ToolCommand {
     global?: boolean;
   }): Promise<ToolFile[]> {
     const rovodevCommands = toolCommands.filter(
-      (command): command is RovodevCommand => command instanceof RovodevCommand,
+      (command): command is RovodevCommand => command instanceof this,
     );
     if (rovodevCommands.length === 0) {
       return [];
     }
 
-    const manifestPath = join(outputRoot, ROVODEV_DIR, ROVODEV_PROMPTS_FILE_NAME);
+    const manifestDirPath = this.getManifestDirPath({ global });
+    const manifestPath = join(outputRoot, manifestDirPath, ROVODEV_PROMPTS_FILE_NAME);
     const existingContent = await readFileContentOrNull(manifestPath);
     let existing: Record<string, unknown> = {};
     if (existingContent) {
@@ -231,7 +253,7 @@ export class RovodevCommand extends ToolCommand {
     return [
       new RovodevPromptsManifest({
         outputRoot,
-        relativeDirPath: ROVODEV_DIR,
+        relativeDirPath: manifestDirPath,
         relativeFilePath: ROVODEV_PROMPTS_FILE_NAME,
         fileContent: dump({ ...existing, prompts }),
         global,
@@ -242,20 +264,19 @@ export class RovodevCommand extends ToolCommand {
 
 /**
  * The `prompts` entry shape read back from `content_file`, matched against
- * either the resolved path (relative to `prompts.yml`, i.e. the `.rovodev/`
- * directory) or the entry `name`, to recover the `description` that isn't
+ * either the resolved path (relative to `prompts.yml`, i.e. its own folder)
+ * or the entry `name`, to recover the `description` that isn't
  * stored in the content file itself.
  */
 async function lookupPromptDescription({
-  outputRoot,
+  manifestPath,
   relativeFilePath,
   name,
 }: {
-  outputRoot: string;
+  manifestPath: string;
   relativeFilePath: string;
   name: string;
 }): Promise<string> {
-  const manifestPath = join(outputRoot, ROVODEV_DIR, ROVODEV_PROMPTS_FILE_NAME);
   const manifestContent = await readFileContentOrNull(manifestPath);
   if (!manifestContent) {
     return "";

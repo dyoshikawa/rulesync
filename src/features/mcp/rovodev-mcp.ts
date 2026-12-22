@@ -386,6 +386,29 @@ function disabledNamesOf(config: Record<string, unknown> | null): string[] {
 }
 
 /**
+ * The `mcp.disabledMcpServers` identifiers Rovo CLI uses for a stdio server:
+ * `stdio:<command>:<args>`, with the arguments space-joined. A server without
+ * a string `command` (or with a malformed `args`) has no identifier rulesync
+ * can match.
+ */
+function stdioServerIdentifiers(server: Record<string, unknown>): string[] {
+  const { command, args } = server;
+  if (typeof command !== "string" || command === "") {
+    return [];
+  }
+  if (args !== undefined && !isStringArray(args)) {
+    return [];
+  }
+  const prefix = `stdio:${command}`;
+  if (args === undefined || args.length === 0) {
+    // Accept the bare form too: the exact spelling Rovo CLI writes for a
+    // command with no arguments is not documented.
+    return [`${prefix}:`, prefix];
+  }
+  return [`${prefix}:${args.join(" ")}`];
+}
+
+/**
  * The value `mcp.mcpConfigPath` needs so Rovo Dev reads the `mcp.json` rulesync
  * writes for the scope being generated. A config-file value, not a filesystem
  * path, so it is always POSIX-separated.
@@ -970,23 +993,39 @@ export class RovodevMcp extends ToolMcp {
     const json = parseRovodevMcpJson(fileContent, paths.relativeDirPath, paths.relativeFilePath);
     const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
 
-    // Rovo Dev disables servers through `mcp.disabledMcpServers` in the
-    // sibling `config.yml`. Overlay `disabled: true` on the named entries so
-    // import round-trips the toggle into the canonical config. A malformed
-    // config.yml throws here (fail-closed): importing past it would re-enable
-    // every disabled server in the canonical config.
-    const disabledNames = disabledNamesOf(rovodevConfig);
-    if (disabledNames.length > 0 && isMcpServers(newJson.mcpServers)) {
+    // Rovo Dev disables servers by name through `mcp.disabledMcpServers` in
+    // the sibling `config.yml`; Rovo CLI matches its own server identifiers
+    // there instead (for a stdio server, `stdio:<command>:<args>`). Overlay
+    // `disabled: true` on the entries the list actually switches off so import
+    // round-trips the toggle into the canonical config. A malformed config.yml
+    // throws here (fail-closed): importing past it would re-enable every
+    // disabled server in the canonical config.
+    const disabledEntries = disabledNamesOf(rovodevConfig);
+    if (disabledEntries.length > 0 && isMcpServers(newJson.mcpServers)) {
       const servers = newJson.mcpServers as Record<string, unknown>;
-      for (const name of disabledNames) {
-        // Own-property guard: a committed `__proto__` entry in
-        // `disabledMcpServers` must not mutate the object's prototype.
-        if (!Object.hasOwn(servers, name)) {
-          continue;
+      if (layout.disablesServersByName) {
+        for (const name of disabledEntries) {
+          // Own-property guard: a committed `__proto__` entry in
+          // `disabledMcpServers` must not mutate the object's prototype.
+          if (!Object.hasOwn(servers, name)) {
+            continue;
+          }
+          const server = servers[name];
+          if (isPlainObject(server)) {
+            servers[name] = { ...server, disabled: true };
+          }
         }
-        const server = servers[name];
-        if (isPlainObject(server)) {
-          servers[name] = { ...server, disabled: true };
+      } else {
+        // A plain server name in Rovo CLI's list switches nothing off, so it
+        // must not mark a server disabled on import; identifier entries do.
+        const disabledIdentifiers = new Set(disabledEntries);
+        for (const [name, server] of Object.entries(servers)) {
+          if (
+            isPlainObject(server) &&
+            stdioServerIdentifiers(server).some((identifier) => disabledIdentifiers.has(identifier))
+          ) {
+            servers[name] = { ...server, disabled: true };
+          }
         }
       }
     }
@@ -1162,17 +1201,26 @@ export class RovodevMcp extends ToolMcp {
     // rulesync owns the toggle for the servers it manages; names it does not
     // manage keep their existing state. Because removal flips an off-switch,
     // a managed name that was disabled on disk but is enabled canonically is
-    // called out rather than silently re-enabled.
+    // called out: as a re-enable where names are the toggle, or as an
+    // ineffective name entry where the product matches identifiers instead.
     const managedNameSet = new Set(managedNames);
-    const reEnabled = existingDisabled.filter(
+    const droppedDisabledNames = existingDisabled.filter(
       (name) => managedNameSet.has(name) && !disabledNames.includes(name),
     );
-    if (reEnabled.length > 0) {
-      logger?.warn(
-        `${layout.productName} MCP: re-enabling ${reEnabled.join(", ")} — the canonical config does not mark ` +
-          `${reEnabled.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
-          `.rulesync/mcp.jsonc to keep a managed server off.`,
-      );
+    if (droppedDisabledNames.length > 0) {
+      if (layout.disablesServersByName) {
+        logger?.warn(
+          `${layout.productName} MCP: re-enabling ${droppedDisabledNames.join(", ")} — the canonical config does not mark ` +
+            `${droppedDisabledNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
+            `.rulesync/mcp.jsonc to keep a managed server off.`,
+        );
+      } else {
+        logger?.warn(
+          `${layout.productName} MCP: removing ${droppedDisabledNames.join(", ")} from mcp.disabledMcpServers — ` +
+            `${layout.productName} matches those entries against its own server identifiers, not server names, ` +
+            `so a name entry never disabled anything.`,
+        );
+      }
     }
     const mergedDisabled = [
       ...existingDisabled.filter((name) => !managedNameSet.has(name)),

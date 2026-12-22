@@ -91,6 +91,7 @@ import { QodercnSubagent } from "./qodercn-subagent.js";
 import { QwencodeSubagent } from "./qwencode-subagent.js";
 import { ReasonixSubagent } from "./reasonix-subagent.js";
 import { RooSubagent } from "./roo-subagent.js";
+import { RovoSubagent } from "./rovo-subagent.js";
 import { RovodevSubagent } from "./rovodev-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import { SimulatedSubagent } from "./simulated-subagent.js";
@@ -1107,6 +1108,21 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: false,
         supportsGlobal: false,
         filePattern: ".roomodes",
+      },
+    },
+  ],
+  [
+    "rovo",
+    {
+      // Rovo CLI, the successor to Rovo Dev CLI, reads user subagents from
+      // `~/.rovo/subagents/`, not `~/.rovodev/subagents/`. Global-only, like
+      // the rest of the `rovo` target.
+      class: RovoSubagent,
+      meta: {
+        supportsProject: false,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: "*.md",
       },
     },
   ],

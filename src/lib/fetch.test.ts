@@ -3,6 +3,7 @@ import { join, posix } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
@@ -2907,6 +2908,209 @@ describe("fetchFiles with target option", () => {
     });
 
     expect(await readFileContent(operatorFile)).toBe("operator original");
+  });
+
+  describe("a converted MCP source beside a local legacy spelling", () => {
+    const remoteMcp = JSON.stringify({
+      mcpServers: { remote: { type: "stdio", command: "REMOTE-CMD" } },
+    });
+    const localMcp = JSON.stringify({
+      mcpServers: { local: { type: "stdio", command: "LOCAL-CMD" } },
+    });
+
+    function mockRootMcpJson(): void {
+      mockClientInstance.listDirectory.mockImplementation(
+        (_owner: string, _repo: string, path: string) => {
+          if (path === ".") {
+            return Promise.resolve([
+              {
+                name: ".mcp.json",
+                path: ".mcp.json",
+                type: "file",
+                sha: "abc",
+                size: 100,
+                download_url: "https://example.com",
+              },
+            ]);
+          }
+          const error = new Error("Not found");
+          Object.assign(error, { statusCode: 404 });
+          return Promise.reject(error);
+        },
+      );
+      mockClientInstance.getFileContent.mockResolvedValue(remoteMcp);
+    }
+
+    it.each(["mcp.json", ".mcp.json"])(
+      "does not add mcp.jsonc beside a local %s under --conflict skip",
+      async (localName) => {
+        mockRootMcpJson();
+        const localPath = join(testDir, ".rulesync", localName);
+        await writeFileContent(localPath, localMcp);
+
+        const summary = await fetchFiles({
+          logger,
+          source: "owner/repo",
+          options: { features: ["mcp"], target: "claudecode", output: ".", conflict: "skip" },
+          outputRoot: testDir,
+        });
+
+        expect(summary.files).toEqual([
+          { relativePath: join(".rulesync", localName), status: "skipped" },
+        ]);
+        expect(summary.created).toBe(0);
+        expect(await fileExists(join(testDir, ".rulesync", "mcp.jsonc"))).toBe(false);
+        expect(await readFileContent(localPath)).toBe(localMcp);
+      },
+    );
+
+    it.each(["mcp.json", ".mcp.json"])(
+      "writes over the local %s, the source in effect, under --conflict overwrite",
+      async (localName) => {
+        mockRootMcpJson();
+        const localPath = join(testDir, ".rulesync", localName);
+        await writeFileContent(localPath, localMcp);
+
+        const summary = await fetchFiles({
+          logger,
+          source: "owner/repo",
+          options: { features: ["mcp"], target: "claudecode", output: "." },
+          outputRoot: testDir,
+        });
+
+        expect(summary.files).toEqual([
+          { relativePath: join(".rulesync", localName), status: "overwritten" },
+        ]);
+        expect(await fileExists(join(testDir, ".rulesync", "mcp.jsonc"))).toBe(false);
+        expect(await readFileContent(localPath)).toContain("REMOTE-CMD");
+      },
+    );
+
+    it("still writes mcp.jsonc when no local MCP source exists", async () => {
+      mockRootMcpJson();
+
+      const summary = await fetchFiles({
+        logger,
+        source: "owner/repo",
+        options: { features: ["mcp"], target: "claudecode", output: ".", conflict: "skip" },
+        outputRoot: testDir,
+      });
+
+      expect(summary.files).toEqual([
+        { relativePath: join(".rulesync", "mcp.jsonc"), status: "created" },
+      ]);
+      expect(await readFileContent(join(testDir, ".rulesync", "mcp.jsonc"))).toContain(
+        "REMOTE-CMD",
+      );
+    });
+  });
+
+  describe("a converted hooks source beside a local legacy spelling", () => {
+    const localHooks = JSON.stringify({ version: 1, hooks: {} });
+
+    beforeEach(() => {
+      // A Devin plugin keeps its hooks in a root-level `hooks.json`, which is
+      // where a fetched `hooks.json` lands for conversion.
+      mockClientInstance.listDirectory.mockImplementation(
+        (_owner: string, _repo: string, path: string) => {
+          if (path === ".") {
+            return Promise.resolve([
+              {
+                name: "hooks.json",
+                path: "hooks.json",
+                type: "file",
+                sha: "abc",
+                size: 100,
+                download_url: "https://example.com",
+              },
+            ]);
+          }
+          const error = new Error("Not found");
+          Object.assign(error, { statusCode: 404 });
+          return Promise.reject(error);
+        },
+      );
+      mockClientInstance.getFileContent.mockResolvedValue(
+        JSON.stringify({
+          PreToolUse: [
+            { matcher: "exec", hooks: [{ type: "command", command: "echo REMOTE-HOOK" }] },
+          ],
+        }),
+      );
+    });
+
+    it.each([
+      { conflict: "skip" as const, status: "skipped", holdsRemote: false },
+      { conflict: "overwrite" as const, status: "overwritten", holdsRemote: true },
+    ])(
+      "uses the local hooks.json, the source in effect, under --conflict $conflict",
+      async ({ conflict, status, holdsRemote }) => {
+        const localPath = join(testDir, ".rulesync", "hooks.json");
+        await writeFileContent(localPath, localHooks);
+
+        const summary = await fetchFiles({
+          logger,
+          source: "owner/repo",
+          options: { features: ["hooks"], target: "devin-plugin", output: ".", conflict },
+          outputRoot: testDir,
+        });
+
+        expect(summary.files).toEqual([{ relativePath: join(".rulesync", "hooks.json"), status }]);
+        expect(await fileExists(join(testDir, ".rulesync", "hooks.jsonc"))).toBe(false);
+        expect((await readFileContent(localPath)).includes("REMOTE-HOOK")).toBe(holdsRemote);
+        // The change of destination is reported only for a file that is written.
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.some(([message]) => String(message).includes("Writing converted")),
+        ).toBe(holdsRemote);
+      },
+    );
+  });
+
+  it("should write a converted hook's non-boolean fail-closed flag as read, for generate to refuse", async () => {
+    mockClientInstance.listDirectory.mockImplementation(
+      (_owner: string, _repo: string, path: string) => {
+        if (path === ".") {
+          return Promise.resolve([
+            {
+              name: "hooks.json",
+              path: "hooks.json",
+              type: "file",
+              sha: "abc",
+              size: 100,
+              download_url: "https://example.com",
+            },
+          ]);
+        }
+        const error = new Error("Not found");
+        Object.assign(error, { statusCode: 404 });
+        return Promise.reject(error);
+      },
+    );
+    mockClientInstance.getFileContent.mockResolvedValue(
+      JSON.stringify({
+        PreToolUse: [
+          {
+            matcher: "exec",
+            hooks: [{ type: "command", command: "guard.sh", fail_closed: "yes" }],
+          },
+        ],
+      }),
+    );
+
+    await fetchFiles({
+      logger,
+      source: "owner/repo",
+      options: { features: ["hooks"], target: "devin-plugin", output: "." },
+      outputRoot: testDir,
+    });
+
+    const written = await readFileContent(join(testDir, ".rulesync", "hooks.jsonc"));
+    expect(JSON.parse(written).hooks.preToolUse).toEqual([
+      { type: "command", command: "guard.sh", matcher: "exec", failClosed: "yes" },
+    ]);
+    await expect(RulesyncHooks.fromFile({ outputRoot: testDir, validate: true })).rejects.toThrow();
   });
 
   it("should fetch workflows for zcode through the .dwf.ts mapping without warnings", async () => {

@@ -147,6 +147,81 @@ describe("GitHubClient", () => {
     });
   });
 
+  describe("getRefCommitSha", () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    it("looks up the exact ref and returns the commit it points to", async () => {
+      const mockFetch = vi
+        .spyOn(global, "fetch")
+        .mockResolvedValueOnce(
+          json({ ref: "refs/heads/feat/x", object: { type: "commit", sha: "a".repeat(40) } }),
+        );
+
+      const client = new GitHubClient();
+      const sha = await client.getRefCommitSha({
+        owner: "owner",
+        repo: "repo",
+        ref: "heads/feat/x",
+      });
+
+      expect(sha).toBe("a".repeat(40));
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://api.github.com/repos/owner/repo/git/ref/heads%2Ffeat%2Fx",
+        expect.anything(),
+      );
+    });
+
+    it("peels an annotated tag to its commit", async () => {
+      const mockFetch = vi
+        .spyOn(global, "fetch")
+        .mockResolvedValueOnce(
+          json({ ref: "refs/tags/v1", object: { type: "tag", sha: "t".repeat(40) } }),
+        )
+        .mockResolvedValueOnce(json({ object: { type: "commit", sha: "c".repeat(40) } }));
+
+      const client = new GitHubClient();
+      const sha = await client.getRefCommitSha({ owner: "owner", repo: "repo", ref: "tags/v1" });
+
+      expect(sha).toBe("c".repeat(40));
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        `https://api.github.com/repos/owner/repo/git/tags/${"t".repeat(40)}`,
+        expect.anything(),
+      );
+    });
+
+    it("returns undefined when the repository has no such ref", async () => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(json({ message: "Not Found" }, 404));
+
+      const client = new GitHubClient();
+
+      await expect(
+        client.getRefCommitSha({ owner: "owner", repo: "repo", ref: "heads/gone" }),
+      ).resolves.toBeUndefined();
+    });
+
+    it("throws for a ref that does not point to a commit, and for other errors", async () => {
+      vi.spyOn(global, "fetch")
+        .mockResolvedValueOnce(
+          json({ ref: "refs/tags/tree", object: { type: "tree", sha: "d".repeat(40) } }),
+        )
+        .mockResolvedValueOnce(json({ message: "Server Error" }, 500));
+
+      const client = new GitHubClient();
+
+      await expect(
+        client.getRefCommitSha({ owner: "owner", repo: "repo", ref: "tags/tree" }),
+      ).rejects.toThrow("tags/tree does not point to a commit (tree)");
+      await expect(
+        client.getRefCommitSha({ owner: "owner", repo: "repo", ref: "heads/main" }),
+      ).rejects.toThrow(GitHubClientError);
+    });
+  });
+
   describe("listExecutablePaths", () => {
     it("should return the blobs git records as executable", async () => {
       const mockTree = {

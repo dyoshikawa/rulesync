@@ -90,7 +90,7 @@ export class RovodevRule extends ToolRule {
   }): string | undefined {
     return this.isAllowedModularRulesRelativePath(relativeFilePath)
       ? undefined
-      : `Skipping reserved Rovodev path under modular-rules (import): ${join(nonRootRelativeDirPath, relativeFilePath)}`;
+      : `Skipping reserved ${this.displayName} path under modular-rules (import): ${join(nonRootRelativeDirPath, relativeFilePath)}`;
   }
 
   /**
@@ -180,7 +180,7 @@ export class RovodevRule extends ToolRule {
   }): Promise<RovodevRule> {
     if (!this.isAllowedModularRulesRelativePath(relativeFilePath)) {
       throw new Error(
-        `Reserved Rovodev memory basename under modular-rules (not a modular rule): ${join(relativeDirPath, relativeFilePath)}`,
+        `Reserved ${this.displayName} memory basename under modular-rules (not a modular rule): ${join(relativeDirPath, relativeFilePath)}`,
       );
     }
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
@@ -291,14 +291,14 @@ export class RovodevRule extends ToolRule {
 
     if (global || !("nonRoot" in paths) || !paths.nonRoot) {
       throw new Error(
-        "Rovodev non-root (modular) rules are only supported in project mode with .rovodev/.rulesync/modular-rules.",
+        `${this.displayName} non-root (modular) rules are only supported in project mode with .rovodev/.rulesync/modular-rules.`,
       );
     }
 
     const modularRelativePath = rulesyncRule.getRelativeFilePath();
     if (!this.isAllowedModularRulesRelativePath(modularRelativePath)) {
       throw new Error(
-        `Reserved Rovodev memory basename in modular rule path: ${modularRelativePath}`,
+        `Reserved ${this.displayName} memory basename in modular rule path: ${modularRelativePath}`,
       );
     }
 

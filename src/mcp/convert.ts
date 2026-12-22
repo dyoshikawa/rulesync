@@ -9,6 +9,7 @@ import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../types/to
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
 import { runMcpOperation } from "./command-runner.js";
+import { assertOutputRootsOutsideRulesyncDir } from "./path-options.js";
 import { type McpResultCounts, type McpWarnings, warningsField } from "./types.js";
 
 /**
@@ -111,6 +112,15 @@ export async function executeConvert(options: ConvertOptions): Promise<McpConver
         verbose: false,
         silent: true,
       });
+
+      // Under `global` the resolver replaces the output roots with the home
+      // directory, which is not the caller's choice.
+      if (!config.getGlobal()) {
+        await assertOutputRootsOutsideRulesyncDir({
+          paths: config.getOutputRoots(),
+          label: "outputRoots (as resolved)",
+        });
+      }
 
       const convertResult = await convertFromTool({ config, fromTool, toTools, logger });
 

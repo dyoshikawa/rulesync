@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
@@ -70,6 +71,43 @@ describe("CopilotPermissions", () => {
 
       const json = JSON.parse(permissions.getFileContent());
       expect(json[AUTO_APPROVE_KEY]).toEqual({ "git *": true, "rm *": false, "npm *": false });
+    });
+
+    it("reorders an existing URL and edits map so each false entry stays where it wins", async () => {
+      await writeFileContent(
+        join(testDir, ".vscode", "settings.json"),
+        [
+          "{",
+          "  // Kept.",
+          `  "${URLS_KEY}": { "https://*": true, "https://evil.example/*": false },`,
+          `  "${EDITS_KEY}": { "secrets/**": false, "**/*": true }`,
+          "}",
+        ].join("\n"),
+      );
+
+      const permissions = await CopilotPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({
+          webfetch: {
+            "https://*": "allow",
+            "https://evil.example/*": "deny",
+            "https://new/*": "allow",
+          },
+          edit: { "**/*": "allow", "secrets/**": "deny" },
+        }),
+      });
+
+      const content = permissions.getFileContent();
+      expect(content).toContain("// Kept.");
+      const json = parseJsonc(content);
+      // VS Code applies the first matching URL pattern and the last matching edits glob.
+      expect(Object.keys(json[URLS_KEY])).toEqual([
+        "https://evil.example/*",
+        "https://*",
+        "https://new/*",
+      ]);
+      expect(Object.keys(json[EDITS_KEY])).toEqual(["**/*", "secrets/**"]);
+      expect(permissions.getOrderedKeyPaths()).toEqual([[URLS_KEY], [EDITS_KEY]]);
     });
 
     it("writes an ask beside a broader allow as false so the allow cannot auto-approve it", async () => {

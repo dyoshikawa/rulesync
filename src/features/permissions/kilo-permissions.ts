@@ -12,6 +12,7 @@ import {
 import type { AiFileParams } from "../../types/ai-file.js";
 import { type ValidationResult } from "../../types/ai-file.js";
 import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -21,7 +22,12 @@ import {
   isKiloPermissionPattern,
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
-import { restateAllToolsRestrictionsLast } from "./last-match-restate.js";
+import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
+import { orderLastMatchPermission } from "./last-match-restate.js";
+import {
+  collapseActionOnlyPermission,
+  OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+} from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import {
@@ -208,6 +214,36 @@ function narrowMarkdownSourceToProjectScope({
 }
 
 /**
+ * The merged `permission` with the keys rulesync owns in the order this
+ * generation writes them, each taking one of the places the owned keys hold.
+ * The per-key merge keeps the existing file's key order, so a file an earlier
+ * rulesync wrote with the `*` key, or a wildcard key such as `read*`, after
+ * the keys it matches would keep its allow overriding their denies, while
+ * this generation writes the broad key first (see
+ * `orderLastMatchPermission`). Keys rulesync does not own keep their
+ * places.
+ */
+function orderOwnedKeysAsGenerated({
+  permission,
+  generatedOrder,
+}: {
+  permission: Record<string, unknown>;
+  generatedOrder: readonly string[];
+}): Record<string, unknown> {
+  const entries = Object.entries(permission);
+  const owned = new Set(generatedOrder);
+  const ownedInOrder = generatedOrder.filter((key) => Object.hasOwn(permission, key));
+  let next = 0;
+  return Object.fromEntries(
+    entries.map(([key, value]): [string, unknown] => {
+      if (!owned.has(key)) return [key, value];
+      const ownedKey = ownedInOrder[next++]!;
+      return [ownedKey, permission[ownedKey]];
+    }),
+  );
+}
+
+/**
  * Move every exact (non-wildcard) key whose action is a plain `"deny"` to the
  * end of a Kilo `permission` block, keeping every other key where it is. Kilo
  * evaluates the block last-match-wins in key order and matches each key as a
@@ -356,17 +392,31 @@ export class KiloPermissions extends ToolPermissions {
     // override here is what makes Kilo-only keys (external_directory, doom_loop,
     // notebook_edit, ...) authorable from rulesync rather than only pass-through.
     const kiloOverride = rulesyncJson.kilo;
-    // Kilo is last-match-wins by key order like OpenCode, so a `*` deny/ask
-    // is restated after the later keys' looser rules it overlaps.
-    const incomingPermission: Record<string, unknown> = {
-      ...restateAllToolsRestrictionsLast({
-        sharedPermission: honorAllToolsOnBash(rulesyncJson.permission),
-        toolTarget: "kilo",
-        allToolsOverridden: Object.hasOwn(kiloOverride?.permission ?? {}, "*"),
-        logger,
-      }),
-      ...kiloOverride?.permission,
-    };
+    // Kilo is last-match-wins by key order like OpenCode, so the `*` key is
+    // written first and a `*` deny/ask is restated after the later keys'
+    // looser rules it overlaps, override keys included. Kilo's schema takes a
+    // single action for the action-only keys, so a pattern map there (shared,
+    // or restated into an override action) is collapsed to its strictest
+    // action, as OpenCode 1.x does.
+    const overridePermission = kiloOverride?.permission ?? {};
+    const incomingPermission: Record<string, unknown> = Object.fromEntries(
+      Object.entries(
+        orderLastMatchPermission({
+          sharedPermission: honorAllToolsOnBash(rulesyncJson.permission, {
+            allToolsOverride: Object.hasOwn(overridePermission, "*")
+              ? overridePermission["*"]
+              : undefined,
+          }),
+          overridePermission,
+          toolTarget: "kilo",
+          actionOnlyKeys: OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+          logger,
+        }),
+      ).map(([category, value]) => [
+        category,
+        collapseActionOnlyPermission({ toolName: "Kilo", category, value, logger }),
+      ]),
+    );
     if (!global && Object.hasOwn(incomingPermission, KILO_MARKDOWN_SOURCE_KEY)) {
       const narrowed = narrowMarkdownSourceToProjectScope({
         authored: incomingPermission[KILO_MARKDOWN_SOURCE_KEY],
@@ -411,7 +461,12 @@ export class KiloPermissions extends ToolPermissions {
 
     const nextJson: Record<string, unknown> = {
       ...parsed,
-      permission: moveKiloExactDeniesLast(mergedPermission),
+      permission: moveKiloExactDeniesLast(
+        orderOwnedKeysAsGenerated({
+          permission: mergedPermission,
+          generatedOrder: Object.keys(incomingPermission),
+        }),
+      ),
     };
 
     // Overlay the Kilo-scoped override's `sandbox` block. Shallow merged at the
@@ -436,6 +491,15 @@ export class KiloPermissions extends ToolPermissions {
       fileContent: JSON.stringify(nextJson, null, 2),
       validate: true,
     });
+  }
+
+  /**
+   * Kilo applies the last matching `permission` rule, in key order across
+   * keys and within each key, so a file holding the generated rules in
+   * another order is not up to date.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

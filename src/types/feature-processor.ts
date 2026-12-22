@@ -12,6 +12,7 @@ import {
   fileContentIsEmptyPayload,
   fileContentIsNonEmptyDocument,
   fileContentsEquivalent,
+  type OrderedKeyPaths,
 } from "../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
@@ -44,6 +45,14 @@ import { RulesyncFile } from "./rulesync-file.js";
 import { RulesyncSourceConsumer } from "./rulesync-source-consumer.js";
 import { ToolFile } from "./tool-file.js";
 import { ToolTarget } from "./tool-targets.js";
+
+/**
+ * The key paths whose order `aiFile` says carries meaning (see
+ * `AiFile.getOrderedKeyPaths`); none for a test double that leaves it out.
+ */
+function orderedKeyPathsOf(aiFile: AiFile): OrderedKeyPaths {
+  return aiFile.getOrderedKeyPaths?.() ?? [];
+}
 
 export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
@@ -143,17 +152,20 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     filePath,
     content,
     existingContent,
+    orderedKeyPaths,
   }: {
     advisoryLockPath: string | undefined;
     filePath: string;
     content: string;
     existingContent: string | null;
+    orderedKeyPaths: OrderedKeyPaths;
   }): string | undefined {
     if (advisoryLockPath === undefined || this.dryRun) return undefined;
     const upToDate = fileContentsEquivalent({
       filePath,
       expected: content,
       existing: existingContent,
+      orderedKeyPaths,
     });
     return upToDate ? undefined : advisoryLockPath;
   }
@@ -287,11 +299,13 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // The lock is taken only for a file that is about to change, so an
       // up-to-date file (or a dry run) never needs it: a host that cannot
       // lock is not stopped from running when there is nothing to write.
+      const orderedKeyPaths = orderedKeyPathsOf(aiFile);
       const lockPath = this.lockNeededForWrite({
         advisoryLockPath,
         filePath,
         content: contentWithNewline,
         existingContent,
+        orderedKeyPaths,
       });
       if (lockPath !== undefined) {
         const locked = await this.writeUnderAdvisoryLock({ aiFile, lockPath });
@@ -331,6 +345,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           filePath,
           expected: contentWithNewline,
           existing: existingContent,
+          orderedKeyPaths,
         })
       ) {
         if (fileMode !== undefined && !this.dryRun) {
@@ -628,6 +643,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
+        // Unlike `rm`, the rewrite below reads and writes through a link at
+        // the file itself, so the file is judged the way a write is: not
+        // through a link out of the root or into version-control metadata.
+        // Asked before the read and the dry-run branch so `--check` and a
+        // real run agree.
+        if (
+          await refusesWriteOutsideRoot({ logger: this.logger, rootPath, targetPath: filePath })
+        ) {
+          continue;
+        }
         const existingContent = await readFileContentOrNull(filePath);
         const outcome =
           existingContent === null
@@ -638,7 +663,10 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           continue;
         }
         if (outcome.action === "rewrite") {
-          // Only rulesync's part goes; the file stays with the rest.
+          // Only rulesync's part goes; the file stays with the rest. An
+          // in-root link is written through as generate writes through it,
+          // with the same warning naming the file that really changes.
+          await warnIfWriteFollowsLink({ logger: this.logger, rootPath, targetPath: filePath });
           if (this.dryRun) {
             this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
           } else {
@@ -938,9 +966,12 @@ export async function warnIfWriteFollowsLink({
  * scanned directory, but the scanned directory itself is reached through
  * whatever links its path contains: a checked-out repository can carry
  * `.cursor/commands -> ~/notes`, and every file in `~/notes` would then read as
- * an orphan. Only the directory is judged, never the file in it, because
+ * an orphan. Only the directory is judged here, never the file in it, because
  * removing a file that is itself a link unlinks the link where it is spelled
- * and never touches its target.
+ * and never touches its target. An orphan whose removal rewrites it instead,
+ * keeping the content that is not rulesync's (`keepsContentOnRemoval`), is
+ * read and written through a link at the file itself, so the sweep judges that
+ * file the way a write is judged before it touches it.
  *
  * Beyond the write rules, a project checkout is content another party may
  * control: a committed `.claude/rules -> ..` would make every untracked `*.md`

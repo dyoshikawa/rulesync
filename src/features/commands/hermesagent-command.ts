@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { z } from "zod/mini";
@@ -24,7 +23,12 @@ import {
   warnIfWriteFollowsLink,
 } from "../../types/feature-processor.js";
 import { ToolFile } from "../../types/tool-file.js";
-import { readFileContentOrNull, toPosixPath, writeFileContent } from "../../utils/file.js";
+import {
+  readFileContent,
+  readFileContentOrNull,
+  toPosixPath,
+  writeFileContent,
+} from "../../utils/file.js";
 import {
   getHermesagentRelativeDirPath,
   getHermesagentRelativeFilePath,
@@ -474,7 +478,7 @@ export class HermesagentCommand extends ToolCommand {
   }: ToolCommandFromFileParams): Promise<HermesagentCommand> {
     const relativeDirPath = this.getSettablePaths({ global }).relativeDirPath;
     return new HermesagentCommand({
-      fileContent: await readFile(join(outputRoot, relativeDirPath, relativeFilePath), "utf8"),
+      fileContent: await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath)),
       global,
       outputRoot,
       relativeDirPath,
