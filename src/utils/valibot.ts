@@ -75,9 +75,6 @@ export function formatIssuePath(path: SchemaIssue["path"]): string {
     .join("");
 }
 
-/** How many issues the message of a {@link SchemaError} lists. */
-const MAX_LISTED_ISSUES = 20;
-
 /**
  * The input did not match a schema. The message lists the first issues, without
  * the control characters a key of the input can bring along.
@@ -86,11 +83,7 @@ export class SchemaError extends Error {
   readonly issues: SchemaIssue[];
 
   constructor(issues: SchemaIssue[]) {
-    const unlisted = issues.length - MAX_LISTED_ISSUES;
-    super(
-      stripControlCharacters(formatSchemaIssues(issues.slice(0, MAX_LISTED_ISSUES))) +
-        (unlisted > 0 ? `; and ${unlisted} more` : ""),
-    );
+    super(stripControlCharacters(formatSchemaIssues(issues)));
     this.name = "SchemaError";
     this.issues = issues;
   }
@@ -157,13 +150,17 @@ function toSchemaIssue({ path, message }: valibot.BaseIssue<unknown>): SchemaIss
   };
 }
 
-/** Write issues as one sentence, e.g. `targets[0]: expected "*"; name: is required`. */
+const MAX_LISTED_ISSUES = 20;
+
+/** Write the first issues as one sentence: `targets[0]: expected "*"; and 3 more`. */
 function formatSchemaIssues(issues: readonly SchemaIssue[]): string {
-  return issues
+  const listed = issues
+    .slice(0, MAX_LISTED_ISSUES)
     .map(({ path, message }) =>
       path.length === 0 ? message : `${formatIssuePath(path)}: ${message}`,
-    )
-    .join("; ");
+    );
+  const unlisted = issues.length - listed.length;
+  return [...listed, ...(unlisted > 0 ? [`and ${unlisted} more`] : [])].join("; ");
 }
 
 /** Check `input` against `schema`, without throwing. */
@@ -360,7 +357,11 @@ export function objectWithRest<
       const [first, ...more] = [...(dataset.issues ?? []), ...(dropped.issues ?? [])];
       return first === undefined
         ? dataset
-        : { typed: false, value: dataset.value, issues: [first, ...more] };
+        : ({
+            typed: dataset.typed && dropped.typed,
+            value: dataset.value,
+            issues: [first, ...more],
+          } as Dataset);
     },
   });
 }
@@ -378,6 +379,9 @@ export function record<
     check: ({ self, value: input, config }) => {
       const issues: valibot.BaseIssue<unknown>[] = [];
       const output: [string, unknown][] = [];
+      // As in Valibot: a value of the right type that only fails a check of its
+      // own does not keep the checks around the record from running.
+      let typed = true;
       for (const [name, item] of Object.entries(input as Record<string, unknown>)) {
         if (name === "__proto__") continue;
         const keyDataset = self.key["~run"]({ value: name }, config);
@@ -393,12 +397,13 @@ export function record<
           issues.push({ ...issue, path: [pathItem, ...(issue.path ?? [])] });
         }
         output.push([name, valueDataset.value]);
+        typed = typed && keyDataset.typed && valueDataset.typed;
       }
       const checked = Object.fromEntries(output);
       const [first, ...rest] = issues;
       return first === undefined
         ? { typed: true, value: checked, issues: undefined }
-        : { typed: false, value: checked, issues: [first, ...rest] };
+        : ({ typed, value: checked, issues: [first, ...rest] } as Dataset);
     },
   });
 }

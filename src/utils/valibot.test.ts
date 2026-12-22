@@ -102,6 +102,18 @@ describe("valibot", () => {
     ]);
   });
 
+  it("runs the checks around a record whose values fail only their own", () => {
+    const names = v.pipe(
+      v.record(v.string(), v.pipe(v.number(), v.minValue(1))),
+      v.check((value) => !("nope" in value), "unknown name"),
+    );
+
+    expect(v.safeParse(names, { nope: 0 }).error?.message).toBe("nope: expected >=1; unknown name");
+    expect(v.safeParse(names, { nope: "0" }).error?.message).toBe(
+      "nope: expected number, received string",
+    );
+  });
+
   it("checks the other keys of objectWithRest", () => {
     const schema = v.objectWithRest(
       { limit: v.optional(v.number()) },
