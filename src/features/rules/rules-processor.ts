@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
-import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
 import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
@@ -40,6 +39,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { encodeToonRecords } from "../../utils/toon.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
 import {
   describeMalformedCodexReviewSection,
@@ -3078,9 +3078,7 @@ below, in addition to the built-in functions.`;
       return rule;
     });
 
-    const toonContent = encode({
-      rules,
-    });
+    const toonContent = encodeToonRecords({ name: "rules", records: rules });
     lines.push(toonContent);
 
     return lines.join("\n") + "\n\n";
