@@ -165,6 +165,7 @@ The `generate` command reads source files from one or more rulesync source trees
 | `--input-root <path>`       | **Deprecated.** Path to the PARENT directory of a `.rulesync/` source tree; kept for backward compatibility and expands internally to `--input-roots <path>/.rulesync`. Prefer `--input-roots`. Cannot be combined with it.                                                                                                                                                               | CWD                   |
 | `--dry-run`                 | Show what would change without writing files                                                                                                                                                                                                                                                                                                                                              | `false`               |
 | `--check`                   | Like `--dry-run` but exits with code 1 if files are not up to date                                                                                                                                                                                                                                                                                                                        | `false`               |
+| `--strict`                  | Exit with code 1 when a target you named skips a feature you named; other warnings do not change the exit code (see below)                                                                                                                                                                                                                                                                | `false`               |
 | `--global`                  | Generate for global (user-scope) configuration files                                                                                                                                                                                                                                                                                                                                      | `false`               |
 | `--simulate-commands`       | Generate simulated commands for tools that do not support them natively                                                                                                                                                                                                                                                                                                                   | `false`               |
 | `--simulate-subagents`      | Generate simulated subagents for tools that do not support them natively                                                                                                                                                                                                                                                                                                                  | `false`               |
@@ -173,6 +174,20 @@ The `generate` command reads source files from one or more rulesync source trees
 | `--retire-targets <tools>`  | Comma-separated list of tools the project no longer uses, or no longer uses the listed features for; deletes the outputs Rulesync manages for them (requires `--features`; see below)                                                                                                                                                                                                     | -                     |
 | `--watch, -w`               | Keep running and regenerate whenever rulesync source files change                                                                                                                                                                                                                                                                                                                         | `false`               |
 | `--config, -c <path>`       | Path to the configuration file to load (`rulesync.local.jsonc` next to it still overlays it)                                                                                                                                                                                                                                                                                              | `rulesync.jsonc`      |
+
+> **Note on `--strict`:** Without it, a target that cannot render a feature
+> (it does not support it, supports it only simulated, or only in the other
+> scope) is skipped with a warning, and `generate` still exits 0 with that
+> target's files missing. With `--strict` the run writes everything the other
+> targets can render, then exits 1 with one line per skipped target and feature,
+> for example `target 'agentsmd', feature 'commands': only supports simulated
+> 'commands'.`. Only a target you named skipping a feature you named counts:
+> targets or features that came only from `*` (`targets: ["*"]`, `-f "*"`) are
+> still warned about but never fail the run, and no other warning changes the
+> exit code. Under `--json` the pairs are in `error.details.skippedTargets`. With
+> `--watch`, `--strict` fails the first run at startup; later runs only log the
+> error and keep watching. The `generate` MCP tool takes the same `strict`
+> option, and `generate()` reports the pairs as `skippedTargets` on its result.
 
 > **Note on `--check` and shared root files:** A root file that several targets
 > write, such as `AGENTS.md`, is compared against its owner's output. The owner

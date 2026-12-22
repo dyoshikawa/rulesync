@@ -946,6 +946,20 @@ export class Config {
     return arrayTargets.filter((target): target is ToolTarget => target !== "*");
   }
 
+  /**
+   * Whether the user named both `target` and `feature`, as opposed to getting
+   * either from a `*` wildcard. `generate --strict` fails only on a skipped
+   * pair that is named, so `targets: ["*"]` never fails it.
+   */
+  public isNamedRequest({ target, feature }: { target: ToolTarget; feature: Feature }): boolean {
+    if (isRulesyncConfigTargetsObject(this.targets)) {
+      const value = this.targets[target];
+      if (!value) return false;
+      return Array.isArray(value) ? value.includes(feature) : isFeatureValueEnabled(value[feature]);
+    }
+    return this.targets.includes(target) && this.features.includes(feature);
+  }
+
   public getConfigFileTargets(): ToolTarget[] {
     return this.configFileTargets ?? this.getTargets();
   }

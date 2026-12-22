@@ -12,6 +12,7 @@ import {
   type RefusedWrite,
 } from "../lib/generate-plan.js";
 import {
+  formatSkippedTargets,
   formatSourceLoadFailure,
   generate,
   inspectInputRoots,
@@ -136,6 +137,12 @@ export const generateOptionsSchema = z.object({
    * itself still succeeds either way.
    */
   check: z.optional(z.boolean()),
+  /**
+   * Fail when a target you named skips a feature you named, naming both (CLI:
+   * `--strict`). Targets or features that came only from `*` do not count.
+   * The other targets' files are still written.
+   */
+  strict: z.optional(z.boolean()),
   /**
    * Tools the project no longer uses; deletes the outputs rulesync manages for
    * them (CLI: `--retire-targets`). Requires `features` and cannot be combined
@@ -266,6 +273,13 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
       const sourceLoadFailureMessage = formatSourceLoadFailure(generateResult);
       if (sourceLoadFailureMessage !== undefined) {
         throw new Error([sourceLoadFailureMessage, ...logger.getErrors()].join("\n"));
+      }
+
+      const skippedTargetsMessage = options.strict
+        ? formatSkippedTargets(generateResult)
+        : undefined;
+      if (skippedTargetsMessage !== undefined) {
+        throw new Error(skippedTargetsMessage);
       }
 
       return buildSuccessResponse({ generateResult, config, logger });
