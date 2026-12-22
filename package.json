@@ -82,8 +82,6 @@
     "typecheck": "tsgo --noEmit"
   },
   "dependencies": {
-    "@octokit/request-error": "7.1.2",
-    "@octokit/rest": "22.0.1",
     "chokidar": "6.0.1",
     "commander": "15.1.0",
     "globby": "17.0.0",

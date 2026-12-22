@@ -53,6 +53,25 @@ export type Logger = {
   debug(message: string, ...args: unknown[]): void;
 };
 
+const ignoreStreamError = (): void => {};
+
+/**
+ * Prints a line to stderr whatever the logging flags say, for code no logger
+ * reaches.
+ *
+ * The line is a courtesy, so a stderr that nobody reads any more must not end
+ * the process with an unhandled `EPIPE`. The console alone does not see to
+ * that: it ignores the error of the first failed write, not of the ones that
+ * follow, hence the listener, which stays for the rest of the process.
+ */
+export function printToStderr(line: string): void {
+  if (!process.stderr.listeners("error").includes(ignoreStreamError)) {
+    process.stderr.on("error", ignoreStreamError);
+  }
+  // oxlint-disable-next-line no-console
+  console.error(line);
+}
+
 /**
  * Formats a log line the way `console.warn` would, so a warning that is handed
  * back to a caller reads the same as the one that reaches a terminal.
