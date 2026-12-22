@@ -1,4 +1,4 @@
-import { ROVO_DIR } from "../../constants/rovodev-paths.js";
+import { ROVO_DIR, ROVO_PRODUCT_NAME, ROVO_TOOL_TARGET } from "../../constants/rovodev-paths.js";
 import { ROVO_CONFIG_SHARED_FILE_KEY } from "../shared/shared-config-gateway.js";
 import { RovodevMcp, type RovodevMcpLayout } from "./rovodev-mcp.js";
 
@@ -14,10 +14,10 @@ import { RovodevMcp, type RovodevMcpLayout } from "./rovodev-mcp.js";
  */
 export class RovoMcp extends RovodevMcp {
   protected static override readonly layout: RovodevMcpLayout = {
-    toolTarget: "rovo",
+    toolTarget: ROVO_TOOL_TARGET,
     dir: ROVO_DIR,
     configSharedFileKey: ROVO_CONFIG_SHARED_FILE_KEY,
-    productName: "Rovo CLI",
+    productName: ROVO_PRODUCT_NAME,
     alternateMcpFileName: undefined,
     globalMcpFileIsDefault: true,
     disablesServersByName: false,

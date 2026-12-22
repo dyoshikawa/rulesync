@@ -1,8 +1,8 @@
 import type { AiFileFromFileParams, AiFileParams, ValidationResult } from "../../types/ai-file.js";
-import type { PermissionsConfig } from "../../types/permissions.js";
+import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { Logger } from "../../utils/logger.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 
 export type ToolPermissionsFromRulesyncPermissionsParams = Omit<
   AiFileParams,
@@ -46,6 +46,18 @@ export abstract class ToolPermissions extends ToolFile {
     throw new Error("Please implement this method in the subclass.");
   }
 
+  /**
+   * The keys of this tool's `{tool}.permission` block a canonical category
+   * read back from the tool's files can carry rules of (see
+   * {@link PermissionCategoryScope}), so a re-import returns them to that
+   * block rather than to the shared one. By default the block names each
+   * category canonically and generate folds no block key into another
+   * category; a translator that does either overrides this.
+   */
+  static importedCategoryScope(category: string): PermissionCategoryScope {
+    return { overrideKey: category, foldedKeys: [] };
+  }
+
   validate(): ValidationResult {
     return { success: true, error: null };
   }
@@ -71,6 +83,43 @@ export abstract class ToolPermissions extends ToolFile {
    * translators do not need it.
    */
   abstract toRulesyncPermissions(params?: { logger?: Logger }): RulesyncPermissions;
+
+  /**
+   * What an import reads from this file once written: `toRulesyncPermissions`
+   * of the file as `fromFile` would load it. A translator whose `fromFile`
+   * reshapes the file before reading it (OpenCode V2) overrides this, so a
+   * generated file can be read back in memory (see
+   * `PermissionsProcessor.readBackGenerated`).
+   */
+  toImportedRulesyncPermissions(params?: { logger?: Logger }): RulesyncPermissions {
+    return this.toRulesyncPermissions(params);
+  }
+
+  /**
+   * The values of the tool's own block in `.rulesync/permissions.jsonc`
+   * (`existingBlock`) this file gives no reading of, because what they are
+   * generated into cannot be read back. An import keeps them instead of
+   * dropping them with the rest of the block. None by default.
+   */
+  getOverrideValuesNotRead(_params: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    return {};
+  }
+
+  /**
+   * The `deny` and `ask` rules `toRulesyncPermissions` writes to the shared
+   * block beyond what the tool's own rules say there, by category and
+   * pattern: restrictions the import adds so that the other tools do not get
+   * what the tool kept from itself (Amp's fail-closed reading of an entry the
+   * canonical model cannot carry, and its copies, counters and `ask` caps for
+   * files outside the project). The merge never lets one replace a stricter
+   * rule the document has on that pattern, nor counts it as a loosening.
+   * None by default.
+   */
+  getAddedRestrictions(): Record<string, Record<string, PermissionAction>> {
+    return {};
+  }
 
   protected toRulesyncPermissionsDefault({
     fileContent,

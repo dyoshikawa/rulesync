@@ -1437,6 +1437,81 @@ describe("HooksProcessor", () => {
       expect(json.hooks.sessionStart).toHaveLength(1);
     });
 
+    describe("a converted hook that does not meet the schema", () => {
+      const cursorHooksWith = (hooks: Record<string, unknown[]>) =>
+        new CursorHooks({
+          outputRoot: testDir,
+          relativeDirPath: ".cursor",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({ version: 1, hooks }),
+          validate: false,
+        });
+      const multiLineHook = {
+        command: "guard.sh\n",
+        prompt: "Check\nthe call",
+        timeout: "5",
+        failClosed: true,
+      };
+
+      it("is converted as written without the refusal, for fetch, which writes what it read", async () => {
+        const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
+
+        const [rulesyncHooks] = await processor.convertToolFilesToRulesyncFiles([
+          cursorHooksWith({ preToolUse: [{ ...multiLineHook, failClosed: "yes" }] }),
+        ]);
+
+        expect(rulesyncHooks).toBeInstanceOf(RulesyncHooks);
+        expect((rulesyncHooks as RulesyncHooks).getJson().hooks.preToolUse).toEqual([
+          { ...multiLineHook, failClosed: "yes" },
+        ]);
+      });
+
+      it("keeps its multi-line command and prompt and its string timeout for import and convert", async () => {
+        const processor = new HooksProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "cursor",
+          refuseNonBooleanFailClosed: true,
+        });
+
+        const [rulesyncHooks] = await processor.convertToolFilesToRulesyncFiles([
+          cursorHooksWith({ preToolUse: [multiLineHook] }),
+        ]);
+
+        expect((rulesyncHooks as RulesyncHooks).getJson().hooks.preToolUse).toEqual([
+          multiLineHook,
+        ]);
+      });
+
+      it.each([
+        { block: "shared hooks", event: "preToolUse" },
+        { block: "Cursor override", event: "cursorOnlyEvent" },
+      ])(
+        "is refused for import and convert when its failClosed is not a boolean, in the $block block",
+        async ({ event }) => {
+          const processor = new HooksProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget: "cursor",
+            refuseNonBooleanFailClosed: true,
+          });
+          const hooks = {
+            [event]: [
+              { command: "ok.sh", failClosed: false },
+              { command: "guard.sh", failClosed: 'true); console.log("INJECTED"); (0' },
+            ],
+          };
+
+          const conversion = processor.convertToolFilesToRulesyncFiles([cursorHooksWith(hooks)]);
+
+          await expect(conversion).rejects.toThrow(
+            // Rulesync prints the path with `/` on every platform.
+            `Invalid hooks in .cursor/hooks.json: the "failClosed" of a "${event}" hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
+          );
+        },
+      );
+    });
+
     it("should filter out non-ToolHooks files", async () => {
       const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
       const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles([

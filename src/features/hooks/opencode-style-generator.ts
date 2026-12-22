@@ -522,11 +522,14 @@ export type RunnableHandler = {
 /**
  * A hook's `timeout` in seconds, Claude Code's default of 600 when it sets none,
  * capped at what `setTimeout` can wait (larger values fire at once), and its
- * `failClosed` as written: unset is not `false`.
+ * `failClosed` as written: unset is not `false`. A `failClosed` of another type
+ * (from a config that never met the schema) is dropped rather than carried into
+ * generated plugin code.
  */
 export function hookTimingOf(def: { timeout?: number; failClosed?: boolean }) {
   const timeout = def.timeout !== undefined && def.timeout > 0 ? def.timeout : 600;
-  return { timeout: Math.min(timeout, 2_147_483), failClosed: def.failClosed };
+  const failClosed = typeof def.failClosed === "boolean" ? def.failClosed : undefined;
+  return { timeout: Math.min(timeout, 2_147_483), failClosed };
 }
 
 const FAIL_CLOSED_TOOL_LABELS = {
@@ -859,8 +862,10 @@ export function commandAndInputOf(handler: RunnableHandler): { command: string; 
 export function buildRunStatement(handler: RunnableHandler): string {
   const { command, input } = commandAndInputOf(handler);
   if (handler.payload?.name === "PreToolUse") {
-    // An unset `failClosed` is left out: the helper denies on a timeout unless it is `false`.
-    const failClosed = handler.failClosed === undefined ? "" : `, ${handler.failClosed}`;
+    // An unset `failClosed` is left out: the helper denies on a timeout unless
+    // it is `false`. Only a fixed literal is written, never the value itself.
+    const failClosed =
+      handler.failClosed === true ? ", true" : handler.failClosed === false ? ", false" : "";
     return `${PRE_TOOL_USE_RESULT_HELPER}(await __rulesyncRunCommand({ command: ${command}, input: ${input}, seconds: ${handler.timeout} })${failClosed});`;
   }
   const options = [

@@ -377,6 +377,18 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
     ]);
   });
 
+  it("orders a wildcard key by the V2 actions it matches, so its allow cannot override them", async () => {
+    const instance = await generate({
+      permission: { bash: { "rm *": "deny" }, "s*": { "*": "allow" } },
+    });
+
+    // V2 evaluates `bash` as `shell`, which `s*` matches.
+    expect(instance.getJson().permissions).toEqual([
+      { action: "s*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+    ]);
+  });
+
   it("orders the all-tools rules allow, ask, deny and warns that a carve-out is overridden", async () => {
     const logger = { warn: vi.fn() };
     const instance = await generate(
@@ -408,6 +420,160 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       { action: "*", resource: "src/**", effect: "allow" },
     ]);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("moves a category's own deny after a later looser rule it overlaps, with a warning", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: {
+          bash: { "rm *": "deny", "*": "allow" },
+          read: { ".env": "deny", "*": "allow" },
+        },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "shell", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: ".env", effect: "deny" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bash: rm *, read: .env"));
+  });
+
+  it("keeps a category's catch-all default and its exceptions in their authored order", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: {
+          bash: { "*": "deny", "git *": "allow" },
+          edit: { "src/**": "allow", "*": "deny" },
+        },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "shell", resource: "git *", effect: "allow" },
+      { action: "edit", resource: "src/**", effect: "allow" },
+      { action: "edit", resource: "*", effect: "deny" },
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("restates an all-tools restriction at the end of an opencode.permission category", async () => {
+    const instance = await generate({
+      permission: { "*": { ".env": "deny" }, read: { "*": "ask" } },
+      opencode: { permission: { read: { "*": "allow" } } },
+    });
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: ".env", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: ".env", effect: "deny" },
+    ]);
+  });
+
+  it("keeps the action of a single-action key no restated restriction can match", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: { "*": { ".env": "deny" }, read: { "*": "allow" } },
+        opencode: {
+          permission: {
+            todowrite: "allow",
+            question: "allow",
+            webfetch: "allow",
+            doom_loop: "allow",
+          },
+        },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: ".env", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: ".env", effect: "deny" },
+      { action: "todowrite", resource: "*", effect: "allow" },
+      { action: "question", resource: "*", effect: "allow" },
+      // V2 keeps webfetch's pattern rules, where `.env` matches no URL.
+      { action: "webfetch", resource: "*", effect: "allow" },
+      { action: "webfetch", resource: ".env", effect: "deny" },
+      { action: "doom_loop", resource: "*", effect: "allow" },
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("restates a `*` ask as a deny where the `*` key's own catch-all denies it", async () => {
+    const instance = await generate({
+      permission: { "*": { "*": "ask" }, read: { "**/*.md": "allow" } },
+      opencode: { permission: { "*": { "secrets/**": "ask", "*": "deny" } } },
+    });
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: "secrets/**", effect: "ask" },
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "read", resource: "**/*.md", effect: "allow" },
+      { action: "read", resource: "secrets/**", effect: "deny" },
+    ]);
+
+    const bareDeny = await generate({
+      permission: { "*": { "*.pem": "ask" } },
+      opencode: { permission: { "*": "deny", edit: { "src/**": "allow" } } },
+    });
+
+    expect(bareDeny.getJson().permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "edit", resource: "src/**", effect: "allow" },
+      { action: "edit", resource: "*.pem", effect: "deny" },
+    ]);
+  });
+
+  it("writes a `*` ask into shell as a deny under its catch-all deny", async () => {
+    const instance = await generate({
+      permission: { "*": { "*.env": "ask" }, bash: { "*": "deny" } },
+    });
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: "*.env", effect: "ask" },
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "shell", resource: "*.env", effect: "deny" },
+    ]);
+  });
+
+  it("writes the `*` action first when it is written after another key", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { "*": "allow" } },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('The all-tools "*" permission key was written after bash.'),
+    );
+
+    const sharedLast = await generate({
+      permission: { read: { "*": "allow" }, "*": { "*": "ask", ".env": "deny" } },
+    });
+
+    expect(sharedLast.getJson().permissions).toEqual([
+      { action: "*", resource: "*", effect: "ask" },
+      { action: "*", resource: ".env", effect: "deny" },
+      // The catch-all ask overrode read where it was written, so it still does.
+      { action: "read", resource: "*", effect: "ask" },
+      { action: "read", resource: ".env", effect: "deny" },
+    ]);
   });
 
   it("writes an opencode.permission.apply_patch key as the V2 edit action", async () => {

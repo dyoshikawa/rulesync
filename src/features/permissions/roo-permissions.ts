@@ -345,7 +345,8 @@ export class RooPermissions extends ToolPermissions {
     }
 
     // Native entries are command prefixes; see `importVscodeCommandLists` for
-    // how they are lowered into canonical globs without changing their reach.
+    // how they are lowered into canonical globs: a deny keeps at least its
+    // reach, and an allow never gains any.
     const rules = importVscodeCommandLists({
       allowed: toStringArray(settings[constructor.getAllowedCommandsKey()]),
       denied: toStringArray(settings[constructor.getDeniedCommandsKey()]),

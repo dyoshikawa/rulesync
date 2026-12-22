@@ -8802,6 +8802,36 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     expect(await fileExists(perRule)).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "does not rewrite a file outside the project through an orphaned root file's link in the --delete sweep",
+    async () => {
+      const outside = await setupTestDirectory();
+      try {
+        const outsideFile = join(outside.testDir, "AGENTS.md");
+        await writeFileContent(outsideFile, fencedAgentsMd);
+        await symlink(outsideFile, join(testDir, "AGENTS.md"));
+        for (const dryRun of [true, false]) {
+          const processor = new RulesProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget: "codexcli",
+            preserveUnmanagedContent: true,
+            dryRun,
+          });
+          const removed = await processor.removeOrphanAiFiles(
+            await processor.loadToolFiles({ forDeletion: true }),
+            [],
+          );
+          expect(removed).toBe(0);
+          expect(processor.getSweepWrites().paths).toEqual([]);
+        }
+        expect(await readFileContent(outsideFile)).toBe(fencedAgentsMd);
+      } finally {
+        await outside.cleanup();
+      }
+    },
+  );
+
   it("deletes an orphaned root file as a whole when the option is off", async () => {
     await writeFileContent(join(testDir, "AGENTS.md"), fencedAgentsMd);
     const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });

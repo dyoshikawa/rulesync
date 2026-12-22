@@ -278,6 +278,24 @@ describe("CrushPermissions", () => {
       );
     });
 
+    // The `rm*` an import adds beside a prefix deny `rm` reaches only commands
+    // such as `rmdir`, which Crush cannot name; `rm` is reported on its own.
+    it("does not report the prefix glob an import adds beside a whole-command deny", async () => {
+      const logger = createMockLogger();
+      const permissions = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          bash: { rm: "deny", "rm *": "deny", "rm*": "deny" },
+        }),
+        logger,
+      });
+
+      expect(permissions.getJson()).toEqual({ permissions: { blocked_commands: ["rm"] } });
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings.some((warning) => warning.includes('"rm*"'))).toBe(false);
+      expect(warnings.some((warning) => warning.includes("which is not a full deny"))).toBe(true);
+    });
+
     it("should withhold a safe command line that any deny or ask overlaps", async () => {
       const logger = createMockLogger();
       const permissions = await CrushPermissions.fromRulesyncPermissions({

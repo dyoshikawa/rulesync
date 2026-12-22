@@ -974,12 +974,18 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
 
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
 
-/**
- * The block a target that shares no output file reads: its own, or the one it
- * aliases (`rovo` reads `rovodev`).
- */
-function ownMcpBlockKey(toolTarget: string): string {
-  return MCP_BLOCK_KEY_ALIASES[toolTarget] ?? toolTarget;
+/** Targets that share the project-root `.mcp.json` with Claude Code. */
+function isProjectSharedRootMcpTarget(toolTarget: ToolTarget): boolean {
+  return (
+    toolTarget === "claudecode" ||
+    toolTarget === "claudecode-legacy" ||
+    toolTarget === "codebuddy" ||
+    toolTarget === "commandcode" ||
+    toolTarget === "qoder" ||
+    toolTarget === "qodercn" ||
+    toolTarget === "bb" ||
+    toolTarget === "copilot"
+  );
 }
 
 type McpTargetResolution = {
@@ -1006,7 +1012,8 @@ type McpTargetResolution = {
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
  * - `rovo` reads the `rovodev` block (Rovo CLI writes Rovo Dev's shape under
- *   `~/.rovo/`).
+ *   `~/.rovo/`), but `targets: ["rovodev"]` names only `rovodev`: to reach
+ *   `rovo`, name it explicitly or use `*`.
  * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
  *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
  *   mode only (their global files differ: `~/.claude.json`,
@@ -1032,15 +1039,7 @@ function resolveMcpTarget({
 }): McpTargetResolution {
   const isClaudecode = toolTarget === "claudecode" || toolTarget === "claudecode-legacy";
   const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
-  if (
-    !global &&
-    (isClaudecode ||
-      toolTarget === "codebuddy" ||
-      toolTarget === "commandcode" ||
-      isQoder ||
-      toolTarget === "bb" ||
-      toolTarget === "copilot")
-  ) {
+  if (!global && isProjectSharedRootMcpTarget(toolTarget)) {
     return {
       blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
       acceptedTargetNames: new Set([
@@ -1082,7 +1081,10 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  return { blockKeys: [ownMcpBlockKey(toolTarget)], acceptedTargetNames: new Set([toolTarget]) };
+  if (toolTarget === "rovo") {
+    return { blockKeys: ["rovodev"], acceptedTargetNames: new Set(["rovo"]) };
+  }
+  return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
 }
 
 /**

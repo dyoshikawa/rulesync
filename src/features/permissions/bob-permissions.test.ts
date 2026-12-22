@@ -518,7 +518,7 @@ describe("BobPermissions", () => {
 
       const permissions = await BobPermissions.fromFile({ outputRoot: testDir, global: true });
       expect(permissions.toRulesyncPermissions().getJson()).toEqual({
-        permission: { bash: { "git status": "allow", rm: "deny", "rm *": "deny" } },
+        permission: { bash: { "git status": "allow", rm: "deny", "rm *": "deny", "rm*": "deny" } },
         bob: { approval: { allowed_permissions: ["execute"] } },
       });
     });
@@ -545,9 +545,46 @@ describe("BobPermissions", () => {
 
       const permissions = await BobPermissions.fromFile({ outputRoot: testDir, global: true });
       expect(permissions.toRulesyncPermissions({ logger }).getJson().permission).toEqual({
-        bash: { "git status": "allow", "npm publish": "deny", "npm publish *": "deny" },
+        bash: {
+          "git status": "allow",
+          "npm publish": "deny",
+          "npm publish *": "deny",
+          "npm publish*": "deny",
+        },
       });
       expect(warnings(logger).join("\n")).toContain('"npm *", "*"');
+    });
+
+    // Bob matches a deny as a prefix of the command line, so `python` also
+    // blocks `python3 x.py`; the canonical rules must keep that reach.
+    it("imports a prefix deny that also covers commands continuing without a space", async () => {
+      await writeSettings(
+        testDir,
+        JSON.stringify({
+          approval: {
+            allowedExecutors: [
+              { toolId: "execute_command", approvedCommands: [], deniedCommands: ["python"] },
+            ],
+          },
+        }),
+      );
+
+      const permissions = await BobPermissions.fromFile({ outputRoot: testDir, global: true });
+      const imported = permissions.toRulesyncPermissions();
+      expect(imported.getJson().permission).toEqual({
+        bash: { python: "deny", "python *": "deny", "python*": "deny" },
+      });
+
+      // Generating back folds both globs into the literal deny, without a warning.
+      const logger = createMockLogger();
+      const regenerated = await BobPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: imported,
+        logger,
+      });
+      const entry = JSON.parse(regenerated.getFileContent()).approval.allowedExecutors[0];
+      expect(entry.deniedCommands).toEqual(["python"]);
+      expect(warnings(logger)).toEqual([]);
     });
 
     it("lifts the group switches into the bob override", async () => {

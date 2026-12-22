@@ -705,6 +705,46 @@ describe("E2E: hooks", () => {
     expect(importedContent).not.toContain("DEVIN_PLUGIN_ROOT");
   });
 
+  it.each([
+    {
+      target: "cursor",
+      // As Rulesync prints it, with `/` on every platform.
+      file: ".cursor/hooks.json",
+      content: {
+        version: 1,
+        hooks: { preToolUse: [{ command: "echo guard", failClosed: "true" }] },
+      },
+    },
+    {
+      target: "devin",
+      file: ".devin/hooks.v1.json",
+      content: {
+        PreToolUse: [
+          {
+            matcher: "exec",
+            hooks: [{ type: "command", command: "echo guard", fail_closed: "true" }],
+          },
+        ],
+      },
+    },
+  ])(
+    "should refuse to import a $target hook whose fail-closed flag is not a boolean, naming its file",
+    async ({ target, file, content }) => {
+      const testDir = getTestDir();
+      await writeFileContent(join(testDir, file), JSON.stringify(content));
+
+      await expect(
+        runImport({ target, features: "hooks", env: { NODE_ENV: "e2e" } }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(
+          `Invalid hooks in ${file}: the "failClosed" of a "preToolUse" hook is not a boolean. Set it to true or false`,
+        ),
+      });
+      expect(await fileExists(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH))).toBe(false);
+    },
+  );
+
   it("should generate kimi-code-plugin hooks into the kimi.plugin.json manifest", async () => {
     const testDir = getTestDir();
 

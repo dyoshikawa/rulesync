@@ -688,4 +688,49 @@ default_permissions = "rulesync"
       expect(content.permissions.deny).toContain("Read(.env)");
     });
   });
+
+  describe("readBackGenerated", () => {
+    it("reads back what a generate of the document gives", async () => {
+      const processor = new PermissionsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+
+      const readBack = await processor.readBackGenerated({
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.jsonc",
+          fileContent: JSON.stringify({ permission: { bash: { "rm *": "deny" } } }),
+        }),
+      });
+
+      expect(readBack?.permission).toEqual({ bash: { "rm *": "deny" } });
+    });
+
+    it("reports at debug level why it could not read back a generate", async () => {
+      const debugLogger = createMockLogger();
+      vi.spyOn(ClaudecodePermissions, "fromRulesyncPermissions").mockRejectedValue(
+        new Error("generate failed"),
+      );
+      const processor = new PermissionsProcessor({
+        logger: debugLogger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+
+      const readBack = await processor.readBackGenerated({
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.jsonc",
+          fileContent: JSON.stringify({ permission: { bash: { "rm *": "deny" } } }),
+        }),
+      });
+
+      expect(readBack).toBeUndefined();
+      expect(debugLogger.debug).toHaveBeenCalledWith(expect.stringContaining("generate failed"));
+    });
+  });
 });

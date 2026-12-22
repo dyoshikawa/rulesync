@@ -1,4 +1,4 @@
-import { symlink } from "node:fs/promises";
+import { lstat, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -12,6 +12,7 @@ import {
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   ensureDir,
   fileExists,
@@ -704,6 +705,62 @@ This is the test skill body content.`;
     );
     expect(importedContent).toContain("test skill body content");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "should keep a shared skill linked into .rulesync/skills working through an import",
+    async () => {
+      // The documented shared-skill setup: `.rulesync/skills/shared` links to a
+      // directory outside the project. Antigravity's import reads it to tell the
+      // skill from a command of the same name, and must not refuse it.
+      const testDir = getTestDir();
+      const outside = await setupTestDirectory();
+      try {
+        const sharedSkill = [
+          "---",
+          "name: shared",
+          'description: "A shared skill"',
+          'targets: ["*"]',
+          "---",
+          "Shared skill body.",
+        ].join("\n");
+        await writeFileContent(join(outside.testDir, "shared-skill", "SKILL.md"), sharedSkill);
+        await ensureDir(join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH));
+        await symlink(
+          join(outside.testDir, "shared-skill"),
+          join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "shared"),
+          "dir",
+        );
+        await writeFileContent(
+          join(testDir, ".rulesync", "commands", "shared.md"),
+          ["---", 'description: "A command of the same name"', "---", "Command body."].join("\n"),
+        );
+        await runGenerate({ target: "antigravity-ide", features: "skills,commands" });
+        const generatedPath = join(testDir, ".agents", "skills", "shared", "SKILL.md");
+        expect(await readFileContent(generatedPath)).toContain("Shared skill body.");
+
+        // Out of the test environment, so the CLI prints its warnings.
+        const { stdout, stderr } = await runImport({
+          target: "antigravity-ide",
+          features: "skills",
+          env: { NODE_ENV: "e2e" },
+        });
+
+        // The skill is read as a source, and import (as fetch) still does not
+        // write the tool's copy back through the link.
+        expect(`${stdout}${stderr}`).not.toContain("Not reading");
+        expect(stderr).toMatch(/Refusing to write ".*shared"/);
+        const linkPath = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "shared");
+        expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+        expect(await readFileContent(join(outside.testDir, "shared-skill", "SKILL.md"))).toBe(
+          sharedSkill,
+        );
+        await runGenerate({ target: "antigravity-ide", features: "skills,commands" });
+        expect(await readFileContent(generatedPath)).toContain("Shared skill body.");
+      } finally {
+        await outside.cleanup();
+      }
+    },
+  );
 
   it("should import a claudecode skill with a YAML-list argument-hint and keep going past a broken one", async () => {
     // Regression for a skill written the way the Claude Code docs show it

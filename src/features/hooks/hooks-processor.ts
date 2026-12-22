@@ -518,6 +518,30 @@ function emittedEventsWithHook(params: {
 }
 
 /**
+ * The first event, in the shared `hooks` block or in a tool's override block,
+ * with a definition whose `failClosed` is set to something other than a
+ * boolean. Converted hooks have not met the schema, so every level is checked.
+ */
+function eventWithNonBooleanFailClosed(config: HooksConfig): string | undefined {
+  const blocks = [config.hooks, ...Object.values(config).map((v) => isPlainObject(v) && v.hooks)];
+  for (const block of blocks) {
+    if (!isPlainObject(block)) continue;
+    for (const [eventName, defs] of Object.entries(block)) {
+      const invalid =
+        Array.isArray(defs) &&
+        defs.some(
+          (def) =>
+            isPlainObject(def) &&
+            def.failClosed !== undefined &&
+            typeof def.failClosed !== "boolean",
+        );
+      if (invalid) return eventName;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The capabilities an adapter built on the shared hooks converter already
  * declares in its converter config: the events it emits, the hook types it
  * keeps, and whether it writes the per-hook `enabled` flag. Reading them from
@@ -1826,7 +1850,18 @@ export class HooksProcessor extends FeatureProcessor {
     return this.global;
   }
   private readonly preserveUnownedHooks: boolean | undefined;
+  private readonly refuseNonBooleanFailClosed: boolean;
 
+  /**
+   * `refuseNonBooleanFailClosed` is for `rulesync import` and `rulesync
+   * convert`: a converted hook whose `failClosed` is not a boolean stops them
+   * with an error naming the tool file. `convert` hands the hooks straight to
+   * another tool's generator, without the schema check, and a generator drops
+   * such a `failClosed`, leaving the hook to the destination's default on a
+   * failure; `import` would be stopped by that check, but with an error that
+   * names neither the file nor the fix. `fetch` leaves it off: it writes what it
+   * read, for `generate` to refuse.
+   */
   constructor({
     outputRoot = process.cwd(),
     inputRoots,
@@ -1834,6 +1869,7 @@ export class HooksProcessor extends FeatureProcessor {
     global = false,
     dryRun = false,
     preserveUnownedHooks,
+    refuseNonBooleanFailClosed = false,
     logger,
   }: {
     outputRoot?: string;
@@ -1842,6 +1878,7 @@ export class HooksProcessor extends FeatureProcessor {
     global?: boolean;
     dryRun?: boolean;
     preserveUnownedHooks?: boolean;
+    refuseNonBooleanFailClosed?: boolean;
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1854,6 +1891,7 @@ export class HooksProcessor extends FeatureProcessor {
     this.toolTarget = result.data;
     this.global = global;
     this.preserveUnownedHooks = preserveUnownedHooks;
+    this.refuseNonBooleanFailClosed = refuseNonBooleanFailClosed;
   }
 
   async loadRulesyncFiles(): Promise<RulesyncFile[]> {
@@ -2257,7 +2295,18 @@ export class HooksProcessor extends FeatureProcessor {
     // Prefixed for the same reason as the generate direction: `rulesync import`
     // walks several targets, and the converter's warnings do not name one.
     const logger = withToolTargetPrefix({ logger: this.logger, toolTarget: this.toolTarget });
-    return hooks.map((h) => h.toRulesyncHooks({ logger }));
+    return hooks.map((h) => {
+      const rulesyncHooks = h.toRulesyncHooks({ logger });
+      const eventName = this.refuseNonBooleanFailClosed
+        ? eventWithNonBooleanFailClosed(rulesyncHooks.getJson())
+        : undefined;
+      if (eventName !== undefined) {
+        throw new Error(
+          `Invalid hooks in ${h.getRelativePathFromCwd()}: the "failClosed" of a ${quoteValueForWarning(eventName)} hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
+        );
+      }
+      return rulesyncHooks;
+    });
   }
 
   static getToolTargets({

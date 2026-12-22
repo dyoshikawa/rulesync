@@ -19,6 +19,7 @@ import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import type { FeatureCounts } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
+import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
 export type ConvertResult = FeatureCounts;
 
@@ -146,7 +147,20 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
   }
 
   const sourceProcessor = createProcessor({ toolTarget: fromTool, dryRun: false });
-  const sourceItems = await loadSource(sourceProcessor);
+  const global = config.getGlobal();
+  // Nothing linked out of the source tool's output root is read, so nothing
+  // from outside the project reaches the destination tools' files.
+  const sourceItems = await loadInsideOutputRoot({
+    outputRoot: resolveToolOutputRoot({
+      outputRoot: getOutputRoot(config),
+      toolTarget: fromTool,
+      global,
+    }),
+    global,
+    operation: "convert",
+    logger,
+    load: () => loadSource(sourceProcessor),
+  });
   if (sourceItems.length === 0) {
     logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
     return 0;
@@ -452,6 +466,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
+        refuseNonBooleanFailClosed: true,
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

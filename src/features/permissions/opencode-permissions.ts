@@ -12,6 +12,7 @@ import type {
   PermissionAction,
   PermissionsConfig,
 } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
@@ -21,6 +22,7 @@ import { isRecord, toRecord } from "../../utils/type-guards.js";
 import {
   lowerOpencodeV2Mcp,
   mergeOpencodeConfigValues,
+  opencodeV2PermissionKeysSharingAction,
   setOwnEntry,
   toOpencodeV2PermissionAction,
   toOpencodeV2PermissionRules,
@@ -32,19 +34,22 @@ import {
   opencodeMcpToolPermissionKey,
   sanitizeOpencodeMcpNamePart,
 } from "../shared/opencode-family-mcp-tool-keys.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  PERMISSION_MAP_ORDERED_KEYS,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import {
   orderIntegerLikeRestrictionsLast,
-  restateAllToolsRestrictionsLast,
+  orderLastMatchPermission,
 } from "./last-match-restate.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
-import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import {
-  collapseRulesToSingleAction,
-  hasPatternSpecificRules,
-  isStricterAction,
-  sortRulesByActionPriority,
-} from "./single-action-collapse.js";
+  collapseActionOnlyPermission,
+  OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+} from "./opencode-family-action-only.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
+import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
+import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
   ToolPermissions,
   type ToolPermissionsFromFileParams,
@@ -59,53 +64,6 @@ const OpencodePermissionSchema = z.union([
 type OpencodePermission = z.infer<typeof OpencodePermissionSchema>;
 
 /**
- * OpenCode permission keys whose schema accepts only a single action. Unlike
- * path/command-aware keys such as `bash` and `read`, these keys cannot express
- * per-pattern rules.
- *
- * @see https://opencode.ai/docs/agents/#permissions
- */
-const OPENCODE_ACTION_ONLY_PERMISSION_KEYS = new Set([
-  "webfetch",
-  "websearch",
-  "todowrite",
-  "question",
-  "doom_loop",
-]);
-
-function toOpencodePermission({
-  category,
-  value,
-  logger,
-}: {
-  category: string;
-  value: OpencodePermission;
-  logger?: Logger;
-}): OpencodePermission {
-  if (typeof value === "string" || !OPENCODE_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
-    return value;
-  }
-
-  // The implicit `ask` for a map without a catch-all keeps a narrow allowlist
-  // from expanding into blanket `allow` under OpenCode's scalar-only shape.
-  const action = collapseRulesToSingleAction({ rules: value });
-  if (action === undefined) {
-    logger?.warn(
-      `OpenCode's "${category}" permission accepts only a single action. Collapsed its empty pattern map to "deny" to avoid falling back to OpenCode's default allow behavior.`,
-    );
-    return "deny";
-  }
-
-  if (hasPatternSpecificRules(value)) {
-    logger?.warn(
-      `OpenCode's "${category}" permission accepts only a single action. Collapsed its pattern rules to "${action}" using deny > ask > allow precedence.`,
-    );
-  }
-
-  return action;
-}
-
-/**
  * OpenCode V2 matches `webfetch` / `websearch` against the URL / query, so
  * their pattern maps are kept as V2 rules; only an empty map still collapses
  * (to `deny`, rather than emitting no rule and falling through to OpenCode's
@@ -114,6 +72,13 @@ function toOpencodePermission({
  */
 const OPENCODE_V2_PATTERN_ACTION_KEYS = new Set(["webfetch", "websearch"]);
 
+/** The keys OpenCode V2 still collapses to a single action. */
+const OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS: ReadonlySet<string> = new Set(
+  [...OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS].filter(
+    (key) => !OPENCODE_V2_PATTERN_ACTION_KEYS.has(key),
+  ),
+);
+
 function collapsesInOpencodeV2({
   category,
   value,
@@ -121,7 +86,7 @@ function collapsesInOpencodeV2({
   category: string;
   value: OpencodePermission;
 }): boolean {
-  if (typeof value === "string" || !OPENCODE_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
+  if (typeof value === "string" || !OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
     return false;
   }
   return !OPENCODE_V2_PATTERN_ACTION_KEYS.has(category) || Object.keys(value).length === 0;
@@ -402,19 +367,20 @@ function toOrderedV2PermissionRules(
  */
 function toOpencodeSharedPermission({
   permission,
+  allToolsOverride,
   toolTarget,
-  allToolsOverridden,
-  respellIntegerLikeKeys,
   logger,
 }: {
   permission: PermissionsConfig["permission"];
+  /** `<target>.permission["*"]`, which `bash` honors too; see `honorAllToolsOnBash`. */
+  allToolsOverride: OpencodePermission | undefined;
   toolTarget: string;
-  allToolsOverridden: boolean;
-  respellIntegerLikeKeys: boolean;
   logger?: Logger;
 }): Record<string, Record<string, PermissionAction>> {
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
-  for (const [category, value] of Object.entries(honorAllToolsOnBash(permission))) {
+  for (const [category, value] of Object.entries(
+    honorAllToolsOnBash(permission, { allToolsOverride }),
+  )) {
     if (OPENCODE_UNSUPPORTED_PERMISSION_CATEGORIES.has(category)) {
       logger?.warn(
         `OpenCode has no permission key for the "${category}" category; its rules were skipped.`,
@@ -452,13 +418,7 @@ function toOpencodeSharedPermission({
       sharedPermission[key] = value;
     }
   }
-  return restateAllToolsRestrictionsLast({
-    sharedPermission,
-    toolTarget,
-    allToolsOverridden,
-    respellIntegerLikeKeys,
-    logger,
-  });
+  return sharedPermission;
 }
 
 const OpencodePermissionsConfigSchema = z.looseObject({
@@ -478,6 +438,27 @@ type OpencodePermissionsConfig = z.infer<typeof OpencodePermissionsConfigSchema>
 export class OpencodePermissions extends ToolPermissions {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
+
+  /**
+   * The block names a category by the OpenCode key generate writes it under
+   * (`task` for `agent`, `<server>_<tool>` for an MCP tool), and its value
+   * replaces that key's. In the V2 layout the other keys OpenCode V2 reads as
+   * the same action (`subagent` beside `task`, `write` beside `edit`) are
+   * written beside it and come back with it.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    const overrideKey =
+      toOpencodeMcpPermissionKey(category) ??
+      lookupOwn({ record: CANONICAL_TO_OPENCODE_PERMISSION_KEYS, key: category }) ??
+      category;
+    return {
+      overrideKey,
+      foldedKeys:
+        this.layout.configVersion === "v2"
+          ? opencodeV2PermissionKeysSharingAction(overrideKey)
+          : [],
+    };
+  }
 
   private readonly json: OpencodePermissionsConfig;
 
@@ -530,6 +511,20 @@ export class OpencodePermissions extends ToolPermissions {
     const parsed = overlays
       .map(({ config }): unknown => config)
       .reduce(mergeOpencodeConfigValues, parseJsonc(fileContent ?? "{}"));
+    return new this({
+      outputRoot,
+      relativeDirPath: basePaths.relativeDirPath,
+      relativeFilePath,
+      fileContent: JSON.stringify(this.toImportedJson(parsed), null, 2),
+      validate,
+    });
+  }
+
+  /**
+   * A config as `fromFile` loads it: for a V2 layout, the `permissions` array
+   * folded into the `permission` map (see `mergeV2PermissionRules`).
+   */
+  private static toImportedJson(parsed: unknown): Record<string, unknown> {
     const record = toRecord(parsed);
     // Read as an own property rather than through the prototype chain:
     // `jsonc-parser` assigns keys with `obj[key] = value`, so a literal
@@ -538,18 +533,29 @@ export class OpencodePermissions extends ToolPermissions {
     // block that the word "permission" never appears next to in the file.
     const v1Permission = Object.hasOwn(record, "permission") ? (record.permission ?? {}) : {};
     const { permissions: v2Rules, ...rest } = record;
-    const nextJson = {
+    return {
       ...rest,
       permission: this.mergeV2PermissionRules({ v1Permission, v2Rules }),
     };
+  }
 
-    return new this({
-      outputRoot,
-      relativeDirPath: basePaths.relativeDirPath,
-      relativeFilePath,
-      fileContent: JSON.stringify(nextJson, null, 2),
-      validate,
-    });
+  /**
+   * A generated config keeps OpenCode V2's `permissions` array, which only
+   * `fromFile` folds into the map `toRulesyncPermissions` reads.
+   */
+  override toImportedRulesyncPermissions(): RulesyncPermissions {
+    const ctor = this.constructor as typeof OpencodePermissions;
+    return new ctor({
+      outputRoot: this.getOutputRoot(),
+      relativeDirPath: this.getRelativeDirPath(),
+      relativeFilePath: this.getRelativeFilePath(),
+      fileContent: JSON.stringify(
+        ctor.toImportedJson(parseJsonc(this.getFileContent() || "{}")),
+        null,
+        2,
+      ),
+      validate: false,
+    }).toRulesyncPermissions();
   }
 
   /**
@@ -621,29 +627,40 @@ export class OpencodePermissions extends ToolPermissions {
     // Merge the shared canonical block with the OpenCode-only override. The
     // override wins per category, so an OpenCode-specific value (e.g. an
     // `external_directory` deny, or a `webfetch` value tuned only for OpenCode)
-    // replaces the shared entry without affecting other tools' outputs.
+    // replaces the shared entry without affecting other tools' outputs. The
+    // merge happens before the `*` restrictions are restated, so an override
+    // category gets them at its end too.
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
-    const sharedPermission = toOpencodeSharedPermission({
-      permission: rulesyncJson.permission ?? {},
+    const restated = orderLastMatchPermission({
+      sharedPermission: toOpencodeSharedPermission({
+        permission: rulesyncJson.permission ?? {},
+        allToolsOverride: Object.hasOwn(overridePermission, "*")
+          ? overridePermission["*"]
+          : undefined,
+        toolTarget: this.layout.toolTarget,
+        logger,
+      }),
+      overridePermission,
       toolTarget: this.layout.toolTarget,
-      allToolsOverridden: Object.hasOwn(overridePermission, "*"),
       // V2's `permissions` array keeps any order, so integer-like keys are
       // moved there as written instead (see `toOrderedV2PermissionRules`).
       respellIntegerLikeKeys: !isV2,
+      actionOnlyKeys: isV2
+        ? OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS
+        : OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+      // V2 matches the actions its keys are written as (`bash` as `shell`).
+      ...(isV2 && { matchedName: toOpencodeV2PermissionAction }),
       logger,
     });
 
     const permission: Record<string, OpencodePermission> = {};
-    for (const [category, value] of Object.entries({
-      ...sharedPermission,
-      ...overridePermission,
-    })) {
+    for (const [category, value] of Object.entries(restated)) {
       permission[category] =
         isV2 && !collapsesInOpencodeV2({ category, value })
           ? value
-          : toOpencodePermission({ category, value, logger });
+          : collapseActionOnlyPermission({ toolName: "OpenCode", category, value, logger });
     }
 
     // OpenCode V2 reads the V1 `permission` map too and applies it before the
@@ -676,6 +693,17 @@ export class OpencodePermissions extends ToolPermissions {
       }),
       validate: true,
     });
+  }
+
+  /**
+   * OpenCode 1.x and MiMo Code apply the last matching `permission` rule, in
+   * key order across keys and within each key, so a file holding the
+   * generated rules in another order is not up to date. OpenCode 2.x writes
+   * the ordered `permissions` array instead, which is compared in order
+   * anyway.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

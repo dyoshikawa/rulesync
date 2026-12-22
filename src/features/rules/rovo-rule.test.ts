@@ -89,4 +89,25 @@ describe("RovoRule", () => {
     expect(rule).toBeInstanceOf(RovoRule);
     expect(rule.getRelativeDirPath()).toBe(".rovo");
   });
+
+  it("should name Rovo CLI in its errors instead of Rovodev", () => {
+    const rulesyncRule = new RulesyncRule({
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "nested.md",
+      frontmatter: { root: false, targets: ["rovo"] },
+      body: "# Memory",
+    });
+
+    expect(() =>
+      RovoRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule, global: true }),
+    ).toThrow(/Rovo CLI non-root \(modular\) rules are only supported/);
+    expect(
+      RovoRule.getNonRootImportSkipWarning({
+        relativeFilePath: "AGENTS.md",
+        nonRootRelativeDirPath: ".rovo",
+      }),
+    ).toBe(
+      `Skipping reserved Rovo CLI path under modular-rules (import): ${join(".rovo", "AGENTS.md")}`,
+    );
+  });
 });

@@ -489,6 +489,58 @@ function measureJsoncWrite({ value, depth }: { value: unknown; depth: number }):
 }
 
 /**
+ * Whether editing `base` into `next` key by key leaves the keys in `next`'s
+ * order: the keys `base` already has stay where it has them, and new ones are
+ * appended after them.
+ */
+function editsKeepKeyOrder({
+  base,
+  next,
+}: {
+  base: Record<string, unknown>;
+  next: Record<string, unknown>;
+}): boolean {
+  const written = Object.keys(next).filter(
+    (key) => !isPrototypePollutionKey(key) && next[key] !== undefined,
+  );
+  const writtenSet = new Set(written);
+  const edited = [
+    ...Object.keys(base).filter((key) => writtenSet.has(key)),
+    ...written.filter((key) => !Object.hasOwn(base, key)),
+  ];
+  return edited.every((key, index) => key === written[index]);
+}
+
+/**
+ * What the two walkers do with a key `next` states: leave it, recurse into
+ * it, or write it whole (insert it, or replace the file's value). An object
+ * whose key order carries meaning (`ordered`) is recursed into only when
+ * editing it key by key leaves its keys in `next`'s order; otherwise it is
+ * written whole, even when its entries are the same.
+ */
+function decideJsoncEdit({
+  present,
+  previous,
+  value,
+  ordered,
+}: {
+  present: boolean;
+  previous: unknown;
+  value: unknown;
+  ordered: boolean;
+}):
+  | { kind: "unchanged" }
+  | { kind: "write" }
+  | { kind: "recurse"; base: Record<string, unknown>; next: Record<string, unknown> } {
+  if (isPlainObject(previous) && isPlainObject(value)) {
+    return !ordered || editsKeepKeyOrder({ base: previous, next: value })
+      ? { kind: "recurse", base: previous, next: value }
+      : { kind: "write" };
+  }
+  return present && isDeepStrictEqual(previous, value) ? { kind: "unchanged" } : { kind: "write" };
+}
+
+/**
  * How much {@link applyJsoncObjectEdits} would write, deciding each key
  * exactly the way it does — the two walk together, so a new case in one needs
  * the same case here. It reports both how many edits there would be and how
@@ -502,10 +554,15 @@ export function countJsoncEdits({
   base,
   next,
   depth,
+  orderedKeys = [],
+  keyOrderMatters = false,
 }: {
   base: Record<string, unknown>;
   next: Record<string, unknown>;
   depth: number;
+  /** See {@link applyJsoncObjectEdits}. */
+  orderedKeys?: readonly string[];
+  keyOrderMatters?: boolean;
 }): { edits: number; written: number } {
   let edits = 0;
   let written = 0;
@@ -517,13 +574,20 @@ export function countJsoncEdits({
       if (present) edits += 1;
       continue;
     }
-    if (isPlainObject(previous) && isPlainObject(value)) {
-      const nested = countJsoncEdits({ base: previous, next: value, depth: depth + 1 });
+    const ordered = keyOrderMatters || orderedKeys.includes(key);
+    const edit = decideJsoncEdit({ present, previous, value, ordered });
+    if (edit.kind === "unchanged") continue;
+    if (edit.kind === "recurse") {
+      const nested = countJsoncEdits({
+        base: edit.base,
+        next: edit.next,
+        depth: depth + 1,
+        keyOrderMatters: ordered,
+      });
       edits += nested.edits;
       written += nested.written;
       continue;
     }
-    if (present && isDeepStrictEqual(previous, value)) continue;
     edits += 1;
     written += measureJsoncWrite({ value, depth: depth + 1 });
   }
@@ -559,6 +623,8 @@ export function applyJsoncObjectEdits({
   path,
   options,
   leadingKeys,
+  orderedKeys = [],
+  keyOrderMatters = false,
 }: {
   text: string;
   base: Record<string, unknown>;
@@ -567,6 +633,16 @@ export function applyJsoncObjectEdits({
   options: JsoncModificationOptions;
   /** Root keys written in front of every other property when inserted. */
   leadingKeys: readonly string[];
+  /**
+   * Keys of `next` whose objects' key order carries meaning at every depth,
+   * such as a permission map a tool reads last-match-wins. Editing such an
+   * object key by key would keep the file's order for the keys it already
+   * has and append the new ones, so when that is not `next`'s order the
+   * object is replaced whole instead (losing the comments inside it only).
+   */
+  orderedKeys?: readonly string[];
+  /** Whether the key order of every object in `next` carries meaning. */
+  keyOrderMatters?: boolean;
 }): string {
   let result = text;
   for (const [key, value] of Object.entries(next)) {
@@ -582,19 +658,22 @@ export function applyJsoncObjectEdits({
       if (present) result = removeJsoncProperty({ text: result, path: [...path, key] });
       continue;
     }
-    if (isPlainObject(previous) && isPlainObject(value)) {
+    const ordered = keyOrderMatters || orderedKeys.includes(key);
+    const edit = decideJsoncEdit({ present, previous, value, ordered });
+    if (edit.kind === "unchanged") continue;
+    if (edit.kind === "recurse") {
       result = applyJsoncObjectEdits({
         text: result,
-        base: previous,
-        next: value,
+        base: edit.base,
+        next: edit.next,
         path: [...path, key],
         options,
         leadingKeys: [],
+        keyOrderMatters: ordered,
       });
       continue;
     }
     if (present) {
-      if (isDeepStrictEqual(previous, value)) continue;
       result = applyEdits(result, modify(result, [...path, key], value, options));
       continue;
     }

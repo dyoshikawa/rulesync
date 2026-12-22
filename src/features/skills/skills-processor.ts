@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
 import { CODEXCLI_OPENAI_YAML_RELATIVE_PATH } from "../../constants/codexcli-paths.js";
+import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   CURATED_SKILLS_FEATURE_SUBDIR,
   SKILLS_FEATURE_SUBDIR,
@@ -39,6 +40,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import { isReadRefused } from "../../utils/read-confinement.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import {
   isZedCommandSkillFile,
@@ -1629,6 +1631,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
         kind: "directory",
       });
       for (const dirName of candidateDirNames) {
+        // A skill whose SKILL.md a read confinement refuses (`import` and
+        // `convert` at project scope; see `read-confinement.ts`) is left out,
+        // reported by the confinement, rather than failing to load.
+        if (await isReadRefused(join(skillsDirPath, dirName, SKILL_FILE_NAME))) {
+          continue;
+        }
         if (
           !(await this.isOwnedSkillDir({
             factory,
