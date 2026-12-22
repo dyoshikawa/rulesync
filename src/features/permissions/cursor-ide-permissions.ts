@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import { CURSOR_DIR, CURSOR_IDE_PERMISSIONS_FILE_NAME } from "../../constants/cursor-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import type { PermissionsConfig } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";

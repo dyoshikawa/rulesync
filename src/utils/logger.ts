@@ -53,6 +53,25 @@ export type Logger = {
   debug(message: string, ...args: unknown[]): void;
 };
 
+const ignoreStreamError = (): void => {};
+
+/**
+ * Prints a line to stderr whatever the logging flags say, for code no logger
+ * reaches.
+ *
+ * The line is a courtesy, so a stderr that nobody reads any more must not end
+ * the process with an unhandled `EPIPE`. The console alone does not see to
+ * that: it ignores the error of the first failed write, not of the ones that
+ * follow, hence the listener, which stays for the rest of the process.
+ */
+export function printToStderr(line: string): void {
+  if (!process.stderr.listeners("error").includes(ignoreStreamError)) {
+    process.stderr.on("error", ignoreStreamError);
+  }
+  // oxlint-disable-next-line no-console
+  console.error(line);
+}
+
 /**
  * Formats a log line the way `console.warn` would, so a warning that is handed
  * back to a caller reads the same as the one that reaches a terminal.
@@ -465,8 +484,7 @@ export const fallbackLogger: Logger = {
   // Configures the default target rather than an adopted one. An adopted logger
   // belongs to the operation that handed it over and is configured by it; what
   // `wrapCommand` and `ConfigResolver` are keeping in sync here is where
-  // warnings go when nothing has been adopted — which is what `rulesync mcp
-  // --silent` leaves in place for the lifetime of the server.
+  // warnings go when nothing has been adopted.
   configure(options: { verbose: boolean; silent: boolean }): void {
     defaultFallbackTarget.configure(options);
   },

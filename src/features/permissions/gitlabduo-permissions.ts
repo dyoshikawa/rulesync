@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import { applyEdits, modify } from "jsonc-parser";
 
 import { GITLABDUO_DIR, GITLABDUO_SETTINGS_FILE_NAME } from "../../constants/gitlabduo-paths.js";
@@ -11,6 +10,7 @@ import type {
   PermissionsConfig,
 } from "../../types/permissions.js";
 import type { ToolFile } from "../../types/tool-file.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";

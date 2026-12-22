@@ -13,7 +13,7 @@
 | `skills`      | `https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/`      | `.rovodev/skills`, Agent Skills directories                                                                             |
 | `hooks`       | `https://support.atlassian.com/rovo/docs/rovo-dev-cli-commands/`                      | `/hooks` manages event hooks upstream; no page documents the config schema (blocked, #1986)                             |
 | `permissions` | `https://support.atlassian.com/rovo/docs/use-tools-in-rovo-dev-cli/`                  | Tool controls exist upstream                                                                                            |
-| Rovo CLI      | `https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta` | Rovo CLI (Beta) successor: `~/.rovodev` -> `~/.rovo` migration, `~/.rovo/mcp.json`; project folder undocumented (#4209) |
+| Rovo CLI      | `https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta` | Beta successor: `~/.rovodev` -> `~/.rovo`; `mcp.json`, `config.yml` (MCP + permissions); no project folder docs (#4209) |
 
 ## Client Anchors
 

@@ -68,6 +68,7 @@ When invoking `feature: "generate"` with `operation: "run"`, pass `generateOptio
 | `simulateSkills`    | `boolean`  | Generate simulated skills.                                                                                                                                   |
 | `dryRun`            | `boolean`  | Preview the run without writing or deleting anything.                                                                                                        |
 | `check`             | `boolean`  | Report whether the outputs are up to date without writing anything. Unlike the CLI, the call does not fail when changes are needed; read `upToDate` instead. |
+| `strict`            | `boolean`  | Fail when a target you named skips a feature you named (not one that came only from `*`). The other targets are still written.                               |
 | `retireTargets`     | `string[]` | Tools the project no longer uses; deletes the outputs rulesync manages for them. Requires `features` (not `"*"`) and cannot be combined with `targets`.      |
 | `outputRoots`       | `string[]` | Output root directories.                                                                                                                                     |
 | `inputRoots`        | `string[]` | Ordered rulesync source trees (each directly contains `rules/`, `skills/`, ...). Cannot be combined with `inputRoot`.                                        |

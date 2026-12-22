@@ -51,6 +51,29 @@ describe("MCP Generate Tools", () => {
       expect(result.success).toBe(true);
     });
 
+    it("should fail with strict when a requested target skips a feature", async () => {
+      await ensureDir(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH));
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+      );
+      await writeFileContent(
+        join(testDir, RULESYNC_RELATIVE_DIR_PATH, "commands", "hello.md"),
+        "---\ndescription: hi\n---\n\nHello.\n",
+      );
+      const options = {
+        targets: ["agentsmd", "claudecode"],
+        features: ["rules", "commands"],
+      };
+
+      const lenient = await executeGenerate(options);
+      const strict = await executeGenerate({ ...options, strict: true });
+
+      expect(lenient.success).toBe(true);
+      expect(strict.success).toBe(false);
+      expect(strict.error).toContain("target 'agentsmd', feature 'commands'");
+    });
+
     it("should report failure when a rulesync source cannot be loaded", async () => {
       await ensureDir(join(testDir, RULESYNC_RELATIVE_DIR_PATH));
       // `type` is constrained to a known transport list, so this source exists

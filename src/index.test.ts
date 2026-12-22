@@ -79,6 +79,7 @@ const mockGenerateResult: GenerateResult = {
   hasDiff: false,
   sourceLoadFailed: false,
   sourceLoadFailedFeatures: [],
+  skippedTargets: [],
   hasFailedRemoval: false,
   deletedPathsByFeature: {},
   keyOperationsByFeature: {},

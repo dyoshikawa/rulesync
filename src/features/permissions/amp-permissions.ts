@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   AMP_DIR,
   AMP_GLOBAL_DIR,
@@ -11,6 +9,7 @@ import {
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import type { ToolFile } from "../../types/tool-file.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { ConsoleLogger, type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";

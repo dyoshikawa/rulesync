@@ -1,4 +1,3 @@
-import { uniq } from "es-toolkit";
 import { dump } from "js-yaml";
 import {
   getNodeValue,
@@ -19,6 +18,7 @@ import {
 import { THEIA_MCP_SERVERS_KEY } from "../../constants/theia-paths.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import type { Feature } from "../../types/features.js";
+import { uniq } from "../../utils/array.js";
 import { type BoundedWalk, createBoundedWalk } from "../../utils/bounded-walk.js";
 import { structuredValuesEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
@@ -1942,11 +1942,12 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     },
   },
   // Rovo CLI's user config (`~/.rovo/config.yml`, global scope only): the same
-  // `mcp` block as Rovo Dev's, recomputed the same way.
+  // `mcp` and `toolPermissions` blocks as Rovo Dev's, recomputed the same way.
   [ROVO_CONFIG_SHARED_FILE_KEY]: {
     format: "yaml",
     features: {
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp"] },
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["toolPermissions"] },
     },
   },
   // OpenClaw's Gateway config (`~/.openclaw/openclaw.json`, JSON5): it also

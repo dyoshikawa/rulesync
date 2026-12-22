@@ -2024,7 +2024,7 @@ Broken YAML`,
     it.skipIf(process.platform === "win32")(
       "should report a nested skills directory whose name holds a backslash",
       async () => {
-        // globby 17 reports `back\\slash` under its own name, but Rulesync reads a
+        // The scan reports `back\\slash` under its own name, but Rulesync reads a
         // backslash as a path separator when it derives the skill's `paths`, which
         // would scope it to `back/slash`. The import refuses the root, and says
         // so rather than dropping the skills in it without a word.

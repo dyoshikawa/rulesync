@@ -44,6 +44,34 @@ describe("Config", () => {
     } as ConfigParams);
   };
 
+  describe("isNamedRequest", () => {
+    it("should be true for a named target and a named feature", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["commands"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+    });
+
+    it("should be false for a target that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["*"], features: ["commands"] });
+
+      expect(config.getTargets()).toContain("agentsmd");
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be false for a feature that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["*"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be true for a named target when only the feature is named in the object form", () => {
+      const config = createConfig({ targets: { agentsmd: ["rules", "commands"] } });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "hooks" })).toBe(false);
+    });
+  });
+
   describe("conflicting targets validation", () => {
     it("should throw error when claudecode and claudecode-legacy are both specified", () => {
       expect(() =>

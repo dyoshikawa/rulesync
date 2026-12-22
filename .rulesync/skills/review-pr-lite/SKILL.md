@@ -33,7 +33,7 @@ Run the following in parallel:
 
 Review the PR directly in this skill without calling any subagents.
 
-Focus on both of the following:
+Focus on all of the following:
 
 1. **Code Review**
    - Bugs or behavioral regressions
@@ -47,6 +47,23 @@ Focus on both of the following:
    - Secrets exposure
    - Unsafe file, network, shell, or deserialization behavior
    - Dependency or configuration changes that could weaken security
+
+3. **Dependency Policy Check**
+
+   Check the PR against the "Dependency Policy" in `CONTRIBUTING.md`, read from `origin/main` rather than from the PR, when it does any of the following:
+
+   - changes dependency fields, `scripts` or `pnpm` settings in `package.json`, or `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`, `patches/`, `mise.toml` or `.devcontainer/`;
+   - imports a package not used before, or adds code that downloads and runs one (`npx`, `pnpm dlx`, `curl`);
+   - adds or changes an action in `.github/`. Apply `github-actions-security.md` there too.
+
+   What to report:
+
+   - A new runtime dependency without the maintainer's agreement is a finding of severity `high`, even when its code is clean. Open the issue the PR cites and confirm that a maintainer (a repository owner or member) wrote the agreement; the PR's own claim is not enough. A maintainer's own PR needs the reasons in its description instead. Name the packages it adds, transitive ones included, and say what our own implementation would take.
+   - These count as a new dependency, not as a version update: a specifier, `overrides` or `catalog` entry, or lockfile resolution that points to another package (`npm:` alias), a git or tarball URL, or another registry; a package bundled into `dist`, including a `devDependency` that non-test code under `src/` imports; a library's source copied into the repository.
+   - Allowing a build script, or weakening `minimumReleaseAge` or the registry setting, is `high` unless a maintainer agreed to it.
+   - A new `devDependency` that is new or little used is `mid`.
+   - Code that replaces a library must keep generated output and safety checks the same. Ask for the comparison if the PR does not show one.
+   - A routine version update of a package already in use, from the same source, needs no agreement. Report as `low` any package it adds to the production install. Find them by comparing the PR's `pnpm-lock.yaml` with the one on `origin/main`, without switching the branch: `pnpm ls` would list the local tree instead.
 
 ## Step 3: Report Findings
 

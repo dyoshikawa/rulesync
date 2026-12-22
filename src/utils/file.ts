@@ -5,10 +5,8 @@ import {
   existsSync,
   lstatSync,
   openSync,
-  readdirSync,
   readlinkSync,
   realpathSync,
-  statSync,
   type Stats,
 } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -41,12 +39,11 @@ import {
   win32,
 } from "node:path";
 
-import { kebabCase } from "es-toolkit";
-import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
-
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { readGitignoreFiles, searchFiles } from "./file-search.js";
+import { kebabCase } from "./kebab-case.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
@@ -388,8 +385,8 @@ export async function ensureDir(dirPath: string): Promise<void> {
  * separator and no name can hold one).
  *
  * The project-wide nested scans (nested rule files, nested skills directories)
- * refuse such paths. Since globby 17 a glob reports the name as it is on disk,
- * but Rulesync still reads a backslash as a separator wherever it turns a path
+ * refuse such paths. A glob reports the name as it is on disk, but Rulesync
+ * itself reads a backslash as a separator wherever it turns a path
  * into POSIX form (`toPosixPath`), so `b\\ack/AGENTS.md` would be imported as the
  * subproject `b/ack` and written back there by the next generate: content
  * scoped to a location it was never found at.
@@ -416,12 +413,9 @@ export function relativePathHoldsBackslashName({
  *
  * Ignore rules come from the `.gitignore` files at and below `rootDir`; a parent
  * repository's rules are not consulted, so running against a subdirectory of a
- * repository only sees that subdirectory's own rules. That is why this asks
- * `isIgnoredByIgnoreFilesSync` for the `.gitignore` files rather than calling
- * `isGitIgnoredSync`: since globby 17 the latter also reads every `.gitignore`
- * above `rootDir` up to the repository root, so a project kept in a directory
- * its parent repository ignores (a scratch checkout under an ignored `tmp/`)
- * would have every nested path dropped.
+ * repository only sees that subdirectory's own rules. Otherwise a project kept
+ * in a directory its parent repository ignores (a scratch checkout under an
+ * ignored `tmp/`) would have every nested path dropped.
  *
  * `ownedDirPath` names a tool-owned directory (such as `.trae/rules`) whose
  * per-subdirectory copies are what the scan discovers. `rulesync gitignore`
@@ -431,9 +425,9 @@ export function relativePathHoldsBackslashName({
  *
  * `suppressErrors` skips directories the `.gitignore` scan cannot read, as
  * `findFilesByGlobs` does; pass it when the paths came from such a walk. It
- * also makes globby skip a `.gitignore` file it cannot read, which would then
- * leave that file's rules unapplied without a word, so each such file that
- * could have changed the outcome is named in a warning through `logger`.
+ * also skips a `.gitignore` file that cannot be read, which would then leave
+ * that file's rules unapplied without a word, so each such file that could have
+ * changed the outcome is named in a warning through `logger`.
  */
 export function filterOutPathsInGitIgnoredDirectories({
   rootDir,
@@ -454,11 +448,7 @@ export function filterOutPathsInGitIgnoredDirectories({
     return filePaths;
   }
 
-  // Without the `gitignore` option only the `.gitignore` files at and below
-  // `rootDir` are read; see the note above. Patterns ending in `.gitignore`
-  // do not follow symbolic links, as git does, so a pair of links such as
-  // `a -> ..` cannot keep the search running forever.
-  const isIgnored = isIgnoredByIgnoreFilesSync("**/.gitignore", { cwd: rootDir, suppressErrors });
+  const isIgnored = readGitignoreFiles({ rootDir, suppressErrors });
   const resolvedRoot = resolve(rootDir);
   const cache = new Map<string, boolean>();
 
@@ -507,12 +497,12 @@ export function filterOutPathsInGitIgnoredDirectories({
 /**
  * Warn about each `.gitignore` the filter above would have read for these
  * paths but cannot: one in an ancestor of a tested directory, at or below
- * `rootDir`, that globby searches (one that is not itself ignored, since
- * neither globby nor git looks inside an ignored directory). A tested
+ * `rootDir`, that is searched (one that is not itself ignored, since neither
+ * the search nor Git looks inside an ignored directory). A tested
  * directory's own `.gitignore` is left out: its rules cover what is below the
  * directory, never the directory itself, so they cannot change whether it is
- * ignored. Anything else, a missing file included, is what globby skips
- * quietly without `suppressErrors` too. Warned once per file, since a run
+ * ignored. Anything else, a missing file included, is skipped quietly without
+ * `suppressErrors` too. Warned once per file, since a run
  * filters once per tool target.
  */
 function warnAboutUnreadableGitignoreFiles({
@@ -1185,8 +1175,8 @@ function nativePathToPosix(filePath: string): string {
 }
 
 /**
- * The real file a path denotes, posix-separated so it compares against the globby results
- * that produce it. Two paths share an identity when they resolve to the very same file --
+ * The real file a path denotes, posix-separated so it compares against other resolved
+ * paths. Two paths share an identity when they resolve to the very same file --
  * a link beside its target, a link into a shared tree, or a cycle that walks back into an
  * ancestor and yields the same file forty levels down.
  */
@@ -1583,115 +1573,21 @@ function chooseRepresentative(candidates: string[], identity: string): string {
   });
 }
 
-/**
- * A `readdirSync` for one glob walk that reads a directory as empty when its real
- * path equals the real path of a directory above it in the same walk -- the loop
- * check `find -L` makes. Without it, globby follows a directory link cycle until the
- * kernel's ELOOP limit, and two links back to one directory (`a -> .`, `b -> .`)
- * double the walk at every level, so it never finishes in practice.
- *
- * Only ancestors are compared, not every directory seen: a link that aliases a
- * sibling (`aaa -> zzz`) is still walked, so both names reach the deduplication in
- * `findFilesByGlobs` and the real path can represent the file. A directory cut here
- * only repeats one the walk is already inside, so its files are still found under the
- * ancestor's path (a pattern that names the looping link itself, like `**\/loop/*.md`,
- * no longer matches through it), and every endless descent must repeat such a real
- * path, so the walk always ends without a depth cap.
- */
-function createCycleSafeReaddirSync(): typeof readdirSync {
-  const realPathByDir = new Map<string, string>();
-  const guarded = (dirPath: string, options?: unknown): unknown => {
-    const dir = resolve(dirPath);
-    let real: string | undefined;
-    try {
-      real = realpathSync.native(dir);
-    } catch {
-      // Leave an unresolvable directory to `readdirSync` and its own error.
-    }
-    if (real !== undefined) {
-      let child = dir;
-      let ancestor = dirname(dir);
-      while (ancestor !== child) {
-        if (realPathByDir.get(ancestor) === real) {
-          return [];
-        }
-        child = ancestor;
-        ancestor = dirname(ancestor);
-      }
-      realPathByDir.set(dir, real);
-    }
-    return readdirSync(dir, options as Parameters<typeof readdirSync>[1]);
-  };
-  return guarded as typeof readdirSync;
-}
-
-/**
- * The `fs` override for one glob walk, or nothing when the walk reads the
- * directories as they are. A new one per walk: the cycle check keeps the
- * directories of the walk it belongs to.
- */
-function walkFileSystem({
-  followSymbolicLinks,
-  skipDirectory,
-}: {
-  followSymbolicLinks: boolean;
-  skipDirectory: ((dirPath: string) => boolean) | undefined;
-}): { fs?: { readdirSync: typeof readdirSync; statSync: typeof statSync } } {
-  if (!followSymbolicLinks && skipDirectory === undefined) {
-    return {};
-  }
-  const cycleSafe = followSymbolicLinks ? createCycleSafeReaddirSync() : readdirSync;
-  return {
-    // `statSync` keeps globby's check that `cwd` is a directory, which it skips
-    // for a custom `fs` without one.
-    fs: {
-      readdirSync:
-        skipDirectory === undefined
-          ? cycleSafe
-          : createPruningReaddirSync({ skipDirectory, readdirSync: cycleSafe }),
-      statSync,
-    },
-  };
-}
-
-/**
- * A `readdirSync` for one glob walk that reads as empty every directory
- * `skipDirectory` turns down, so the walk neither reports anything below it nor
- * descends into it. `readdirSync` is the reader the walk would otherwise use.
- */
-function createPruningReaddirSync({
-  skipDirectory,
-  readdirSync: read,
-}: {
-  skipDirectory: (dirPath: string) => boolean;
-  readdirSync: typeof readdirSync;
-}): typeof readdirSync {
-  const guarded = (dirPath: string, options?: unknown): unknown => {
-    if (skipDirectory(resolve(dirPath))) {
-      return [];
-    }
-    return read(dirPath, options as Parameters<typeof readdirSync>[1]);
-  };
-  return guarded as typeof readdirSync;
-}
-
 export async function findFilesByGlobs(
   globs: string | string[],
   options: {
     /**
      * Directory in which relative patterns and relative `ignore` patterns are
      * evaluated. This is a starting point, not a containment boundary:
-     * callers must pass relative patterns without `..` when results must stay
-     * beneath this directory. Absolute patterns can escape it.
+     * callers must pass relative patterns when results must stay beneath this
+     * directory. Absolute patterns can escape it.
      */
     cwd?: string;
     type?: "file" | "dir" | "all";
     followSymbolicLinks?: boolean;
     /**
-     * Patterns to exclude, passed to globby's `ignore`. Prefer this over inline
-     * `!` patterns: globby rewrites a negative pattern that contains no glob
-     * metacharacter as cwd-relative, so an absolute `!/abs/path/file.md` silently
-     * matches nothing.
+     * Patterns to exclude from the results of every pattern, where an inline `!`
+     * pattern only covers the patterns before it.
      *
      * Match the form of the include patterns: when those are absolute, a
      * relative `ignore` such as `dist/**` silently excludes nothing. Either use
@@ -1700,7 +1596,7 @@ export async function findFilesByGlobs(
      */
     ignore?: string[];
     /**
-     * Include dot-prefixed files and directories, passed to globby's `dot`.
+     * Let `*` and `**` match dot-prefixed files and directories.
      * Off by default because discovery globs look for named config files, and a
      * hidden entry is far more likely to be editor or VCS noise than something
      * a tool reads. Turn it on where the contract is "carry this tree as it is"
@@ -1718,7 +1614,7 @@ export async function findFilesByGlobs(
     dot?: boolean;
     /**
      * Skip every directory the walk cannot read, not only ones rejected with
-     * `EACCES` / `EPERM`, by passing `suppressErrors` to fast-glob: errors such
+     * `EACCES` / `EPERM`: errors such
      * as `EMFILE`, `ELOOP` and `ENAMETOOLONG` are swallowed too. For walks over
      * a tree the user does not control, such as a whole project folder that
      * holds a Docker volume owned by root, nothing in an unreadable directory
@@ -1762,13 +1658,7 @@ export async function findFilesByGlobs(
     ? (dirPath: string): boolean =>
         isReadRefusedSync(dirPath) || (callerSkipDirectory?.(dirPath) ?? false)
     : callerSkipDirectory;
-  const globbyOptions =
-    type === "file"
-      ? { onlyFiles: true, onlyDirectories: false }
-      : type === "dir"
-        ? { onlyFiles: false, onlyDirectories: true }
-        : { onlyFiles: false, onlyDirectories: false };
-  // Normalize glob patterns to use forward slashes (required for globby on Windows)
+  // Patterns are posix-separated; ones joined with the native separator are accepted too.
   const normalizedGlobs = (Array.isArray(globs) ? globs : [globs]).map((g) =>
     g.replaceAll("\\", "/"),
   );
@@ -1776,36 +1666,17 @@ export async function findFilesByGlobs(
   // duplication (see issue #1707). Destructive discovery passes false and validates
   // real-path containment before deletion. Untrusted remote content is a separate code
   // path: git-client.ts (`walkDirectory`) skips symlinks entirely. A followed directory
-  // link that leads back above itself is not descended (see `createCycleSafeReaddirSync`).
-  // That check needs one walk per pattern: fast-glob runs every pattern's walk through
-  // the same `fs`, and a directory one pattern read must not count as an ancestor in
-  // another's walk. Each walk keeps the negative patterns that follow its pattern, which
-  // are the ones globby applies to it (an absolute negative pattern is still resolved
-  // against the positive patterns of its own walk only; prefer `ignore`). fast-glob also
-  // splits a single brace pattern whose alternatives have different bases, such as
-  // `{*.txt,sub/*.md}`, into walks that share the check; pass such alternatives as
-  // separate patterns instead.
-  const walks = followSymbolicLinks
-    ? normalizedGlobs.flatMap((pattern, index) =>
-        pattern.startsWith("!")
-          ? []
-          : [[pattern, ...normalizedGlobs.slice(index + 1).filter((g) => g.startsWith("!"))]],
-      )
-    : [];
-  const results = new Set(
-    (walks.length > 0 ? walks : [normalizedGlobs]).flatMap((patterns) =>
-      globbySync(patterns, {
-        absolute: true,
-        cwd,
-        followSymbolicLinks,
-        ...walkFileSystem({ followSymbolicLinks, skipDirectory }),
-        dot,
-        suppressErrors,
-        ...(ignore ? { ignore: ignore.map((pattern) => pattern.replaceAll("\\", "/")) } : {}),
-        ...globbyOptions,
-      }),
-    ),
-  );
+  // link that leads back above itself is not descended (see `file-search.ts`).
+  const results = searchFiles({
+    patterns: normalizedGlobs,
+    ...(ignore ? { ignore: ignore.map((pattern) => pattern.replaceAll("\\", "/")) } : {}),
+    ...(cwd === undefined ? {} : { cwd }),
+    type,
+    followSymbolicLinks,
+    dot,
+    suppressErrors,
+    skipDirectory,
+  });
   // Deduplicate by real file so that a file reached through several directory aliases is
   // read and re-emitted once -- and so that a thousand links to one file cost one read of
   // it, not a thousand. One path per file, chosen by `chooseRepresentative`.
@@ -1983,13 +1854,9 @@ async function dedupeNamesByFileIdentity(params: {
  * The immediate subdirectory names of `dirPath`, spelled the way the filesystem
  * spells them.
  *
- * A `*` glob cannot stand in for this. Globby reads a backslash as a path
- * separator, so a directory literally named `back\\slash` comes back as
- * `.../back/slash`, and the name recovered from that — `slash` — belongs to a
- * directory that does not exist. Whatever the caller does next with the name
- * then quietly misses the real directory: loading it, or sweeping it as an
- * orphan. Windows is not affected, since a backslash cannot appear in a name
- * there, which is what makes the glob look correct everywhere it is tested.
+ * The directory is read rather than globbed, so a name such as `back\\slash`
+ * can only come back as it is: a caller that loads or sweeps the entry never
+ * works with a name that belongs to no directory.
  *
  * Rejects if the directory cannot be read, so a root that is there but
  * unreadable is never mistaken for an empty one.
@@ -2041,11 +1908,7 @@ export async function listFileNames(
  * globbed.
  *
  * The recursive counterpart of {@link listFileNames}, and there for the same
- * reason: globby up to version 16 read a backslash as a path separator and
- * rewrote it in the paths it returned, so a file named `back\\slash.md` came
- * back as `back/slash.md` — a path that belongs to no file, under a name that
- * belongs to no file either. A walk keeps the name as it is on disk whatever
- * the glob library does with it.
+ * reason.
  *
  * A root that is not there is an empty root. A root that is there but cannot be
  * read is reported, so it is never mistaken for an empty one — as is a
@@ -2384,7 +2247,7 @@ export function validateOutputRoot(outputRoot: string): void {
 }
 
 /**
- * Converts a filename to kebab-case format using es-toolkit.
+ * Converts a filename to kebab-case format.
  * Useful for tools like Antigravity that require lowercase filenames with hyphens.
  *
  * @param filename - The filename to convert (e.g., "MyFile.md")
@@ -2400,7 +2263,6 @@ export function toKebabCaseFilename(filename: string): string {
   const extension = lastDotIndex > 0 ? filename.slice(lastDotIndex) : "";
   const nameWithoutExt = lastDotIndex > 0 ? filename.slice(0, lastDotIndex) : filename;
 
-  // Use es-toolkit's kebabCase for consistent conversion
   const kebabName = kebabCase(nameWithoutExt);
 
   return kebabName + extension;

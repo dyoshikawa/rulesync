@@ -1,7 +1,5 @@
 import { join, posix } from "node:path";
 
-import { Semaphore } from "es-toolkit/promise";
-
 import {
   FETCH_CONCURRENCY_LIMIT,
   formatMegabytes,
@@ -9,6 +7,7 @@ import {
   MAX_FILE_SIZE_MB,
 } from "../../constants/rulesync-paths.js";
 import type { GitHubFileEntry } from "../../types/fetch.js";
+import { Semaphore } from "../../utils/concurrency.js";
 import { formatError } from "../../utils/error.js";
 import {
   assertNoSymlinkBelowRoot,

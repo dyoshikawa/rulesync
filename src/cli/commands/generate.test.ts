@@ -1,4 +1,3 @@
-import { intersection } from "es-toolkit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ConfigResolver } from "../../config/config-resolver.js";
@@ -11,6 +10,7 @@ import { watchTargets } from "../../lib/watch.js";
 import { mockProcessorBase } from "../../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
+import { intersection } from "../../utils/array.js";
 import { directoryExists, fileExists } from "../../utils/file.js";
 import type { GenerateOptions } from "./generate.js";
 import { assertWatchModeCompatible, generateCommand } from "./generate.js";
@@ -32,7 +32,8 @@ vi.mock("../../lib/watch.js", async () => {
       .mockReturnValue({ close: vi.fn(async () => {}), ready: Promise.resolve() }),
   };
 });
-vi.mock("es-toolkit", () => ({
+vi.mock("../../utils/array.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/array.js")>()),
   intersection: vi.fn(),
 }));
 
@@ -75,6 +76,7 @@ describe("generateCommand", () => {
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getPreservedSkillNames: vi.fn().mockReturnValue([]),
+      isNamedRequest: vi.fn().mockReturnValue(true),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDryRun: vi.fn().mockReturnValue(false),
       getCheck: vi.fn().mockReturnValue(false),

@@ -298,6 +298,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        ".rovo/config.yml": [
+          "mcp",
+          "permissions",
+        ],
         ".rovodev/config.yml": [
           "mcp",
           "permissions",

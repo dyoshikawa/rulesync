@@ -180,7 +180,7 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
       fileNames: await listFileNames(rootDir),
       subdirectoryNames: await listSubdirectoryNames(rootDir),
       entryNames: await listDirectoryEntryNames(rootDir),
-      globbed: await findFilesByGlobs(join(rootDir, "**", "*.md")),
+      globbed: await findFilesByGlobs("**/*.md", { cwd: rootDir }),
       linkedDirExists: await directoryExists(join(rootDir, "out-dir")),
       linkedDirEntries: await listDirectoryEntryNames(join(rootDir, "out-dir")),
     }));
@@ -316,7 +316,7 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
             onRefused,
             operation: async () => ({
               plain: await readFileContentOrNull(join(rootLink, "plain.md")),
-              found: await findFilesByGlobs(join(rootLink, "sub", "**", "*.md")),
+              found: await findFilesByGlobs("**/*.md", { cwd: join(rootLink, "sub") }),
             }),
           }),
       );
@@ -436,7 +436,7 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
     await writeFileContent(join(outsideDir, "nested", "b.md"), "B\n");
 
     const { result, onRefused } = await confined(
-      async () => await findFilesByGlobs(join(rootDir, "**", "*.md")),
+      async () => await findFilesByGlobs("**/*.md", { cwd: rootDir }),
     );
 
     expect(result).toEqual([join(rootDir, "plain.md")]);

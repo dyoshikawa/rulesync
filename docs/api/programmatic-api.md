@@ -75,6 +75,12 @@ Generates configuration files for the specified targets and features.
 > before treating a run as successful. (Those features also keep their existing
 > generated files: `delete` skips their orphan sweep.)
 
+> **Skipped targets do not throw either.** A target you named that cannot render
+> a feature you named is skipped with a warning, and the result lists each one
+> in `skippedTargets` (skips that came only from a `*` wildcard are left out) as `{ target, feature, reason }`. The CLI's `--strict`
+> option turns a non-empty list into a non-zero exit; check the list yourself
+> before treating a run as complete.
+
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as
 `{ path, kind }` entries (`kind` is `"file"` or `"directory"`, `path` is

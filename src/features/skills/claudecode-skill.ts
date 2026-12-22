@@ -68,7 +68,7 @@ const CLAUDECODE_SKILLS_DIR_POSIX_PATH = CLAUDECODE_SKILLS_DIR_SEGMENTS.join("/"
  * build and vendoring directories at the project root, hidden directories other
  * than the `.claude` being matched -- and the two have to be kept in step.
  *
- * Saying them twice is what a second pass costs. globby matches its patterns
+ * Saying them twice is what a second pass costs. The scan matches its patterns
  * against the path it reports, before a `..` in it is folded away and before a
  * link in the path is resolved. A root reported at
  * `x/../node_modules/.claude/skills` would match none of the patterns and then
@@ -98,9 +98,8 @@ function excludedNestedScanSegment(segments: string[]): string | undefined {
  * A recursive glob cannot be swapped for a walk the way a flat one can, so the
  * path it hands back is checked instead, by resolving it rather than reading it.
  *
- * A directory name holding a backslash is refused first. globby up to 16 read
- * such a name as a path separator and reported `back\\slash` at `back/slash`;
- * globby 17 reports the name as it is, but Rulesync itself still reads a
+ * A directory name holding a backslash is refused first. The scan reports the
+ * name as it is, but Rulesync itself reads a
  * backslash as a separator wherever it turns a path into POSIX form -- the
  * `paths` glob `deriveNestedSkillPaths` derives would scope `back\\slash`'s
  * skills to `back/slash`, and `x\\..\\y` to `y`. Refusing the name keeps the
@@ -113,7 +112,7 @@ function excludedNestedScanSegment(segments: string[]): string | undefined {
  * project (through a `..` or a symbolic link the scan, which passes
  * `followSymbolicLinks: false`, never meant to reach), into a tree the scan
  * excludes, or onto something that is no `.claude/skills` directory at all.
- * With globby 17 the scan only reports real, unfollowed names, so none of these
+ * The scan only reports real, unfollowed names, so none of these
  * is expected to fire; they stay because the decision to read a directory into
  * version-controlled `.rulesync/` should not rest on how the scan spells paths.
  */

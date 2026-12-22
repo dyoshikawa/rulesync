@@ -572,6 +572,22 @@ describe("RulesyncPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
     });
 
+    it("should read the rovodev block for rovo and warn about a rovo block", () => {
+      const logger = createMockLogger();
+      const instance = makeInstance({
+        permission: { bash: { "*": "ask" } },
+        rovodev: { permission: { bash: { "*": "deny" } } },
+        rovo: { permission: { bash: { "*": "allow" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(effective.getJson().permission).toEqual({ bash: { "*": "deny" } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Author it under the "rovodev" key instead'),
+      );
+    });
+
     it("should alias hermesagent to the hermes override key", () => {
       const instance = makeInstance({
         permission: { bash: { "*": "ask" } },
@@ -1181,6 +1197,19 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     expect(merged.qoder).toEqual({ autoMode: { enabled: true } });
   });
 
+  it("keeps the shared rovodev block on a rovo import", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { rovodev: { permission: { bash: { "rm *": "deny" } } } },
+      imported: { permission: { bash: { "git *": "allow" }, read: { "*": "deny" } } },
+      toolTarget: "rovo",
+    });
+
+    expect(merged).toEqual({
+      permission: { read: { "*": "deny" } },
+      rovodev: { permission: { bash: { "rm *": "deny" } } },
+    });
+  });
+
   it("replaces imported categories wholesale and keeps the others", () => {
     const merged = RulesyncPermissions.mergeImportedJson({
       existing: {
@@ -1496,6 +1525,28 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       bash: { "*": "ask", "/home/u/.ssh/*": "deny" },
     });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('bash "/home/u/.ssh/*"'));
+  });
+
+  it("keeps a Rovo CLI bash deny after the default loosens without changing the shared block", () => {
+    const logger = createMockLogger();
+    const rovodev = { permission: { read: { "*": "allow" } } };
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: { permission: { "*": { "*": "ask" }, bash: { "*": "allow" } }, rovodev },
+      imported: {
+        permission: { "*": { "*": "ask" }, bash: { "*": "deny" }, read: { "*": "deny" } },
+      },
+      readBack: {
+        permission: { "*": { "*": "ask" }, bash: { "*": "ask" }, read: { "*": "allow" } },
+      },
+      toolTarget: "rovo",
+      logger,
+    });
+
+    expect(document).toEqual({
+      permission: { "*": { "*": "ask" }, bash: { "*": "deny" } },
+      rovodev: { permission: { read: { "*": "allow" } } },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('kept bash "*"'));
   });
 
   it("puts a kept restriction into the block key of its category", () => {

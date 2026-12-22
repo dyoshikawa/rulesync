@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join, resolve } from "node:path";
 
-import { intersection } from "es-toolkit";
-
 import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
@@ -44,6 +42,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { intersection } from "../utils/array.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
@@ -79,6 +78,18 @@ import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
 import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
+
+/**
+ * A target the user named, left out of a feature the user named, because it
+ * cannot render it in this run. A target or feature that only came from a `*`
+ * wildcard is warned about but not recorded here. Each one is also warned
+ * about as "... Skipping.".
+ */
+export type SkippedTarget = {
+  target: ToolTarget;
+  feature: Feature;
+  reason: string;
+};
 
 export type GenerateResult = {
   rulesCount: number;
@@ -120,6 +131,13 @@ export type GenerateResult = {
    * when `sourceLoadFailed` is false.
    */
   sourceLoadFailedFeatures: GenerationStepId[];
+  /**
+   * The named targets a named feature was skipped for because the target
+   * cannot render it (unsupported, simulated only, or the other scope only),
+   * in run order. Skips that came from a `*` wildcard are left out. Empty when
+   * every such pair was rendered. `generate --strict` fails on a non-empty list.
+   */
+  skippedTargets: SkippedTarget[];
   /**
    * True when the `--delete` orphan sweep (or `--retire-targets`) could not
    * delete a file or directory it decided on. Each one was warned about, and
@@ -175,6 +193,23 @@ export function formatSourceLoadFailure(
   }
 
   return `Some .rulesync source files could not be loaded, so ${result.sourceLoadFailedFeatures.join(", ")} could not be fully generated.`;
+}
+
+/**
+ * The message `generate --strict` fails with when a requested target was
+ * skipped for a requested feature, or `undefined` when nothing was skipped.
+ * The CLI and the MCP server share it so both name each target and feature.
+ */
+export function formatSkippedTargets(
+  result: Pick<GenerateResult, "skippedTargets">,
+): string | undefined {
+  if (result.skippedTargets.length === 0) {
+    return undefined;
+  }
+  const lines = result.skippedTargets.map(
+    ({ target, feature, reason }) => `  - target '${target}', feature '${feature}': ${reason}`,
+  );
+  return `Strict mode: ${result.skippedTargets.length} target/feature pair(s) you named were skipped, so their files were not generated:\n${lines.join("\n")}`;
 }
 
 async function processFeatureGeneration<T extends AiFile>(params: {
@@ -525,8 +560,22 @@ function warnUnsupportedTargets(params: {
   simulatedTargets?: ToolTarget[];
   featureName: Feature;
   logger: Logger;
+  skippedTargets?: SkippedTarget[];
 }): void {
-  const { config, supportedTargets, simulatedTargets = [], featureName, logger } = params;
+  const {
+    config,
+    supportedTargets,
+    simulatedTargets = [],
+    featureName,
+    logger,
+    skippedTargets,
+  } = params;
+  const skip = (target: ToolTarget, reason: string, hint: string): void => {
+    if (config.isNamedRequest({ target, feature: featureName })) {
+      skippedTargets?.push({ target, feature: featureName, reason });
+    }
+    logger.warn(`Target '${target}' ${reason}${hint} Skipping.`);
+  };
   let oppositeScopeTargets: ToolTarget[] = [];
   try {
     oppositeScopeTargets = getProcessorRegistryEntry(featureName).processor.getToolTargets({
@@ -543,17 +592,21 @@ function warnUnsupportedTargets(params: {
     if (!supportedTargets.includes(target) && config.getFeatures(target).includes(featureName)) {
       const simulateOption = SIMULATE_OPTION_MAP[featureName];
       if (simulateOption && simulatedTargets.includes(target)) {
-        logger.warn(
-          `Target '${target}' only supports simulated '${featureName}'. Use '${simulateOption}' to enable it. Skipping.`,
+        skip(
+          target,
+          `only supports simulated '${featureName}'.`,
+          ` Use '${simulateOption}' to enable it.`,
         );
       } else if (oppositeScopeTargets.includes(target)) {
         const supportedScope = config.getGlobal() ? "project" : "global";
         const retry = config.getGlobal() ? "without '--global'" : "with '--global'";
-        logger.warn(
-          `Target '${target}' supports the feature '${featureName}' only in ${supportedScope} scope. Re-run ${retry}. Skipping.`,
+        skip(
+          target,
+          `supports the feature '${featureName}' only in ${supportedScope} scope.`,
+          ` Re-run ${retry}.`,
         );
       } else {
-        logger.warn(`Target '${target}' does not support the feature '${featureName}'. Skipping.`);
+        skip(target, `does not support the feature '${featureName}'.`, "");
       }
     }
   }
@@ -1117,6 +1170,8 @@ async function generateInWriteLandingScope(params: {
   // the MCP server keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  // Filled by every place that warns about a target it skips.
+  const skippedTargets: SkippedTarget[] = [];
   // A feature without a source runs nothing, so it is left out of what an
   // adapter sharing a file with it sees as taking part (Takt ignore keeps the
   // `Read(...)` entries a running permissions step will reconcile).
@@ -1136,7 +1191,13 @@ async function generateInWriteLandingScope(params: {
     // target in global mode, so report it once here and skip the check;
     // `warnUnsupportedTargets` stays quiet about it.
     if (config.getGlobal() && isPackagingToolTarget(toolTarget)) {
-      logger.warn(`${formatPackagingTargetGlobalMessage(toolTarget)} Skipping.`);
+      const reason = formatPackagingTargetGlobalMessage(toolTarget);
+      logger.warn(`${reason} Skipping.`);
+      for (const feature of config.getFeatures(toolTarget)) {
+        if (config.isNamedRequest({ target: toolTarget, feature })) {
+          skippedTargets.push({ target: toolTarget, feature, reason });
+        }
+      }
       continue;
     }
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1154,35 +1215,28 @@ async function generateInWriteLandingScope(params: {
   // target sweeps a directory it shares with a target that has not run yet.
   const sweepPlan = createOrphanSweepPlan({ logger });
 
+  const stepParams = (id: GenerationStepId) => ({
+    config,
+    logger,
+    sweepPlan: sweepPlan.forFeature(id),
+    skippedTargets,
+  });
+
   const runners: Record<GenerationStepId, () => Promise<FeatureGenerateResult>> = {
-    ignore: () => generateIgnoreCore({ config, logger, sweepPlan: sweepPlan.forFeature("ignore") }),
-    mcp: () => generateMcpCore({ config, logger, sweepPlan: sweepPlan.forFeature("mcp") }),
-    models: () => generateModelsCore({ config, logger, sweepPlan: sweepPlan.forFeature("models") }),
-    commands: () =>
-      generateCommandsCore({ config, logger, sweepPlan: sweepPlan.forFeature("commands") }),
-    subagents: () =>
-      generateSubagentsCore({ config, logger, sweepPlan: sweepPlan.forFeature("subagents") }),
+    ignore: () => generateIgnoreCore(stepParams("ignore")),
+    mcp: () => generateMcpCore(stepParams("mcp")),
+    models: () => generateModelsCore(stepParams("models")),
+    commands: () => generateCommandsCore(stepParams("commands")),
+    subagents: () => generateSubagentsCore(stepParams("subagents")),
     skills: async () => {
-      skillsResult = await generateSkillsCore({
-        config,
-        logger,
-        sweepPlan: sweepPlan.forFeature("skills"),
-      });
+      skillsResult = await generateSkillsCore(stepParams("skills"));
       return skillsResult;
     },
-    hooks: () => generateHooksCore({ config, logger, sweepPlan: sweepPlan.forFeature("hooks") }),
-    permissions: () =>
-      generatePermissionsCore({ config, logger, sweepPlan: sweepPlan.forFeature("permissions") }),
-    checks: () => generateChecksCore({ config, logger, sweepPlan: sweepPlan.forFeature("checks") }),
-    workflows: () =>
-      generateWorkflowsCore({ config, logger, sweepPlan: sweepPlan.forFeature("workflows") }),
-    rules: () =>
-      generateRulesCore({
-        config,
-        logger,
-        sweepPlan: sweepPlan.forFeature("rules"),
-        skills: skillsResult?.skills,
-      }),
+    hooks: () => generateHooksCore(stepParams("hooks")),
+    permissions: () => generatePermissionsCore(stepParams("permissions")),
+    checks: () => generateChecksCore(stepParams("checks")),
+    workflows: () => generateWorkflowsCore(stepParams("workflows")),
+    rules: () => generateRulesCore({ ...stepParams("rules"), skills: skillsResult?.skills }),
   };
 
   const steps: GenerationStep[] = GENERATION_STEP_GRAPH.map((meta) => ({
@@ -1296,6 +1350,7 @@ async function generateInWriteLandingScope(params: {
     hasDiff,
     sourceLoadFailed: sourceLoadFailedFeatures.length > 0,
     sourceLoadFailedFeatures,
+    skippedTargets,
     hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
@@ -1581,9 +1636,10 @@ async function generateRulesCore(params: {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
   skills?: RulesyncSkill[];
 }): Promise<FeatureGenerateResult> {
-  const { config, logger, sweepPlan, skills } = params;
+  const { config, logger, sweepPlan, skills, skippedTargets } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -1592,7 +1648,13 @@ async function generateRulesCore(params: {
 
   const supportedTargets = RulesProcessor.getToolTargets({ global: config.getGlobal() });
   const toolTargets = intersection(config.getTargets(), supportedTargets);
-  warnUnsupportedTargets({ config, supportedTargets, featureName: "rules", logger });
+  warnUnsupportedTargets({
+    config,
+    supportedTargets,
+    featureName: "rules",
+    logger,
+    skippedTargets,
+  });
 
   const foldRootOverwriteWatch = createFoldRootOverwriteWatch({ logger });
   const sharedRootSelectionWatch = createSharedRootSelectionWatch({ logger });
@@ -1767,8 +1829,9 @@ async function generateIgnoreCore(params: {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
 }): Promise<FeatureGenerateResult> {
-  const { config, logger, sweepPlan } = params;
+  const { config, logger, sweepPlan, skippedTargets } = params;
 
   const global = config.getGlobal();
   const supportedIgnoreTargets = IgnoreProcessor.getToolTargets({ global });
@@ -1777,6 +1840,7 @@ async function generateIgnoreCore(params: {
     supportedTargets: supportedIgnoreTargets,
     featureName: "ignore",
     logger,
+    skippedTargets,
   });
 
   let totalCount = 0;
@@ -1856,6 +1920,7 @@ async function generateFileFeatureCore(params: {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
   featureName: Feature;
   supportedTargets: ToolTarget[];
   simulatedTargets?: ToolTarget[];
@@ -1869,6 +1934,7 @@ async function generateFileFeatureCore(params: {
     supportedTargets,
     simulatedTargets,
     createProcessor,
+    skippedTargets,
   } = params;
 
   let totalCount = 0;
@@ -1878,7 +1944,14 @@ async function generateFileFeatureCore(params: {
   let sourceLoadFailed = false;
 
   const toolTargets = intersection(config.getTargets(), supportedTargets);
-  warnUnsupportedTargets({ config, supportedTargets, simulatedTargets, featureName, logger });
+  warnUnsupportedTargets({
+    config,
+    supportedTargets,
+    simulatedTargets,
+    featureName,
+    logger,
+    skippedTargets,
+  });
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1923,6 +1996,7 @@ type FeatureCoreParams = {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
 };
 
 function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
@@ -2050,8 +2124,9 @@ async function generateSkillsCore(params: {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
 }): Promise<FeatureGenerateResult & { skills: RulesyncSkill[] }> {
-  const { config, logger, sweepPlan } = params;
+  const { config, logger, sweepPlan, skippedTargets } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -2070,6 +2145,7 @@ async function generateSkillsCore(params: {
     simulatedTargets: SkillsProcessor.getToolTargetsSimulated(),
     featureName: "skills",
     logger,
+    skippedTargets,
   });
   const preservedSkills = new PreservedSkillNames({ names: config.getPreservedSkillNames() });
 
@@ -2142,8 +2218,9 @@ async function generatePermissionsCore(params: {
   config: Config;
   logger: Logger;
   sweepPlan: OrphanSweepPlan;
+  skippedTargets?: SkippedTarget[];
 }): Promise<FeatureGenerateResult> {
-  const { config, logger, sweepPlan } = params;
+  const { config, logger, sweepPlan, skippedTargets } = params;
 
   const supportedPermissionsTargets = PermissionsProcessor.getToolTargets({
     global: config.getGlobal(),
@@ -2153,6 +2230,7 @@ async function generatePermissionsCore(params: {
     supportedTargets: supportedPermissionsTargets,
     featureName: "permissions",
     logger,
+    skippedTargets,
   });
 
   let totalCount = 0;

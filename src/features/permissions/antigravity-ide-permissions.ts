@@ -1,12 +1,11 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   ANTIGRAVITY_IDE_PERMISSIONS_DIR,
   ANTIGRAVITY_IDE_PERMISSIONS_FILE_NAME,
 } from "../../constants/antigravity-ide-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
