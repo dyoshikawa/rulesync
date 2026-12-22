@@ -480,7 +480,7 @@ async function prefetchSkillFileContents(params: {
   context: GithubPrefetchContext;
 }): Promise<void> {
   const { files, target, context } = params;
-  await prefetchFileContents({ files, target, context });
+  await prefetchFileContents({ files, target, context, skill: true });
   if (files.some((file) => posix.basename(file.path) !== SKILL_FILE_NAME)) {
     await withSemaphore(context.semaphore, () =>
       context.client.listExecutablePaths(target.parsed.owner, target.parsed.repo, target.ref),
@@ -579,6 +579,7 @@ async function prefetchGithubFiles(params: {
 }
 
 async function prefetchFileContents(params: {
+  skill?: boolean;
   files: GitHubFileEntry[];
   target: GithubPrefetchTarget;
   context: GithubPrefetchContext;
@@ -590,13 +591,20 @@ async function prefetchFileContents(params: {
     files
       .filter((file) => file.size <= MAX_FILE_SIZE)
       .map((file) =>
-        withSemaphore(context.semaphore, () =>
-          context.client.getFileContent(
-            target.parsed.owner,
-            target.parsed.repo,
-            file.path,
-            target.ref,
-          ),
+        withSemaphore<string | Buffer>(context.semaphore, () =>
+          params.skill
+            ? context.client.getFileBuffer({
+                owner: target.parsed.owner,
+                repo: target.parsed.repo,
+                file,
+                ref: target.ref,
+              })
+            : context.client.getFileContent(
+                target.parsed.owner,
+                target.parsed.repo,
+                file.path,
+                target.ref,
+              ),
         ),
       ),
   );
@@ -1004,7 +1012,7 @@ async function fetchRootLevelFallbackSkill(params: {
       continue;
     }
     const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(parsed.owner, parsed.repo, file.path, ref),
+      client.getFileBuffer({ owner: parsed.owner, repo: parsed.repo, file, ref }),
     );
     fetchedRootFiles.push({ remotePath: file.path, file: { relativePath: file.name, content } });
   }
@@ -1107,7 +1115,7 @@ async function fetchGithubSkillDir(params: {
   for (const file of files) {
     const relativeToSkill = file.path.substring(skillDir.path.length + 1);
     const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(parsed.owner, parsed.repo, file.path, ref),
+      client.getFileBuffer({ owner: parsed.owner, repo: parsed.repo, file, ref }),
     );
     fetchedFiles.push({ remotePath: file.path, file: { relativePath: relativeToSkill, content } });
   }

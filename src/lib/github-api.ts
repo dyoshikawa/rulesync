@@ -138,18 +138,44 @@ async function fetchFollowingRedirects(params: {
   }
 }
 
+/** A raw file can itself contain JSON. Only unwrap a GitHub file response. */
+function decodeFileResponse(bytes: Buffer): Buffer {
+  try {
+    const data: unknown = JSON.parse(bytes.toString("utf8"));
+    if (
+      isRecord(data) &&
+      data["type"] === "file" &&
+      data["encoding"] === "base64" &&
+      typeof data["content"] === "string"
+    ) {
+      return Buffer.from(data["content"], "base64");
+    }
+  } catch {
+    // Invalid JSON is still a valid skill asset.
+  }
+  return bytes;
+}
+
 /**
- * The body as its content type describes it: parsed JSON, or text. JSON that
+ * Read skill assets as bytes. Otherwise use the content type to read JSON or text. JSON that
  * does not parse is returned as text. `undefined` is a body that is neither, or
  * a response defined to have none, which is not the same as an empty file.
  */
-async function readBody(response: Response): Promise<unknown> {
+async function readBody(response: Response, fileSize?: number): Promise<unknown> {
   if (response.status === 204 || response.status === 205) {
     return undefined;
   }
 
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   const mediaType = contentType.split(";", 1)[0]?.trim() ?? "";
+
+  if (fileSize !== undefined) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    // A matching size means we already have the raw asset, even if its JSON
+    // looks exactly like a base64 contents response.
+    if (bytes.length === fileSize || mediaType !== "application/json") return bytes;
+    return decodeFileResponse(bytes);
+  }
 
   if (mediaType === "application/json") {
     const text = await response.text();
@@ -199,7 +225,11 @@ function describeNetworkError(error: unknown): string {
     : error.message;
 }
 
-async function send(params: { url: string; headers: Record<string, string> }): Promise<{
+async function send(params: {
+  url: string;
+  headers: Record<string, string>;
+  fileSize?: number;
+}): Promise<{
   body: unknown;
   requestId: string | null;
   error?: GitHubRequestError;
@@ -209,7 +239,7 @@ async function send(params: { url: string; headers: Record<string, string> }): P
     const { status } = response;
     const requestId = response.headers.get("x-github-request-id");
     if (response.ok) {
-      return { body: await readBody(response), requestId };
+      return { body: await readBody(response, params.fileSize), requestId };
     }
     // The status is worth reporting even when the body cannot be read.
     const body = await readBody(response).catch(() => "");
@@ -244,15 +274,19 @@ export async function requestGitHubApi(params: {
   /** The segments of the path. A value from outside is given with its name. */
   segments: readonly GitHubApiPathSegment[];
   query?: Readonly<Record<string, string | number | undefined>>;
-  /** Ask for the bytes of a file rather than its JSON description. */
-  raw?: boolean;
+  /** Request a raw file. Pass its listed size to read a skill asset as bytes. */
+  raw?: boolean | { fileSize: number };
 }): Promise<unknown> {
   const { baseUrl, token, segments, query, raw } = params;
   const path = buildPath({ segments, query });
-  const headers = buildHeaders({ token, raw });
+  const headers = buildHeaders({ token, raw: Boolean(raw) });
 
   const startedAt = Date.now();
-  const { body, requestId, error } = await send({ url: `${baseUrl}${path}`, headers });
+  const { body, requestId, error } = await send({
+    url: `${baseUrl}${path}`,
+    headers,
+    fileSize: typeof raw === "object" ? raw.fileSize : undefined,
+  });
   if (error) {
     const id = stripControlCharacters(requestId || "UNKNOWN");
     printToStderr(`GET ${path} - ${error.status} with id ${id} in ${Date.now() - startedAt}ms`);

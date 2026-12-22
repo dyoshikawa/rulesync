@@ -15,10 +15,12 @@ import {
   fileExists,
   listFilePathsRecursively,
   normalizePosixDirPath,
+  readFileBuffer,
   readFileContent,
   removeFileStrict,
   removeDirectoryStrict,
   toPosixPath,
+  writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
@@ -42,7 +44,7 @@ import {
 
 export type RemoteSkillFile = {
   relativePath: string;
-  content: string;
+  content: string | Buffer;
   /**
    * Whether the source records the file as executable (git mode `100755`, a
    * checked-out file with an execute bit, or a tar entry with one). A skill's
@@ -196,7 +198,7 @@ export async function checkLockedSkillsAreValid(params: {
       (await listFilePathsRecursively(skillDir, { includeHidden: true })).map(
         async (relativePath) => ({
           relativePath,
-          content: await readFileContent(join(skillDir, relativePath)),
+          content: await readFileBuffer(join(skillDir, relativePath)),
         }),
       ),
     );
@@ -634,7 +636,11 @@ export async function writeSkillAndComputeIntegrity(params: {
 
   for (const file of files) {
     const filePath = join(curatedDir, skillName, file.relativePath);
-    await writeFileContent(filePath, file.content);
+    if (typeof file.content === "string") {
+      await writeFileContent(filePath, file.content);
+    } else {
+      await writeFileBuffer(filePath, file.content);
+    }
     if (file.executable === true) {
       await applyFileMode(filePath, 0o755);
     }

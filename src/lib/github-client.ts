@@ -224,6 +224,29 @@ export class GitHubClient {
     }
   }
 
+  /** Keep arbitrary skill assets in their original encoding. */
+  async getFileBuffer(params: {
+    owner: string;
+    repo: string;
+    file: Pick<GitHubFileEntry, "path" | "size">;
+    ref?: string;
+  }): Promise<Buffer> {
+    const { owner, repo, file, ref } = params;
+    try {
+      const data = await this.requestContent({
+        owner,
+        repo,
+        path: file.path,
+        ref,
+        raw: { fileSize: file.size },
+      });
+      if (Buffer.isBuffer(data)) return data;
+      throw new GitHubClientError("Unexpected response format for file content");
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
   /**
    * Get raw file content from a repository
    */
@@ -452,7 +475,7 @@ export class GitHubClient {
     repo: string;
     endpoint: GitHubApiPathSegment[];
     query?: Record<string, string | number | undefined>;
-    raw?: boolean;
+    raw?: boolean | { fileSize: number };
   }): Promise<unknown> {
     const { owner, repo, endpoint, query, raw } = params;
     return requestGitHubApi({
@@ -475,7 +498,7 @@ export class GitHubClient {
     repo: string;
     path: string;
     ref?: string;
-    raw?: boolean;
+    raw?: boolean | { fileSize: number };
   }): Promise<unknown> {
     const { owner, repo, path, ref, raw } = params;
     const isRoot = path === "" || path === ".";

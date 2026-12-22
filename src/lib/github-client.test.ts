@@ -423,6 +423,56 @@ describe("GitHubClient", () => {
     });
   });
 
+  describe("getFileBuffer", () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+
+    it.each(["application/octet-stream", "image/png", "text/plain"])(
+      "preserves bytes served as %s",
+      async (contentType) => {
+        vi.spyOn(global, "fetch").mockResolvedValueOnce(
+          new Response(bytes, { headers: { "Content-Type": contentType } }),
+        );
+        const client = new GitHubClient();
+        expect(
+          await client.getFileBuffer({
+            owner: "owner",
+            repo: "repo",
+            file: { path: "logo.png", size: bytes.length },
+          }),
+        ).toEqual(bytes);
+      },
+    );
+
+    it("keeps a raw JSON asset byte for byte", async () => {
+      const asset = Buffer.from('{ "type": "file", "encoding": "base64", "content": "Zg==" }\n');
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(
+        new Response(asset, { headers: { "Content-Type": "application/json" } }),
+      );
+      const client = new GitHubClient();
+      expect(
+        await client.getFileBuffer({
+          owner: "owner",
+          repo: "repo",
+          file: { path: "asset.json", size: asset.length },
+        }),
+      ).toEqual(asset);
+    });
+
+    it("decodes the base64 contents response without converting it to text", async () => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(
+        Response.json({ type: "file", encoding: "base64", content: bytes.toString("base64") }),
+      );
+      const client = new GitHubClient();
+      expect(
+        await client.getFileBuffer({
+          owner: "owner",
+          repo: "repo",
+          file: { path: "logo.png", size: bytes.length },
+        }),
+      ).toEqual(bytes);
+    });
+  });
+
   describe("getFileContent", () => {
     it("should return raw file content", async () => {
       const fileContent = "# Hello World\n\nThis is a test file.";

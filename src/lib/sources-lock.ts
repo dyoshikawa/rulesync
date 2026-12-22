@@ -186,7 +186,9 @@ export async function writeLockFile(params: {
  * Compute a SHA-256 integrity hash for a skill's contents.
  * Takes a sorted list of [relativePath, content] pairs to produce a deterministic hash.
  */
-export function computeSkillIntegrity(files: Array<{ path: string; content: string }>): string {
+export function computeSkillIntegrity(
+  files: Array<{ path: string; content: string | Buffer }>,
+): string {
   const hash = createHash("sha256");
   // Sort by path for deterministic ordering
   const sorted = files.toSorted((a, b) => a.path.localeCompare(b.path));
