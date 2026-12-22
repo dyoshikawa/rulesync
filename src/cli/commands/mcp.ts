@@ -1,18 +1,17 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-
 import { createRulesyncMcpServer } from "../../mcp/server.js";
+import { serveStdio } from "../../mcp/stdio.js";
 import type { Logger } from "../../utils/logger.js";
 
 /**
- * MCP command that starts the MCP server
+ * MCP command that serves MCP over stdio until the client disconnects
  */
 export async function mcpCommand(logger: Logger, { version }: { version: string }): Promise<void> {
-  const server = createRulesyncMcpServer({ version });
+  // `warn` because it writes to stderr: stdout carries protocol messages only.
+  logger.warn("Rulesync MCP server started via stdio");
 
-  // Start server with stdio transport (for spawned processes)
-  logger.info("Rulesync MCP server started via stdio");
-
-  // The transport keeps reading stdin, so the process stays alive until the
-  // client closes the pipe.
-  await server.connect(new StdioServerTransport());
+  await serveStdio({
+    server: createRulesyncMcpServer({ version }),
+    input: process.stdin,
+    output: process.stdout,
+  });
 }
