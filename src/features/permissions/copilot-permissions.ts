@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_VSCODE_DIR,
   COPILOT_VSCODE_SETTINGS_FILE_NAME,
@@ -24,6 +22,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -259,7 +258,7 @@ const SANDBOX_KEY_PREFIX = "chat.agent.sandbox.";
  */
 const SANDBOX_LEAVES: readonly {
   path: readonly string[];
-  schema: z.ZodMiniType;
+  schema: v.GenericSchema;
   /** Maps a legacy value VS Code still accepts to the current shape on import. */
   normalize?: (value: unknown) => unknown;
 }[] = [
@@ -270,15 +269,15 @@ const SANDBOX_LEAVES: readonly {
     // `false` as "off" (`normalizeAgentSandboxEnabledValue`).
     normalize: (value) => (value === true ? "on" : value === false ? "off" : value),
   },
-  { path: ["network", "allowNetwork"], schema: z.boolean() },
-  { path: ["network", "allowLocalNetwork"], schema: z.boolean() },
-  { path: ["allowUnsandboxedCommands"], schema: z.boolean() },
-  { path: ["mcpServers"], schema: z.boolean() },
-  { path: ["lspServers"], schema: z.boolean() },
-  { path: ["credentials", "authenticategit"], schema: z.boolean() },
-  { path: ["credentials", "authenticategh"], schema: z.boolean() },
+  { path: ["network", "allowNetwork"], schema: v.boolean() },
+  { path: ["network", "allowLocalNetwork"], schema: v.boolean() },
+  { path: ["allowUnsandboxedCommands"], schema: v.boolean() },
+  { path: ["mcpServers"], schema: v.boolean() },
+  { path: ["lspServers"], schema: v.boolean() },
+  { path: ["credentials", "authenticategit"], schema: v.boolean() },
+  { path: ["credentials", "authenticategh"], schema: v.boolean() },
   { path: ["credentials", "envVars"], schema: CopilotSandboxCredentialEnvVarsSchema },
-  { path: ["fileSystem", "allowDevToolAccess"], schema: z.boolean() },
+  { path: ["fileSystem", "allowDevToolAccess"], schema: v.boolean() },
   {
     path: ["fileSystem", "userConfiguredPaths"],
     schema: CopilotSandboxUserConfiguredPathsSchema,
@@ -459,7 +458,7 @@ function readSandboxFromSettings(settings: Record<string, unknown>): CopilotSand
   const sandbox: Record<string, unknown> = {};
   for (const { path, schema, normalize } of SANDBOX_LEAVES) {
     const value = settings[sandboxKey(path)];
-    const parsed = schema.safeParse(normalize === undefined ? value : normalize(value));
+    const parsed = v.safeParse(schema, normalize === undefined ? value : normalize(value));
     if (!parsed.success) {
       continue;
     }

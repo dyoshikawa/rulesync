@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QWENCODE_MAX_OUTPUT_STYLE_NAME_LENGTH } from "../../constants/qwencode-paths.js";
 import {
   RULESYNC_RELATIVE_DIR_PATH,
@@ -23,6 +21,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { getGlobsStaticPrefix } from "../../utils/glob-static-prefix.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 
 /**
  * The `agentsmd.subprojectPath` value that asks for the path to be derived from
@@ -36,14 +35,14 @@ export const AUTO_SUBPROJECT_PATH = "auto";
 export const formatRulePaths = (rules: RulesyncRule[]): string =>
   rules.map((r) => join(r.getRelativeDirPath(), r.getRelativeFilePath())).join(", ");
 
-export const RulesyncRuleFrontmatterSchema = z.object({
-  root: z.optional(z.boolean()),
-  localRoot: z.optional(z.boolean()),
-  targets: z._default(RulesyncTargetsSchema, ["*"]),
-  description: z.optional(z.string()),
-  globs: z.optional(z.array(z.string())),
-  agentsmd: z.optional(
-    z.looseObject({
+export const RulesyncRuleFrontmatterSchema = v.object({
+  root: v.optional(v.boolean()),
+  localRoot: v.optional(v.boolean()),
+  targets: v.optional(RulesyncTargetsSchema, ["*"]),
+  description: v.optional(v.string()),
+  globs: v.optional(v.array(v.string())),
+  agentsmd: v.optional(
+    v.looseObject({
       // The directory whose nested `AGENTS.md` this non-root rule becomes, or
       // "auto" to derive it from `globs` (`["packages/api/**/*"]` → `packages/api`)
       // for this rule alone, regardless of the `deriveSubprojectPathFromGlobs`
@@ -51,14 +50,14 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // even when that option is on. `getFrontmatter()` only ever carries the
       // resolved directory; `getAuthoredFrontmatter()` keeps what was written.
       // @example "path/to/subproject"
-      subprojectPath: z.optional(z.string()),
+      subprojectPath: v.optional(v.string()),
     }),
   ),
-  claudecode: z.optional(
-    z.looseObject({
+  claudecode: v.optional(
+    v.looseObject({
       // Glob patterns for conditional rules (takes precedence over globs)
       // @example ["src/**/*.ts", "tests/**/*.test.ts"]
-      paths: z.optional(z.array(z.string())),
+      paths: v.optional(v.array(v.string())),
       // Route this non-root rule to a Claude Code surface of its own instead
       // of `.claude/rules/`, at project and global scope alike: `loop` →
       // `.claude/loop.md` (the default prompt of a bare `/loop`; several
@@ -66,33 +65,33 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // `.claude/output-styles/<rule file name>.md`.
       // @see https://code.claude.com/docs/en/scheduled-tasks#customize-the-default-prompt-with-loop-md
       // @see https://code.claude.com/docs/en/output-styles
-      channel: z.optional(z.enum(["loop", "output-style"])),
+      channel: v.optional(v.picklist(["loop", "output-style"])),
       // The output style's `name` frontmatter. Only read with
       // `channel: output-style`; Claude Code defaults it to the file name.
-      name: z.optional(z.string().check(z.trim(), z.minLength(1))),
+      name: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
       // The output style's `keep-coding-instructions` frontmatter: `true`
       // keeps Claude Code's built-in software-engineering instructions
       // alongside the style. Only read with `channel: output-style`.
-      "keep-coding-instructions": z.optional(z.boolean()),
+      "keep-coding-instructions": v.optional(v.boolean()),
     }),
   ),
-  codebuddy: z.optional(
-    z.looseObject({
+  codebuddy: v.optional(
+    v.looseObject({
       // Glob patterns for conditional rules, matched with `matchBase` enabled
       // (takes precedence over globs). CodeBuddy documents both the scalar and
       // the list form. @see https://www.codebuddy.ai/docs/cli/memory
       // @example ["src/**/*.ts", "tests/**/*.test.ts"]
-      paths: z.optional(z.union([z.string(), z.array(z.string())])),
+      paths: v.optional(v.union([v.string(), v.array(v.string())])),
       // Defaults to `true` upstream: `paths` only scopes a rule when
       // `alwaysApply: false` is set alongside it.
-      alwaysApply: z.optional(z.boolean()),
+      alwaysApply: v.optional(v.boolean()),
       // `false` stops CodeBuddy from loading the rule at all.
-      enabled: z.optional(z.boolean()),
-      description: z.optional(z.string()),
+      enabled: v.optional(v.boolean()),
+      description: v.optional(v.string()),
     }),
   ),
-  cline: z.optional(
-    z.looseObject({
+  cline: v.optional(
+    v.looseObject({
       // Cline's own on/off toggle for a non-root rule. Since Cline v4.1.26
       // switching a rule off in the UI writes `disabled: true` into the rule
       // file, and Cline treats `enabled: false` the same way. Both must be
@@ -100,138 +99,141 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // this section is written into the rule's frontmatter verbatim, except
       // `paths` / `alwaysApply` / `description`, which come from the canonical
       // `globs` and `description`.
-      disabled: z.optional(z.boolean()),
-      enabled: z.optional(z.boolean()),
+      disabled: v.optional(v.boolean()),
+      enabled: v.optional(v.boolean()),
     }),
   ),
-  continue: z.optional(
-    z.looseObject({
+  continue: v.optional(
+    v.looseObject({
       // Forces the rule on (`true`) or makes it depend on `globs` / `regex`
       // alone (`false`). Unset means "always-on unless `globs` are given".
       // @see https://docs.continue.dev/customize/deep-dives/rules
-      alwaysApply: z.optional(z.boolean()),
-      description: z.optional(z.string()),
+      alwaysApply: v.optional(v.boolean()),
+      description: v.optional(v.string()),
       // Continue accepts a single pattern or a list (takes precedence over globs).
-      globs: z.optional(z.union([z.string(), z.array(z.string())])),
+      globs: v.optional(v.union([v.string(), v.array(v.string())])),
       // Display name shown by Continue; defaults to the file name upstream.
-      name: z.optional(z.string()),
+      name: v.optional(v.string()),
       // Content regex(es): the rule is pulled in when a context file matches.
-      regex: z.optional(z.union([z.string(), z.array(z.string())])),
+      regex: v.optional(v.union([v.string(), v.array(v.string())])),
     }),
   ),
-  cursor: z.optional(
-    z.looseObject({
-      alwaysApply: z.optional(z.boolean()),
-      description: z.optional(z.string()),
-      globs: z.optional(z.array(z.string())),
+  cursor: v.optional(
+    v.looseObject({
+      alwaysApply: v.optional(v.boolean()),
+      description: v.optional(v.string()),
+      globs: v.optional(v.array(v.string())),
     }),
   ),
-  trae: z.optional(
-    z.looseObject({
+  trae: v.optional(
+    v.looseObject({
       // Overrides the `alwaysApply` value derived from `globs` / `description`
       // (e.g. `false` with neither set makes a rule apply only when referenced
       // with `#Rule`). @see https://docs.trae.ai/ide/rules?_lang=en
-      alwaysApply: z.optional(z.boolean()),
+      alwaysApply: v.optional(v.boolean()),
       // Trae's `scene` field; `git_message` makes the rule also apply when
       // Trae generates a Git commit message.
-      scene: z.optional(z.string()),
+      scene: v.optional(v.string()),
     }),
   ),
-  copilot: z.optional(
-    z.looseObject({
+  copilot: v.optional(
+    v.looseObject({
       // `cloud-agent` is the current documented value; `coding-agent` is a deprecated alias.
-      excludeAgent: z.optional(
-        z.union([z.literal("code-review"), z.literal("cloud-agent"), z.literal("coding-agent")]),
+      excludeAgent: v.optional(
+        v.union([v.literal("code-review"), v.literal("cloud-agent"), v.literal("coding-agent")]),
       ),
       // Display name shown in the VS Code UI for an `*.instructions.md` file.
       // https://code.visualstudio.com/docs/agent-customization/custom-instructions
-      name: z.optional(z.string()),
+      name: v.optional(v.string()),
     }),
   ),
-  antigravity: z.optional(
-    z.looseObject({
-      trigger: z.optional(z.string()),
-      globs: z.optional(z.array(z.string())),
+  antigravity: v.optional(
+    v.looseObject({
+      trigger: v.optional(v.string()),
+      globs: v.optional(v.array(v.string())),
     }),
   ),
-  aiassistant: z.optional(
-    z.looseObject({
+  aiassistant: v.optional(
+    v.looseObject({
       // Rule type written to the `apply:` metadata line of
       // `.aiassistant/rules/*.md`: always | manually | by model decision |
       // by file patterns | off. Unset means "derive it from `globs` and
       // `description`"; any other string is written verbatim (forward compat).
-      apply: z.optional(z.string()),
+      apply: v.optional(v.string()),
     }),
   ),
-  devin: z.optional(
-    z.looseObject({
+  devin: v.optional(
+    v.looseObject({
       // Activation mode: always_on | glob | manual | model_decision
-      trigger: z.optional(z.string()),
-      globs: z.optional(z.array(z.string())),
-      description: z.optional(z.string()),
+      trigger: v.optional(v.string()),
+      globs: v.optional(v.array(v.string())),
+      description: v.optional(v.string()),
     }),
   ),
-  qoder: z.optional(
-    z.looseObject({
+  qoder: v.optional(
+    v.looseObject({
       // Activation mode: always_on | glob | manual | model_decision (string
       // for forward compatibility). Unset means "derive it from `globs`".
       // @see https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory
-      trigger: z.optional(z.string()),
+      trigger: v.optional(v.string()),
       // Glob patterns for `trigger: glob` (takes precedence over globs).
-      glob: z.optional(z.union([z.string(), z.array(z.string())])),
-      description: z.optional(z.string()),
+      glob: v.optional(v.union([v.string(), v.array(v.string())])),
+      description: v.optional(v.string()),
       // `output-style` writes this non-root rule as a custom output style,
       // `.qoder/output-styles/<rule file name>.md`, at project and global
       // scope, instead of a `.qoder/rules/` topic rule.
       // @see https://docs.qoder.com/cli/output-styles
-      channel: z.optional(z.enum(["output-style"])),
+      channel: v.optional(v.picklist(["output-style"])),
       // The output style's `name` frontmatter. Only read with
       // `channel: output-style`; Qoder defaults it to the file name.
-      name: z.optional(z.string().check(z.trim(), z.minLength(1))),
+      name: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
     }),
   ),
-  qwencode: z.optional(
-    z.looseObject({
+  qwencode: v.optional(
+    v.looseObject({
       // `output-style` writes this non-root rule as a custom output style,
       // `.qwen/output-styles/<rule file name>.md`, at project and global
       // scope, instead of a `.qwen/rules/` context rule.
       // @see https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/output-styles.md
-      channel: z.optional(z.enum(["output-style"])),
+      channel: v.optional(v.picklist(["output-style"])),
       // The output style's `name` frontmatter. Only read with
       // `channel: output-style`; Qwen Code defaults it to the file name and
       // skips a name longer than 64 characters.
-      name: z.optional(
-        z
-          .string()
-          .check(z.trim(), z.minLength(1), z.maxLength(QWENCODE_MAX_OUTPUT_STYLE_NAME_LENGTH)),
+      name: v.optional(
+        v.pipe(
+          v.string(),
+          v.trim(),
+          v.minLength(1),
+          v.maxLength(QWENCODE_MAX_OUTPUT_STYLE_NAME_LENGTH),
+        ),
       ),
       // The output style's `keep-coding-instructions` frontmatter: `true`
       // keeps the built-in software-engineering guidance alongside the style.
       // Only read with `channel: output-style`.
-      "keep-coding-instructions": z.optional(z.boolean()),
+      "keep-coding-instructions": v.optional(v.boolean()),
     }),
   ),
-  augmentcode: z.optional(
-    z.looseObject({
-      type: z.optional(z.string()),
-      description: z.optional(z.string()),
+  augmentcode: v.optional(
+    v.looseObject({
+      type: v.optional(v.string()),
+      description: v.optional(v.string()),
     }),
   ),
-  kiro: z.optional(
-    z.looseObject({
+  kiro: v.optional(
+    v.looseObject({
       // Steering inclusion mode: always | fileMatch | manual | auto (string for forward compat).
-      inclusion: z.optional(z.string()),
+      inclusion: v.optional(v.string()),
       // Glob(s) used when `inclusion: fileMatch`. Kiro accepts a single string or
       // a YAML array of globs.
-      fileMatchPattern: z.optional(z.union([z.string(), z.array(z.string())])),
+      fileMatchPattern: v.optional(v.union([v.string(), v.array(v.string())])),
       // Companion fields required by `inclusion: auto`: Kiro auto-includes the
       // steering file when a request matches `description` (skill-like), keyed by `name`.
-      name: z.optional(z.string()),
-      description: z.optional(z.string()),
+      name: v.optional(v.string()),
+      description: v.optional(v.string()),
     }),
   ),
-  pi: z.optional(
-    z.looseObject({
+  pi: v.optional(
+    v.looseObject({
       // Route this rule's body to Pi's *append* system-prompt file
       // (`.pi/APPEND_SYSTEM.md`, global `~/.pi/agent/APPEND_SYSTEM.md`) instead of
       // folding it into `AGENTS.md`. Only "append" is supported: Pi's other
@@ -239,7 +241,7 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // entirely (silently disabling Pi's own tool instructions), which is a
       // hazard rulesync deliberately does not emit and leaves hand-authored.
       // See docs/reference/file-formats.md.
-      systemPrompt: z.optional(z.enum(["append"])),
+      systemPrompt: v.optional(v.picklist(["append"])),
       // Emit the root context file as `AGENTS.override.md` instead of
       // `AGENTS.md`. Pi tries `AGENTS.override.md` first in every directory it
       // scans, so it deterministically wins over a sibling `AGENTS.md` or
@@ -247,11 +249,11 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // the root decides for the whole Pi output, and the flag on a non-root
       // rule alone is ignored with a warning (folded bodies must land in the
       // file Pi actually reads).
-      contextFile: z.optional(z.enum(["override"])),
+      contextFile: v.optional(v.picklist(["override"])),
     }),
   ),
-  roo: z.optional(
-    z.looseObject({
+  roo: v.optional(
+    v.looseObject({
       // Route this rule to a mode-specific directory (`.roo/rules-{mode}/`,
       // global `~/.roo/rules-{mode}/`) instead of the mode-agnostic
       // `.roo/rules/`. Roo Code and Zoo Code load a mode's directory INSTEAD of
@@ -259,16 +261,16 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // scoped to a single custom mode. Shared by the `roo` and `zoocode`
       // targets, which write the same `.roo/` tree.
       // https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/src/core/prompts/sections/custom-instructions.ts
-      mode: z.optional(z.string()),
+      mode: v.optional(v.string()),
     }),
   ),
-  takt: z.optional(
-    z.looseObject({
+  takt: v.optional(
+    v.looseObject({
       // Rename the emitted file stem (e.g. "coder.md" → "{name}.md").
-      name: z.optional(z.string()),
+      name: v.optional(v.string()),
       // Facet inheritance: emit a leading `{extends:<parent>}` directive (Takt 0.39.0+).
       // Rules map to the `policies` facet, which supports inheritance.
-      extends: z.optional(z.string()),
+      extends: v.optional(v.string()),
       // Redirect the rule to a different writable Takt facet. Rules default to the
       // `policies` facet; set `facet: "output-contracts"` to author an output-contract
       // facet (output structure / report templates) instead. Both facets support
@@ -276,11 +278,11 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // workflow-wide rule file under `.takt/workflows/rules/` (Takt 0.59.0+),
       // which a workflow applies to every agent step via `all_steps.rules`.
       // See docs/reference/file-formats.md.
-      facet: z.optional(z.enum(["policies", "output-contracts", "workflow-rules"])),
+      facet: v.optional(v.picklist(["policies", "output-contracts", "workflow-rules"])),
     }),
   ),
-  factorydroid: z.optional(
-    z.looseObject({
+  factorydroid: v.optional(
+    v.looseObject({
       // Route this non-root rule's body to one of Factory Droid's fixed-file
       // channels instead of folding it into the coding-guidelines `AGENTS.md`
       // / `.factory/rules/*.md`: `design` → `DESIGN.md` ("Always-on
@@ -291,19 +293,19 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // writes the rule as its own custom output style,
       // `.factory/output-styles/<rule file name>.md`, at project and global
       // scope. See docs/reference/file-formats.md.
-      channel: z.optional(z.enum(["design", "threat-model", "output-style"])),
+      channel: v.optional(v.picklist(["design", "threat-model", "output-style"])),
       // The output style's picker name (`name` in the emitted frontmatter).
       // Only read with `channel: output-style`; Droid defaults it to the file
       // name without `.md`. Trimmed first, so a blank name is refused.
-      name: z.optional(z.string().check(z.trim(), z.minLength(1))),
+      name: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
     }),
   ),
 });
 
 // Input type allows targets to be omitted (will use default value)
-export type RulesyncRuleFrontmatterInput = z.input<typeof RulesyncRuleFrontmatterSchema>;
+export type RulesyncRuleFrontmatterInput = v.InferInput<typeof RulesyncRuleFrontmatterSchema>;
 // Output type has targets always present after parsing
-export type RulesyncRuleFrontmatter = z.infer<typeof RulesyncRuleFrontmatterSchema>;
+export type RulesyncRuleFrontmatter = v.InferOutput<typeof RulesyncRuleFrontmatterSchema>;
 
 type DeriveSubprojectPathOption = {
   /**
@@ -449,7 +451,7 @@ export class RulesyncRule extends RulesyncFile {
     ...rest
   }: RulesyncRuleParams) {
     // Parse frontmatter to apply defaults and validate
-    const parseResult = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+    const parseResult = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
     if (!parseResult.success && rest.validate !== false) {
       throw new Error(
         `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(parseResult.error)}`,
@@ -547,7 +549,7 @@ export class RulesyncRule extends RulesyncFile {
     }
 
     // Validate frontmatter using RuleFrontmatterSchema
-    const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

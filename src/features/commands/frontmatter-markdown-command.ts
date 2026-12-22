@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import type { z } from "zod/mini";
-
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
@@ -11,6 +9,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -95,7 +94,10 @@ export class FrontmatterMarkdownToolCommand<
     return this.getToolTarget();
   }
 
-  protected static getFrontmatterSchema(): z.ZodMiniType<FrontmatterMarkdownToolCommandFrontmatter> {
+  protected static getFrontmatterSchema(): v.GenericSchema<
+    unknown,
+    FrontmatterMarkdownToolCommandFrontmatter
+  > {
     throw new Error("Please implement this method in the subclass.");
   }
 
@@ -231,7 +233,7 @@ export class FrontmatterMarkdownToolCommand<
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = this.getFrontmatterSchema().safeParse(frontmatter);
+    const result = v.safeParse(this.getFrontmatterSchema(), frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

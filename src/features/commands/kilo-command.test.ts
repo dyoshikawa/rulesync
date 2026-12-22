@@ -6,6 +6,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { KiloCommand, KiloCommandFrontmatterSchema } from "./kilo-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -162,7 +163,9 @@ describe("KiloCommand", () => {
       });
 
       expect(command).toBeInstanceOf(KiloCommand);
-      expect(KiloCommandFrontmatterSchema.safeParse(command.getFrontmatter()).success).toBe(true);
+      expect(v.safeParse(KiloCommandFrontmatterSchema, command.getFrontmatter()).success).toBe(
+        true,
+      );
       expect(command.getBody()).toBe("Check @src/components/Button.tsx");
     });
 

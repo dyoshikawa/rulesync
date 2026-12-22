@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   asOpencodeEntries,
   getOpencodeCommandEntries,
@@ -17,20 +16,20 @@ import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.j
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-export const OpenCodeCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  agent: z.optional(z.string()),
-  subtask: z.optional(z.boolean()),
+export const OpenCodeCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  agent: v.optional(v.string()),
+  subtask: v.optional(v.boolean()),
   // OpenCode V2 spelling of `subtask` (V2 keeps `subtask` as a deprecated
   // alias). OpenCode V1 only knows `subtask`, so rulesync folds `subagent`
   // into `subtask` on both import and generate; see `foldSubagentAlias`.
-  subagent: z.optional(z.boolean()),
-  model: z.optional(z.string()),
+  subagent: v.optional(v.boolean()),
+  model: v.optional(v.string()),
   // Default model variant for the command (e.g. a provider reasoning preset).
-  variant: z.optional(z.string()),
+  variant: v.optional(v.string()),
 });
 
-export type OpenCodeCommandFrontmatter = z.infer<typeof OpenCodeCommandFrontmatterSchema>;
+export type OpenCodeCommandFrontmatter = v.InferOutput<typeof OpenCodeCommandFrontmatterSchema>;
 
 /**
  * Rewrites a boolean `subagent` (OpenCode V2) into `subtask`, the key both V1

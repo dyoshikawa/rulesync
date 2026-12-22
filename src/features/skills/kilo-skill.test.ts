@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { KiloSkill, KiloSkillFrontmatter, KiloSkillFrontmatterSchema } from "./kilo-skill.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 
@@ -383,12 +384,12 @@ It can be multiline.`;
         "allowed-tools": ["Bash"],
       };
 
-      const result = KiloSkillFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(KiloSkillFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
     });
 
     it("should accept packaging metadata shapes a typed schema would reject", () => {
-      const result = KiloSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(KiloSkillFrontmatterSchema, {
         name: "Test Skill",
         description: "Test description",
         license: 2024,

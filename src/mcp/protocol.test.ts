@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { z } from "zod/mini";
 
+import * as v from "../utils/valibot.js";
 import { createMcpServer } from "./protocol.js";
 
 function request({ method, params, id = 1 }: { method: string; params?: unknown; id?: unknown }) {
@@ -20,7 +20,8 @@ describe("createMcpServer", () => {
       tool: {
         name: "tool",
         description: "",
-        parameters: z.object({ key: z.string() }),
+        parameters: v.object({ key: v.string() }),
+        inputSchema: {},
         execute,
       },
     });

@@ -4,19 +4,19 @@ import { rulesyncTool, supportedOperationsByFeature } from "../mcp/tools.js";
 import { MCP_OPTION_NAME_MAP, MCP_PARITY_EXCLUSIONS, mcpFeatureForCommand } from "./mcp-parity.js";
 import { createProgram } from "./program.js";
 
-type ShapeSchema = { shape: Record<string, unknown> };
-type OptionalSchema = { def: { innerType: ShapeSchema } };
+type ObjectSchema = { entries: Record<string, unknown> };
+type OptionalSchema = { wrapped: ObjectSchema };
 
 const program = createProgram();
-const toolShape = (rulesyncTool.parameters as unknown as ShapeSchema).shape;
+const toolEntries = (rulesyncTool.parameters as unknown as ObjectSchema).entries;
 const mcpFeatures = new Set<string>(
-  (toolShape.feature as unknown as { options: string[] }).options,
+  (toolEntries.feature as unknown as { options: string[] }).options,
 );
 
 /** Keys of `<feature>Options`, or an empty list when the feature takes none. */
 function mcpOptionKeys(feature: string): string[] {
-  const optionsSchema = toolShape[`${feature}Options`] as OptionalSchema | undefined;
-  return optionsSchema ? Object.keys(optionsSchema.def.innerType.shape) : [];
+  const optionsSchema = toolEntries[`${feature}Options`] as OptionalSchema | undefined;
+  return optionsSchema ? Object.keys(optionsSchema.wrapped.entries) : [];
 }
 
 const commandExclusions: Record<string, string> = MCP_PARITY_EXCLUSIONS.commands;

@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -10,12 +9,14 @@ import {
   ToolSkillFromRulesyncSkillParams,
 } from "./tool-skill.js";
 
-const SectionPassthroughSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const SectionPassthroughSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-type SectionPassthroughSkillFrontmatter = z.infer<typeof SectionPassthroughSkillFrontmatterSchema>;
+type SectionPassthroughSkillFrontmatter = v.InferOutput<
+  typeof SectionPassthroughSkillFrontmatterSchema
+>;
 
 /** The rulesync frontmatter sections a pass-through skill can own. */
 type SectionPassthroughSectionKey = "bob" | "cline" | "continue" | "cortexcode" | "roo" | "tabnine";
@@ -48,8 +49,10 @@ export class SectionPassthroughSkill extends ToolSkill {
   /** The rulesync frontmatter section that carries the tool-specific keys. */
   protected static readonly sectionKey: SectionPassthroughSectionKey | undefined = undefined;
 
-  protected static readonly frontmatterSchema: z.ZodMiniType<SectionPassthroughSkillFrontmatter> =
-    SectionPassthroughSkillFrontmatterSchema;
+  protected static readonly frontmatterSchema: v.GenericSchema<
+    unknown,
+    SectionPassthroughSkillFrontmatter
+  > = SectionPassthroughSkillFrontmatterSchema;
 
   constructor({
     outputRoot = process.cwd(),
@@ -90,7 +93,7 @@ export class SectionPassthroughSkill extends ToolSkill {
   }
 
   getFrontmatter(): SectionPassthroughSkillFrontmatter {
-    return this.getClass().frontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(this.getClass().frontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {
@@ -122,7 +125,7 @@ export class SectionPassthroughSkill extends ToolSkill {
       name: _sectionName,
       description: _sectionDescription,
       ...section
-    } = rulesyncFrontmatter[this.getSectionKey()] ?? {};
+    }: Record<string, unknown> = rulesyncFrontmatter[this.getSectionKey()] ?? {};
     const frontmatter: SectionPassthroughSkillFrontmatter = {
       ...section,
       name: rulesyncFrontmatter.name,

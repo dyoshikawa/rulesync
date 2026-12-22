@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   THEIA_PROMPT_TEMPLATE_EXTENSION,
   THEIA_PROMPTS_DIR_PATH,
@@ -9,6 +7,7 @@ import {
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
@@ -28,15 +27,15 @@ import type {
  * @see https://theia-ide.org/docs/user_ai/#slash-commands
  * @see https://github.com/eclipse-theia/theia/blob/master/packages/ai-core/src/browser/prompttemplate-parser.ts
  */
-const TheiaCommandFrontmatterSchema = z.looseObject({
-  isCommand: z.optional(z.boolean()),
-  commandName: z.optional(z.string()),
-  commandDescription: z.optional(z.string()),
-  commandArgumentHint: z.optional(z.string()),
-  commandAgents: z.optional(z.array(z.string())),
+const TheiaCommandFrontmatterSchema = v.looseObject({
+  isCommand: v.optional(v.boolean()),
+  commandName: v.optional(v.string()),
+  commandDescription: v.optional(v.string()),
+  commandArgumentHint: v.optional(v.string()),
+  commandAgents: v.optional(v.array(v.string())),
 });
 
-export type TheiaCommandFrontmatter = z.infer<typeof TheiaCommandFrontmatterSchema>;
+export type TheiaCommandFrontmatter = v.InferOutput<typeof TheiaCommandFrontmatterSchema>;
 
 const TEMPLATE_EXTENSION_PATTERN = new RegExp(`\\.${THEIA_PROMPT_TEMPLATE_EXTENSION}$`);
 
@@ -182,7 +181,7 @@ export class TheiaCommand extends FrontmatterMarkdownToolCommand<TheiaCommandFro
     let body = fileContent;
     try {
       const parsed = parseFrontmatter(fileContent, filePath);
-      const result = TheiaCommandFrontmatterSchema.safeParse(parsed.frontmatter);
+      const result = v.safeParse(TheiaCommandFrontmatterSchema, parsed.frontmatter);
       if (result.success) {
         frontmatter = result.data;
         body = parsed.body;

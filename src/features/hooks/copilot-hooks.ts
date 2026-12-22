@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_GLOBAL_HOOKS_DIR_PATH,
   COPILOT_GLOBAL_HOOKS_FILE_NAME,
@@ -20,6 +18,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import * as v from "../../utils/valibot.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -55,27 +54,27 @@ import {
  * @see https://code.visualstudio.com/docs/agent-customization/hooks
  * @see https://code.visualstudio.com/docs/agents/reference/hooks-reference
  */
-const CopilotHookEntrySchema = z.looseObject({
-  type: z.string(),
-  matcher: z.optional(z.string()),
-  bash: z.optional(z.string()),
-  powershell: z.optional(z.string()),
-  command: z.optional(z.string()),
-  windows: z.optional(z.string()),
-  linux: z.optional(z.string()),
-  osx: z.optional(z.string()),
-  url: z.optional(z.string()),
-  headers: z.optional(z.record(z.string(), z.string())),
-  allowedEnvVars: z.optional(z.array(z.string())),
-  cwd: z.optional(z.string()),
-  env: z.optional(z.record(z.string(), z.string())),
-  timeoutSec: z.optional(z.number()),
+const CopilotHookEntrySchema = v.looseObject({
+  type: v.string(),
+  matcher: v.optional(v.string()),
+  bash: v.optional(v.string()),
+  powershell: v.optional(v.string()),
+  command: v.optional(v.string()),
+  windows: v.optional(v.string()),
+  linux: v.optional(v.string()),
+  osx: v.optional(v.string()),
+  url: v.optional(v.string()),
+  headers: v.optional(v.record(v.string(), v.string())),
+  allowedEnvVars: v.optional(v.array(v.string())),
+  cwd: v.optional(v.string()),
+  env: v.optional(v.record(v.string(), v.string())),
+  timeoutSec: v.optional(v.number()),
   // Alias for `timeoutSec`, used only when `timeoutSec` is absent, matching how
   // the Copilot CLI sibling reads the two spellings.
-  timeout: z.optional(z.number()),
+  timeout: v.optional(v.number()),
 });
 
-type CopilotHookEntry = z.infer<typeof CopilotHookEntrySchema>;
+type CopilotHookEntry = v.InferOutput<typeof CopilotHookEntrySchema>;
 
 type HookDefinition = HooksConfig["hooks"][string][number];
 
@@ -154,7 +153,7 @@ function canonicalToCopilotHooks(
   // Copilot has no field for are dropped. That includes JetBrains Junie's
   // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
   // gets here (HooksProcessor), and `id` / `effort` mean nothing to Copilot.
-  const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.shape);
+  const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.entries);
   const supported: Set<string> = new Set(COPILOT_HOOK_EVENTS);
   const sharedConfigHooks: HooksConfig["hooks"] = {};
   for (const [event, defs] of Object.entries(config.hooks)) {
@@ -290,7 +289,7 @@ function copilotHooksToCanonical(copilotHooks: unknown, logger?: Logger): HooksC
     if (!Array.isArray(hookEntries)) continue;
     const defs: HooksConfig["hooks"][string] = [];
     for (const rawEntry of hookEntries) {
-      const parseResult = CopilotHookEntrySchema.safeParse(rawEntry);
+      const parseResult = v.safeParse(CopilotHookEntrySchema, rawEntry);
       if (!parseResult.success) continue;
       const entry = parseResult.data;
       if (entry.type === "http") {

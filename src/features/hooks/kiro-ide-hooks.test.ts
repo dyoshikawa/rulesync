@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { HooksConfigSchema } from "../../types/hooks.js";
+import * as v from "../../utils/valibot.js";
 import { KiroIdeHooks } from "./kiro-ide-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
@@ -512,8 +513,8 @@ describe("KiroIdeHooks", () => {
       outputRoot: testDir,
       relativeDirPath: join(".kiro", "hooks"),
       relativeFilePath: "rulesync.json",
-      // zod already refuses a literal `__proto__` own key; `constructor` and
-      // `prototype` pass through `z.looseObject`, so they are what the deep
+      // the schema already refuses a literal `__proto__` own key; `constructor` and
+      // `prototype` pass through `v.looseObject`, so they are what the deep
       // sanitizer must catch. Raw JSON keeps them as own properties.
       fileContent: `{
         "version": "v1",
@@ -535,7 +536,7 @@ describe("KiroIdeHooks", () => {
 
     const rulesyncHooks = hooks.toRulesyncHooks();
     const canonical = JSON.parse(rulesyncHooks.getFileContent());
-    expect(HooksConfigSchema.safeParse(canonical).success).toBe(true);
+    expect(v.safeParse(HooksConfigSchema, canonical).success).toBe(true);
     // Prompt text is plain JSON, so a multi-line question survives intact.
     expect(canonical.hooks.stop[0].confirm).toEqual({
       question: "Run the\ntest suite?",
@@ -583,7 +584,7 @@ describe("KiroIdeHooks", () => {
     expect(canonical.hooks.preToolUse[0].enabled).toBe(false);
     // `true` is Kiro's default, so it is not written back into the canonical file.
     expect(canonical.hooks.stop[0].enabled).toBeUndefined();
-    expect(HooksConfigSchema.safeParse(canonical).success).toBe(true);
+    expect(v.safeParse(HooksConfigSchema, canonical).success).toBe(true);
 
     const regenerated = await KiroIdeHooks.fromRulesyncHooks({
       outputRoot: testDir,
@@ -632,7 +633,7 @@ describe("KiroIdeHooks", () => {
     expect(canonical["kiro-ide"]).toBeUndefined();
     // The imported content must survive canonical re-validation, so the next
     // generate run does not fail on it.
-    expect(HooksConfigSchema.safeParse(canonical).success).toBe(true);
+    expect(v.safeParse(HooksConfigSchema, canonical).success).toBe(true);
   });
 
   it("carries a trigger named toString through as a plain string key (#2757)", () => {

@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CLINE_AGENTS_DIR_PATH } from "../../constants/cline-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -32,22 +31,22 @@ import {
 //     (`resolveAgentConfigSearchPaths` → `.cline/agents` project +
 //      `~/.cline/agents` global)
 // looseObject preserves unknown keys so future fields round-trip cleanly.
-const ClineSubagentFrontmatterSchema = z.looseObject({
-  name: z.string().check(z.minLength(1)),
+const ClineSubagentFrontmatterSchema = v.looseObject({
+  name: v.pipe(v.string(), v.minLength(1)),
   // Cline's ConfiguredAgentFrontmatterSchema requires a non-empty description
   // (cli-v3.0.23+): a missing or empty value makes parseConfiguredAgentConfig
   // throw and the agent is silently skipped, so the schema matches upstream.
-  description: z.string().check(z.minLength(1)),
+  description: v.pipe(v.string(), v.minLength(1)),
   // Typed optional fields of the same upstream schema (unknown future keys
   // still pass through the looseObject).
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  skills: z.optional(z.union([z.string(), z.array(z.string())])),
-  providerId: z.optional(z.string()),
-  modelId: z.optional(z.string()),
-  maxIterations: z.optional(z.number().check(z.int(), z.positive())),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  skills: v.optional(v.union([v.string(), v.array(v.string())])),
+  providerId: v.optional(v.string()),
+  modelId: v.optional(v.string()),
+  maxIterations: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
 });
 
-type ClineSubagentFrontmatter = z.infer<typeof ClineSubagentFrontmatterSchema>;
+type ClineSubagentFrontmatter = v.InferOutput<typeof ClineSubagentFrontmatterSchema>;
 
 type ClineSubagentParams = {
   frontmatter: ClineSubagentFrontmatter;
@@ -71,7 +70,7 @@ export class ClineSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: ClineSubagentParams) {
     if (rest.validate !== false) {
-      const result = ClineSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ClineSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -221,7 +220,7 @@ export class ClineSubagent extends ToolSubagent {
       frontmatter.description = `${frontmatter.name} subagent`;
     }
 
-    const result = ClineSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ClineSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

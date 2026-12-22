@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import * as v from "../utils/valibot.js";
 import {
   HOOK_TYPES,
   HookDefinitionSchema,
@@ -222,25 +223,25 @@ describe("Factory Droid event naming", () => {
 describe("HookDefinitionSchema", () => {
   it("should accept every canonical hook type", () => {
     for (const type of HOOK_TYPES) {
-      const result = HookDefinitionSchema.safeParse({ type });
+      const result = v.safeParse(HookDefinitionSchema, { type });
       expect(result.success).toBe(true);
     }
   });
 
   it("should reject an unknown hook type", () => {
-    const result = HookDefinitionSchema.safeParse({ type: "webhook" });
+    const result = v.safeParse(HookDefinitionSchema, { type: "webhook" });
     expect(result.success).toBe(false);
   });
 
   it("should accept bash and powershell shells", () => {
     for (const shell of ["bash", "powershell"]) {
-      const result = HookDefinitionSchema.safeParse({ type: "command", command: "ls", shell });
+      const result = v.safeParse(HookDefinitionSchema, { type: "command", command: "ls", shell });
       expect(result.success).toBe(true);
     }
   });
 
   it("should reject an unsupported shell", () => {
-    const result = HookDefinitionSchema.safeParse({
+    const result = v.safeParse(HookDefinitionSchema, {
       type: "command",
       command: "ls",
       shell: "zsh",
@@ -251,14 +252,14 @@ describe("HookDefinitionSchema", () => {
 
 describe("HooksConfigSchema", () => {
   it("should accept canonical event names as top-level hooks keys", () => {
-    const result = HooksConfigSchema.safeParse({
+    const result = v.safeParse(HooksConfigSchema, {
       hooks: { preToolUse: [{ type: "command", command: "ls" }] },
     });
     expect(result.success).toBe(true);
   });
 
   it("should reject an unknown top-level event name", () => {
-    const result = HooksConfigSchema.safeParse({
+    const result = v.safeParse(HooksConfigSchema, {
       hooks: { preToolUsee: [{ type: "command", command: "ls" }] },
     });
     expect(result.success).toBe(false);
@@ -266,7 +267,7 @@ describe("HooksConfigSchema", () => {
   });
 
   it("should keep tool-override hook keys lenient for native passthrough triggers", () => {
-    const result = HooksConfigSchema.safeParse({
+    const result = v.safeParse(HooksConfigSchema, {
       hooks: {},
       "kiro-ide": { hooks: { PostFileSave: [{ type: "command", command: "ls" }] } },
     });

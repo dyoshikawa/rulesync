@@ -34,6 +34,7 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { isStricterAction } from "./single-action-collapse.js";
 
 export type RulesyncPermissionsParams = RulesyncFileParams;
@@ -292,7 +293,7 @@ export class RulesyncPermissions extends RulesyncFile {
         }),
       };
     }
-    const result = RulesyncPermissionsFileSchema.safeParse(this.json);
+    const result = v.safeParse(RulesyncPermissionsFileSchema, this.json);
     if (!result.success) {
       return { success: false, error: result.error };
     }

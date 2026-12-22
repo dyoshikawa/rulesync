@@ -10,6 +10,7 @@ import {
   calculateTotalCount,
   featureCountsByFeature,
 } from "../../utils/result.js";
+import * as v from "../../utils/valibot.js";
 
 export type ConvertOptions = Omit<
   ConfigResolverResolveParams,
@@ -21,7 +22,7 @@ export type ConvertOptions = Omit<
 };
 
 function parseToolTarget(value: string, label: string): ToolTarget {
-  const result = ToolTargetSchema.safeParse(resolveToolTargetAlias({ name: value }));
+  const result = v.safeParse(ToolTargetSchema, resolveToolTargetAlias({ name: value }));
   if (!result.success) {
     throw new CLIError(
       `Invalid ${label} tool '${value}'. Must be one of: ${ALL_TOOL_TARGETS.join(", ")}`,

@@ -17,6 +17,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
@@ -300,7 +301,7 @@ function parseGrokRule(
     return null;
   }
   const { action: rawAction, tool, pattern } = rule;
-  const parsedAction = PermissionActionSchema.safeParse(rawAction);
+  const parsedAction = v.safeParse(PermissionActionSchema, rawAction);
   if (!parsedAction.success) {
     return null;
   }

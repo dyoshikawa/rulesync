@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QODER_AGENTS_DIR_PATH, QODER_DIR } from "../../constants/qoder-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -30,24 +29,24 @@ import {
  *
  * @see https://docs.qoder.com/en/cli/04-extending-qoder-cli/subagent
  */
-const QoderSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
+const QoderSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
   // A comma-separated string or a string array (inline or block list).
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
-  permissionMode: z.optional(z.string()),
-  maxTurns: z.optional(z.number()),
-  timeoutMins: z.optional(z.number()),
-  color: z.optional(z.string()),
-  skills: z.optional(z.union([z.string(), z.array(z.string())])),
-  isolation: z.optional(z.string()),
-  mcpServers: z.optional(z.unknown()),
-  hooks: z.optional(z.unknown()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
+  permissionMode: v.optional(v.string()),
+  maxTurns: v.optional(v.number()),
+  timeoutMins: v.optional(v.number()),
+  color: v.optional(v.string()),
+  skills: v.optional(v.union([v.string(), v.array(v.string())])),
+  isolation: v.optional(v.string()),
+  mcpServers: v.optional(v.unknown()),
+  hooks: v.optional(v.unknown()),
 });
 
-export type QoderSubagentFrontmatter = z.infer<typeof QoderSubagentFrontmatterSchema>;
+export type QoderSubagentFrontmatter = v.InferOutput<typeof QoderSubagentFrontmatterSchema>;
 
 export type QoderSubagentParams = {
   frontmatter: QoderSubagentFrontmatter;
@@ -77,7 +76,7 @@ export class QoderSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: QoderSubagentParams) {
     if (rest.validate !== false) {
-      const result = QoderSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(QoderSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -203,7 +202,7 @@ export class QoderSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = QoderSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(QoderSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

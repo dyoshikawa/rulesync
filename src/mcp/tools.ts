@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   type RulesyncCheckFrontmatter,
   RulesyncCheckFrontmatterSchema,
@@ -20,6 +18,8 @@ import {
   type RulesyncSubagentFrontmatter,
   RulesyncSubagentFrontmatterSchema,
 } from "../features/subagents/rulesync-subagent.js";
+import { RULESYNC_TOOL_INPUT_SCHEMA } from "../generated/mcp-tool-schema.js";
+import * as v from "../utils/valibot.js";
 import { withWarnOnceScope } from "../utils/warned-once.js";
 import { addOptionsSchema, addTools } from "./add.js";
 import { checkTools } from "./checks.js";
@@ -42,7 +42,7 @@ import { ruleTools } from "./rules.js";
 import { skillTools } from "./skills.js";
 import { subagentTools } from "./subagents.js";
 
-const rulesyncFeatureSchema = z.enum([
+const rulesyncFeatureSchema = v.picklist([
   "rule",
   "command",
   "subagent",
@@ -65,37 +65,37 @@ const rulesyncFeatureSchema = z.enum([
   "releaseNotes",
 ]);
 
-const rulesyncOperationSchema = z.enum(["list", "get", "put", "delete", "run"]);
+const rulesyncOperationSchema = v.picklist(["list", "get", "put", "delete", "run"]);
 
-const skillFileSchema = z.object({
-  name: z.string(),
-  body: z.string(),
-  encoding: z.optional(z.enum(["utf-8", "base64"])),
+const skillFileSchema = v.object({
+  name: v.string(),
+  body: v.string(),
+  encoding: v.optional(v.picklist(["utf-8", "base64"])),
 });
 
-const rulesyncToolSchema = z.object({
+export const rulesyncToolSchema = v.object({
   feature: rulesyncFeatureSchema,
   operation: rulesyncOperationSchema,
-  targetPathFromCwd: z.optional(z.string()),
-  frontmatter: z.optional(z.unknown()),
-  body: z.optional(z.string()),
-  otherFiles: z.optional(z.array(skillFileSchema)),
-  content: z.optional(z.string()),
-  generateOptions: z.optional(generateOptionsSchema),
-  importOptions: z.optional(importOptionsSchema),
-  convertOptions: z.optional(convertOptionsSchema),
-  gitignoreOptions: z.optional(gitignoreOptionsSchema),
-  addOptions: z.optional(addOptionsSchema),
-  fetchOptions: z.optional(fetchOptionsSchema),
-  installOptions: z.optional(installOptionsSchema),
-  doctorOptions: z.optional(doctorOptionsSchema),
-  docsOptions: z.optional(docsOptionsSchema),
-  releaseNotesOptions: z.optional(releaseNotesOptionsSchema),
+  targetPathFromCwd: v.optional(v.string()),
+  frontmatter: v.optional(v.unknown()),
+  body: v.optional(v.string()),
+  otherFiles: v.optional(v.array(skillFileSchema)),
+  content: v.optional(v.string()),
+  generateOptions: v.optional(generateOptionsSchema),
+  importOptions: v.optional(importOptionsSchema),
+  convertOptions: v.optional(convertOptionsSchema),
+  gitignoreOptions: v.optional(gitignoreOptionsSchema),
+  addOptions: v.optional(addOptionsSchema),
+  fetchOptions: v.optional(fetchOptionsSchema),
+  installOptions: v.optional(installOptionsSchema),
+  doctorOptions: v.optional(doctorOptionsSchema),
+  docsOptions: v.optional(docsOptionsSchema),
+  releaseNotesOptions: v.optional(releaseNotesOptionsSchema),
 });
 
-type RulesyncFeature = z.infer<typeof rulesyncFeatureSchema>;
-type RulesyncOperation = z.infer<typeof rulesyncOperationSchema>;
-type RulesyncToolArgs = z.infer<typeof rulesyncToolSchema>;
+type RulesyncFeature = v.InferOutput<typeof rulesyncFeatureSchema>;
+type RulesyncOperation = v.InferOutput<typeof rulesyncOperationSchema>;
+type RulesyncToolArgs = v.InferOutput<typeof rulesyncToolSchema>;
 type RulesyncFrontmatterFeature = Extract<
   RulesyncFeature,
   "rule" | "command" | "subagent" | "skill" | "check"
@@ -162,11 +162,11 @@ const frontmatterParserByFeature: {
     frontmatter: unknown,
   ) => RulesyncFrontmatterByFeature[Feature];
 } = {
-  rule: (frontmatter) => RulesyncRuleFrontmatterSchema.parse(frontmatter),
-  command: (frontmatter) => RulesyncCommandFrontmatterSchema.parse(frontmatter),
-  subagent: (frontmatter) => RulesyncSubagentFrontmatterSchema.parse(frontmatter),
-  skill: (frontmatter) => RulesyncSkillFrontmatterSchema.parse(frontmatter),
-  check: (frontmatter) => RulesyncCheckFrontmatterSchema.parse(frontmatter),
+  rule: (frontmatter) => v.parse(RulesyncRuleFrontmatterSchema, frontmatter),
+  command: (frontmatter) => v.parse(RulesyncCommandFrontmatterSchema, frontmatter),
+  subagent: (frontmatter) => v.parse(RulesyncSubagentFrontmatterSchema, frontmatter),
+  skill: (frontmatter) => v.parse(RulesyncSkillFrontmatterSchema, frontmatter),
+  check: (frontmatter) => v.parse(RulesyncCheckFrontmatterSchema, frontmatter),
 };
 
 function parseFrontmatter<Feature extends RulesyncFrontmatterFeature>({
@@ -426,6 +426,7 @@ export const rulesyncTool = {
   description:
     'Manage Rulesync files and run rulesync commands through a single MCP tool. Features: rule/command/subagent/skill/check support list/get/put/delete; ignore/mcp/permissions/hooks support get/put/delete only; generate/import/convert/init/gitignore/add/fetch/install/doctor/docs/releaseNotes support run only. Parameters: list requires no targetPathFromCwd (lists all items); get/delete require targetPathFromCwd; put requires targetPathFromCwd, frontmatter, and body (or content for ignore/mcp/permissions/hooks); generate/run uses generateOptions to configure generation; import/run uses importOptions to configure import; convert/run uses convertOptions to configure conversion; init/run takes no options; gitignore/run uses optional gitignoreOptions; add/run requires addOptions (source); fetch/run requires fetchOptions (source); install/run uses optional installOptions (outdated: true only reports lockfile status); doctor/run uses optional doctorOptions and returns diagnostics with severities; docs/run uses optional docsOptions (document, search, or neither to list documents); releaseNotes/run requires releaseNotesOptions (source as owner/repo). Path options (configPath, output) must stay inside the project; GitHub tokens are read from GITHUB_TOKEN/GH_TOKEN. skill otherFiles entries accept an optional encoding ("utf-8" by default, "base64" for binary files) and are returned with the encoding they require.',
   parameters: rulesyncToolSchema,
+  inputSchema: RULESYNC_TOOL_INPUT_SCHEMA,
   // Each call gets its own once-per-run bookkeeping. The server is long-lived
   // and does not serialize requests, so without a scope the process-wide record
   // would grow for as long as it runs, and the first call to hit a
@@ -433,7 +434,7 @@ export const rulesyncTool = {
   // many days later, and whatever project it was about.
   execute: async (args: RulesyncToolArgs) =>
     await withWarnOnceScope(async () => {
-      const parsed = rulesyncToolSchema.parse(args);
+      const parsed = v.parse(rulesyncToolSchema, args);
 
       assertSupported({ feature: parsed.feature, operation: parsed.operation });
 

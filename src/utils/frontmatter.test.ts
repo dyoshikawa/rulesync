@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { z } from "zod/mini";
 
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
@@ -21,6 +20,7 @@ import {
   validateFrontmatterSchema,
 } from "./frontmatter.js";
 import { fallbackLogger } from "./logger.js";
+import * as v from "./valibot.js";
 
 /** A frontmatter document whose `metadata` holds `levels` nested YAML aliases of `width` items each. */
 function aliasChain(levels: number, width: number): string {
@@ -1452,7 +1452,7 @@ describe("isFlowListValue", () => {
 });
 
 describe("validateFrontmatterSchema", () => {
-  const schema = z.looseObject({ description: z.string() });
+  const schema = v.looseObject({ description: v.string() });
 
   it("returns success when the frontmatter matches the schema", () => {
     expect(

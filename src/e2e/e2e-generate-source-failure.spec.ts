@@ -325,6 +325,6 @@ describe("E2E: generate with an invalid configuration file", () => {
     const failure = await runGenerateExpectingFailure({ target: "cursor", features: "rules" });
 
     expect(failure?.code).toBe(1);
-    expect(failure?.stderr).toContain("Invalid input: expected array, received string");
+    expect(failure?.stderr).toContain("targets: expected array | object, received string");
   });
 });

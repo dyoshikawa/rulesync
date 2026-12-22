@@ -1,9 +1,8 @@
 import { join } from "node:path";
 
-import { optional, z } from "zod/mini";
-
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { redactSourceForLog } from "../source-credentials.js";
 
@@ -37,22 +36,22 @@ export type ApmDependency = {
   alias?: string;
 };
 
-const ApmObjectDependencySchema = z.looseObject({
-  git: optional(z.string()),
-  source: optional(z.string()),
-  path: optional(z.string()),
-  ref: optional(z.string()),
-  alias: optional(z.string()),
+const ApmObjectDependencySchema = v.looseObject({
+  git: v.optional(v.string()),
+  source: v.optional(v.string()),
+  path: v.optional(v.string()),
+  ref: v.optional(v.string()),
+  alias: v.optional(v.string()),
 });
 
-const ApmDependencyInputSchema = z.union([z.string(), ApmObjectDependencySchema]);
+const ApmDependencyInputSchema = v.union([v.string(), ApmObjectDependencySchema]);
 
-const ApmManifestSchema = z.looseObject({
-  name: optional(z.string()),
-  version: optional(z.string()),
-  dependencies: optional(
-    z.looseObject({
-      apm: optional(z.array(ApmDependencyInputSchema)),
+const ApmManifestSchema = v.looseObject({
+  name: v.optional(v.string()),
+  version: v.optional(v.string()),
+  dependencies: v.optional(
+    v.looseObject({
+      apm: v.optional(v.array(ApmDependencyInputSchema)),
     }),
   ),
 });
@@ -91,7 +90,7 @@ export function parseApmManifest(content: string): ApmManifest {
   if (loaded === undefined || loaded === null) {
     return { dependencies: [] };
   }
-  const parsed = ApmManifestSchema.safeParse(loaded);
+  const parsed = v.safeParse(ApmManifestSchema, loaded);
   if (!parsed.success) {
     throw new Error(`Invalid apm.yml: ${parsed.error.message}`);
   }
@@ -117,7 +116,7 @@ export async function readApmManifest(projectRoot: string): Promise<ApmManifest>
 }
 
 function normalizeDependency(
-  entry: string | z.infer<typeof ApmObjectDependencySchema>,
+  entry: string | v.InferOutput<typeof ApmObjectDependencySchema>,
   index: number,
 ): ApmDependency {
   if (typeof entry === "string") {

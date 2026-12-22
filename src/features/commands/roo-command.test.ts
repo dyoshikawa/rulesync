@@ -6,6 +6,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RooCommand, RooCommandFrontmatter, RooCommandFrontmatterSchema } from "./roo-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -421,7 +422,7 @@ This file has invalid frontmatter`;
         "argument-hint": "Optional hint",
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual(validFrontmatter);
@@ -433,7 +434,7 @@ This file has invalid frontmatter`;
         description: "Description only",
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual(frontmatter);
@@ -445,7 +446,7 @@ This file has invalid frontmatter`;
         "argument-hint": "Has hint but no description",
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.description).toBeUndefined();
@@ -458,12 +459,12 @@ This file has invalid frontmatter`;
         description: 123,
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
     it("should accept a mode slug and reject a non-string mode", () => {
-      const valid = RooCommandFrontmatterSchema.safeParse({
+      const valid = v.safeParse(RooCommandFrontmatterSchema, {
         description: "d",
         mode: "code",
       });
@@ -472,7 +473,7 @@ This file has invalid frontmatter`;
         expect(valid.data.mode).toBe("code");
       }
 
-      const invalid = RooCommandFrontmatterSchema.safeParse({ description: "d", mode: 1 });
+      const invalid = v.safeParse(RooCommandFrontmatterSchema, { description: "d", mode: 1 });
       expect(invalid.success).toBe(false);
     });
 
@@ -482,7 +483,7 @@ This file has invalid frontmatter`;
         "argument-hint": 456,
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -493,7 +494,7 @@ This file has invalid frontmatter`;
         extraProperty: "Preserved by looseObject",
       };
 
-      const result = RooCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RooCommandFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.description).toBe("Valid description");

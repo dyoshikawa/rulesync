@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import { CODEBUDDY_LOCAL_RULE_FILE_NAME } from "../../constants/codebuddy-paths.js";
 import { CODEXCLI_PROJECT_DOC_MAX_BYTES } from "../../constants/codexcli-paths.js";
 import { CRUSH_LOCAL_RULE_FILE_NAME } from "../../constants/crush-paths.js";
@@ -12,6 +10,7 @@ import { ZERO_INSTRUCTION_FILE_MAX_BYTES } from "../../constants/zero-paths.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { rulesProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { type Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { KiloMcp } from "../mcp/kilo-mcp.js";
 import { MimocodeMcp } from "../mcp/mimocode-mcp.js";
 import { OpencodeMcp } from "../mcp/opencode-mcp.js";
@@ -112,7 +111,7 @@ import { ZeroRule } from "./zero-rule.js";
 import { ZoocodeRule } from "./zoocode-rule.js";
 
 export type RulesProcessorToolTarget = (typeof rulesProcessorToolTargetTuple)[number];
-export const RulesProcessorToolTargetSchema = z.enum(rulesProcessorToolTargetTuple);
+export const RulesProcessorToolTargetSchema = v.picklist(rulesProcessorToolTargetTuple);
 
 /**
  * Rule discovery mode for determining how non-root rules are referenced.

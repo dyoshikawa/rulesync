@@ -1,11 +1,10 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   MUSECODE_GLOBAL_SKILLS_DIR_PATH,
   MUSECODE_SKILLS_DIR_PATH,
 } from "../../constants/musecode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { toSpecConformantAgentSkillFields } from "./agentsskills-skill.js";
 import {
   RulesyncSkill,
@@ -22,19 +21,19 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const MusecodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const MusecodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Agent Skills packaging fields Muse Code reads: `skills inspect` reports
   // `license` (1.4.0) and `metadata.display-name` names the skill in the
   // transcript and `/skills` (1.4.7).
   // https://dev.meta.ai/docs/muse-code/changelog
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type MusecodeSkillFrontmatter = z.infer<typeof MusecodeSkillFrontmatterSchema>;
+export type MusecodeSkillFrontmatter = v.InferOutput<typeof MusecodeSkillFrontmatterSchema>;
 
 export type MusecodeSkillParams = {
   outputRoot?: string;
@@ -120,7 +119,7 @@ export class MusecodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): MusecodeSkillFrontmatter {
-    return MusecodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(MusecodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

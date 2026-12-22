@@ -1,8 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { OPENHANDS_RULES_DIR_PATH } from "../../constants/openhands-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -27,12 +26,12 @@ import {
 // or creates a matching workspace file); without it the file is always loaded.
 // OpenHands also accepts `paths` as a comma-separated string.
 // @see https://docs.openhands.dev/overview/skills/path
-const OpenhandsRuleFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
+const OpenhandsRuleFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-export type OpenhandsRuleFrontmatter = z.infer<typeof OpenhandsRuleFrontmatterSchema>;
+export type OpenhandsRuleFrontmatter = v.InferOutput<typeof OpenhandsRuleFrontmatterSchema>;
 
 /**
  * File names OpenHands does not load as rules from a skills directory:
@@ -103,7 +102,7 @@ export class OpenhandsRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: OpenhandsRuleParams) {
     if (rest.validate) {
-      const result = OpenhandsRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(OpenhandsRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -157,7 +156,7 @@ export class OpenhandsRule extends ToolRule {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = OpenhandsRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(OpenhandsRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

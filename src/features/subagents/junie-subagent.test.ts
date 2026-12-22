@@ -6,6 +6,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import {
   JunieSubagent,
   type JunieSubagentFrontmatter,
@@ -20,7 +21,7 @@ describe("JunieSubagentFrontmatterSchema", () => {
       description: "A test agent",
     };
 
-    expect(() => JunieSubagentFrontmatterSchema.parse(validFrontmatter)).not.toThrow();
+    expect(() => v.parse(JunieSubagentFrontmatterSchema, validFrontmatter)).not.toThrow();
   });
 
   it("should accept valid frontmatter without name", () => {
@@ -28,8 +29,8 @@ describe("JunieSubagentFrontmatterSchema", () => {
       description: "test-agent",
     };
 
-    expect(() => JunieSubagentFrontmatterSchema.parse(frontmatter)).not.toThrow();
-    const result = JunieSubagentFrontmatterSchema.parse(frontmatter);
+    expect(() => v.parse(JunieSubagentFrontmatterSchema, frontmatter)).not.toThrow();
+    const result = v.parse(JunieSubagentFrontmatterSchema, frontmatter);
     expect(result.name).toBeUndefined();
   });
 
@@ -37,12 +38,12 @@ describe("JunieSubagentFrontmatterSchema", () => {
     const missingDescription = {
       name: "A test agent",
     };
-    expect(() => JunieSubagentFrontmatterSchema.parse(missingDescription)).not.toThrow();
+    expect(() => v.parse(JunieSubagentFrontmatterSchema, missingDescription)).not.toThrow();
   });
 
   it("should reject non-string name", () => {
     const invalidName = { name: 123, description: "A test agent" };
-    expect(() => JunieSubagentFrontmatterSchema.parse(invalidName)).toThrow();
+    expect(() => v.parse(JunieSubagentFrontmatterSchema, invalidName)).toThrow();
   });
 
   it("should accept the full documented field set", () => {
@@ -60,8 +61,8 @@ describe("JunieSubagentFrontmatterSchema", () => {
       permissionMode: "acceptEdits",
     };
 
-    expect(() => JunieSubagentFrontmatterSchema.parse(frontmatter)).not.toThrow();
-    const result = JunieSubagentFrontmatterSchema.parse(frontmatter);
+    expect(() => v.parse(JunieSubagentFrontmatterSchema, frontmatter)).not.toThrow();
+    const result = v.parse(JunieSubagentFrontmatterSchema, frontmatter);
     expect(result.tools).toEqual(["Read", "Grep", "Edit"]);
     expect(result.maxTurns).toBe(20);
     expect(result.allowPromptArgument).toBe(true);
@@ -71,10 +72,10 @@ describe("JunieSubagentFrontmatterSchema", () => {
 
   it("should reject a non-numeric maxTurns and non-boolean allowPromptArgument", () => {
     expect(() =>
-      JunieSubagentFrontmatterSchema.parse({ description: "x", maxTurns: "twenty" }),
+      v.parse(JunieSubagentFrontmatterSchema, { description: "x", maxTurns: "twenty" }),
     ).toThrow();
     expect(() =>
-      JunieSubagentFrontmatterSchema.parse({ description: "x", allowPromptArgument: "yes" }),
+      v.parse(JunieSubagentFrontmatterSchema, { description: "x", allowPromptArgument: "yes" }),
     ).toThrow();
   });
 });

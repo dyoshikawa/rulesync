@@ -23,6 +23,7 @@ import {
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   KIMI_CODE_CONFIG_SHARED_FILE_KEY,
@@ -345,7 +346,7 @@ function buildKimiCodeSkillsSection({
   const section: Record<string, unknown> = { ...siblings };
   if (Array.isArray(config)) {
     section.config = config.filter((entry) => {
-      if (KimiCodeSkillConfigEntrySchema.safeParse(entry).success) {
+      if (v.safeParse(KimiCodeSkillConfigEntrySchema, entry).success) {
         return true;
       }
       warnWithFallback(

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   SimulatedSubagent,
@@ -300,7 +301,7 @@ Body content`;
     it("should preserve frontmatter keys a native target owns", () => {
       // `looseObject`, not `object`: parsing a file read from a shared path must
       // not drop the keys the native writer of that path owns.
-      const result = SimulatedSubagentFrontmatterSchema.safeParse({
+      const result = v.safeParse(SimulatedSubagentFrontmatterSchema, {
         name: "Test Agent",
         description: "Test agent description",
         tools: ["read"],
@@ -353,7 +354,7 @@ Native body.
         description: "Test description",
       };
 
-      const result = SimulatedSubagentFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(SimulatedSubagentFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual(validFrontmatter);
@@ -365,7 +366,7 @@ Native body.
         description: "Test description",
       };
 
-      const result = SimulatedSubagentFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(SimulatedSubagentFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -374,7 +375,7 @@ Native body.
         name: "Test Agent",
       };
 
-      const result = SimulatedSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(SimulatedSubagentFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.name).toBe("Test Agent");

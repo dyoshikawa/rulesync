@@ -1,9 +1,8 @@
 import { basename } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CONTINUE_PROMPTS_DIR_PATH } from "../../constants/continue-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
@@ -21,14 +20,14 @@ import type {
  *
  * @see https://docs.continue.dev/customize/deep-dives/prompts
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const ContinueCommandFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  invokable: z.optional(z.boolean()),
+// looseObject preserves unknown keys during parsing
+const ContinueCommandFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  invokable: v.optional(v.boolean()),
 });
 
-export type ContinueCommandFrontmatter = z.infer<typeof ContinueCommandFrontmatterSchema>;
+export type ContinueCommandFrontmatter = v.InferOutput<typeof ContinueCommandFrontmatterSchema>;
 
 /** The command name Continue derives from a prompt file: its stem. */
 function commandNameFromFilePath(relativeFilePath: string): string {

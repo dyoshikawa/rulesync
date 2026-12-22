@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { AugmentcodeRule, AugmentcodeRuleFrontmatterSchema } from "./augmentcode-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -440,7 +441,7 @@ This is a test augment rule.`);
 
   describe("AugmentcodeRuleFrontmatterSchema", () => {
     it("should accept typed frontmatter", () => {
-      const result = AugmentcodeRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, {
         type: "agent_requested",
         description: "desc",
       });
@@ -449,13 +450,13 @@ This is a test augment rule.`);
     });
 
     it("should accept empty frontmatter", () => {
-      const result = AugmentcodeRuleFrontmatterSchema.safeParse({});
+      const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, {});
 
       expect(result.success).toBe(true);
     });
 
     it("should preserve unknown fields (loose object)", () => {
-      const result = AugmentcodeRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, {
         type: "always_apply",
         unknownField: "value",
       });

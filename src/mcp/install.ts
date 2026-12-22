@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { ConfigResolver } from "../config/config-resolver.js";
 import { INSTALL_MODES, installCommand } from "../lib/install.js";
 import { redactSourceForLog } from "../lib/source-credentials.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import { assertFileSourceWithinCwd, assertOptionalPathOptionWithinCwd } from "./path-options.js";
 
@@ -14,15 +13,15 @@ import { assertFileSourceWithinCwd, assertOptionalPathOptionWithinCwd } from "./
  *   tokenEnv npm variables) from the environment are used instead
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const installOptionsSchema = z.object({
-  mode: z.optional(z.enum(INSTALL_MODES)),
-  update: z.optional(z.boolean()),
-  frozen: z.optional(z.boolean()),
-  outdated: z.optional(z.boolean()),
-  configPath: z.optional(z.string()),
+export const installOptionsSchema = v.object({
+  mode: v.optional(v.picklist(INSTALL_MODES)),
+  update: v.optional(v.boolean()),
+  frozen: v.optional(v.boolean()),
+  outdated: v.optional(v.boolean()),
+  configPath: v.optional(v.string()),
 });
 
-export type InstallOptions = z.infer<typeof installOptionsSchema>;
+export type InstallOptions = v.InferOutput<typeof installOptionsSchema>;
 
 /**
  * `install --outdated` reports stale or unresolvable sources by failing with

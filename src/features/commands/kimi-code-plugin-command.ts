@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { KIMI_CODE_PLUGIN_COMMANDS_DIR } from "../../constants/plugin-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
@@ -12,13 +11,13 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  * written only when the `kimi-code-plugin` section of a Rulesync command sets
  * one.
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const KimiCodePluginCommandFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const KimiCodePluginCommandFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
 
-export type KimiCodePluginCommandFrontmatter = z.infer<
+export type KimiCodePluginCommandFrontmatter = v.InferOutput<
   typeof KimiCodePluginCommandFrontmatterSchema
 >;
 

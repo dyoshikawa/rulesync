@@ -1,9 +1,8 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { MAKI_COMMANDS_DIR_NAME, makiConfigDir } from "../../constants/maki-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
@@ -15,14 +14,14 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  *
  * @see https://maki.sh/docs/commands/
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const MakiCommandFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const MakiCommandFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type MakiCommandFrontmatter = z.infer<typeof MakiCommandFrontmatterSchema>;
+export type MakiCommandFrontmatter = v.InferOutput<typeof MakiCommandFrontmatterSchema>;
 
 export class MakiCommand extends FrontmatterMarkdownToolCommand<MakiCommandFrontmatter> {
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolCommandSettablePaths {

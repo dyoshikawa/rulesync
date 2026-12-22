@@ -1,7 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import { WORKFLOWS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import { FeatureProcessor, mergeByCaseInsensitiveIdentity } from "../../types/feature-processor.js";
 import type { RulesyncFile } from "../../types/rulesync-file.js";
@@ -16,6 +14,7 @@ import {
   listDirectoryEntryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodePluginWorkflow } from "./claudecode-plugin-workflow.js";
 import { ClaudecodeWorkflow } from "./claudecode-workflow.js";
 import {
@@ -34,7 +33,7 @@ import { ZcodeWorkflow } from "./zcode-workflow.js";
 
 export type WorkflowsProcessorToolTarget = (typeof workflowsProcessorToolTargetTuple)[number];
 
-export const WorkflowsProcessorToolTargetSchema = z.enum(workflowsProcessorToolTargetTuple);
+export const WorkflowsProcessorToolTargetSchema = v.picklist(workflowsProcessorToolTargetTuple);
 
 type ToolWorkflowFactory = {
   class: {
@@ -113,7 +112,7 @@ export class WorkflowsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = WorkflowsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(WorkflowsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for WorkflowsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -274,7 +273,7 @@ export class WorkflowsProcessor extends FeatureProcessor {
   }
 
   static getFactory(target: ToolTarget): ToolWorkflowFactory | undefined {
-    const result = WorkflowsProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(WorkflowsProcessorToolTargetSchema, target);
     return result.success ? toolWorkflowFactories.get(result.data) : undefined;
   }
 }

@@ -23,6 +23,7 @@ import {
   writeFileContent,
 } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -4043,13 +4044,13 @@ Content that would fail parsing`;
   describe("type exports and constants", () => {
     it("should export SkillsProcessorToolTargetSchema", () => {
       expect(SkillsProcessorToolTargetSchema).toBeDefined();
-      expect(() => SkillsProcessorToolTargetSchema.parse("claudecode")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("claudecode-legacy")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("kilo")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("kiro")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("opencode")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("roo")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("invalid")).toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "claudecode")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "claudecode-legacy")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "kilo")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "kiro")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "opencode")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "roo")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "invalid")).toThrow();
     });
   });
 

@@ -1,13 +1,12 @@
 import { extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { KIRO_AGENTS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { getKiroRelativeDirPath } from "../../utils/kiro.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -24,30 +23,30 @@ import {
 // an upgraded agent still imports.
 // https://kiro.dev/docs/cli/v3/upgrade-agent/
 // https://kiro.dev/docs/cli/v3/agent-config/
-const KiroCliSubagentHooksSchema = z.union([
-  z.record(z.string(), z.array(z.unknown())),
-  z.array(z.unknown()),
-  z.looseObject({ version: z.optional(z.string()), hooks: z.array(z.unknown()) }),
+const KiroCliSubagentHooksSchema = v.union([
+  v.record(v.string(), v.array(v.unknown())),
+  v.array(v.unknown()),
+  v.looseObject({ version: v.optional(v.string()), hooks: v.array(v.unknown()) }),
 ]);
 
-const KiroCliSubagentJsonSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.nullable(z.string())),
-  prompt: z.optional(z.nullable(z.string())),
-  tools: z.optional(z.nullable(z.array(z.string()))),
-  toolAliases: z.optional(z.nullable(z.record(z.string(), z.string()))),
-  toolSettings: z.optional(z.nullable(z.unknown())),
-  toolSchema: z.optional(z.nullable(z.unknown())),
-  hooks: z.optional(z.nullable(KiroCliSubagentHooksSchema)),
-  model: z.optional(z.nullable(z.string())),
-  mcpServers: z.optional(z.nullable(z.record(z.string(), z.unknown()))),
-  useLegacyMcpJson: z.optional(z.nullable(z.boolean())),
-  resources: z.optional(z.nullable(z.array(z.string()))),
-  allowedTools: z.optional(z.nullable(z.array(z.string()))),
-  includeMcpJson: z.optional(z.nullable(z.boolean())),
+const KiroCliSubagentJsonSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.nullable(v.string())),
+  prompt: v.optional(v.nullable(v.string())),
+  tools: v.optional(v.nullable(v.array(v.string()))),
+  toolAliases: v.optional(v.nullable(v.record(v.string(), v.string()))),
+  toolSettings: v.optional(v.nullable(v.unknown())),
+  toolSchema: v.optional(v.nullable(v.unknown())),
+  hooks: v.optional(v.nullable(KiroCliSubagentHooksSchema)),
+  model: v.optional(v.nullable(v.string())),
+  mcpServers: v.optional(v.nullable(v.record(v.string(), v.unknown()))),
+  useLegacyMcpJson: v.optional(v.nullable(v.boolean())),
+  resources: v.optional(v.nullable(v.array(v.string()))),
+  allowedTools: v.optional(v.nullable(v.array(v.string()))),
+  includeMcpJson: v.optional(v.nullable(v.boolean())),
 });
 
-type KiroCliSubagentJson = z.infer<typeof KiroCliSubagentJsonSchema>;
+type KiroCliSubagentJson = v.InferOutput<typeof KiroCliSubagentJsonSchema>;
 
 /**
  * The name Kiro gives an agent file: its path relative to the agents directory
@@ -70,7 +69,7 @@ export class KiroSubagent extends ToolSubagent {
     if (rest.validate !== false) {
       try {
         const parsed = JSON.parse(body);
-        KiroCliSubagentJsonSchema.parse(parsed);
+        v.parse(KiroCliSubagentJsonSchema, parsed);
       } catch (error) {
         throw new Error(
           `Invalid JSON in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
@@ -191,7 +190,7 @@ export class KiroSubagent extends ToolSubagent {
   validate(): ValidationResult {
     try {
       const parsed = JSON.parse(this.body);
-      KiroCliSubagentJsonSchema.parse(parsed);
+      v.parse(KiroCliSubagentJsonSchema, parsed);
       return { success: true, error: null };
     } catch (error) {
       return {

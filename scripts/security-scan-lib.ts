@@ -5,23 +5,23 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { Resend } from "resend";
-import { z } from "zod";
 
 import { formatError } from "../src/utils/error.js";
+import * as v from "../src/utils/valibot.js";
 
-export const SecurityScanResultSchema = z.object({
-  vulnerabilities: z.array(
-    z.object({
-      severity: z.enum(["low", "medium", "high", "critical"]),
-      reason: z.string(),
-      filePath: z.string(),
-      line: z.string(),
+export const SecurityScanResultSchema = v.object({
+  vulnerabilities: v.array(
+    v.object({
+      severity: v.picklist(["low", "medium", "high", "critical"]),
+      reason: v.string(),
+      filePath: v.string(),
+      line: v.string(),
     }),
   ),
-  summary: z.string(),
+  summary: v.string(),
 });
 
-export type SecurityScanResult = z.infer<typeof SecurityScanResultSchema>;
+export type SecurityScanResult = v.InferOutput<typeof SecurityScanResultSchema>;
 
 // JSON Schema for OpenRouter API response format (mirrors SecurityScanResultSchema above)
 export const SECURITY_SCAN_JSON_SCHEMA = {
@@ -144,7 +144,7 @@ const sendChatOnce = async ({
     throw new Error("No content returned from OpenRouter");
   }
 
-  return SecurityScanResultSchema.parse(JSON.parse(content));
+  return v.parse(SecurityScanResultSchema, JSON.parse(content));
 };
 
 export const runSecurityScan = async ({
@@ -266,7 +266,9 @@ export const formatEmailBody = ({
   }
 
   for (const [filename, result] of results.entries()) {
-    const filtered = result.vulnerabilities.filter((v) => HIGH_SEVERITIES.has(v.severity));
+    const filtered = result.vulnerabilities.filter((vulnerability) =>
+      HIGH_SEVERITIES.has(vulnerability.severity),
+    );
 
     if (filtered.length === 0) {
       continue;
@@ -296,7 +298,10 @@ export const countHighSeverityVulnerabilities = ({
   results: Map<string, SecurityScanResult>;
 }): number => {
   return [...results.values()].reduce(
-    (sum, r) => sum + r.vulnerabilities.filter((v) => HIGH_SEVERITIES.has(v.severity)).length,
+    (sum, r) =>
+      sum +
+      r.vulnerabilities.filter((vulnerability) => HIGH_SEVERITIES.has(vulnerability.severity))
+        .length,
     0,
   );
 };

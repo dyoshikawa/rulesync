@@ -200,7 +200,7 @@ export async function installApm(params: {
   // part of any current dependency's deployed_files. Without this, stale
   // artifacts would accumulate on disk forever as upstream content changes.
   //
-  // SECURITY: `deployed_files` is only schema-validated as `z.array(z.string())`,
+  // SECURITY: `deployed_files` is only schema-validated as `v.array(v.string())`,
   // so a hostile lockfile (planted in a repo and processed by CI) could try
   // to make us `removeFile("../../etc/passwd")`. We defense-in-depth guard
   // each entry: (a) reject absolute paths and `..` segments by shape, then

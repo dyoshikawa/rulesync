@@ -1,7 +1,5 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
@@ -14,6 +12,7 @@ import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from ".
 import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { AmpPermissions } from "./amp-permissions.js";
 import { AntigravityCliPermissions } from "./antigravity-cli-permissions.js";
 import { AntigravityIdePermissions } from "./antigravity-ide-permissions.js";
@@ -79,7 +78,7 @@ import { ZoocodePermissions } from "./zoocode-permissions.js";
 
 type PermissionsProcessorToolTarget = (typeof permissionsProcessorToolTargetTuple)[number];
 
-export const PermissionsProcessorToolTargetSchema = z.enum(permissionsProcessorToolTargetTuple);
+export const PermissionsProcessorToolTargetSchema = v.picklist(permissionsProcessorToolTargetTuple);
 
 type ToolPermissionsFactory = {
   class: {
@@ -843,7 +842,7 @@ export class PermissionsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for PermissionsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -1022,7 +1021,7 @@ export class PermissionsProcessor extends FeatureProcessor {
   static getImportedCategoryScope(
     toolTarget: ToolTarget,
   ): ((category: string) => PermissionCategoryScope) | undefined {
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     const factory = result.success ? toolPermissionsFactories.get(result.data) : undefined;
     return factory ? (category) => factory.class.importedCategoryScope(category) : undefined;
   }

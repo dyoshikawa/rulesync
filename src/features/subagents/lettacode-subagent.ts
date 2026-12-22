@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import { LETTACODE_AGENTS_DIR_PATH } from "../../constants/lettacode-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -11,6 +10,7 @@ import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, validateFrontmatterSchema } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -26,12 +26,12 @@ import {
 // `cross-agent`, since v0.34.95) are the optional fields Letta Code reads.
 // Unknown keys pass through so newer Letta Code releases keep round-tripping.
 // @see https://docs.letta.com/configuration/subagents/index.md
-const LettacodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+const LettacodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
 });
 
-type LettacodeSubagentFrontmatter = z.infer<typeof LettacodeSubagentFrontmatterSchema>;
+type LettacodeSubagentFrontmatter = v.InferOutput<typeof LettacodeSubagentFrontmatterSchema>;
 
 /**
  * Letta Code's own subagent names rule (`isValidName` in
@@ -137,7 +137,7 @@ export class LettacodeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: LettacodeSubagentParams) {
     if (rest.validate !== false) {
-      const result = LettacodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(LettacodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -274,7 +274,7 @@ export class LettacodeSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = LettacodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(LettacodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

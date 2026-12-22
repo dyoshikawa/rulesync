@@ -1,10 +1,9 @@
 import { basename } from "node:path";
 
-import { z } from "zod/mini";
-
 import { FREEHAND_COMMANDS_DIR_NAME } from "../../constants/freehand-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { getFreehandRelativeDirPath, getFreehandRulesyncOutputRoot } from "../../utils/freehand.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 import type { ToolCommandFromFileParams, ToolCommandSettablePaths } from "./tool-command.js";
@@ -21,12 +20,12 @@ import type { ToolCommandFromFileParams, ToolCommandSettablePaths } from "./tool
  * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#your-own-commands
  * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/usercommands.py
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const FreehandCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const FreehandCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
 });
 
-export type FreehandCommandFrontmatter = z.infer<typeof FreehandCommandFrontmatterSchema>;
+export type FreehandCommandFrontmatter = v.InferOutput<typeof FreehandCommandFrontmatterSchema>;
 
 /**
  * The command names Freehand loads: the file stem, lowercased, must match the

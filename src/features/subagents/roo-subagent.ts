@@ -1,7 +1,6 @@
 import { basename, join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import { ROO_MODES_FILE_NAME } from "../../constants/roo-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -9,6 +8,7 @@ import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -32,26 +32,26 @@ const DEFAULT_GROUPS = ["read", "edit", "command", "mcp"] as const;
  * toolset (in practice `"edit"`) with a file restriction object.
  * @see https://roocodeinc.github.io/Roo-Code/features/custom-modes
  */
-const RooModeGroupSchema = z.union([z.string(), z.tuple([z.string(), z.looseObject({})])]);
+const RooModeGroupSchema = v.union([v.string(), v.tuple([v.string(), v.looseObject({})])]);
 
 /**
  * A single custom mode inside the `customModes` array of `.roomodes`.
  * @see https://roocodeinc.github.io/Roo-Code/features/custom-modes
  */
-const RooModeSchema = z.looseObject({
-  slug: z.string(),
-  name: z.string(),
-  description: z.optional(z.string()),
-  roleDefinition: z.string(),
-  whenToUse: z.optional(z.string()),
-  groups: z.optional(z.array(RooModeGroupSchema)),
-  customInstructions: z.optional(z.string()),
+const RooModeSchema = v.looseObject({
+  slug: v.string(),
+  name: v.string(),
+  description: v.optional(v.string()),
+  roleDefinition: v.string(),
+  whenToUse: v.optional(v.string()),
+  groups: v.optional(v.array(RooModeGroupSchema)),
+  customInstructions: v.optional(v.string()),
 });
 
-export type RooMode = z.infer<typeof RooModeSchema>;
+export type RooMode = v.InferOutput<typeof RooModeSchema>;
 
-const RooModesFileSchema = z.looseObject({
-  customModes: z.array(RooModeSchema),
+const RooModesFileSchema = v.looseObject({
+  customModes: v.array(RooModeSchema),
 });
 
 export type RooSubagentParams = {
@@ -105,7 +105,7 @@ export class RooSubagent extends ToolSubagent {
 
   constructor({ modes, ...rest }: RooSubagentParams) {
     if (rest.validate !== false) {
-      const result = RooModesFileSchema.safeParse({ customModes: modes });
+      const result = v.safeParse(RooModesFileSchema, { customModes: modes });
       if (!result.success) {
         throw new Error(
           `Invalid custom modes in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -287,7 +287,7 @@ export class RooSubagent extends ToolSubagent {
   }
 
   validate(): ValidationResult {
-    const result = RooModesFileSchema.safeParse({ customModes: this.modes });
+    const result = v.safeParse(RooModesFileSchema, { customModes: this.modes });
     if (result.success) {
       return { success: true, error: null };
     }
@@ -325,7 +325,7 @@ export class RooSubagent extends ToolSubagent {
       });
     }
 
-    const result = RooModesFileSchema.safeParse(parsed ?? { customModes: [] });
+    const result = v.safeParse(RooModesFileSchema, parsed ?? { customModes: [] });
     if (!result.success) {
       throw new Error(`Invalid custom modes in ${filePath}: ${formatError(result.error)}`);
     }

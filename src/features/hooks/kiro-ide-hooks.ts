@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { KIRO_IDE_HOOKS_DIR_PATH, KIRO_IDE_HOOKS_FILE_NAME } from "../../constants/kiro-paths.js";
 import type { HookConfirm, HookDefinition, HooksConfig } from "../../types/hooks.js";
 import {
@@ -20,6 +18,7 @@ import {
   isPrototypePollutionKey,
   omitPrototypePollutionKeysDeep,
 } from "../../utils/prototype-pollution.js";
+import * as v from "../../utils/valibot.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -31,35 +30,35 @@ import {
 /**
  * One hook entry inside the Kiro IDE v1 `hooks` array.
  *
- * `z.looseObject` keeps unknown fields added by future Kiro IDE versions, so
+ * `v.looseObject` keeps unknown fields added by future Kiro IDE versions, so
  * imports do not drop data they do not yet understand.
  * @see https://kiro.dev/docs/hooks/types/
  */
-const KiroIdeHookActionSchema = z.union([
-  z.looseObject({ type: z.literal("command"), command: z.optional(safeString) }),
-  z.looseObject({ type: z.literal("agent"), prompt: z.optional(safeString) }),
+const KiroIdeHookActionSchema = v.union([
+  v.looseObject({ type: v.literal("command"), command: v.optional(safeString) }),
+  v.looseObject({ type: v.literal("agent"), prompt: v.optional(safeString) }),
 ]);
 
-const KiroIdeHookEntrySchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  trigger: z.optional(z.string()),
-  matcher: z.optional(z.string()),
-  action: z.optional(KiroIdeHookActionSchema),
-  timeout: z.optional(z.number()),
-  enabled: z.optional(z.boolean()),
+const KiroIdeHookEntrySchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  trigger: v.optional(v.string()),
+  matcher: v.optional(v.string()),
+  action: v.optional(KiroIdeHookActionSchema),
+  timeout: v.optional(v.number()),
+  enabled: v.optional(v.boolean()),
   // Confirmation prompt for `Stop`-trigger command hooks (with its optional
   // nested `confirmCommand`); see `HookDefinitionSchema.confirm`. Passed
   // through verbatim in both directions.
-  confirm: z.optional(HookConfirmSchema),
+  confirm: v.optional(HookConfirmSchema),
 });
 
-const KiroIdeHooksFileSchema = z.looseObject({
-  version: z.optional(z.string()),
-  hooks: z.optional(z.array(KiroIdeHookEntrySchema)),
+const KiroIdeHooksFileSchema = v.looseObject({
+  version: v.optional(v.string()),
+  hooks: v.optional(v.array(KiroIdeHookEntrySchema)),
 });
 
-type KiroIdeHookEntry = z.infer<typeof KiroIdeHookEntrySchema>;
+type KiroIdeHookEntry = v.InferOutput<typeof KiroIdeHookEntrySchema>;
 
 /**
  * Triggers on which Kiro runs only `command` actions.
@@ -239,9 +238,9 @@ function copyOptionalHookFields({
   // Only carry an explicit `false`: `true` is Kiro's default, so re-emitting
   // it would add noise to every imported hook definition.
   if (entry.enabled === false) def.enabled = false;
-  // The `confirm` block is user-authored JSON read from disk: zod already
+  // The `confirm` block is user-authored JSON read from disk: the schema already
   // refuses a literal `__proto__` own key, and `constructor` / `prototype`
-  // keys (which `z.looseObject` passes through) are dropped at every depth.
+  // keys (which `v.looseObject` passes through) are dropped at every depth.
   if (entry.confirm !== undefined && entry.confirm !== null) {
     def.confirm = omitPrototypePollutionKeysDeep(entry.confirm) as HookConfirm;
   }
@@ -425,9 +424,9 @@ export class KiroIdeHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const parsed: z.infer<typeof KiroIdeHooksFileSchema> = this.parseFileContentOrThrow({
+    const parsed: v.InferOutput<typeof KiroIdeHooksFileSchema> = this.parseFileContentOrThrow({
       displayName: "Kiro IDE",
-      parse: (fileContent) => KiroIdeHooksFileSchema.parse(JSON.parse(fileContent)),
+      parse: (fileContent) => v.parse(KiroIdeHooksFileSchema, JSON.parse(fileContent)),
     });
     const hooks = kiroIdeHooksToCanonical(parsed.hooks ?? [], logger);
     return this.toRulesyncHooksDefault({

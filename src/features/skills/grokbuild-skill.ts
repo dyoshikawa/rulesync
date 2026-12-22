@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { GROKBUILD_SKILLS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -17,21 +16,21 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const GrokbuildSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const GrokbuildSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Invocation control Grok honours: a skill with `user-invocable: false` is
   // hidden from the skill tool, and `disable-model-invocation: true` stops the
   // model reaching for it on its own. Both are canonical fields other adapters
   // already emit, so dropping them here made the flags silently target-specific.
   // https://docs.x.ai/build/features/skills-plugins-marketplaces
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
   // Path-gated (conditional) skill: gitignore globs that keep the skill out of
   // the listing until a tool touches a matching file. Grok's parser accepts a
   // YAML list or a comma-separated string, so both shapes pass through as-is.
   // https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-tools/src/implementations/skills/discovery.rs
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
   // The other optional fields Grok's skill parser reads (`when-to-use`, also
   // spelled `when_to_use`; `allowed-tools` as a list or a comma- or
   // space-separated string; `argument-hint`, `model`, `effort`) plus the Agent
@@ -39,18 +38,18 @@ const GrokbuildSkillFrontmatterSchema = z.looseObject({
   // `metadata.short-description` in its UI. Any newer key (e.g. the `origin`
   // telemetry slug) passes through the loose schema untouched.
   // https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md
-  "when-to-use": z.optional(z.string()),
-  when_to_use: z.optional(z.string()),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  "argument-hint": z.optional(z.string()),
-  model: z.optional(z.string()),
-  effort: z.optional(z.string()),
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  "when-to-use": v.optional(v.string()),
+  when_to_use: v.optional(v.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  "argument-hint": v.optional(v.string()),
+  model: v.optional(v.string()),
+  effort: v.optional(v.string()),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type GrokbuildSkillFrontmatter = z.infer<typeof GrokbuildSkillFrontmatterSchema>;
+export type GrokbuildSkillFrontmatter = v.InferOutput<typeof GrokbuildSkillFrontmatterSchema>;
 
 export type GrokbuildSkillParams = {
   outputRoot?: string;
@@ -125,7 +124,7 @@ export class GrokbuildSkill extends ToolSkill {
   }
 
   getFrontmatter(): GrokbuildSkillFrontmatter {
-    return GrokbuildSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(GrokbuildSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

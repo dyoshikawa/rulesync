@@ -6,6 +6,7 @@ import { QWENCODE_COMMANDS_DIR_PATH } from "../../constants/qwencode-paths.js";
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { QwencodeCommand, QwencodeCommandFrontmatterSchema } from "./qwencode-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -175,7 +176,7 @@ describe("QwencodeCommand", () => {
       // Typing means a wrong-typed value is now rejected instead of passing
       // through the looseObject silently.
       expect(
-        QwencodeCommandFrontmatterSchema.safeParse({
+        v.safeParse(QwencodeCommandFrontmatterSchema, {
           description: "x",
           "disable-model-invocation": "true",
         }).success,
@@ -418,22 +419,22 @@ Subdirectory command body`;
 
   describe("QwencodeCommandFrontmatterSchema", () => {
     it("should validate correct frontmatter", () => {
-      const result = QwencodeCommandFrontmatterSchema.safeParse({ description: "Valid" });
+      const result = v.safeParse(QwencodeCommandFrontmatterSchema, { description: "Valid" });
       expect(result.success).toBe(true);
     });
 
     it("should accept frontmatter without description", () => {
-      const result = QwencodeCommandFrontmatterSchema.safeParse({});
+      const result = v.safeParse(QwencodeCommandFrontmatterSchema, {});
       expect(result.success).toBe(true);
     });
 
     it("should reject non-string description", () => {
-      const result = QwencodeCommandFrontmatterSchema.safeParse({ description: 123 });
+      const result = v.safeParse(QwencodeCommandFrontmatterSchema, { description: 123 });
       expect(result.success).toBe(false);
     });
 
     it("should allow additional properties", () => {
-      const result = QwencodeCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(QwencodeCommandFrontmatterSchema, {
         description: "Valid",
         extra: "property",
       });

@@ -11,6 +11,7 @@ import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeSubagent } from "./claudecode-subagent.js";
 import { CodexCliSubagent } from "./codexcli-subagent.js";
 import { CopilotSubagent } from "./copilot-subagent.js";
@@ -2589,9 +2590,9 @@ Second global content`;
   describe("type exports and constants", () => {
     it("should export SubagentsProcessorToolTargetSchema", () => {
       expect(SubagentsProcessorToolTargetSchema).toBeDefined();
-      expect(() => SubagentsProcessorToolTargetSchema.parse("claudecode")).not.toThrow();
-      expect(() => SubagentsProcessorToolTargetSchema.parse("claudecode-legacy")).not.toThrow();
-      expect(() => SubagentsProcessorToolTargetSchema.parse("invalid")).toThrow();
+      expect(() => v.parse(SubagentsProcessorToolTargetSchema, "claudecode")).not.toThrow();
+      expect(() => v.parse(SubagentsProcessorToolTargetSchema, "claudecode-legacy")).not.toThrow();
+      expect(() => v.parse(SubagentsProcessorToolTargetSchema, "invalid")).toThrow();
     });
 
     it("should list every project tool target including simulated ones", () => {

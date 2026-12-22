@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CODEBUDDY_DIR,
   CODEBUDDY_RULE_FILE_NAME,
@@ -18,6 +16,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -34,18 +33,18 @@ import {
  * Frontmatter schema for CodeBuddy Code modular rules.
  * @see https://www.codebuddy.ai/docs/cli/memory
  */
-const CodebuddyRuleFrontmatterSchema = z.object({
-  description: z.optional(z.string()),
+const CodebuddyRuleFrontmatterSchema = v.object({
+  description: v.optional(v.string()),
   // Documented as `string`/`string[]`, and every example in the Rule Control
   // Fields section uses the bare-string form, so both have to parse.
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
-  alwaysApply: z.optional(z.boolean()),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
+  alwaysApply: v.optional(v.boolean()),
   // Defaults to `true`; `false` makes CodeBuddy skip loading the rule
   // entirely, so it has to survive an import/generate round trip.
-  enabled: z.optional(z.boolean()),
+  enabled: v.optional(v.boolean()),
 });
 
-export type CodebuddyRuleFrontmatter = z.infer<typeof CodebuddyRuleFrontmatterSchema>;
+export type CodebuddyRuleFrontmatter = v.InferOutput<typeof CodebuddyRuleFrontmatterSchema>;
 
 /**
  * Normalizes the documented `string` / `string[]` shapes of `paths` to the
@@ -181,7 +180,7 @@ export class CodebuddyRule extends ToolRule {
   constructor({ frontmatter, body, ...rest }: CodebuddyRuleParams) {
     // Validate frontmatter before calling super
     if (rest.validate) {
-      const result = CodebuddyRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CodebuddyRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -253,7 +252,7 @@ export class CodebuddyRule extends ToolRule {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = CodebuddyRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CodebuddyRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

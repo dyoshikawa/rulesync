@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import { TabnineCommand, TabnineCommandFrontmatterSchema } from "./tabnine-command.js";
 
@@ -1071,7 +1072,7 @@ Valid prompt content
         prompt: "Test prompt",
       };
 
-      const result = TabnineCommandFrontmatterSchema.parse(validFrontmatter);
+      const result = v.parse(TabnineCommandFrontmatterSchema, validFrontmatter);
       expect(result).toEqual(validFrontmatter);
     });
 
@@ -1080,7 +1081,7 @@ Valid prompt content
         prompt: "Test prompt",
       };
 
-      const result = TabnineCommandFrontmatterSchema.parse(frontmatterWithoutDescription);
+      const result = v.parse(TabnineCommandFrontmatterSchema, frontmatterWithoutDescription);
       expect(result).toEqual({
         prompt: "Test prompt",
       });
@@ -1091,7 +1092,7 @@ Valid prompt content
         description: "Test description",
       };
 
-      expect(() => TabnineCommandFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+      expect(() => v.parse(TabnineCommandFrontmatterSchema, invalidFrontmatter)).toThrow();
     });
 
     it("should throw error for frontmatter with invalid types", () => {
@@ -1100,7 +1101,7 @@ Valid prompt content
         prompt: true, // Should be string
       };
 
-      expect(() => TabnineCommandFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+      expect(() => v.parse(TabnineCommandFrontmatterSchema, invalidFrontmatter)).toThrow();
     });
   });
 

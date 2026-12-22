@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { PermissionsConfigSchema } from "../../types/permissions.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { CodewhalePermissions } from "./codewhale-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
@@ -792,11 +793,11 @@ describe("CodewhalePermissions", () => {
 
     it("rejects an override that is not a table", () => {
       expect(
-        PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { auto_review: "on" } })
+        v.safeParse(PermissionsConfigSchema, { permission: {}, codewhale: { auto_review: "on" } })
           .success,
       ).toBe(false);
       expect(
-        PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { auto_review: {} } })
+        v.safeParse(PermissionsConfigSchema, { permission: {}, codewhale: { auto_review: {} } })
           .success,
       ).toBe(true);
     });
@@ -1014,7 +1015,7 @@ describe("CodewhalePermissions", () => {
 
     it("rejects an override that is not a string", () => {
       expect(
-        PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { sandbox_mode: 1 } })
+        v.safeParse(PermissionsConfigSchema, { permission: {}, codewhale: { sandbox_mode: 1 } })
           .success,
       ).toBe(false);
     });

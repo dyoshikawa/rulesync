@@ -1,28 +1,27 @@
-import { z } from "zod/mini";
-
 import { CURSOR_COMMANDS_DIR_PATH } from "../../constants/cursor-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const CursorCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  handoffs: z.optional(
-    z.array(
-      z.looseObject({
-        label: z.string(),
-        agent: z.optional(z.string()),
-        prompt: z.optional(z.string()),
-        send: z.optional(z.boolean()),
+// looseObject preserves unknown keys during parsing
+export const CursorCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  handoffs: v.optional(
+    v.array(
+      v.looseObject({
+        label: v.string(),
+        agent: v.optional(v.string()),
+        prompt: v.optional(v.string()),
+        send: v.optional(v.boolean()),
       }),
     ),
   ),
 });
 
-export type CursorCommandFrontmatter = z.infer<typeof CursorCommandFrontmatterSchema>;
+export type CursorCommandFrontmatter = v.InferOutput<typeof CursorCommandFrontmatterSchema>;
 
 export class CursorCommand extends FrontmatterMarkdownToolCommand<CursorCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {

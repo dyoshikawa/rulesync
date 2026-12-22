@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   REASONIX_SUBAGENT_INVOCATION,
@@ -17,6 +15,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -27,7 +26,7 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3).
+// looseObject preserves unknown keys during parsing.
 // DeepSeek-Reasonix native subagents are Skill profiles: an Anthropic-style
 // `<name>/SKILL.md` whose YAML frontmatter marks the skill as a manually
 // invoked subagent. The directory name is the profile id.
@@ -37,18 +36,18 @@ import {
 //     profile (`invocation: manual`, `runAs: subagent`).
 //   - `model`, `effort`, `allowed-tools`, `color`: optional configuration
 //     fields, passed through verbatim when present.
-const ReasonixSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  invocation: z.optional(z.string()),
-  runAs: z.optional(z.string()),
-  model: z.optional(z.string()),
-  effort: z.optional(z.string()),
-  "allowed-tools": z.optional(z.array(z.string())),
-  color: z.optional(z.string()),
+const ReasonixSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  invocation: v.optional(v.string()),
+  runAs: v.optional(v.string()),
+  model: v.optional(v.string()),
+  effort: v.optional(v.string()),
+  "allowed-tools": v.optional(v.array(v.string())),
+  color: v.optional(v.string()),
 });
 
-export type ReasonixSubagentFrontmatter = z.infer<typeof ReasonixSubagentFrontmatterSchema>;
+export type ReasonixSubagentFrontmatter = v.InferOutput<typeof ReasonixSubagentFrontmatterSchema>;
 
 export type ReasonixSubagentParams = {
   frontmatter: ReasonixSubagentFrontmatter;
@@ -73,7 +72,7 @@ export class ReasonixSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: ReasonixSubagentParams) {
     if (rest.validate !== false) {
-      const result = ReasonixSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ReasonixSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -244,7 +243,7 @@ export class ReasonixSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatterWithYamlRepair(fileContent, filePath);
 
-    const result = ReasonixSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ReasonixSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

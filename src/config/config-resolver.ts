@@ -24,6 +24,7 @@ import {
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
 import { assertKiroHomeOutsideInputRoots, getKiroCliHomeWarning } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
+import * as v from "../utils/valibot.js";
 import {
   assertInputRootFieldsExclusive,
   assertInputRootsNonEmpty,
@@ -132,7 +133,7 @@ const loadConfigFromFile = async (filePath: string): Promise<PartialConfigParams
   const fileContent = await readFileContent(filePath);
   const jsonData = parseConfigFileContent({ content: fileContent, filePath });
   // Parse with ConfigFileSchema to allow $schema property, then extract config params
-  const parsed: ConfigFile = ConfigFileSchema.parse(jsonData);
+  const parsed: ConfigFile = v.parse(ConfigFileSchema, jsonData);
   // Exclude $schema from config params, and rewrite deprecated target aliases
   // used as object keys (array-form `targets` is rewritten by the schema).
   const { $schema: _schema, ...parsedConfigParams } = parsed;

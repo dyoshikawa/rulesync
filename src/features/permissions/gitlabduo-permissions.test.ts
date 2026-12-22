@@ -7,6 +7,7 @@ import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { RulesyncPermissionsFileSchema } from "../../types/permissions.js";
 import { readFileContentOrNull, writeFileContent } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
+import * as v from "../../utils/valibot.js";
 import { GitlabduoPermissions, toGitlabduoCommandResource } from "./gitlabduo-permissions.js";
 import { mergeGitlabduoSandbox } from "./gitlabduo-sandbox.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -383,7 +384,8 @@ describe("GitlabduoPermissions sandbox policy", () => {
 
   it("rejects an unknown sandbox key on the rulesync source", () => {
     const parse = (sandbox: unknown) =>
-      RulesyncPermissionsFileSchema.safeParse({ permission: {}, gitlabduo: { sandbox } }).success;
+      v.safeParse(RulesyncPermissionsFileSchema, { permission: {}, gitlabduo: { sandbox } })
+        .success;
     expect(parse({ filesystem: { denyReads: ["~/.ssh"] } })).toBe(false);
     expect(parse({ proxy: {} })).toBe(false);
     expect(parse({ network: { allowLocalBinding: "yes" } })).toBe(false);

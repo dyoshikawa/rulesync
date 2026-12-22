@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import {
   TAKT_CONFIG_FILE_NAME,
@@ -12,6 +10,7 @@ import type { AiFileParams } from "../../types/ai-file.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -53,25 +52,27 @@ const TAKT_GATE_RUN_AT_BEFORE_REPORT = "before_report";
  *
  * @see https://github.com/nrslib/takt/blob/main/src/core/models/schema-base.ts
  */
-const TaktCommandGateSchema = z.object({
-  command: z.string().check(z.minLength(1)),
-  name: z.optional(z.string().check(z.minLength(1))),
-  cwd: z.optional(z.string().check(z.minLength(1))),
+const TaktCommandGateSchema = v.object({
+  command: v.pipe(v.string(), v.minLength(1)),
+  name: v.optional(v.pipe(v.string(), v.minLength(1))),
+  cwd: v.optional(v.pipe(v.string(), v.minLength(1))),
   // Takt caps timeouts at the Node.js timer limit and refuses the file past it.
-  timeout_ms: z.optional(z.number().check(z.positive(), z.int(), z.maximum(TAKT_MAX_TIMEOUT_MS))),
+  timeout_ms: v.optional(
+    v.pipe(v.number(), v.gtValue(0), v.safeInteger(), v.maxValue(TAKT_MAX_TIMEOUT_MS)),
+  ),
   /**
    * Takt 0.78.0+: run the gate after the work phase and before report
    * generation and rule judgment, so a failure buys the step another work
    * attempt instead of a report. Omitted, the gate runs after rule resolution.
    */
-  run_at: z.optional(z.literal(TAKT_GATE_RUN_AT_BEFORE_REPORT)),
+  run_at: v.optional(v.literal(TAKT_GATE_RUN_AT_BEFORE_REPORT)),
   /** Completion checks the agent may leave to the gate (`before_report` only). */
-  covers: z.optional(z.array(z.string().check(z.trim(), z.minLength(1)))),
+  covers: v.optional(v.array(v.pipe(v.string(), v.trim(), v.minLength(1)))),
   /** Added to the gate's initial notice and failure diagnostic (`before_report` only). */
-  guidance: z.optional(z.string().check(z.trim(), z.minLength(1))),
+  guidance: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
 });
 
-type TaktCommandGate = z.infer<typeof TaktCommandGateSchema>;
+type TaktCommandGate = v.InferOutput<typeof TaktCommandGateSchema>;
 
 /**
  * Takt refines `covers` and `guidance` to require `run_at: before_report`, and a
@@ -89,34 +90,34 @@ function hasBeforeReportOnlyFieldsWithoutRunAt(gate: Partial<TaktCommandGate>): 
  * The `takt` block of a check's frontmatter. Everything here is optional: a
  * check with no block at all becomes a plain string gate.
  */
-const TaktCheckOverrideSchema = z.looseObject({
-  ...TaktCommandGateSchema.def.shape,
-  command: z.optional(z.string().check(z.minLength(1))),
+const TaktCheckOverrideSchema = v.looseObject({
+  ...TaktCommandGateSchema.entries,
+  command: v.optional(v.pipe(v.string(), v.minLength(1))),
   /** Workflow step names this gate applies to; omitted means every step. */
-  steps: z.optional(z.array(z.string().check(z.minLength(1)))),
+  steps: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
   /** Persona names this gate applies to; omitted means every persona. */
-  personas: z.optional(z.array(z.string().check(z.minLength(1)))),
+  personas: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
   /** Block-level: run gates only on steps that may edit files. */
-  quality_gates_edit_only: z.optional(z.boolean()),
+  quality_gates_edit_only: v.optional(v.boolean()),
   /**
    * Takt 0.80.0+: write the `command` as an external machine check — a
    * definition under `.takt/checks/` bound in `workflow_overrides.machine_checks`
    * — rather than as a legacy `type: command` quality gate.
    */
-  machine_check: z.optional(z.boolean()),
+  machine_check: v.optional(v.boolean()),
   /** Machine checks: `required` retries and blocks on failure; `advisory` only reports. */
-  enforcement: z.optional(z.enum(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
+  enforcement: v.optional(v.picklist(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
   /** Machine checks: the FAIL count at which a required check stops retrying. */
-  max_attempts: z.optional(z.number().check(z.positive(), z.int())),
+  max_attempts: v.optional(v.pipe(v.number(), v.gtValue(0), v.safeInteger())),
   /** Machine checks: what a required check does once `max_attempts` is reached. */
-  on_exhausted: z.optional(z.enum(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
+  on_exhausted: v.optional(v.picklist(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
   /** Machine checks: when the check applies; omitted, it always applies. */
-  applicability: z.optional(TaktMachineCheckApplicabilitySchema),
+  applicability: v.optional(TaktMachineCheckApplicabilitySchema),
   /** Block-level: run unscoped machine checks only on steps that may edit files. */
-  machine_checks_edit_only: z.optional(z.boolean()),
+  machine_checks_edit_only: v.optional(v.boolean()),
 });
 
-type TaktCheckOverride = z.infer<typeof TaktCheckOverrideSchema>;
+type TaktCheckOverride = v.InferOutput<typeof TaktCheckOverrideSchema>;
 
 /** `takt` keys that mean something only on a machine check. */
 const MACHINE_CHECK_ONLY_KEYS = [
@@ -604,7 +605,7 @@ function toRulesyncCheckFromGate({
   // generate down, so the gate stays in config.yaml instead.
   // The same goes for `covers` / `guidance` without `run_at: before_report`,
   // which Takt itself refuses to load.
-  const commandResult = TaktCommandGateSchema.safeParse(rest);
+  const commandResult = v.safeParse(TaktCommandGateSchema, rest);
   if (!commandResult.success || hasBeforeReportOnlyFieldsWithoutRunAt(commandResult.data)) {
     return undefined;
   }
@@ -625,13 +626,15 @@ function toRulesyncCheckFromGate({
  * The per-binding overrides Takt accepts on top of a definition's defaults.
  * A hand edit can put them on a binding rulesync wrote with `uses` alone.
  */
-const TaktMachineCheckBindingOverridesSchema = z.object({
-  enforcement: z.optional(z.enum(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
-  max_attempts: z.optional(z.number().check(z.positive(), z.int())),
-  on_exhausted: z.optional(z.enum(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
+const TaktMachineCheckBindingOverridesSchema = v.object({
+  enforcement: v.optional(v.picklist(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
+  max_attempts: v.optional(v.pipe(v.number(), v.gtValue(0), v.safeInteger())),
+  on_exhausted: v.optional(v.picklist(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
 });
 
-type TaktMachineCheckBindingOverrides = z.infer<typeof TaktMachineCheckBindingOverridesSchema>;
+type TaktMachineCheckBindingOverrides = v.InferOutput<
+  typeof TaktMachineCheckBindingOverridesSchema
+>;
 
 const BINDING_OVERRIDE_KEYS = ["enforcement", "max_attempts", "on_exhausted"] as const;
 
@@ -1073,7 +1076,7 @@ export class TaktCheck extends SingleFileToolCheck {
           continue;
         }
         const id = String(binding.uses);
-        const bindingOverrides = TaktMachineCheckBindingOverridesSchema.safeParse(binding);
+        const bindingOverrides = v.safeParse(TaktMachineCheckBindingOverridesSchema, binding);
         if (!bindingOverrides.success) {
           continue;
         }

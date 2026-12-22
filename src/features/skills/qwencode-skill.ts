@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { QWENCODE_SKILLS_DIR_PATH } from "../../constants/qwencode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
 import {
@@ -14,31 +13,31 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const QwencodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  priority: z.optional(z.number()),
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
+export const QwencodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  priority: v.optional(v.number()),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
   // Fields Qwen Code's skill-manager parses from SKILL.md (issue #2407):
   // `allowedTools` auto-approves the listed permission rules while the skill
   // is active (v0.18.0); `model` overrides the model for the skill (v0.14.4);
   // `hooks` registers session-scoped hooks in the settings.json shape;
   // `when_to_use` feeds the SkillTool description; `argument-hint` is shown
   // in slash-command completion.
-  allowedTools: z.optional(z.array(z.string())),
-  model: z.optional(z.string()),
-  hooks: z.optional(z.record(z.string(), z.unknown())),
-  when_to_use: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+  allowedTools: v.optional(v.array(v.string())),
+  model: v.optional(v.string()),
+  hooks: v.optional(v.record(v.string(), v.unknown())),
+  when_to_use: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type QwencodeSkillFrontmatter = z.infer<typeof QwencodeSkillFrontmatterSchema>;
+export type QwencodeSkillFrontmatter = v.InferOutput<typeof QwencodeSkillFrontmatterSchema>;
 
 /**
  * Shape of the `qwencode` section stored inside a RulesyncSkill frontmatter.
- * The RulesyncSkill frontmatter schema is a `z.looseObject`, so this section is
+ * The RulesyncSkill frontmatter schema is a `v.looseObject`, so this section is
  * accepted at runtime even though it is not part of `RulesyncSkillFrontmatterInput`.
  */
 type QwencodeRulesyncSection = {
@@ -135,7 +134,7 @@ export class QwencodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): QwencodeSkillFrontmatter {
-    const result = QwencodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(QwencodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

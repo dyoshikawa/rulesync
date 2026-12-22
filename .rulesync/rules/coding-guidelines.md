@@ -9,8 +9,8 @@ globs: ["**/*.ts"]
 
 - If the arguments are multiple, you should use object as the argument.
   - Not only function arguments, but also class constructor those.
-- If you have to write validation logics, please consider using `zod/mini` to do it actively.
-  - `zod/mini` is a subset of `zod` to minimize the bundle size.
+- If you have to write validation logics, please consider using Valibot to do it actively.
+  - Import it as `import * as v from "../utils/valibot.js"` (`src/utils/valibot.ts`), never from `"valibot"`: our module replaces the parts of Valibot that accept arrays as objects, drop keys such as `constructor`, or quote the input value, which can be a secret, in error messages.
 - Do not add a runtime dependency; write the code yourself. See the "Dependency Policy" in `CONTRIBUTING.md`.
 - To import codes, you should always use static imports. You should not use dynamic imports.
   - Because static imports are easier to analyze and optimize by bundlers such as tree-shaking.
@@ -22,4 +22,4 @@ globs: ["**/*.ts"]
 - When writing any filesystem path, you must always use `join` function in `node:path` to join the path because it must support both Windows and Unix-like paths.
 - When writing non-filesystem paths (e.g., API paths, gitignore entries, generated file content), use `path.posix.join` or `toPosixPath` from `src/utils/file.ts` to ensure forward slashes regardless of platform.
 - When writing Rulesync file paths, you must consider using constants in `src/constants/rulesync-paths.ts` to avoid hardcoding paths.
-- You should always use `z.looseObject()` for zod schemas representing frontmatter keys. This is because various AI tools update very quickly and parameters are constantly being added.
+- You should always use `v.looseObject()` for schemas representing frontmatter keys. This is because various AI tools update very quickly and parameters are constantly being added.

@@ -11,8 +11,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { readFileContentOrNull } from "../../utils/file.js";
@@ -20,6 +18,7 @@ import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { isImportableBaseUrl } from "./import-url-guard.js";
 import {
@@ -42,24 +41,24 @@ import {
 
 // Loose so every key Qwen Code adds to a model entry (`description`,
 // `capabilities`, `generationConfig.samplingParams`, ...) survives.
-const QwenModelSchema = z.looseObject({
-  id: z.optional(z.unknown()),
-  name: z.optional(z.unknown()),
-  envKey: z.optional(z.unknown()),
-  baseUrl: z.optional(z.unknown()),
-  wireApi: z.optional(z.unknown()),
-  generationConfig: z.optional(z.unknown()),
+const QwenModelSchema = v.looseObject({
+  id: v.optional(v.unknown()),
+  name: v.optional(v.unknown()),
+  envKey: v.optional(v.unknown()),
+  baseUrl: v.optional(v.unknown()),
+  wireApi: v.optional(v.unknown()),
+  generationConfig: v.optional(v.unknown()),
 });
 
-const QwenSettingsSchema = z.looseObject({
-  modelProviders: z.optional(z.unknown()),
-  providerProtocol: z.optional(z.unknown()),
-  model: z.optional(z.unknown()),
-  security: z.optional(z.unknown()),
+const QwenSettingsSchema = v.looseObject({
+  modelProviders: v.optional(v.unknown()),
+  providerProtocol: v.optional(v.unknown()),
+  model: v.optional(v.unknown()),
+  security: v.optional(v.unknown()),
 });
 
-type QwenModel = z.infer<typeof QwenModelSchema>;
-type QwenSettings = z.infer<typeof QwenSettingsSchema>;
+type QwenModel = v.InferOutput<typeof QwenModelSchema>;
+type QwenSettings = v.InferOutput<typeof QwenSettingsSchema>;
 
 /** The protocols (auth types) a `modelProviders` key or `providerProtocol` value names. */
 const QWEN_PROTOCOLS = ["openai", "openai-responses", "anthropic", "gemini", "vertex-ai"] as const;
@@ -490,7 +489,7 @@ function toQwenDefaultPatch({
 }
 
 function readQwenSettings(content: string): QwenSettings {
-  const parsed = QwenSettingsSchema.safeParse(parseJsonc(content || "{}"));
+  const parsed = v.safeParse(QwenSettingsSchema, parseJsonc(content || "{}"));
   return parsed.success ? parsed.data : {};
 }
 
@@ -687,7 +686,7 @@ function fromQwenDefault({
     if (baseUrl !== undefined && provider.api !== baseUrl) continue;
     if (!Object.hasOwn(provider.models ?? {}, name)) continue;
     const candidate = { provider: id, model: name };
-    if (ModelsDefaultSchema.safeParse(candidate).success) return candidate;
+    if (v.safeParse(ModelsDefaultSchema, candidate).success) return candidate;
   }
   return undefined;
 }

@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   FX_AGENT_PROFILE_FILE_NAME,
   FX_AGENT_PROMPT_FILE_NAME,
@@ -13,6 +11,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -27,17 +26,17 @@ import {
  * schema stays loose and every other key is carried through the `fx:` section.
  * @see https://fx.sh/docs/configure-fx/agent-profiles.md
  */
-const FxProfileSchema = z.looseObject({
-  description: z.optional(z.string()),
-  tools: z.optional(z.array(z.string())),
-  mcp_servers: z.optional(z.array(z.string())),
-  permission_mode: z.optional(z.string()),
-  model: z.optional(z.string()),
-  effort: z.optional(z.string()),
-  prompt: z.optional(z.string()),
+const FxProfileSchema = v.looseObject({
+  description: v.optional(v.string()),
+  tools: v.optional(v.array(v.string())),
+  mcp_servers: v.optional(v.array(v.string())),
+  permission_mode: v.optional(v.string()),
+  model: v.optional(v.string()),
+  effort: v.optional(v.string()),
+  prompt: v.optional(v.string()),
 });
 
-type FxProfile = z.infer<typeof FxProfileSchema>;
+type FxProfile = v.InferOutput<typeof FxProfileSchema>;
 
 /** Profile names fx accepts: lowercase letters, digits, `-` and `_`, at most 64 characters. */
 const FX_PROFILE_NAME_PATTERN = /^[a-z0-9_-]{1,64}$/;
@@ -59,7 +58,7 @@ function parseProfile(fileContent: string, path: string): FxProfile {
   } catch (error) {
     throw new Error(`Invalid JSON in ${path}: ${formatError(error)}`, { cause: error });
   }
-  const result = FxProfileSchema.safeParse(json);
+  const result = v.safeParse(FxProfileSchema, json);
   if (!result.success) {
     throw new Error(`Invalid fx agent profile in ${path}: ${formatError(result.error)}`);
   }
@@ -96,7 +95,7 @@ export class FxSubagent extends ToolSubagent {
 
   constructor({ profile, prompt, ...rest }: FxSubagentParams) {
     if (rest.validate !== false && profile !== undefined) {
-      const result = FxProfileSchema.safeParse(profile);
+      const result = v.safeParse(FxProfileSchema, profile);
       if (!result.success) {
         throw new Error(
           `Invalid fx agent profile in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -253,7 +252,7 @@ export class FxSubagent extends ToolSubagent {
     if (this.profile === undefined) {
       return { success: true, error: null };
     }
-    const result = FxProfileSchema.safeParse(this.profile);
+    const result = v.safeParse(FxProfileSchema, this.profile);
     return result.success
       ? { success: true, error: null }
       : { success: false, error: new Error(formatError(result.error)) };

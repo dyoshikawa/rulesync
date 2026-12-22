@@ -19,6 +19,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
@@ -626,7 +627,7 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
   const result: NonNullable<CopilotcliMcpConfig["mcpServers"]> = {};
 
   for (const [name, server] of Object.entries(mcpServers)) {
-    const parsed = McpServerSchema.parse(server);
+    const parsed = v.parse(McpServerSchema, server);
     // The shape a Kilo `{"enabled": …}` toggle imports as, which switches off a
     // server some other config layer defines. Copilot CLI has no equivalent.
     if (declaresNoTransport(parsed)) {

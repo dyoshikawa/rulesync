@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   RulesyncSkill,
   type RulesyncSkillFrontmatterInput,
@@ -44,7 +45,7 @@ describe("RulesyncSkill", () => {
       expect(skill.getFrontmatter()).toEqual({
         name: "test-skill",
         description: "Test skill description",
-        targets: ["*"], // Default value added by z._default
+        targets: ["*"], // Default value added by v.optional
       });
       expect(skill.getBody()).toBe("This is a test skill body");
       expect(skill.getOtherFiles()).toEqual([]);
@@ -155,7 +156,7 @@ describe("RulesyncSkill", () => {
       expect(skill.getFrontmatter()).toEqual({
         name: "test-skill",
         description: "Test description",
-        targets: ["*"], // Default value added by z._default
+        targets: ["*"], // Default value added by v.optional
       });
     });
   });
@@ -352,7 +353,7 @@ It can span multiple lines.`;
       expect(skill.getFrontmatter()).toEqual({
         name: "test-skill",
         description: "Test skill from directory",
-        targets: ["*"], // Default value added by z._default
+        targets: ["*"], // Default value added by v.optional
       });
       expect(skill.getBody()).toBe("This is the skill body content.\nIt can span multiple lines.");
       expect(skill.getOtherFiles()).toEqual([]);
@@ -580,13 +581,13 @@ This has leading and trailing whitespace.
         description: "Test description",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual({
           name: "test-skill",
           description: "Test description",
-          targets: ["*"], // Default value added by z._default
+          targets: ["*"], // Default value added by v.optional
         });
       }
     });
@@ -600,7 +601,7 @@ This has leading and trailing whitespace.
         },
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.claudecode).toEqual({
@@ -615,7 +616,7 @@ This has leading and trailing whitespace.
         description: "Simple skill",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.claudecode).toBeUndefined();
@@ -627,7 +628,7 @@ This has leading and trailing whitespace.
         description: "Missing name",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -636,7 +637,7 @@ This has leading and trailing whitespace.
         name: "test-skill",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -646,7 +647,7 @@ This has leading and trailing whitespace.
         description: "Test",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -656,7 +657,7 @@ This has leading and trailing whitespace.
         description: 123,
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -671,7 +672,7 @@ This has leading and trailing whitespace.
         },
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -682,7 +683,7 @@ This has leading and trailing whitespace.
         "disable-model-invocation": true,
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data["disable-model-invocation"]).toBe(true);
@@ -696,7 +697,7 @@ This has leading and trailing whitespace.
         "disable-model-invocation": "yes",
       };
 
-      const result = RulesyncSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
   });

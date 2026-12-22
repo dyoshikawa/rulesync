@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ZERO_SPECIALISTS_DIR_PATH, zeroGlobalSpecialistsDir } from "../../constants/zero-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -14,6 +12,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -30,16 +29,16 @@ import {
  *
  * @see https://github.com/Twigpine/zero/blob/main/docs/SPECIALISTS.md
  */
-const ZeroSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  extends: z.optional(z.string()),
-  model: z.optional(z.string()),
-  reasoningEffort: z.optional(z.string()),
-  tools: z.optional(z.array(z.string())),
+const ZeroSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  extends: v.optional(v.string()),
+  model: v.optional(v.string()),
+  reasoningEffort: v.optional(v.string()),
+  tools: v.optional(v.array(v.string())),
 });
 
-export type ZeroSubagentFrontmatter = z.infer<typeof ZeroSubagentFrontmatterSchema>;
+export type ZeroSubagentFrontmatter = v.InferOutput<typeof ZeroSubagentFrontmatterSchema>;
 
 export type ZeroSubagentParams = {
   frontmatter: ZeroSubagentFrontmatter;
@@ -97,7 +96,7 @@ export class ZeroSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: ZeroSubagentParams) {
     if (rest.validate !== false) {
-      const result = ZeroSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ZeroSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -232,7 +231,7 @@ export class ZeroSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = ZeroSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ZeroSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

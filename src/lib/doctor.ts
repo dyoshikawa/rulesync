@@ -36,6 +36,7 @@ import { formatError } from "../utils/error.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import * as v from "../utils/valibot.js";
 import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
 import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
 import {
@@ -97,7 +98,7 @@ export type DoctorPathGuard = {
 /** Per-feature object form also accepts a gitignore destination override. */
 const PER_FEATURE_EXTRA_KEYS = [GITIGNORE_DESTINATION_KEY] as const;
 
-const KNOWN_CONFIG_KEYS = Object.keys(ConfigFileSchema.shape);
+const KNOWN_CONFIG_KEYS = Object.keys(ConfigFileSchema.entries);
 
 /**
  * Classic dynamic-programming Levenshtein distance; inputs are short config
@@ -556,7 +557,7 @@ function checkTokenEnvVars({
 }
 
 /**
- * Structural validation via the same Zod schema `ConfigResolver` uses.
+ * Structural validation via the same schema `ConfigResolver` uses.
  * `targets` / `features` issues are skipped because the dedicated checks above
  * already reported them with better messages and suggestions.
  */
@@ -567,7 +568,7 @@ function checkAgainstConfigFileSchema({
   config: Record<string, unknown>;
   file: string;
 }): DoctorDiagnostic[] {
-  const result = ConfigFileSchema.safeParse(config);
+  const result = v.safeParse(ConfigFileSchema, config);
   if (result.success) return [];
   const diagnostics: DoctorDiagnostic[] = [];
   for (const issue of result.error.issues) {
@@ -863,7 +864,7 @@ async function checkInputRootExists({
  * wrong type (`inputRoot: 42`, `inputRoots: "x"`, a non-string entry) and an
  * empty `inputRoots` list are already reported as `config/invalid-value` by
  * `checkAgainstConfigFileSchema`, so repeating them here would print two
- * errors for one mistake. An empty string passes `z.string()`, which leaves it
+ * errors for one mistake. An empty string passes `v.string()`, which leaves it
  * for this function to catch.
  *
  * Values that do pass the schema are handed back verbatim rather than filtered

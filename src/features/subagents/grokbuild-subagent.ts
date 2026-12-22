@@ -1,19 +1,18 @@
-import { z } from "zod/mini";
-
 import { GROKBUILD_AGENTS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
 
 // Grok Build agent profiles use `name` + `description` plus optional tuning keys
 // (`prompt_mode`, `model`, `permission_mode`, `agents_md`, ...). looseObject
 // preserves those extra keys verbatim on round-trip.
-const GrokbuildSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+const GrokbuildSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
 });
 
-type GrokbuildSubagentFrontmatter = z.infer<typeof GrokbuildSubagentFrontmatterSchema>;
+type GrokbuildSubagentFrontmatter = v.InferOutput<typeof GrokbuildSubagentFrontmatterSchema>;
 
 /**
  * Subagent (agent profile) generator for xAI Grok Build.

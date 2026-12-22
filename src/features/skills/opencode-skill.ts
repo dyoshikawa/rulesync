@@ -1,7 +1,5 @@
 import { isAbsolute, join, normalize } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   OPENCODE_LAYOUT,
@@ -13,6 +11,7 @@ import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { resolvedPathEscapesRoot, toPosixPath } from "../../utils/file.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   getOpencodeConfigDir,
   getOpencodeSkillPaths,
@@ -32,32 +31,32 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const OpenCodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+export const OpenCodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // OpenCode's docs mention `name`, `description`, `license`, `compatibility`,
   // and `metadata` (https://opencode.ai/docs/skills/), but the actual
   // `Frontmatter` schema it parses SKILL.md with (`packages/core/src/skill.ts`
   // in sst/opencode) does not define `license`, `compatibility`, or
   // `metadata` at all, so it never validates or rejects them. Left untyped so
   // rulesync never aborts on a value the underlying tool itself tolerates.
-  license: z.optional(z.unknown()),
-  compatibility: z.optional(z.unknown()),
-  metadata: z.optional(z.unknown()),
+  license: v.optional(v.unknown()),
+  compatibility: v.optional(v.unknown()),
+  metadata: v.optional(v.unknown()),
   // `allowed-tools` is NOT recognized by OpenCode (it is an Anthropic-spec
   // field that OpenCode silently ignores). It is kept as an optional
   // passthrough purely for lossless round-trip with the rulesync frontmatter.
-  "allowed-tools": z.optional(z.array(z.string())),
+  "allowed-tools": v.optional(v.array(v.string())),
   // OpenCode V2 (v2.0.22+) reads `disable-model-invocation: true` as the
   // same switch as its own metadata auto-invoke flag, hiding the skill from
   // the model's available list (the metadata flag wins when both are set).
   // See https://opencode.ai/v2/docs/skills/. MiMo Code's skill loader reads
   // the same key, and V1 ignores it. Typed as a boolean, like MiMo Code's own
   // schema.
-  "disable-model-invocation": z.optional(z.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type OpenCodeSkillFrontmatter = z.infer<typeof OpenCodeSkillFrontmatterSchema>;
+export type OpenCodeSkillFrontmatter = v.InferOutput<typeof OpenCodeSkillFrontmatterSchema>;
 
 export type OpenCodeSkillParams = {
   outputRoot?: string;
@@ -192,7 +191,7 @@ export class OpenCodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): OpenCodeSkillFrontmatter {
-    const result = OpenCodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(OpenCodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 
@@ -283,7 +282,7 @@ export class OpenCodeSkill extends ToolSkill {
       frontmatter: loaded.frontmatter,
       skillFilePath: join(skillDirPath, SKILL_FILE_NAME),
     });
-    const result = OpenCodeSkillFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(OpenCodeSkillFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(
         `Invalid frontmatter in ${join(skillDirPath, SKILL_FILE_NAME)}: ${formatError(result.error)}`,

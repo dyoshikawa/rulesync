@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { WARP_SKILLS_DIR_PATH } from "../../constants/warp-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -105,12 +104,12 @@ function extractNonEmptyString(value: unknown): string | undefined {
  *
  * @see https://docs.warp.dev/agents/capabilities/skills/
  */
-export const WarpSkillFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
+export const WarpSkillFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
 
-export type WarpSkillFrontmatter = z.infer<typeof WarpSkillFrontmatterSchema>;
+export type WarpSkillFrontmatter = v.InferOutput<typeof WarpSkillFrontmatterSchema>;
 
 export type WarpSkillParams = {
   outputRoot?: string;
@@ -182,7 +181,7 @@ export class WarpSkill extends ToolSkill {
   }
 
   getFrontmatter(): WarpSkillFrontmatter {
-    const result = WarpSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(WarpSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

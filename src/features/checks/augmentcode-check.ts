@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import {
   AUGMENTCODE_CODE_REVIEW_GUIDELINES_FILE_NAME,
@@ -11,6 +10,7 @@ import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-path
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContentOrNull } from "../../utils/file.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { checkStem, parseCheckOverride, slugifyCheckName, uniqueCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
@@ -60,16 +60,16 @@ const defaultAreaGlobs = (): string[] => ["**"];
  * canonical check model has no home for: which area a rule belongs to (so
  * several checks can share one), and the area's `globs`.
  */
-const AugmentcodeCheckOverrideSchema = z.looseObject({
+const AugmentcodeCheckOverrideSchema = v.looseObject({
   /** Area key this check's rule is grouped under; defaults to the check's slug. */
-  area: z.optional(z.string().check(z.minLength(1))),
+  area: v.optional(v.pipe(v.string(), v.minLength(1))),
   /** Human-readable `areas.<key>.description`; defaults to the check's own. */
-  areaDescription: z.optional(z.string()),
-  globs: z.optional(z.array(z.string().check(z.minLength(1)))),
+  areaDescription: v.optional(v.string()),
+  globs: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
   /** Rule `id`; defaults to the check's slug. */
-  id: z.optional(z.string().check(z.minLength(1))),
+  id: v.optional(v.pipe(v.string(), v.minLength(1))),
 });
-type AugmentcodeCheckOverride = z.infer<typeof AugmentcodeCheckOverrideSchema>;
+type AugmentcodeCheckOverride = v.InferOutput<typeof AugmentcodeCheckOverrideSchema>;
 
 type AugmentcodeRule = { id: string; description: string; severity: AugmentcodeSeverity };
 

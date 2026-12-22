@@ -29,6 +29,7 @@ import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, parseSharedConfigFile } from "../shared/shared-config-gateway.js";
 import { defaultUnlessSkipped, isImportableBaseUrl } from "./import-url-guard.js";
 import {
@@ -249,7 +250,7 @@ function readHermesDefault(config: Record<string, unknown>): ModelsDefault | und
   // Bare `custom` names no provider entry, so there is nothing to point at.
   if (providerId === "" || providerId === "custom" || providerId === "auto") return undefined;
   const candidate = { provider: providerId, model: modelId };
-  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  return v.safeParse(ModelsDefaultSchema, candidate).success ? candidate : undefined;
 }
 
 // The entry fields Rulesync writes (and the aliases Hermes reads for them);

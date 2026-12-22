@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
-import { nonnegative, optional, z } from "zod/mini";
-
+import * as v from "../../utils/valibot.js";
 import {
   parseYamlLockfile,
   readYamlLockfile,
@@ -26,38 +25,38 @@ export const APM_LOCKFILE_VERSION = "1" as const;
  * verbatim so that rulesync does not strip them out when re-writing a
  * lockfile produced by `apm` itself.
  */
-const ApmLockDependencySchema = z.looseObject({
-  repo_url: z.string(),
-  resolved_commit: optional(ResolvedCommitShaSchema),
-  resolved_ref: optional(z.string()),
-  version: optional(z.string()),
-  depth: z.int().check(nonnegative()),
-  resolved_by: optional(z.string()),
-  package_type: z.string(),
+const ApmLockDependencySchema = v.looseObject({
+  repo_url: v.string(),
+  resolved_commit: v.optional(ResolvedCommitShaSchema),
+  resolved_ref: v.optional(v.string()),
+  version: v.optional(v.string()),
+  depth: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  resolved_by: v.optional(v.string()),
+  package_type: v.string(),
   // Intentionally loose: the upstream `apm` CLI may write content_hash values
   // that do not match the strict rulesync format. We accept any string on read
   // so that a lockfile produced by `apm` round-trips through rulesync without
   // throwing. Rulesync itself always writes values matching
   // `RULESYNC_CONTENT_HASH_REGEX`, and `--frozen` integrity checks only
   // enforce the comparison when the recorded hash matches that shape.
-  content_hash: optional(z.string()),
-  is_dev: optional(z.boolean()),
-  deployed_files: z.array(z.string()),
-  source: optional(z.string()),
-  local_path: optional(z.string()),
-  virtual_path: optional(z.string()),
-  is_virtual: optional(z.boolean()),
+  content_hash: v.optional(v.string()),
+  is_dev: v.optional(v.boolean()),
+  deployed_files: v.array(v.string()),
+  source: v.optional(v.string()),
+  local_path: v.optional(v.string()),
+  virtual_path: v.optional(v.string()),
+  is_virtual: v.optional(v.boolean()),
 });
-export type ApmLockDependency = z.infer<typeof ApmLockDependencySchema>;
+export type ApmLockDependency = v.InferOutput<typeof ApmLockDependencySchema>;
 
-const ApmLockSchema = z.looseObject({
-  lockfile_version: z.literal("1"),
-  generated_at: z.string(),
-  apm_version: z.string(),
-  dependencies: z.array(ApmLockDependencySchema),
-  mcp_servers: optional(z.array(z.string())),
+const ApmLockSchema = v.looseObject({
+  lockfile_version: v.literal("1"),
+  generated_at: v.string(),
+  apm_version: v.string(),
+  dependencies: v.array(ApmLockDependencySchema),
+  mcp_servers: v.optional(v.array(v.string())),
 });
-export type ApmLock = z.infer<typeof ApmLockSchema>;
+export type ApmLock = v.InferOutput<typeof ApmLockSchema>;
 
 export function getApmLockPath(projectRoot: string): string {
   return join(projectRoot, APM_LOCKFILE_FILE_NAME);
