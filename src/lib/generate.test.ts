@@ -31,6 +31,7 @@ import {
 } from "../utils/file.js";
 import { assertPluginRootSafe } from "../utils/plugin-root.js";
 import {
+  formatSkippedTargets,
   generate,
   GENERATION_STEP_GRAPH,
   inspectInputRoots,
@@ -295,6 +296,7 @@ describe("generate", () => {
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
     getPreservedSkillNames: ReturnType<typeof vi.fn>;
+    isNamedRequest: ReturnType<typeof vi.fn>;
     getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
@@ -329,6 +331,7 @@ describe("generate", () => {
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
       getPreservedSkillNames: vi.fn().mockReturnValue([]),
+      isNamedRequest: vi.fn().mockReturnValue(true),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
@@ -398,6 +401,35 @@ describe("generate", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("skipped targets", () => {
+    it("should report each target a requested feature was skipped for", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
+      mockConfig.getFeatures.mockReturnValue(["commands"]);
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([
+        {
+          target: "agentsmd",
+          feature: "commands",
+          reason: "does not support the feature 'commands'.",
+        },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Target 'agentsmd' does not support the feature 'commands'. Skipping.",
+      );
+    });
+
+    it("should report no skipped target when every target renders the feature", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode"]);
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([]);
+    });
   });
 
   describe("rules feature", () => {
@@ -2934,5 +2966,24 @@ describe("mergeSweepWrittenPaths", () => {
     expect(map.get("skills")).toEqual(result(["s/SKILL.md"]));
     expect(map.get("rules")).toEqual(result(["AGENTS.md"]));
     expect(map.has("unknown" as never)).toBe(false);
+  });
+});
+
+describe("formatSkippedTargets", () => {
+  it("should return undefined when no target was skipped", () => {
+    expect(formatSkippedTargets({ skippedTargets: [] })).toBeUndefined();
+  });
+
+  it("should name every skipped target and feature", () => {
+    const message = formatSkippedTargets({
+      skippedTargets: [
+        { target: "agentsmd", feature: "commands", reason: "only supports simulated 'commands'." },
+        { target: "cursor", feature: "hooks", reason: "does not support the feature 'hooks'." },
+      ],
+    });
+
+    expect(message).toContain("2 target/feature pair(s) you named");
+    expect(message).toContain("target 'agentsmd', feature 'commands'");
+    expect(message).toContain("target 'cursor', feature 'hooks'");
   });
 });

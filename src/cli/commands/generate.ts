@@ -9,6 +9,7 @@ import {
   type RefusedWrite,
 } from "../../lib/generate-plan.js";
 import {
+  formatSkippedTargets,
   formatSourceLoadFailure,
   generate,
   type GenerateResult,
@@ -30,6 +31,8 @@ import { buildFeatureCountSummaryParts, calculateTotalCount } from "../../utils/
 export type GenerateOptions = ConfigResolverResolveParams & {
   /** Keep running and regenerate whenever a rulesync source file changes. */
   watch?: boolean;
+  /** Exit non-zero when a target the user named skips a feature the user named. */
+  strict?: boolean;
 };
 
 /**
@@ -220,6 +223,17 @@ async function generateOnce(
     throw new SourceLoadFailedError({
       message: sourceLoadFailureMessage,
       features: result.sourceLoadFailedFeatures,
+      plan,
+    });
+  }
+
+  // A target that cannot render a requested feature was only warned about, and
+  // the run still exits 0 with that target's files missing. `--strict` turns
+  // that into a failure; the targets that could render it were written above.
+  const skippedTargetsMessage = options.strict ? formatSkippedTargets(result) : undefined;
+  if (skippedTargetsMessage !== undefined) {
+    throw new CLIError(skippedTargetsMessage, ErrorCodes.GENERATION_FAILED, 1, {
+      skippedTargets: result.skippedTargets,
       plan,
     });
   }

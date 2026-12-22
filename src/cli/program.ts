@@ -402,6 +402,10 @@ export function createProgram(): Command {
     .option("--dry-run", "Dry run: show changes without writing files")
     .option("--check", "Check if files are up to date (exits with code 1 if changes needed)")
     .option(
+      "--strict",
+      "Exit with code 1 when a target you named skips a feature you named (targets or features that came only from '*' do not count); other warnings do not change the exit code",
+    )
+    .option(
       "-w, --watch",
       "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run or --json)",
     )
