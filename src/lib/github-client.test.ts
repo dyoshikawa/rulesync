@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../test-utils/mock-logger.js";
@@ -84,7 +86,7 @@ describe("GitHubClient", () => {
       const branch = await client.getDefaultBranch("owner", "repo");
 
       expect(branch).toBe("main");
-      // Verify the correct URL is called (Octokit manages headers)
+      // Verify the correct URL is called
       expect(mockFetch).toHaveBeenCalledWith(
         "https://api.github.com/repos/owner/repo",
         expect.anything(),
@@ -443,6 +445,23 @@ describe("GitHubClient", () => {
     });
   });
 
+  describe("getFileContent without a file in the response", () => {
+    it.each([
+      [204, undefined, "Unexpected response format for file content"],
+      [304, undefined, "GitHub API error: Not modified"],
+      [302, "moved", "GitHub API error: moved"],
+    ])("fails on %i", async (status, body, message) => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(body, { status }));
+
+      const error = await new GitHubClient()
+        .getFileContent("owner", "repo", "SKILL.md")
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(GitHubClientError);
+      expect(String(error)).toContain(message);
+    });
+  });
+
   describe("validateRepository", () => {
     it("should return true for existing repository", async () => {
       vi.spyOn(global, "fetch").mockResolvedValueOnce(
@@ -473,6 +492,55 @@ describe("GitHubClient", () => {
     });
   });
 
+  describe("values that would change the endpoint", () => {
+    it("refuses dot segments before a request is sent", async () => {
+      const mockFetch = vi.spyOn(global, "fetch");
+      const client = new GitHubClient({ token: "my-token" });
+      const refused = (name: string) => `The ${name} ".." cannot be used in a GitHub API request`;
+
+      await expect(client.getRepoInfo("..", "user")).rejects.toThrow(refused("owner"));
+      await expect(client.getRepoInfo("owner", "..")).rejects.toThrow(refused("repository"));
+      await expect(client.resolveRefToSha("owner", "repo", "..")).rejects.toThrow(refused("ref"));
+      await expect(client.getFileInfo("owner", "repo", "..")).rejects.toThrow(refused("path"));
+      await expect(client.getReleaseByTag({ owner: "o", repo: "r", tag: ".." })).rejects.toThrow(
+        refused("tag"),
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it.each(["", "."])("lists the root of the repository for the path %j", async (path) => {
+      const mockFetch = vi.spyOn(global, "fetch").mockResolvedValueOnce(Response.json([]));
+
+      await expect(new GitHubClient().listDirectory("owner", "repo", path)).resolves.toEqual([]);
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://api.github.com/repos/owner/repo/contents",
+        expect.anything(),
+      );
+    });
+  });
+
+  describe("response validation", () => {
+    it.each<[string, (client: GitHubClient) => Promise<unknown>]>([
+      ["repository info", (client) => client.getRepoInfo("o", "r")],
+      ["tree", (client) => client.listExecutablePaths("o", "r", "main")],
+      ["commit", (client) => client.resolveRefToSha("o", "r", "main")],
+      ["Git object", (client) => client.getRefCommitSha({ owner: "o", repo: "r", ref: "tags/v" })],
+      [
+        "comparison",
+        (client) => client.compareCommits({ owner: "o", repo: "r", base: "a", head: "b" }),
+      ],
+      ["release info", (client) => client.getLatestRelease("o", "r")],
+      ["release list", (client) => client.listReleases({ owner: "o", repo: "r" })],
+    ])("rejects an unexpected %s response", async (name, call) => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(Response.json({}));
+
+      const error = await call(new GitHubClient()).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(GitHubClientError);
+      expect(String(error)).toContain(`Invalid ${name} response`);
+    });
+  });
+
   describe("authentication", () => {
     it("should include authorization header when token is provided", async () => {
       const mockFetch = vi.spyOn(global, "fetch").mockResolvedValueOnce(
@@ -485,9 +553,15 @@ describe("GitHubClient", () => {
       const client = new GitHubClient({ token: "my-token" });
       await client.getDefaultBranch("owner", "repo");
 
-      // Verify authorization header is included (Octokit uses lowercase)
+      // Verify authorization header is included
       const calledHeaders = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
       expect(calledHeaders["authorization"]).toBe("token my-token");
+    });
+
+    it("should not show the token when the client is printed", () => {
+      const client = new GitHubClient({ token: "my-token" });
+
+      expect(inspect(client, { showHidden: true, depth: null })).not.toContain("my-token");
     });
 
     it("should not include Authorization header when no token is provided", async () => {
