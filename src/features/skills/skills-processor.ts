@@ -114,6 +114,7 @@ import { QwencodeSkill } from "./qwencode-skill.js";
 import { ReasonixSkill } from "./reasonix-skill.js";
 import { ReplitSkill } from "./replit-skill.js";
 import { RooSkill } from "./roo-skill.js";
+import { RovoSkill } from "./rovo-skill.js";
 import { RovodevSkill } from "./rovodev-skill.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 import { SimulatedSkill } from "./simulated-skill.js";
@@ -913,6 +914,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // Zoo Code keeps Roo's skills layout and `roo:` frontmatter section.
       class: ZoocodeSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "rovo",
+    {
+      // Rovo CLI, the successor to Rovo Dev CLI, reads user skills from
+      // `~/.rovo/skills/` (and `~/.agents/skills/`), not `~/.rovodev/skills/`.
+      // Global-only, like the rest of the `rovo` target.
+      class: RovoSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [

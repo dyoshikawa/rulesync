@@ -249,6 +249,57 @@ describe("SkillsProcessor", () => {
     });
   });
 
+  describe("Rovo global skill roots", () => {
+    it("imports ~/.agents/skills after ~/.rovo/skills but deletes only from ~/.rovo/skills", async () => {
+      const home = await setupTestDirectory({ home: true });
+      try {
+        const rovoRoot = join(".rovo", "skills");
+        const agentsRoot = join(".agents", "skills");
+        await writeSkill({ testDir: home.testDir, base: rovoRoot, dirName: "own", body: "rovo" });
+        await writeSkill({ testDir: home.testDir, base: rovoRoot, dirName: "dup", body: "rovo" });
+        await writeSkill({
+          testDir: home.testDir,
+          base: agentsRoot,
+          dirName: "dup",
+          body: "agents",
+        });
+        await writeSkill({
+          testDir: home.testDir,
+          base: agentsRoot,
+          dirName: "third-party",
+          body: "agents",
+        });
+        const processor = new SkillsProcessor({
+          logger: createMockLogger(),
+          outputRoot: home.testDir,
+          toolTarget: "rovo",
+          global: true,
+        });
+
+        const skills = await processor.loadToolDirs();
+        expect(skills.map((skill) => skill.getDirName()).toSorted()).toEqual([
+          "dup",
+          "own",
+          "third-party",
+        ]);
+        expect(skills.find((skill) => skill.getDirName() === "dup")?.getMainFile()?.body).toBe(
+          "rovo",
+        );
+
+        const deletionCandidates = await processor.loadToolDirsToDelete();
+        expect(deletionCandidates.map((skill) => skill.getDirName()).toSorted()).toEqual([
+          "dup",
+          "own",
+        ]);
+        expect(deletionCandidates.every((skill) => skill.getRelativeDirPath() === rovoRoot)).toBe(
+          true,
+        );
+      } finally {
+        await home.cleanup();
+      }
+    });
+  });
+
   describe("convertRulesyncDirsToToolDirs", () => {
     let processor: SkillsProcessor;
 
@@ -3942,6 +3993,7 @@ Content that would fail parsing`;
         "replit",
         "roo",
         "zoocode",
+        "rovo",
         "rovodev",
         "tabnine",
         "takt",

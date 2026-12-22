@@ -91,16 +91,19 @@ export abstract class ToolSubagent extends ToolFile {
   protected static getToolSectionForTarget({
     rulesyncSubagent,
     toolTarget,
+    sectionKey = toolTarget,
     logger,
   }: Pick<ToolSubagentFromRulesyncSubagentParams, "rulesyncSubagent" | "logger"> & {
     toolTarget: ToolTarget;
+    /** The section read, when it is not named after the target (`rovo` reads `rovodev`). */
+    sectionKey?: ToolTarget;
   }): Record<string, unknown> {
-    const section: unknown = rulesyncSubagent.getFrontmatter()[toolTarget];
+    const section: unknown = rulesyncSubagent.getFrontmatter()[sectionKey];
     if (section === undefined || section === null) return {};
     if (!isPlainObject(section)) {
       warnWithFallback(
         logger,
-        `Subagent ${rulesyncSubagent.getRelativeFilePath()} has a "${toolTarget}" section that is ` +
+        `Subagent ${rulesyncSubagent.getRelativeFilePath()} has a "${sectionKey}" section that is ` +
           `not a mapping; ignoring it for ${toolTarget}.`,
       );
       return {};

@@ -1646,6 +1646,10 @@ const skillsGlobalTargets = [
     outputPath: join(".roo", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "rovo",
+    outputPath: join(".rovo", "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "rovodev",
     outputPath: join(".rovodev", "skills", "test-skill", "SKILL.md"),
   },

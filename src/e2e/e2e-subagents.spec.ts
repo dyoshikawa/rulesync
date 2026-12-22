@@ -311,6 +311,7 @@ const subagentsGlobalTargets = [
   { target: "opencode", outputPath: join(".config", "opencode", "agents", "planner.md") },
   { target: "opencodev1", outputPath: join(".config", "opencode", "agents", "planner.md") },
   { target: "pool", outputPath: join(".config", "poolside", "settings.yaml") },
+  { target: "rovo", outputPath: join(".rovo", "subagents", "planner.md") },
   { target: "rovodev", outputPath: join(".rovodev", "subagents", "planner.md") },
   { target: "takt", outputPath: join(".takt", "facets", "personas", "planner.md") },
   { target: "factorydroid", outputPath: join(".factory", "droids", "planner.md") },

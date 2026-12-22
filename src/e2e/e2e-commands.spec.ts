@@ -161,6 +161,7 @@ const commandsGlobalTargets = [
   },
   { target: "lettacode", outputPath: join(".letta", "commands", "review-pr.md") },
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
+  { target: "rovo", outputPath: join(".rovo", "prompts", "review-pr.md") },
   { target: "rovodev", outputPath: join(".rovodev", "prompts", "review-pr.md") },
   { target: "zcode", outputPath: join(".zcode", "commands", "review-pr.md") },
 ] as const;
@@ -951,6 +952,28 @@ Check the PR diff and provide feedback.
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
     },
   );
+
+  it("should index rovo prompts in ~/.rovo/prompts.yml", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["rovo"]\n---\nCheck it.\n',
+    );
+
+    await runGenerate({
+      target: "rovo",
+      features: "commands",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const manifest = await readFileContent(join(homeDir, ".rovo", "prompts.yml"));
+    expect(manifest).toContain("name: review-pr");
+    expect(manifest).toContain("description: Review a pull request");
+    expect(manifest).toContain("content_file: prompts/review-pr.md");
+    expect(await fileExists(join(homeDir, ".rovodev", "prompts.yml"))).toBe(false);
+  });
 
   it("should keep global copilot command skills through a shared ~/.copilot/skills sweep and import", async () => {
     const projectDir = getProjectDir();

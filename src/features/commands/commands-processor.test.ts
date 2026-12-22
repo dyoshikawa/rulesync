@@ -1606,6 +1606,7 @@ describe("CommandsProcessor", () => {
           "reasonix",
           "roo",
           "zoocode",
+          "rovo",
           "rovodev",
           "tabnine",
           "takt",
