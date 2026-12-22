@@ -67,9 +67,8 @@ export function wrapCommand({
     };
     warnOnConflictingFlags({ ...cliLoggerOptions, jsonMode: logger.jsonMode });
     logger.configure(cliLoggerOptions);
-    // Also the default fallback target, which is where warnings go once the
-    // adopted scope below closes — `rulesync mcp` returns from its handler
-    // while the server it started keeps running, so `--silent` has to reach it.
+    // Also the default fallback target, which is where warnings go outside the
+    // adopted scope below, so `--silent` has to reach it.
     fallbackLogger.configure(cliLoggerOptions);
 
     try {

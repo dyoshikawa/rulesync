@@ -15,7 +15,7 @@ import { resolveGitignoreTargets } from "../lib/resolve-gitignore-targets.js";
 import { ALL_FEATURES, RulesyncFeatures } from "../types/features.js";
 import { FetchOptions } from "../types/fetch.js";
 import { type ErrorCode, ErrorCodes } from "../types/json-output.js";
-import type { Logger } from "../utils/logger.js";
+import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { parseCommaSeparatedList } from "../utils/parse-comma-separated-list.js";
 import { convertCommand, ConvertOptions } from "./commands/convert.js";
 import { docsCommand, type DocsOptions } from "./commands/docs.js";
@@ -270,8 +270,16 @@ export function createProgram(): Command {
     .command("mcp")
     .description("Start MCP server for rulesync")
     .action(
-      wrapCommand("mcp", ErrorCodes.MCP_FAILED, async (logger, _options) => {
-        await mcpCommand(logger, { version });
+      _wrapCommand({
+        name: "mcp",
+        errorCode: ErrorCodes.MCP_FAILED,
+        handler: async (logger) => {
+          await mcpCommand(logger, { version });
+        },
+        getVersion,
+        // Also under `--json`: stdout carries protocol messages only, so there
+        // is no place for a result document.
+        loggerFactory: () => new ConsoleLogger(),
       }),
     );
 

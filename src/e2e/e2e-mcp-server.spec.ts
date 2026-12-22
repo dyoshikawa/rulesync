@@ -1,4 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -291,4 +294,59 @@ describe("E2E: mcp server (daemon over stdio JSON-RPC)", () => {
       expect(errorText).toContain("content is required");
     },
   );
+
+  const listRulesLine = `${JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "rulesyncTool", arguments: { feature: "rule", operation: "list" } },
+  })}\n`;
+
+  function spawnServer(globalArgs: string[] = []) {
+    return spawn(rulesyncCmd, [...rulesyncArgs, ...globalArgs, "mcp"], {
+      cwd: getTestDir(),
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+  }
+
+  it.each([{ globalArgs: [] }, { globalArgs: ["--json"] }])(
+    "should write only protocol messages to stdout and exit when stdin closes ($globalArgs)",
+    { timeout: 30_000 },
+    async ({ globalArgs }) => {
+      const child = spawnServer(globalArgs);
+      const exit = once(child, "close");
+      // stdin closes while the call is running; its response must still arrive.
+      child.stdin.end(listRulesLine);
+      const stdout = await text(child.stdout);
+
+      expect(await exit).toEqual([0, null]);
+      const lines = stdout.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0] ?? "")).toMatchObject({ jsonrpc: "2.0", id: 1 });
+      expect(lines[1]).toBe("");
+    },
+  );
+
+  it("should exit cleanly when the client stops reading stdout", { timeout: 30_000 }, async () => {
+    const child = spawnServer();
+    child.stdin.on("error", () => {
+      // The server may be gone before everything is written.
+    });
+    const exit = once(child, "exit");
+    child.stdout.destroy();
+    child.stdin.write(listRulesLine);
+
+    expect(await exit).toEqual([0, null]);
+  });
+
+  it("should fail on a message over the size limit", { timeout: 30_000 }, async () => {
+    const child = spawnServer();
+    child.stdin.on("error", () => {
+      // The server stops reading at the limit.
+    });
+    const exit = once(child, "exit");
+    child.stdin.write("a".repeat(11 * 1024 * 1024));
+
+    expect(await exit).toEqual([1, null]);
+  });
 });
