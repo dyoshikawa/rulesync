@@ -48,6 +48,15 @@ Focus on both of the following:
    - Unsafe file, network, shell, or deserialization behavior
    - Dependency or configuration changes that could weaken security
 
+3. **Dependency Policy Check**
+
+   If the PR touches `dependencies`, `devDependencies`, `optionalDependencies` or `peerDependencies` in `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`, or imports a package not used before, check it against the "Dependency Policy" in `CONTRIBUTING.md`:
+
+   - A new runtime dependency without the maintainer's agreement in an issue is a finding of severity `high`, even when its code is clean. Name the packages it adds, transitive ones included, and say what our own implementation would take.
+   - Moving a package into `dist` by bundling it, or copying a library's source into the repository, counts as adding it.
+   - Code that replaces a library must keep generated output and safety checks the same; ask for the comparison if the PR does not show one.
+   - Routine version updates of packages already in use are not covered by this rule, but report any transitive package they add.
+
 ## Step 3: Report Findings
 
 Integrate all findings into one review result. Please output the PR number in the result so that the user can easily find the PR.

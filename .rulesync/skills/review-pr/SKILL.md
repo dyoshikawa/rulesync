@@ -28,7 +28,18 @@ Execute the following in parallel:
 - Call code-reviewer subagent to review the code changes in $target_pr. Pass along the rule that the local branch must not be switched and that diffs must be obtained via `git`/`gh` commands.
 - Call security-reviewer subagent to review the security issues in $target_pr. Pass along the rule that the local branch must not be switched and that diffs must be obtained via `git`/`gh` commands.
 
+Pass the "Dependency Policy Check" section below to both subagents.
+
 Integrate and report the execution results from each subagent. Additionaly, please output PR number in the result so that the user can easily find the PR.
+
+## Dependency Policy Check
+
+If the PR touches `dependencies`, `devDependencies`, `optionalDependencies` or `peerDependencies` in `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`, or imports a package not used before, check it against the "Dependency Policy" in `CONTRIBUTING.md`:
+
+- A new runtime dependency without the maintainer's agreement in an issue is a finding of severity `high`, even when its code is clean. Name the packages it adds, transitive ones included, and say what our own implementation would take.
+- Moving a package into `dist` by bundling it, or copying a library's source into the repository, counts as adding it.
+- Code that replaces a library must keep generated output and safety checks the same; ask for the comparison if the PR does not show one.
+- Routine version updates of packages already in use are not covered by this rule, but report any transitive package they add.
 
 ## Reporting Rules
 

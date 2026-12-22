@@ -41,3 +41,39 @@ export async function mapWithConcurrency<TItem, TResult>({
 
   return results;
 }
+
+/**
+ * A counting semaphore: at most `capacity` holders at a time, and waiters are
+ * served in the order they arrived. Use it through `withSemaphore`
+ * (`src/lib/github-utils.ts`), which releases the permit on a throw too.
+ */
+export class Semaphore {
+  private readonly waiters: Array<() => void> = [];
+  private available: number;
+
+  constructor(private readonly capacity: number) {
+    this.available = capacity;
+  }
+
+  /** Take a permit, waiting until one is free. */
+  async acquire(): Promise<void> {
+    if (this.available > 0) {
+      this.available -= 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.waiters.push(resolve);
+    });
+  }
+
+  /** Give a permit back. It goes straight to the longest waiter, if there is one. */
+  release(): void {
+    const next = this.waiters.shift();
+    if (next !== undefined) {
+      next();
+      return;
+    }
+    // An extra `release` must not raise the limit above `capacity`.
+    this.available = Math.min(this.available + 1, this.capacity);
+  }
+}

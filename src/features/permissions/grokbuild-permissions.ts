@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import * as smolToml from "smol-toml";
 
 import { GROKBUILD_CONFIG_FILE_NAME, GROKBUILD_DIR } from "../../constants/grokbuild-paths.js";
@@ -12,6 +11,7 @@ import {
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";

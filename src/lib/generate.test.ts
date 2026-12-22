@@ -1,7 +1,6 @@
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { intersection } from "es-toolkit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
@@ -23,6 +22,7 @@ import { mockProcessorBase } from "../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
+import { intersection } from "../utils/array.js";
 import {
   directoryExists,
   fileExists,
@@ -98,7 +98,8 @@ vi.mock("../utils/plugin-root.js", async (importOriginal) => {
     assertPluginRootSafe: vi.fn(),
   };
 });
-vi.mock("es-toolkit", () => ({
+vi.mock("../utils/array.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/array.js")>()),
   intersection: vi.fn(),
 }));
 

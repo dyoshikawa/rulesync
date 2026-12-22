@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import * as smolToml from "smol-toml";
 
 import { MAKI_PERMISSIONS_FILE_NAME, makiConfigDir } from "../../constants/maki-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";

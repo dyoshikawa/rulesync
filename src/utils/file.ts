@@ -41,12 +41,12 @@ import {
   win32,
 } from "node:path";
 
-import { kebabCase } from "es-toolkit";
 import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { kebabCase } from "./kebab-case.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
@@ -2384,7 +2384,7 @@ export function validateOutputRoot(outputRoot: string): void {
 }
 
 /**
- * Converts a filename to kebab-case format using es-toolkit.
+ * Converts a filename to kebab-case format.
  * Useful for tools like Antigravity that require lowercase filenames with hyphens.
  *
  * @param filename - The filename to convert (e.g., "MyFile.md")
@@ -2400,7 +2400,6 @@ export function toKebabCaseFilename(filename: string): string {
   const extension = lastDotIndex > 0 ? filename.slice(lastDotIndex) : "";
   const nameWithoutExt = lastDotIndex > 0 ? filename.slice(0, lastDotIndex) : filename;
 
-  // Use es-toolkit's kebabCase for consistent conversion
   const kebabName = kebabCase(nameWithoutExt);
 
   return kebabName + extension;

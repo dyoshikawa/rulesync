@@ -14,6 +14,17 @@ If you're new to the project, you can ask [DeepWiki](https://deepwiki.com/dyoshi
 - Please note that the maintainer may add additional commits on top of your commits before merging at their discretion. In such cases, your original commits will still be preserved as your contribution.
 - Before marking your PR as "Ready for Review", use the `review-pr` skill with an AI agent (e.g., Claude Code) in this repository to get automated feedback and address any issues.
 
+## Dependency Policy
+
+Rulesync runs on developers' machines and writes files that configure their AI agents, so every package it installs is code our users have to trust. We keep the runtime `dependencies` few and small, counting the packages they pull in, and prefer our own code.
+
+- Do not add a runtime dependency for something Node.js already offers or that takes a small, well-tested module to write. This includes replacing our own code with a library.
+- A new runtime dependency needs the maintainer's agreement in an issue before the PR. Explain why our own implementation would be worse, how many packages and how much disk space it adds (transitive ones included), and its track record. New or little-used packages are declined.
+- Parsers and validators whose mistakes could damage a user's files are the main reason to keep a dependency: `zod`, `js-yaml`, `smol-toml` and `jsonc-parser` stay, as do `commander` and `chokidar`.
+- Write your own code from the specification or the behaviour you need. Do not copy a library's source into the repository, and do not bundle a dependency into `dist` to make it disappear from `package.json`.
+- When you replace a library, keep generated output and safety checks the same, and compare the two in tests where that is practical. The old library may stay in `devDependencies` for such a comparison.
+- `devDependencies` do not reach users, but they still run on contributors' machines and in CI: add only established tools.
+
 ## Development Setup
 
 ```bash

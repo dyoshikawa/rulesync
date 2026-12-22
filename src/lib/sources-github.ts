@@ -1,7 +1,5 @@
 import { join, posix } from "node:path";
 
-import { Semaphore } from "es-toolkit/promise";
-
 import { getSourceTransport, type SourceEntry } from "../config/config.js";
 import { SKILL_FILE_NAME } from "../constants/general.js";
 import {
@@ -14,6 +12,7 @@ import {
   SOURCE_PREFETCH_CONCURRENCY_LIMIT,
 } from "../constants/rulesync-paths.js";
 import type { GitHubFileEntry, ParsedSource } from "../types/fetch.js";
+import { Semaphore } from "../utils/concurrency.js";
 import { mapWithConcurrency } from "../utils/concurrency.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
