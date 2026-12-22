@@ -1,6 +1,4 @@
-// cspell:ignore basehead -- the parameter name of Octokit's compareCommitsWithBasehead
-import { RequestError } from "@octokit/request-error";
-import { Octokit } from "@octokit/rest";
+import { z } from "zod/mini";
 
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_MB } from "../constants/rulesync-paths.js";
 import type {
@@ -18,6 +16,8 @@ import {
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
+import { isRecord } from "../utils/type-guards.js";
+import { GITHUB_API_BASE_URL, GitHubRequestError, requestGitHubApi } from "./github-api.js";
 
 /**
  * GitHub's Contents API returns at most 1,000 entries for a directory and says
@@ -28,6 +28,17 @@ const GITHUB_CONTENTS_DIRECTORY_LIMIT = 1000;
 
 /** How many annotated tags `getRefCommitSha` follows before giving up. */
 const MAX_TAG_PEEL_DEPTH = 8;
+
+/** The fields read from the endpoints whose response is not passed on. */
+const GitHubCommitSchema = z.looseObject({ sha: z.string() });
+const GitHubComparisonSchema = z.looseObject({ status: z.string() });
+const GitHubGitObjectSchema = z.looseObject({
+  object: z.looseObject({ type: z.string(), sha: z.string() }),
+});
+const GitHubTreeSchema = z.looseObject({
+  tree: z.array(z.unknown()),
+  truncated: z.optional(z.unknown()),
+});
 
 /**
  * Error class for GitHub API errors
@@ -41,6 +52,19 @@ export class GitHubClientError extends Error {
     super(message);
     this.name = "GitHubClientError";
   }
+}
+
+/** Check the shape of a response; `name` says in the error which one it was. */
+function parseResponse<T extends z.ZodMiniType>(params: {
+  schema: T;
+  data: unknown;
+  name: string;
+}): z.output<T> {
+  const parsed = params.schema.safeParse(params.data);
+  if (!parsed.success) {
+    throw new GitHubClientError(`Invalid ${params.name} response: ${formatError(parsed.error)}`);
+  }
+  return parsed.data;
 }
 
 /**
@@ -60,11 +84,12 @@ export function logGitHubAuthHints(params: { error: GitHubClientError; logger: L
 }
 
 /**
- * Client for interacting with GitHub API using Octokit SDK
+ * Client for the GitHub REST API
  */
 export class GitHubClient {
-  private readonly octokit: Octokit;
-  private readonly hasToken: boolean;
+  private readonly baseUrl: string;
+  /** A `#` field, so that printing the client does not print the token. */
+  readonly #token: string | undefined;
 
   constructor(config: GitHubClientConfig = {}) {
     // Validate custom baseUrl uses HTTPS to prevent token exposure
@@ -72,11 +97,8 @@ export class GitHubClient {
       throw new GitHubClientError("GitHub API base URL must use HTTPS");
     }
 
-    this.hasToken = !!config.token;
-    this.octokit = new Octokit({
-      auth: config.token,
-      baseUrl: config.baseUrl,
-    });
+    this.baseUrl = config.baseUrl || GITHUB_API_BASE_URL;
+    this.#token = config.token;
   }
 
   /**
@@ -102,14 +124,8 @@ export class GitHubClient {
    */
   async getRepoInfo(owner: string, repo: string): Promise<GitHubRepoInfo> {
     try {
-      const { data } = await this.octokit.repos.get({ owner, repo });
-      const parsed = GitHubRepoInfoSchema.safeParse(data);
-      if (!parsed.success) {
-        throw new GitHubClientError(
-          `Invalid repository info response: ${formatError(parsed.error)}`,
-        );
-      }
-      return parsed.data;
+      const data = await this.request({ owner, repo, endpoint: [] });
+      return parseResponse({ schema: GitHubRepoInfoSchema, data, name: "repository info" });
     } catch (error) {
       throw this.handleError(error);
     }
@@ -136,12 +152,7 @@ export class GitHubClient {
     },
   ): Promise<GitHubFileEntry[]> {
     try {
-      const { data } = await this.octokit.repos.getContent({
-        owner,
-        repo,
-        path,
-        ref,
-      });
+      const data = await this.requestContent({ owner, repo, path, ref });
 
       // API returns single object for files, array for directories
       if (!Array.isArray(data)) {
@@ -181,16 +192,25 @@ export class GitHubClient {
     ref: string,
   ): Promise<{ paths: Set<string>; truncated: boolean }> {
     try {
-      const { data } = await this.octokit.git.getTree({
-        owner,
-        repo,
-        tree_sha: ref,
-        recursive: "1",
+      const data = parseResponse({
+        schema: GitHubTreeSchema,
+        data: await this.request({
+          owner,
+          repo,
+          endpoint: ["git", "trees", ref],
+          query: { recursive: 1 },
+        }),
+        name: "tree",
       });
       const paths = new Set<string>();
       for (const entry of data.tree) {
-        if (entry.type === "blob" && entry.mode === "100755" && typeof entry.path === "string") {
-          paths.add(entry.path);
+        if (
+          isRecord(entry) &&
+          entry["type"] === "blob" &&
+          entry["mode"] === "100755" &&
+          typeof entry["path"] === "string"
+        ) {
+          paths.add(entry["path"]);
         }
       }
       return { paths, truncated: data.truncated === true };
@@ -204,15 +224,7 @@ export class GitHubClient {
    */
   async getFileContent(owner: string, repo: string, path: string, ref?: string): Promise<string> {
     try {
-      const { data } = await this.octokit.repos.getContent({
-        owner,
-        repo,
-        path,
-        ref,
-        mediaType: {
-          format: "raw",
-        },
-      });
+      const data = await this.requestContent({ owner, repo, path, ref, raw: true });
 
       // When using raw format, data is returned as a string
       if (typeof data === "string") {
@@ -220,8 +232,8 @@ export class GitHubClient {
       }
 
       // Fallback: if data is an object with content (base64 encoded)
-      if (!Array.isArray(data) && "content" in data && data.content) {
-        return Buffer.from(data.content, "base64").toString("utf-8");
+      if (isRecord(data) && typeof data["content"] === "string" && data["content"]) {
+        return Buffer.from(data["content"], "base64").toString("utf-8");
       }
 
       throw new GitHubClientError(`Unexpected response format for file content`);
@@ -240,12 +252,7 @@ export class GitHubClient {
     ref?: string,
   ): Promise<GitHubFileEntry | null> {
     try {
-      const { data } = await this.octokit.repos.getContent({
-        owner,
-        repo,
-        path,
-        ref,
-      });
+      const data = await this.requestContent({ owner, repo, path, ref });
 
       // Ensure it's a file, not a directory
       if (Array.isArray(data)) {
@@ -267,13 +274,11 @@ export class GitHubClient {
 
       return parsed.data;
     } catch (error: unknown) {
-      if (error instanceof RequestError && error.status === 404) {
+      const handled = this.handleError(error);
+      if (handled.statusCode === 404) {
         return null;
       }
-      if (error instanceof GitHubClientError && error.statusCode === 404) {
-        return null;
-      }
-      throw this.handleError(error);
+      throw handled;
     }
   }
 
@@ -297,12 +302,8 @@ export class GitHubClient {
    */
   async resolveRefToSha(owner: string, repo: string, ref: string): Promise<string> {
     try {
-      const { data } = await this.octokit.repos.getCommit({
-        owner,
-        repo,
-        ref,
-      });
-      return data.sha;
+      const data = await this.request({ owner, repo, endpoint: ["commits", ref] });
+      return parseResponse({ schema: GitHubCommitSchema, data, name: "commit" }).sha;
     } catch (error) {
       throw this.handleError(error);
     }
@@ -322,13 +323,18 @@ export class GitHubClient {
   }): Promise<string | undefined> {
     const { owner, repo, ref } = params;
     try {
-      let { type, sha } = (await this.octokit.git.getRef({ owner, repo, ref })).data.object;
+      const readObject = async (endpoint: string[]) =>
+        parseResponse({
+          schema: GitHubGitObjectSchema,
+          data: await this.request({ owner, repo, endpoint }),
+          name: "Git object",
+        }).object;
+
+      let { type, sha } = await readObject(["git", "ref", ref]);
       // A tag object may point to another tag object; Git does not bound the
       // chain, but rulesync does.
       for (let depth = 0; type === "tag" && depth < MAX_TAG_PEEL_DEPTH; depth++) {
-        ({ type, sha } = (
-          await this.octokit.git.getTag({ owner, repo, tag_sha: sha })
-        ).data.object);
+        ({ type, sha } = await readObject(["git", "tags", sha]));
       }
       if (type !== "commit") {
         throw new GitHubClientError(`${ref} does not point to a commit (${type})`);
@@ -358,14 +364,14 @@ export class GitHubClient {
   }): Promise<string> {
     const { owner, repo, base, head } = params;
     try {
-      const { data } = await this.octokit.repos.compareCommitsWithBasehead({
+      const data = await this.request({
         owner,
         repo,
-        basehead: `${base}...${head}`,
+        endpoint: ["compare", `${base}...${head}`],
         // Only the status is needed, not the commit list or the file diff.
-        per_page: 1,
+        query: { per_page: 1 },
       });
-      return data.status;
+      return parseResponse({ schema: GitHubComparisonSchema, data, name: "comparison" }).status;
     } catch (error) {
       throw this.handleError(error);
     }
@@ -376,7 +382,7 @@ export class GitHubClient {
    */
   async getLatestRelease(owner: string, repo: string): Promise<GitHubRelease> {
     try {
-      const { data } = await this.octokit.repos.getLatestRelease({ owner, repo });
+      const data = await this.request({ owner, repo, endpoint: ["releases", "latest"] });
       return this.parseRelease(data);
     } catch (error) {
       throw this.handleError(error);
@@ -394,13 +400,17 @@ export class GitHubClient {
   }): Promise<GitHubRelease[]> {
     const { owner, repo, perPage = 100, page = 1 } = params;
     try {
-      const { data } = await this.octokit.repos.listReleases({
+      const data = await this.request({
         owner,
         repo,
-        per_page: perPage,
-        page,
+        endpoint: ["releases"],
+        query: { per_page: perPage, page },
       });
-      return data.map((item) => this.parseRelease(item));
+      return parseResponse({
+        schema: z.array(z.unknown()),
+        data,
+        name: "release list",
+      }).map((item) => this.parseRelease(item));
     } catch (error) {
       throw this.handleError(error);
     }
@@ -416,33 +426,66 @@ export class GitHubClient {
   }): Promise<GitHubRelease> {
     const { owner, repo, tag } = params;
     try {
-      const { data } = await this.octokit.repos.getReleaseByTag({ owner, repo, tag });
+      const data = await this.request({ owner, repo, endpoint: ["releases", "tags", tag] });
       return this.parseRelease(data);
     } catch (error) {
       throw this.handleError(error);
     }
   }
 
+  /** `GET /repos/{owner}/{repo}`, or an endpoint below it. */
+  private request(params: {
+    owner: string;
+    repo: string;
+    endpoint: string[];
+    query?: Record<string, string | number | undefined>;
+    raw?: boolean;
+  }): Promise<unknown> {
+    const { owner, repo, endpoint, query, raw } = params;
+    return requestGitHubApi({
+      baseUrl: this.baseUrl,
+      token: this.#token,
+      segments: ["repos", owner, repo, ...endpoint],
+      query,
+      raw,
+    });
+  }
+
+  /** The contents endpoint, whose path may name the repository's root. */
+  private requestContent(params: {
+    owner: string;
+    repo: string;
+    path: string;
+    ref?: string;
+    raw?: boolean;
+  }): Promise<unknown> {
+    const { owner, repo, path, ref, raw } = params;
+    const isRoot = path === "" || path === ".";
+    return this.request({
+      owner,
+      repo,
+      endpoint: isRoot ? ["contents"] : ["contents", path],
+      query: { ref },
+      raw,
+    });
+  }
+
   private parseRelease(data: unknown): GitHubRelease {
-    const parsed = GitHubReleaseSchema.safeParse(data);
-    if (!parsed.success) {
-      throw new GitHubClientError(`Invalid release info response: ${formatError(parsed.error)}`);
-    }
-    return parsed.data;
+    return parseResponse({ schema: GitHubReleaseSchema, data, name: "release info" });
   }
 
   /**
-   * Handle errors from Octokit and convert to GitHubClientError
+   * Convert any error to a GitHubClientError
    */
   private handleError(error: unknown): GitHubClientError {
     if (error instanceof GitHubClientError) {
       return error;
     }
 
-    if (error instanceof RequestError) {
-      const responseData = error.response?.data;
-      const message = this.extractErrorMessage(responseData, error.message);
-      const apiError: GitHubApiError | undefined = message ? { message } : undefined;
+    if (error instanceof GitHubRequestError) {
+      const apiError: GitHubApiError | undefined = error.message
+        ? { message: error.message }
+        : undefined;
       const errorMessage = this.getErrorMessage(error.status, apiError);
       return new GitHubClientError(errorMessage, error.status, apiError);
     }
@@ -452,20 +495,6 @@ export class GitHubClient {
     }
 
     return new GitHubClientError("Unknown error occurred");
-  }
-
-  /**
-   * Extract error message from response data
-   */
-  private extractErrorMessage(data: unknown, fallback: string): string {
-    if (typeof data === "object" && data !== null && "message" in data) {
-      const record = data as Record<string, unknown>;
-      const msg = record["message"];
-      if (typeof msg === "string") {
-        return msg;
-      }
-    }
-    return fallback;
   }
 
   /**
@@ -482,7 +511,7 @@ export class GitHubClient {
         return `Authentication failed: ${baseMessage}. Check your GitHub token.`;
       case 403:
         if (baseMessage.toLowerCase().includes("rate limit")) {
-          return `GitHub API rate limit exceeded. ${this.hasToken ? "Try again later." : "Consider using a GitHub token."}`;
+          return `GitHub API rate limit exceeded. ${this.#token ? "Try again later." : "Consider using a GitHub token."}`;
         }
         return `Access forbidden: ${baseMessage}. Check repository permissions.`;
       case 404:
