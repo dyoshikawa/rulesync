@@ -1254,6 +1254,28 @@ describe("RulesyncMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"rovodev"'));
     });
 
+    it("should match the deprecated targets filter by explicit rovo name, not rovodev", () => {
+      const instance = makeInstance({
+        mcpServers: {
+          shared: { command: "node" },
+          forRovodev: { command: "dev", targets: ["rovodev"] },
+          forRovo: { command: "cli", targets: ["rovo"] },
+          forAll: { command: "all", targets: ["*"] },
+        },
+      });
+
+      expect(
+        Object.keys(
+          instance.forTarget({ toolTarget: "rovo", global: true }).getMcpServers(),
+        ).toSorted(),
+      ).toEqual(["forAll", "forRovo", "shared"]);
+      expect(
+        Object.keys(
+          instance.forTarget({ toolTarget: "rovodev", global: true }).getMcpServers(),
+        ).toSorted(),
+      ).toEqual(["forAll", "forRovodev", "shared"]);
+    });
+
     it("should read the claudecode block for the claudecode-legacy target", () => {
       const instance = makeInstance({
         mcpServers: { shared: { command: "node", targets: ["claudecode"] } },

@@ -210,17 +210,32 @@ describe("RovoMcp", () => {
     },
   );
 
-  it("should import ~/.rovo/mcp.json with the disabled toggle from ~/.rovo/config.yml", async () => {
+  it("should import disabled stdio servers by identifier and leave plain names ineffective", async () => {
     await ensureDir(join(testDir, ".rovo"));
     await writeFileContent(
       join(testDir, ".rovo", "mcp.json"),
       JSON.stringify({
-        mcpServers: { kept: { command: "kept" }, paused: { command: "paused" } },
+        mcpServers: {
+          kept: { command: "kept" },
+          paused: { command: "paused" },
+          legacy: { command: "legacy", args: ["--serve"] },
+          python: { command: "/usr/bin/python3", args: ["-I", "server.py", "off"] },
+          otherArgs: { command: "legacy", args: ["--other"] },
+          plain: { command: "plain" },
+        },
       }),
     );
     await writeFileContent(
       join(testDir, ".rovo", "config.yml"),
-      "mcp:\n  mcpConfigPath: ~/.rovo/mcp.json\n  disabledMcpServers:\n    - paused\n",
+      [
+        "mcp:",
+        "  mcpConfigPath: ~/.rovo/mcp.json",
+        "  disabledMcpServers:",
+        "    - paused",
+        "    - 'stdio:legacy:--serve'",
+        "    - 'stdio:/usr/bin/python3:-I server.py off'",
+        "    - 'stdio:plain:'",
+      ].join("\n"),
     );
     const logger = createMockLogger();
 
@@ -230,9 +245,109 @@ describe("RovoMcp", () => {
     expect(mcp.getRelativeDirPath()).toBe(".rovo");
     expect(JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
       kept: { command: "kept" },
-      paused: { command: "paused", disabled: true },
+      // A plain name in Rovo CLI's list switches nothing off, so it must not
+      // become `disabled: true` on import.
+      paused: { command: "paused" },
+      legacy: { command: "legacy", args: ["--serve"], disabled: true },
+      python: {
+        command: "/usr/bin/python3",
+        args: ["-I", "server.py", "off"],
+        disabled: true,
+      },
+      otherArgs: { command: "legacy", args: ["--other"] },
+      plain: { command: "plain", disabled: true },
     });
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should report removing ineffective name entries instead of re-enabling them", async () => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      [
+        "mcp:",
+        "  mcpConfigPath: ~/.rovo/mcp.json",
+        "  disabledMcpServers:",
+        "    - on",
+        "    - 'stdio:legacy:--serve'",
+      ].join("\n"),
+    );
+    const logger = createMockLogger();
+    const rulesyncMcp = makeRulesyncMcp({ mcpServers: { on: { command: "on" } } });
+
+    const auxiliary = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp,
+      logger,
+    });
+
+    const content = auxiliary[0]!.getFileContent();
+    // The identifier entry is Rovo CLI's own spelling and stays untouched;
+    // the managed server's name entry never disabled anything, so it is
+    // dropped as ineffective rather than reported as re-enabled.
+    expect(content).toContain("stdio:legacy:--serve");
+    expect(content).not.toContain("- on");
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Rovo CLI MCP: removing on from mcp.disabledMcpServers — Rovo CLI matches those entries " +
+        "against its own server identifiers, not server names, so a name entry never disabled anything.",
+    );
+  });
+
+  it("should write rovo and rovodev side by side without interfering", async () => {
+    await ensureDir(join(testDir, ".rovodev"));
+    await writeFileContent(
+      join(testDir, ".rovodev", "config.yml"),
+      "mcp:\n  mcpConfigPath: ~/.rovodev/mcp.json\n",
+    );
+    const rulesyncMcp = makeRulesyncMcp({
+      mcpServers: {
+        shared: { command: "shared" },
+        off: { command: "off", disabled: true },
+      },
+    });
+    const rovoLogger = createMockLogger();
+    const rovodevLogger = createMockLogger();
+
+    const rovo = await RovoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger: rovoLogger,
+    });
+    const rovodev = await RovodevMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger: rovodevLogger,
+    });
+    const rovoAux = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp,
+      logger: rovoLogger,
+    });
+    const rovodevAux = await RovodevMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp,
+      logger: rovodevLogger,
+    });
+
+    expect(rovo.getRelativeDirPath()).toBe(".rovo");
+    expect(JSON.parse(rovo.getFileContent()).mcpServers).toEqual({ shared: { command: "shared" } });
+    expect(rovoAux[0]!.getRelativeDirPath()).toBe(".rovo");
+    expect(rovoAux[0]!.getFileContent()).not.toContain("off");
+    expect(rovodev.getRelativeDirPath()).toBe(".rovodev");
+    expect(JSON.parse(rovodev.getFileContent()).mcpServers).toEqual({
+      shared: { command: "shared" },
+      off: { command: "off" },
+    });
+    expect(rovodevAux[0]!.getRelativeDirPath()).toBe(".rovodev");
+    expect(rovodevAux[0]!.getFileContent()).toContain("off");
+    expect(rovoLogger.warn).toHaveBeenCalledTimes(1);
+    expect(rovodevLogger.warn).not.toHaveBeenCalled();
   });
 
   it("should build a RovoMcp for deletion", () => {

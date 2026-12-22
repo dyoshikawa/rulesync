@@ -10,6 +10,10 @@ export const ROVODEV_DIR = ".rovodev";
  * @see https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
  */
 export const ROVO_DIR = ".rovo";
+/** The product name Rovo CLI messages use. */
+export const ROVO_PRODUCT_NAME = "Rovo CLI";
+/** The `--targets` name for Rovo CLI. */
+export const ROVO_TOOL_TARGET = "rovo" as const;
 export const ROVODEV_SKILLS_DIR_PATH = join(ROVODEV_DIR, "skills");
 export const ROVODEV_SUBAGENTS_DIR_PATH = join(ROVODEV_DIR, "subagents");
 export const ROVODEV_MODULAR_RULES_DIR_PATH = join(ROVODEV_DIR, ".rulesync", "modular-rules");
