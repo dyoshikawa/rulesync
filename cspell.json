@@ -591,6 +591,12 @@
     "PSMODULEPATH",
     "SYSTEMDRIVE",
     "SYSTEMROOT",
-    "fcntl"
+    "fcntl",
+    "execvp",
+    "openpty",
+    "tcgetattr",
+    "termios",
+    "waitpid",
+    "WNOHANG"
   ]
 }

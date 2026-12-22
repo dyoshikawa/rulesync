@@ -53,17 +53,16 @@ describe("displayWidthOf", () => {
     expect(displayWidthOf(text)).toBe(expected);
   });
 
-  // `@inquirer/core` measures the rows it wraps with `fast-string-width`, which
-  // takes the whole of `Script=Hangul` as wide and every `Emoji_Modifier_Base`
-  // as an emoji. Counting either of them narrower here would hand a label a
-  // budget it does not fit in, and the row it wraps onto carries no checkbox of
-  // the prompt's own.
+  // A terminal may draw the whole of `Script=Hangul` wide and every
+  // `Emoji_Modifier_Base` as an emoji. Counting either of them narrower here
+  // would hand a label a budget it does not fit in, and the row it wraps onto
+  // carries no checkbox of the prompt's own.
   it.each([
     ["a Hangul vowel jamo", "\u1161"],
     ["a Hangul final jamo", "\u11a8"],
     ["the pointing hand, an emoji base drawn as text by default", "\u261d"],
     ["the victory hand", "\u270c"],
-  ])("should count %s the way the prompt's renderer counts it", (_description, character) => {
+  ])("should count %s at the widest a terminal may draw it", (_description, character) => {
     expect(displayWidthOf(character)).toBe(2);
   });
 
@@ -103,13 +102,13 @@ describe("displayWidthOf", () => {
     expect(displayWidthOf(`${"─".repeat(60)}● pdf-tools`)).toBe(132);
   });
 
-  // The joiners draw as nothing and are counted as something, because the
-  // renderer counts them and they are the only invisible characters a name that
+  // The joiners draw as nothing and are counted as something, because a terminal
+  // may give them a cell and they are the only invisible characters a name that
   // reaches the prompt is allowed to carry.
   it.each([
     ["the zero-width non-joiner", "\u200c"],
     ["the zero-width joiner", "\u200d"],
-  ])("should count %s at the column the renderer spends on it", (_description, character) => {
+  ])("should count %s at the column a terminal may spend on it", (_description, character) => {
     expect(displayWidthOf(character)).toBe(1);
   });
 
@@ -191,11 +190,7 @@ describe("shortenToWidth", () => {
 
 // The table is held to the property it was written from rather than trusted:
 // every code point is checked against `get-east-asian-width`, pinned as a dev
-// dependency so the Unicode version it encodes changes only on purpose. The
-// prompt renderer used to measure with this package too, and the test once
-// resolved it through the renderer's own dependency chain; `fast-string-width`
-// 3 dropped it (and East Asian Ambiguous handling with it), so the chain only
-// still resolved through a copy another dependency happened to hoist.
+// dependency so the Unicode version it encodes changes only on purpose.
 const FIRST_SURROGATE = 0xd800;
 const LAST_SURROGATE = 0xdfff;
 const LAST_CODE_POINT = 0x10ffff;

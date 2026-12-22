@@ -25,23 +25,21 @@
  * members or take in characters that are not wide anywhere. The reason for
  * counting it, and how the table is kept in step with Unicode, is given there.
  *
- * Two of the ranges are here for a narrower reason: a name the skill prompt can
- * offer may not be counted narrower here than the prompt's own renderer counts
+ * Two of the ranges go past what UAX #11 calls wide, because a name the skill
+ * prompt can offer may not be counted narrower here than a terminal may draw
  * it, or a label that fits the budget wraps anyway and paints the second row
- * the budget exists to prevent. `@inquirer/core` measures with
- * `fast-string-width`, which takes the whole of `Script=Hangul` as wide and
- * every `Emoji_Modifier_Base` as an emoji. So the Hangul jamo are taken to
- * U+11FF rather than stopping at the leading consonants, and the modifier bases
+ * the budget exists to prevent. The Hangul jamo are taken to U+11FF rather than
+ * stopping at the leading consonants, and the `Emoji_Modifier_Base` characters
  * are named beside the emoji: U+261D, U+26F9 and the two hands of U+270C–U+270D
- * are `Emoji` without being `Emoji_Presentation`, and were the only characters
- * outside Hangul this counted at one column while the renderer counted two.
+ * are `Emoji` without being `Emoji_Presentation`, and a terminal may draw them
+ * as pictures all the same.
  *
  * The rule is over the names that can reach the prompt, which is a smaller set
- * than the characters that exist. The renderer counts a tab at eight columns and
- * the Hangul fillers at two, where this counts one and none: a name carrying
- * either is refused outright by `hasDeceptiveHiddenCharacters` — the tab as a
- * control character, the fillers as characters that draw as nothing — and never
- * becomes a row to be measured. The two joiners are the invisible characters
+ * than the characters that exist. A terminal draws a tab at up to eight columns
+ * and may draw the Hangul fillers at two, where this counts one and none: a name
+ * carrying either is refused outright by `hasDeceptiveHiddenCharacters` — the
+ * tab as a control character, the fillers as characters that draw as nothing —
+ * and never becomes a row to be measured. The two joiners are the invisible characters
  * that check lets through, so they are counted below rather than left to the
  * zero-width rule. Where this is used to lay out text of the tool's own rather
  * than to bound an untrusted name, the difference is a column of alignment and
@@ -80,9 +78,8 @@ const WIDE_CHARACTERS_PATTERN =
  * the left margin of a continuation line that carries no pointer and no
  * checkbox.
  *
- * The prompt's own renderer, `fast-string-width`, counts the class at one
- * column and never sees the wrap coming either; the terminal is what breaks
- * the row, and only the budget can keep the row short enough not to be broken.
+ * The terminal is what breaks the row and it does not say how it draws the
+ * class, so only this measure can keep the row short enough not to be broken.
  *
  * One width model rather than two — a wide one for bounding an untrusted name
  * and a narrow one for laying out the tool's own text — because the second
@@ -144,19 +141,18 @@ export const COMBINING_MARK_PATTERN = /[\p{Mn}\p{Me}]/u;
 const ZERO_WIDTH_CHARACTERS_PATTERN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 /**
- * The zero-width joiner and its non-joining twin, which the renderer spends a
- * column on apiece.
+ * The zero-width joiner and its non-joining twin, which are counted at a column
+ * apiece.
  *
- * A terminal draws neither, and every other character that draws as nothing is
+ * A terminal usually draws neither, and every other character that draws as nothing is
  * counted at nothing here. These two are the exception because they are the
  * only invisible characters `hasDeceptiveHiddenCharacters` lets through — a
  * Persian or Indic name spells a word with one, and an emoji is a chain of them
  * — so they are the only ones an attacker can put in a name that reaches the
- * prompt. `fast-string-width`, which is where the prompt's own wrapping is
- * decided, counts each of them as a column, and 40 of them in a name is 40
- * columns of budget this would otherwise hand over for free: enough for a name
- * measured at 39 columns to be drawn at 77 and wrap a forged row underneath
- * itself.
+ * prompt. A terminal that knows nothing of them gives each a cell, and 40 of
+ * them in a name is 40 columns of budget this would otherwise hand over for
+ * free: enough for a name measured at 39 columns to be drawn at 77 there and
+ * wrap a forged row underneath itself.
  *
  * The cost is that an emoji built from a chain is overstated by a column per
  * joiner, on top of the two columns per component it is already overstated by.
@@ -165,7 +161,7 @@ const ZERO_WIDTH_CHARACTERS_PATTERN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/
  */
 // Alternatives rather than a class: a class holding two joiners side by side is
 // what `no-misleading-character-class` exists to catch.
-const RENDERER_COUNTED_JOINERS = /\u200c|\u200d/u;
+const COUNTED_JOINERS = /\u200c|\u200d/u;
 
 /**
  * How many marks a single character is allowed to carry for free.
@@ -218,7 +214,7 @@ function widthInContext(params: { character: string; precedingMarks: number }): 
   if (isCombiningMark(character)) {
     return precedingMarks < FREE_MARKS_PER_CHARACTER ? 0 : 1;
   }
-  if (RENDERER_COUNTED_JOINERS.test(character)) {
+  if (COUNTED_JOINERS.test(character)) {
     return 1;
   }
   if (ZERO_WIDTH_CHARACTERS_PATTERN.test(character)) {
