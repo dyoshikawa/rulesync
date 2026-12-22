@@ -1,6 +1,5 @@
-import MiniSearch from "minisearch";
-
 import { DOCS_CONTENT } from "../generated/docs-content.js";
+import { rankDocuments } from "./docs-search.js";
 
 /** Maximum number of search results returned. */
 const SEARCH_RESULT_LIMIT = 10;
@@ -61,30 +60,6 @@ function contextSnippet(content: string, terms: string[]): string {
   return content.split("\n")[0]?.trim() ?? "";
 }
 
-function buildSearchIndex(): MiniSearch<{
-  id: string;
-  title: string;
-  headings: string;
-  body: string;
-}> {
-  const miniSearch = new MiniSearch({
-    fields: ["id", "title", "headings", "body"],
-    searchOptions: {
-      // Titles and headings identify a document better than a body mention.
-      boost: { title: 4, headings: 3, id: 2 },
-    },
-  });
-  miniSearch.addAll(
-    Object.entries(DOCS_CONTENT).map(([id, content]) => ({
-      id,
-      title: titleOf(id, content),
-      headings: headingsOf(content),
-      body: content,
-    })),
-  );
-  return miniSearch;
-}
-
 /** Every bundled document identifier, sorted. */
 export function listDocuments(): string[] {
   return Object.keys(DOCS_CONTENT).toSorted();
@@ -123,10 +98,15 @@ export function searchDocuments(search: string): DocsSearchMatch[] {
   if (query === "") {
     throw new Error("--search requires a non-empty search text.");
   }
-  const results = buildSearchIndex().search(query).slice(0, SEARCH_RESULT_LIMIT);
+  const ids = rankDocuments({
+    documents: Object.entries(DOCS_CONTENT).map(([id, content]) => ({
+      id,
+      title: titleOf(id, content),
+      headings: headingsOf(content),
+      body: content,
+    })),
+    query,
+  }).slice(0, SEARCH_RESULT_LIMIT);
   const terms = query.split(/\s+/);
-  return results.map((result) => {
-    const content = Object.hasOwn(DOCS_CONTENT, result.id) ? (DOCS_CONTENT[result.id] ?? "") : "";
-    return { id: result.id, snippet: contextSnippet(content, terms) };
-  });
+  return ids.map((id) => ({ id, snippet: contextSnippet(DOCS_CONTENT[id] ?? "", terms) }));
 }
