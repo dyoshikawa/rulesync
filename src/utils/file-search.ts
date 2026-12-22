@@ -117,7 +117,8 @@ function parseWithContents({
 }
 
 /**
- * The absolute paths of the entries `patterns` match, in no particular order.
+ * The absolute paths of the entries `patterns` match, in no particular order and
+ * posix-separated on every platform (`C:/project/a.md`).
  *
  * A pattern starting with `!` excludes from the results of the patterns before
  * it, `ignore` from those of every pattern; a directory either one matches is
@@ -275,7 +276,7 @@ function lookUp({ pattern, cwd, hidden, found, options }: SearchParams): void {
     isWanted(options.type, entry) &&
     !isExcluded(literalPrefix(pattern).reduce(advanceExclusions, hidden), entry.isDirectory())
   ) {
-    found.add(path);
+    found.add(toPosix(path));
   }
 }
 
@@ -368,7 +369,7 @@ function walk({
       const path = join(directory.path, entry.name);
       const entryHidden = advanceExclusions(directory.hidden, entry.name);
       if (matches && !isExcluded(entryHidden, isDirectory)) {
-        found.add(path);
+        found.add(toPosix(path));
       }
       const entryCut = continues ? advanceExclusions(directory.cut, entry.name) : [];
       if (continues && !isExcluded(entryCut, false)) {
@@ -536,7 +537,8 @@ export function readGitignoreFiles({
   verdicts.clear();
   verdicts.set("", false);
 
-  const prefix = `${toPosix(root).replace(/\/$/, "")}/`;
+  // The caller spells a backslash in a name as `/`, so the root is spelled that way too.
+  const prefix = `${root.replaceAll("\\", "/").replace(/\/$/, "")}/`;
   return (directory) =>
     directory.startsWith(prefix) &&
     isIgnored(
@@ -551,6 +553,7 @@ function parentOf(directory: string): string {
   return directory.slice(0, Math.max(directory.lastIndexOf("/"), 0));
 }
 
+/** A native path with `/` as its separator; elsewhere a backslash is part of a name. */
 function toPosix(path: string): string {
-  return path.replaceAll("\\", "/");
+  return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
 }

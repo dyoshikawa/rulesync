@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync
 import { basename, dirname, join, resolve } from "node:path";
 
 import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { readGitignoreFiles, searchFiles } from "./file-search.js";
@@ -47,7 +47,7 @@ describe("file-search", () => {
   }
 
   describe("searchFiles", () => {
-    it("should return native absolute paths", () => {
+    it("should return absolute paths separated by `/` on every platform", () => {
       write("d/a.md");
       const found = searchFiles({
         patterns: ["**/*.md"],
@@ -57,7 +57,22 @@ describe("file-search", () => {
         suppressErrors: false,
         skipDirectory: undefined,
       });
-      expect([...found]).toEqual([join(testDir, "d", "a.md")]);
+      expect([...found]).toEqual([
+        join(testDir, "d", "a.md").replaceAll("\\", isWindows ? "/" : "\\"),
+      ]);
+    });
+
+    it.skipIf(isWindows)("should report `/` for the Windows separator", () => {
+      // On Linux and macOS a backslash is part of a name, so one in a name
+      // shows what happens to the separator on Windows.
+      write("d\\a.md");
+      expect(search(testDir, "*.md")).toEqual(["d\\a.md"]);
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      try {
+        expect(search(testDir, "*.md")).toEqual(["d/a.md"]);
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it("should find the contents of a directory named like the pattern", () => {
