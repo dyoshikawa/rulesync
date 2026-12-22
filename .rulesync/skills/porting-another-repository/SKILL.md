@@ -71,7 +71,7 @@ Map source concepts onto the target. Use a small mapping table (source path/symb
 Cover:
 
 - A step-by-step sequence of changes, ordered so the target stays buildable.
-- Required dependency additions (with versions) and tooling/config changes.
+- Required dependency additions (with versions) and tooling/config changes. Follow the target's dependency policy; rulesync's is in `CONTRIBUTING.md` and prefers our own code.
 - Adaptations needed to match the target's conventions (renames, refactors, API shape changes).
 - Risks, open questions, and anything deliberately out of scope.
 - A short test/verification plan for the target.

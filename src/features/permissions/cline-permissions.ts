@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import { z } from "zod/mini";
 
 import { CLINE_DIR, CLINE_PERMISSIONS_FILE_NAME } from "../../constants/cline-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";

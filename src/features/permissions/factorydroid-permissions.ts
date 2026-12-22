@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   FACTORYDROID_DIR,
   FACTORYDROID_SETTINGS_FILE_NAME,
@@ -9,6 +7,7 @@ import {
 import { FACTORYDROID_OVERRIDE_KEYS } from "../../constants/factorydroid-settings-keys.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
