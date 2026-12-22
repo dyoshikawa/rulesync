@@ -108,8 +108,7 @@ export type ToolRuleExtraFixedFile = {
  * silently match nothing.
  *
  * `ignore` is separate from `include` rather than expressed as `!` patterns
- * because globby rewrites a negative pattern containing no glob metacharacter as
- * cwd-relative, which makes an absolute one silently match nothing.
+ * because it applies to every included pattern, wherever that is listed.
  */
 export type ToolRuleNestedFilePatterns = {
   include: string[];

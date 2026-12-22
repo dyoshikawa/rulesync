@@ -926,7 +926,7 @@ rulesync docs --search "global mode"
 
 ### Search
 
-`--search <text>` ranks documents with BM25 over their paths, titles, headings, and body content, with stronger boosts for titles and headings. Up to 10 results are printed, one per line, as `<document> — <matching context>`. Matching is case-insensitive and on whole words; no prefix or fuzzy expansion is applied.
+`--search <text>` ranks documents with BM25 over their paths, titles, headings, and body content, with stronger boosts for titles and headings. Up to 10 results are printed, one per line, as `<document> — <matching context>`. Matching is case-insensitive and on whole words; no prefix or fuzzy expansion is applied. Symbols are ignored, and so are filler words such as "the" or "how" when the query has other words.
 
 ### Behavior
 

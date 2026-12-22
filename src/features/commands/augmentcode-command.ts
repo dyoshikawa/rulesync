@@ -343,8 +343,7 @@ export class AugmentcodeCommand extends ToolCommand {
     const commands = await Promise.all(
       filePaths.map(async (filePath) => {
         const relativePath = relative(rootDir, filePath);
-        // Same guard the processor applies to its own root: a project path
-        // holding glob metacharacters can make globby match a sibling tree.
+        // Same guard the processor applies to its own root.
         if (relativePath.startsWith("..") || isAbsolute(relativePath)) {
           logger?.warn(`Skipping ${filePath}: it resolves outside ${rootDir}.`);
           return undefined;
