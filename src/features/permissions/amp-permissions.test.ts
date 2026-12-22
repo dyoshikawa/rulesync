@@ -346,6 +346,32 @@ describe("AmpPermissions", () => {
       expect(warnings.some((warning) => warning.includes('"path" matcher'))).toBe(true);
     });
 
+    // An import gives a reject with a message both a canonical deny and the
+    // authored entry. Within one action the order only picks the message
+    // shown, so the authored entry leads and its message is the one shown.
+    it("puts authored rules ahead of the generated rules of the same action", () => {
+      const content = generatePlugin(testDir, {
+        permission: { Bash: { "rm *": "deny", "*": "allow" } },
+        amp: {
+          permissions: [
+            { tool: "Bash", action: "reject", matches: { cmd: "rm *" }, message: "rm is blocked" },
+          ],
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        {
+          tool: "Bash",
+          action: "reject",
+          matches: { cmd: ["rm *"] },
+          message: "rm is blocked",
+          regex: true,
+        },
+        { tool: "Bash", action: "reject", matches: { cmd: ["rm *"] } },
+        { tool: "Bash", action: "allow" },
+      ]);
+    });
+
     it("fails generation when a restrictive rule's regular expression does not compile", () => {
       expect(() =>
         generatePlugin(testDir, {
@@ -1701,7 +1727,7 @@ describe("AmpPermissions", () => {
       expect(Object.prototype).not.toHaveProperty("tool");
     });
 
-    it("routes delegate entries into the amp override on import (no canonical equivalent)", async () => {
+    it("routes delegate entries into the amp override on import and asks for them in the shared block", async () => {
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),
         JSON.stringify({
@@ -1715,11 +1741,477 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions().getFileContent());
 
-      // Canonical entry drives the shared permission block.
-      expect(config.permission.bash).toEqual({ "git *": "allow" });
+      // The canonical entry drives the shared permission block, and the
+      // delegate adds the `ask` the plugin enforces it as.
+      expect(config.permission.bash).toEqual({ "deploy *": "ask", "git *": "allow" });
       // The delegate entry is preserved verbatim in the amp override, not dropped.
       expect(config.amp.permissions).toEqual([
         { tool: "bash", action: "delegate", matches: { cmd: "deploy *" }, to: "approve.sh" },
+      ]);
+    });
+
+    // Amp's list is first-match-wins, so a restriction placed before a broader
+    // allow is what blocked the command natively. Kept only in the `amp`
+    // override, it would leave the allow to reach every other tool without it.
+    it("keeps a reject with a message in the shared block ahead of the allow it shadowed", async () => {
+      const logger = createMockLogger();
+      const reject = {
+        tool: "Bash",
+        action: "reject",
+        matches: { cmd: "rm *" },
+        message: "rm is blocked",
+      };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "Bash", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({ "rm *": "deny", "*": "allow" });
+      // The entry itself still round-trips through the override, message included.
+      expect(config.amp.permissions).toEqual([reject]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("imports a delegate and an ask with a list of commands as shared asks", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Bash", action: "delegate", to: "approve.sh", matches: { cmd: "deploy *" } },
+            { tool: "Bash", action: "ask", matches: { cmd: ["git push *", "npm publish *"] } },
+            { tool: "Bash", action: "allow" },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({
+        "deploy *": "ask",
+        "git push *": "ask",
+        "npm publish *": "ask",
+        "*": "allow",
+      });
+      expect(config.amp.permissions).toHaveLength(2);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("narrows what it can, widens only the rest, and keeps Amp's own rules in amp.permission", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Read", action: "reject", matches: { path: "*.env" } },
+            { tool: "Bash", action: "reject", matches: { cmd: "/^rm /" } },
+            { tool: "Bash", action: "ask", matches: { cmd: "git push *" }, context: "subagent" },
+            { tool: "Read", action: "allow" },
+            { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      // The path matcher becomes the project-relative pattern covering it and
+      // the anchored regex the glob it spells; only the `context` limit is lost.
+      // `*.env` also matches files outside the project, which `**/*.env` does
+      // not cover, so the other tools get no `Read` allow, and the restriction
+      // under `read` too, the name they read for Amp's `Read`.
+      expect(config.permission.Read).toEqual({ "*": "ask", "**/*.env": "deny" });
+      expect(config.permission.read).toEqual({ "**/*.env": "deny" });
+      expect(config.permission.Bash).toEqual({
+        "git *": "allow",
+        "git push *": "ask",
+        "rm *": "deny",
+      });
+      // Ordered allow, ask, deny, for the targets where the last match wins.
+      expect(Object.keys(config.permission.Bash)).toEqual(["git *", "git push *", "rm *"]);
+      // Amp's own generate would turn the path pattern into a `cmd` matcher
+      // and lose the context, so Amp keeps its canonical rules for both tools.
+      // `read` names no Amp tool, so Amp needs no rules of its own there.
+      expect(config.amp.permission).toEqual({
+        Read: { "*": "allow" },
+        Bash: { "git *": "allow" },
+      });
+      const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+      expect(warnings).toHaveLength(4);
+      expect(warnings[0]).toContain('reads "*.env" as "**/*.env"');
+      expect(warnings[0]).toContain("but not those outside it");
+      expect(warnings[1]).toContain('"context"');
+      expect(warnings[1]).toContain('Amp itself keeps the entry in the "permissions" list');
+      expect(warnings[2]).toContain('writes its rules under "read" too');
+      expect(warnings[2]).toContain('imports "Read" "*" as "ask"');
+      expect(warnings[3]).toContain(
+        'wrote Amp\'s own rules for "Read", "Bash" into "amp.permission"',
+      );
+    });
+
+    it.each([
+      { cmd: "/^rm /", rules: { "rm *": "deny" }, exact: true },
+      { cmd: "/rm -rf/", rules: { "*rm -rf*": "deny" }, exact: true },
+      { cmd: "/^git push$/", rules: { "git push": "deny" }, exact: true },
+      { cmd: "/^npm .*publish/", rules: { "npm *publish*": "deny" }, exact: true },
+      { cmd: "/^git\\s+push/", rules: { "git*": "deny" }, exact: false },
+      { cmd: "/^(rm|del) /", rules: { "*": "deny" }, exact: false },
+      // An escaped `|`, or one inside a class, is no alternation.
+      { cmd: "/^a\\|b /", rules: { "a|b *": "deny" }, exact: true },
+      { cmd: "/^rm [|]/", rules: { "rm *": "deny" }, exact: false },
+      // Claude Code would read a trailing `:*` as ` *`, missing `deploy:prod`.
+      { cmd: "/^npm run deploy:/", rules: { "npm run deploy*": "deny" }, exact: false },
+    ])("reads the regex cmd $cmd as the glob covering it", async ({ cmd, rules, exact }) => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [{ tool: "Bash", action: "reject", matches: { cmd } }],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual(rules);
+      if (exact) {
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(config.amp.permission).toBeUndefined();
+      } else {
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("regular expression"));
+        expect(config.amp.permission).toEqual({ Bash: {} });
+      }
+    });
+
+    // Amp matches a path glob against the absolute path, its `*` crossing `/`;
+    // the other tools read project-relative, gitignore-style patterns.
+    // A glob starting with `*` or `/` also matches files outside the project,
+    // which no project-relative pattern covers: the `Read` allow is then an
+    // `ask`, and the restriction is written under `read` too.
+    it.each([
+      { path: "*/.env", rules: { "**/.env": "deny" }, outside: true },
+      { path: "*.env", rules: { "**/*.env": "deny" }, outside: true },
+      { path: "*/.ssh/*", rules: { "**/.ssh/**": "deny" }, outside: true },
+      { path: "config/*.pem", rules: { "config/**/*.pem": "deny" }, outside: false },
+      {
+        path: "*secret*",
+        rules: { "**/*secret*": "deny", "**/*secret*/**": "deny" },
+        outside: true,
+      },
+      {
+        path: "keys/id*rsa",
+        rules: { "keys/id*rsa": "deny", "keys/id*/**/*rsa": "deny" },
+        outside: false,
+      },
+      { path: "/secrets\\//", rules: { "**/*secrets/**": "deny" }, outside: true },
+      { path: "~/.ssh/*", rules: { "~/.ssh/**": "deny" }, outside: true },
+      { path: "/etc/*", rules: { "*": "deny" }, outside: true },
+      { path: "/^\\/etc\\//", rules: { "*": "deny" }, outside: true },
+      { path: "*", rules: { "*": "deny" }, outside: true },
+    ])(
+      "reads the path pattern $path as the project-relative patterns covering it",
+      async ({ path, rules, outside }) => {
+        const logger = createMockLogger();
+        const reject = { tool: "Read", action: "reject", matches: { path } };
+        await writeFileContent(
+          join(testDir, ".amp", "settings.json"),
+          JSON.stringify({ "amp.permissions": [reject, { tool: "Read", action: "allow" }] }),
+        );
+
+        const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+        const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+        expect(config.permission.Read).toEqual({ "*": outside ? "ask" : "allow", ...rules });
+        expect(config.permission.read).toEqual(outside ? rules : undefined);
+        // Amp keeps its own entry and rules, whatever the other tools get.
+        expect(config.amp).toEqual({
+          permissions: [reject],
+          permission: { Read: { "*": "allow" } },
+        });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(path)));
+      },
+    );
+
+    // Amp's `*/.ssh/*` keeps Amp from `~/.ssh/id_rsa`. The other tools get
+    // the project-relative `**/.ssh/**`, which does not cover it, so a shared
+    // `Read` allow would let Claude Code read it without asking.
+    it("caps the Read allow at ask beside a path deny that reaches outside the project", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "Read", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission).toEqual({
+        Read: { "*": "ask", "**/.ssh/**": "deny" },
+        read: { "**/.ssh/**": "deny" },
+      });
+      expect(config.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("also matches files outside the project"),
+      );
+    });
+
+    // An all-tools allow reaches files outside the project in OpenCode, which
+    // reads it as covering `external_directory`: OpenCode would read
+    // `~/.ssh` with it unasked. The tools that ignore or skip the `*` key
+    // (Claude Code, Cursor, Codex CLI) keep reading in the project unasked.
+    it("asks for files outside the project beside an all-tools allow and a path deny", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "*", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission).toEqual({
+        "*": { "*": "allow" },
+        Read: { "**/.ssh/**": "deny" },
+        read: { "**/.ssh/**": "deny" },
+        external_directory: { "*": "ask" },
+      });
+      // Amp's own rules are the reject and the allow; it keeps no category of
+      // its own, since no `Read` allow was capped.
+      expect(config.amp.permission).toEqual({ Read: {} });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"external_directory" "*" (for the "*" allow)'),
+      );
+    });
+
+    // A restriction on a tool glob applies to every tool it matches.
+    it("caps the allow of a tool a path deny on a tool glob applies to", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "Re*", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            reject,
+            { tool: "Read", action: "allow" },
+            { tool: "edit_file", action: "allow" },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission).toEqual({
+        "Re*": { "**/.ssh/**": "deny" },
+        Read: { "*": "ask" },
+        read: { "**/.ssh/**": "deny" },
+        edit_file: { "*": "allow" },
+      });
+      expect(config.amp.permission).toEqual({ "Re*": {}, Read: { "*": "allow" } });
+    });
+
+    // A restriction on every tool caps the all-tools allow itself.
+    it("caps an all-tools allow beside a path deny on every tool", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "*", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "*", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      // Codex CLI skips the all-tools key and Claude Code's `*(...)` names no
+      // tool, so the rules are copied to the path categories too, which name
+      // no Amp tool and so need no rules of Amp's own.
+      const copy = { "**/.ssh/**": "deny" };
+      expect(config.permission).toEqual({
+        "*": { "*": "ask", "**/.ssh/**": "deny" },
+        read: copy,
+        edit: copy,
+        write: copy,
+        grep: copy,
+      });
+      expect(config.amp.permission).toEqual({ "*": { "*": "allow" } });
+    });
+
+    // After a generate the settings file has no legacy list, so the import keeps
+    // the `amp` block, but a tool Amp's `amp.tools.disable` no longer lists was
+    // enabled there and loses its kept whole-tool deny.
+    it("keeps the amp block values without a legacy list, minus re-enabled tools", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.tools.disable": ["edit_file"] }),
+      );
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const permissions = [{ tool: "Read", action: "reject", matches: { path: "*/.env" } }];
+
+      expect(
+        instance.getOverrideValuesNotRead({
+          existingBlock: {
+            permissions,
+            permission: {
+              Bash: { "*": "deny", "git *": "allow" },
+              edit_file: { "*": "deny" },
+              Read: { "*": "allow" },
+            },
+            mcpPermissions: [],
+          },
+        }),
+      ).toEqual({
+        permissions,
+        permission: {
+          Bash: { "git *": "allow" },
+          edit_file: { "*": "deny" },
+          Read: { "*": "allow" },
+        },
+      });
+    });
+
+    // An entry of `amp.tools.disable` is a name glob, so `*` or `builtin:Read`
+    // still disables `Read`, and its whole-tool deny stays.
+    it.each([["*"], ["builtin:Read"], ["Re?d"], ["R*"]])(
+      "keeps a whole-tool deny while amp.tools.disable holds %s",
+      async (entry) => {
+        await writeFileContent(
+          join(testDir, ".amp", "settings.json"),
+          JSON.stringify({ "amp.tools.disable": [entry] }),
+        );
+        const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+
+        expect(
+          instance.getOverrideValuesNotRead({
+            existingBlock: { permission: { Read: { "*": "deny" } } },
+          }),
+        ).toEqual({ permission: { Read: { "*": "deny" } } });
+      },
+    );
+
+    // The merge keeps a stricter document rule on these patterns, so they
+    // must be exactly the rules the import adds beyond Amp's own entries.
+    it("reports the restrictions it adds beyond Amp's canonical entries", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Grep", action: "reject", matches: { path: "*/.ssh/*" } },
+            { tool: "Bash", action: "reject", matches: { cmd: "rm *" }, message: "no" },
+            { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+            { tool: "e*", action: "allow" },
+            { tool: "*", action: "allow" },
+          ],
+        }),
+      );
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+
+      expect(instance.getAddedRestrictions()).toEqual({
+        Grep: { "**/.ssh/**": "deny" },
+        grep: { "**/.ssh/**": "deny" },
+        Bash: { "rm *": "deny" },
+        "e*": { "*": "ask" },
+        external_directory: { "*": "ask" },
+      });
+    });
+
+    it("keeps no amp block values when the settings file has a legacy list", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [] }),
+      );
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+
+      expect(
+        instance.getOverrideValuesNotRead({ existingBlock: { permissions: [], permission: {} } }),
+      ).toEqual({});
+    });
+
+    it("keeps the globs of a cmd list that mixes globs and regexes", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Bash", action: "reject", matches: { cmd: ["git push *", "/^npm /"] } },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({ "git push *": "deny", "npm *": "deny" });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("names an empty cmd list as the reason a restriction covers the whole tool", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [{ tool: "Bash", action: "reject", matches: { cmd: [] } }],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({ "*": "deny" });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("is an empty list"));
+    });
+
+    // A widened restriction is for the other tools: in the shared block a
+    // whole-tool deny would make Amp's own generate disable the tool.
+    it("does not disable a tool in Amp because of a restriction widened for the other tools", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "edit_file", action: "reject", matches: { path: "**/.env" } },
+            { tool: "Bash", action: "reject", matches: { cmd: "/^rm\\s/" } },
+            { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+            { tool: "edit_file", action: "allow" },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const imported = instance.toRulesyncPermissions({ logger }).getJson();
+      // Amp's `**/.env` also matches outside the project, so the shared
+      // `edit_file` allow is capped at `ask`, and the restriction is written
+      // under `edit` too.
+      expect(imported.permission).toEqual({
+        edit_file: { "*": "ask", "**/.env": "deny" },
+        edit: { "**/.env": "deny" },
+        Bash: { "git *": "allow", "rm*": "deny" },
+      });
+
+      const forAmp = makeRulesyncPermissionsJson(testDir, imported).forTarget({
+        toolTarget: "amp",
+      });
+      const exported = await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: forAmp,
+        logger,
+      });
+      expect(JSON.parse(exported.getFileContent())["amp.tools.disable"] ?? []).toEqual([]);
+      const rules = pluginRules(generatePlugin(testDir, forAmp.getJson()).getFileContent());
+      // Amp keeps its authored entries, and no generated rule covers more:
+      // the `edit` copy for the other tools names no Amp tool, and a pattern
+      // on a tool other than the shell never fires in Amp.
+      expect(rules).toEqual([
+        { tool: "edit_file", action: "reject", matches: { path: ["**/.env"] }, regex: true },
+        { tool: "Bash", action: "reject", matches: { cmd: ["/^rm\\s/"] }, regex: true },
+        { tool: "edit", action: "reject", matches: { cmd: ["**/.env"] } },
+        { tool: "Bash", action: "allow", matches: { cmd: ["git *"] } },
+        { tool: "edit_file", action: "allow" },
       ]);
     });
 
@@ -1848,9 +2340,14 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions().getFileContent());
 
-      // The cmd entry is canonical; the message/context entry goes to the override.
+      // The cmd entry is canonical; the message/context entry goes to the
+      // override, and its restriction to the shared block too.
       expect(config.permission.bash).toEqual({ "git *": "allow" });
+      expect(config.permission.Read).toEqual({ "*": "deny" });
       expect(config.amp).toEqual({
+        // The shared deny drops the `context` limit, so Amp keeps its own
+        // (empty) canonical rules for Read and enforces the entry itself.
+        permission: { Read: {} },
         permissions: [{ tool: "Read", action: "reject", message: "blocked", context: "subagent" }],
         mcpPermissions: [{ matches: { url: "https://x" }, action: "reject" }],
         guardedFiles: { allowlist: ["docs/**"] },

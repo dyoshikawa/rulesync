@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { KiloSubagent, KiloSubagentFrontmatterSchema } from "./kilo-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 
@@ -60,6 +62,59 @@ describe("KiloSubagent", () => {
       },
     });
     expect(rulesync.getBody()).toBe("Review the provided changes");
+  });
+
+  describe("permission order", () => {
+    const build = (
+      permission: Readonly<Record<string, unknown>>,
+      tools?: Readonly<Record<string, boolean>>,
+    ) => {
+      const logger = createMockLogger();
+      const subagent = KiloSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        rulesyncSubagent: new RulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath: "reviewer.md",
+          frontmatter: {
+            targets: ["*"],
+            name: "reviewer",
+            description: "Reviews changes",
+            kilo: { permission, ...(tools !== undefined && { tools }) },
+          },
+          body: "You review changes.",
+          validate: false,
+        }),
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        logger,
+      });
+      return { subagent, logger };
+    };
+
+    it("compares the key order of its permission and tools maps when checking for changes", () => {
+      expect(build({ bash: "ask" }).subagent.getOrderedKeyPaths()).toEqual([
+        ["permission"],
+        ["tools"],
+      ]);
+    });
+
+    // Like a tool-native override block in the config file, the agent's block
+    // is written as authored: reordering it could also move a rule past one
+    // the tool maps differently (a toggle, a renamed or single-action key).
+    it("writes its permission and tools maps as authored, in their authored order", () => {
+      const permission = {
+        bash: { "rm *": "deny", "*": "allow" },
+        read: { "**/.ssh/**": "deny" },
+        "read*": "allow",
+      };
+      const tools = { task: false };
+      const { subagent, logger } = build(permission, tools);
+      const { frontmatter } = parseFrontmatter(subagent.getFileContent());
+
+      expect(JSON.stringify(frontmatter.permission)).toBe(JSON.stringify(permission));
+      expect(frontmatter.tools).toEqual(tools);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
   });
 
   it("should build Kilo subagent from Rulesync subagent and preserve mode", () => {

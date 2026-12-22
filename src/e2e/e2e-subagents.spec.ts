@@ -14,6 +14,7 @@ import {
   removeFile,
   writeFileContent,
 } from "../utils/file.js";
+import { parseFrontmatter, stringifyFrontmatter } from "../utils/frontmatter.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import { loadYaml } from "../utils/yaml.js";
 import {
@@ -492,6 +493,56 @@ You are the planner. Analyze files and create a plan.
     expect(generatedContent).not.toContain("mode: subagent");
     expect(generatedContent).toContain("Analyze files and create a plan.");
   });
+
+  // OpenCode 1.x, MiMo Code and Kilo apply an agent's last matching
+  // permission rule, so the same frontmatter in another key order lets the
+  // catch-all allow win over the deny: the file on disk is rewritten in the
+  // authored order.
+  it.each([
+    { target: "opencodev1", agentsDir: [".opencode", "agents"] },
+    { target: "mimocode", agentsDir: [".mimocode", "agents"] },
+    { target: "kilo", agentsDir: [".kilo", "agents"] },
+  ])(
+    "should rewrite a $target agent whose permission map is in an unsafe order",
+    async ({ target, agentsDir }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+        `---
+name: reviewer
+targets: ["*"]
+description: "Reviews changes"
+${target}:
+  permission:
+    bash:
+      "*": allow
+      "rm *": deny
+---
+You review changes.
+`,
+      );
+      const agentPath = join(testDir, ...agentsDir, "reviewer.md");
+      await runGenerate({ target, features: "subagents" });
+      const generated = await readFileContent(agentPath);
+      const { frontmatter, body } = parseFrontmatter(generated);
+      const permission = frontmatter.permission as { bash: Record<string, string> };
+      await writeFileContent(
+        agentPath,
+        stringifyFrontmatter(body, {
+          ...frontmatter,
+          permission: { bash: Object.fromEntries(Object.entries(permission.bash).toReversed()) },
+        }),
+      );
+
+      await expect(
+        runGenerate({ target, features: "subagents", check: true }),
+      ).rejects.toMatchObject({ code: 1 });
+
+      await runGenerate({ target, features: "subagents" });
+      expect(await readFileContent(agentPath)).toBe(generated);
+      await runGenerate({ target, features: "subagents", check: true });
+    },
+  );
 
   it("should preserve explicit kilo.mode: subagent override", async () => {
     const testDir = getTestDir();

@@ -5,8 +5,10 @@ import { z } from "zod/mini";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { validateFrontmatterSchema } from "../../utils/frontmatter.js";
+import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import { ToolSubagent } from "./tool-subagent.js";
 
@@ -58,6 +60,21 @@ export abstract class OpenCodeStyleSubagent extends ToolSubagent {
 
   getBody(): string {
     return this.body;
+  }
+
+  /**
+   * OpenCode 1.x and its forks (MiMo Code, Kilo) apply an agent's last
+   * matching `permission` rule, in key order across keys and within each key,
+   * after turning each legacy `tools` entry into a rule in its key order, so
+   * the same frontmatter in another key order is not up to date. The agent is
+   * written as authored, so `--check` reports a file on disk whose order
+   * drifted from it. OpenCode 2.x writes an ordered `permissions` array,
+   * compared in order anyway.
+   *
+   * @see https://github.com/anomalyco/opencode/blob/v1.19.6/packages/core/src/v1/config/agent.ts
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return [...PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]), ["tools"]];
   }
 
   /**

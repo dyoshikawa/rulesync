@@ -129,6 +129,14 @@ export function hasEmptySelection(sourceEntry: SourceEntry): boolean {
 }
 
 /**
+ * The commit of a source that an earlier feature of it resolved from the
+ * remote, or checked against the history of its ref, in this run, if any. A
+ * later feature that fetches it from the lock entry the earlier one wrote
+ * needs no second check.
+ */
+export type VerifiedSha = string | undefined;
+
+/**
  * Whether a lock entry was written for the ref the manifest declares now. A
  * declared ref that differs from the locked `requestedRef` is resolved afresh
  * (and fails `--frozen`), so editing the ref in the manifest cannot keep

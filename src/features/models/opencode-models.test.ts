@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import {
@@ -232,6 +238,104 @@ describe("OpenCode V2 mapping", () => {
       env: ["OK"],
       npm: "@opencode/ai/providers/openai-compatible",
     });
+  });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose base URL has %s, which may hold a key",
+    async (_, baseURL) => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            corp: {
+              package: "aisdk:@ai-sdk/openai-compatible",
+              env: ["CORP_KEY"],
+              settings: { baseURL },
+              models: { m1: { name: "M1" } },
+            },
+            local: {
+              package: "aisdk:@ai-sdk/openai-compatible",
+              settings: { baseURL: "http://127.0.0.1:5678/v1" },
+            },
+          },
+          provider: {
+            legacy: {
+              npm: "@ai-sdk/openai-compatible",
+              options: { baseURL, apiKey: "{env:CORP_KEY}" },
+            },
+            "legacy-api": { api: baseURL },
+          },
+          model: "corp/m1",
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(Object.keys(json.providers)).toEqual(["local"]);
+      expect(json.default).toBeUndefined();
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({
+        messages: warnedMessages(logger),
+        providerIds: ["legacy", "legacy-api", "corp"],
+      });
+      expect(warnedMessages(logger)).toContain(
+        `OpenCode models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.`,
+      );
+    },
+  );
+
+  it("does not let a V1 entry stand in for a V2 entry with the same id that is skipped", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          corp: {
+            env: ["CORP_KEY"],
+            settings: { baseURL: CREDENTIAL_BASE_URLS["a query string"] },
+          },
+        },
+        provider: {
+          corp: { options: { baseURL: "https://stale.example.com/v1" } },
+          legacy: { options: { baseURL: "https://legacy.example.com/v1" } },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+      .toRulesyncModels()
+      .getJson();
+
+    expect(json.providers).toEqual({ legacy: { api: "https://legacy.example.com/v1" } });
+    expectRefusedBaseUrlWarnings({ messages: warnedMessages(logger), providerIds: ["corp"] });
+  });
+
+  it("imports a base URL whose query value is an `{env:VAR}` reference", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          gw: { settings: { baseURL: "https://gw.example.com/v1?key={env:GW_KEY}" } },
+        },
+        provider: {
+          legacy: { options: { baseURL: "https://gw.example.com/v1?key={env:GW_KEY}" } },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+      .toRulesyncModels()
+      .getJson();
+
+    expect(json.providers).toEqual({
+      gw: { api: "https://gw.example.com/v1?key={env:GW_KEY}" },
+      legacy: { api: "https://gw.example.com/v1?key={env:GW_KEY}" },
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("warns when a .opencode overlay overrides a generated provider or the default", async () => {
@@ -636,6 +740,65 @@ describe("OpenCode V2 mapping", () => {
         env: ["GW_KEY"],
         settings: { baseURL: "https://gw.example/v1" },
         discovery: { format: "openai", path: "/v1/models" },
+      });
+    });
+
+    it.each([
+      "/v1/models?api_key=LITERAL",
+      "/v1/models#LITERAL",
+      "/v1/models%3Fk=LITERAL",
+      "/v1/models;api_key=LITERAL",
+    ])("does not import a `discovery` whose path %s may hold a key", async (path) => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            gw: {
+              env: ["GW_KEY"],
+              settings: { baseURL: "https://gw.example/v1" },
+              discovery: { format: "openai", path },
+            },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(json.providers.gw).toEqual({ api: "https://gw.example/v1", env: ["GW_KEY"] });
+      expect(json.opencode).toBeUndefined();
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      const messages = warnedMessages(logger);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        'OpenCode models: not importing the `discovery` of provider "gw": its `path` is written with a',
+      );
+      expect(messages[0]).toContain("may hold a key");
+      expect(messages[0]).not.toMatch(/LITERAL|v1\/models/);
+    });
+
+    it("imports a `discovery` path whose query value is an `{env:VAR}` reference", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            gw: {
+              settings: { baseURL: "https://gw.example/v1" },
+              discovery: { format: "openai", path: "/v1/models?key={env:GW_KEY}" },
+            },
+          },
+        }),
+      );
+
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(json.opencode?.providers?.gw?.discovery).toEqual({
+        format: "openai",
+        path: "/v1/models?key={env:GW_KEY}",
       });
     });
 

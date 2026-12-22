@@ -256,7 +256,7 @@ describe("DevinHooks", () => {
       expect(parsed.hooks.stop).toEqual([{ type: "command", command: "stop.sh" }]);
     });
 
-    it("should import fail_closed as the canonical failClosed", () => {
+    it("should import fail_closed as the canonical failClosed, a non-boolean one as written", () => {
       const fileContent = JSON.stringify({
         PreToolUse: [
           {
@@ -277,12 +277,15 @@ describe("DevinHooks", () => {
         validate: false,
       });
 
-      const parsed = JSON.parse(devinHooks.toRulesyncHooks().getFileContent());
+      const rulesyncHooks = devinHooks.toRulesyncHooks();
+      const parsed = JSON.parse(rulesyncHooks.getFileContent());
       expect(parsed.hooks.preToolUse).toEqual([
         { type: "command", command: "guard.sh", matcher: "exec", failClosed: true },
         { type: "prompt", prompt: "Allow?", matcher: "exec", failClosed: false },
-        { type: "command", command: "bad.sh", matcher: "exec" },
+        // Kept for the schema (import) and convert to refuse, not dropped to fail open.
+        { type: "command", command: "bad.sh", matcher: "exec", failClosed: "yes" },
       ]);
+      expect(rulesyncHooks.validate().success).toBe(false);
     });
 
     it("should import a list matcher as the regex alternation of its items, with a warning", () => {

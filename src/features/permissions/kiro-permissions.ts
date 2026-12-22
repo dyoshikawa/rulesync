@@ -9,7 +9,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   createShadowingRestrictionsTest,
   honorAllToolsOnBash,
@@ -47,7 +47,24 @@ const CANONICAL_SHELL_KEYS = new Set(["allowedCommands", "deniedCommands"]);
 // through with only its canonical leaves stripped.
 const CANONICAL_TOOL_SETTINGS_KEYS = new Set(["read", "write", "grep", "glob"]);
 
+/**
+ * The block keys a canonical category read back from Kiro can carry: Kiro
+ * folds `edit` into its `write` permissions (`toolsSettings.write`, or the
+ * `fs_write` capability), which come back as `write`.
+ */
+export function kiroImportedCategoryScope(category: string): PermissionCategoryScope {
+  return { overrideKey: category, foldedKeys: category === "write" ? ["edit"] : [] };
+}
+
 export class KiroPermissions extends ToolPermissions {
+  /**
+   * Kiro has one `write` table for both file-writing categories: an `edit`
+   * rule is written there and comes back as part of `write`.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    return kiroImportedCategoryScope(category);
+  }
+
   static getSettablePaths(_options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
     return {
       relativeDirPath: KIRO_AGENTS_DIR_PATH,

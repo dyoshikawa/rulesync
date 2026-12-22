@@ -294,6 +294,38 @@ describe("ClaudecodePermissions", () => {
         );
       });
 
+      // Claude Code reads `npm run deploy:*` as `npm run deploy *`, which does
+      // not match `npm run deploy:prod`.
+      it("warns about a Bash pattern ending in ':*'", async () => {
+        const mockLogger = createMockLogger();
+        const warnSpy = vi.spyOn(mockLogger, "warn");
+
+        await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: {
+                bash: { "npm run deploy:*": "deny", "npm run build:*": "allow", "git *": "allow" },
+              },
+            }),
+          }),
+          logger: mockLogger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const [message] = warnSpy.mock.calls[0] ?? [];
+        expect(message).toContain("match the command followed by a space");
+        // Dropping the colon widens a deny safely, but an allow it would widen.
+        expect(message).toContain(
+          "For the deny or ask rule(s) 'Bash(npm run deploy:*)', write the pattern without the colon",
+        );
+        expect(message).toContain(
+          "For the allow rule(s) 'Bash(npm run build:*)', dropping the colon would allow more",
+        );
+      });
+
       it("drops Skill(mcp__...) allow rules at project scope with a warning, keeping deny and ask", async () => {
         const mockLogger = createMockLogger();
         const warnSpy = vi.spyOn(mockLogger, "warn");

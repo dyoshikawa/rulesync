@@ -16,7 +16,7 @@ import {
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   honorAllToolsRestrictions,
   RESTATED_ABSENT_CATEGORIES,
@@ -541,6 +541,24 @@ export class QoderPermissions extends ToolPermissions {
       ...params,
       fileContent: params.fileContent ?? "{}",
     });
+  }
+
+  /**
+   * A `write` or `glob` rule with a path is written as `Edit(...)` or
+   * `Read(...)` (see {@link QODER_PATH_RULE_ALIASES}), so it comes back as
+   * part of `edit` or `read`.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    const toolName = lookupOwn({ record: CATEGORY_TO_QODER_TOOL, key: category });
+    return {
+      overrideKey: category,
+      foldedKeys: Object.entries(QODER_PATH_RULE_ALIASES)
+        .filter(([, alias]) => toolName !== undefined && alias === toolName)
+        .flatMap(([aliased]) => {
+          const aliasedCategory = lookupOwn({ record: QODER_TOOL_TO_CATEGORY, key: aliased });
+          return aliasedCategory === undefined ? [] : [aliasedCategory];
+        }),
+    };
   }
 
   /** The user-level config directory; Qoder CN reads `~/.qoder-cn/`. */

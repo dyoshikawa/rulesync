@@ -263,14 +263,36 @@ function canonicalToHermesHooks({
 }
 
 /**
+ * The YAML 1.1 boolean spellings that Hermes' own loader reads as booleans but
+ * the YAML 1.2 parser used here reads as strings (`true`/`True`/`TRUE` and the
+ * `false` forms are booleans in both).
+ */
+const YAML_1_1_TRUE_SPELLINGS = new Set(["y", "Y", "yes", "Yes", "YES", "on", "On", "ON"]);
+const YAML_1_1_FALSE_SPELLINGS = new Set(["n", "N", "no", "No", "NO", "off", "Off", "OFF"]);
+
+function readHermesFlag(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (YAML_1_1_TRUE_SPELLINGS.has(value)) return true;
+    if (YAML_1_1_FALSE_SPELLINGS.has(value)) return false;
+  }
+  return value ?? undefined;
+}
+
+/**
  * Reads a hook entry's fail-closed flag. Upstream accepts its own `fail_closed`
  * and the Cursor/Claude Code `failClosed` spelling alike, so both have to be
- * read back into the single canonical field.
+ * read back into the single canonical field, with the YAML 1.1 spellings
+ * (`yes`, `on`, `n`, ...) read as the booleans Hermes reads them as. When
+ * neither is a boolean, a value set to something else (not `null`, which reads
+ * as unset) is kept as written, for `import` and `convert` to refuse: dropped,
+ * the hook would quietly fall back to the destination's default on a failure.
  */
-function readHermesFailClosed(entry: Record<string, unknown>): boolean | undefined {
-  if (typeof entry.fail_closed === "boolean") return entry.fail_closed;
-  if (typeof entry.failClosed === "boolean") return entry.failClosed;
-  return undefined;
+function readHermesFailClosed(entry: Record<string, unknown>): unknown {
+  const snakeCase = readHermesFlag(entry.fail_closed);
+  const camelCase = readHermesFlag(entry.failClosed);
+  if (typeof snakeCase === "boolean") return snakeCase;
+  if (typeof camelCase === "boolean") return camelCase;
+  return snakeCase ?? camelCase;
 }
 
 /**
@@ -307,7 +329,8 @@ function hermesEntryToDefinition({
   if (nativeEvent === HERMESAGENT_FAIL_CLOSED_EVENT) {
     const failClosed = readHermesFailClosed(entry);
     if (failClosed !== undefined) {
-      def.failClosed = failClosed;
+      // Possibly not a boolean: see readHermesFailClosed.
+      def.failClosed = failClosed as boolean;
     }
   }
   return def;

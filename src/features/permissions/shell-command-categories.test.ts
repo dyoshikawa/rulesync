@@ -539,6 +539,23 @@ describe("bashRulesHonoringAllTools", () => {
     ).toEqual({ "rm *": "ask" });
   });
 
+  it("copies an all-tools ask in as a deny under a bash catch-all deny", () => {
+    // A tool that applies the last matching pattern would otherwise prompt
+    // for `cat .env`, which the bash catch-all denies.
+    expect(
+      bashRulesHonoringAllTools({
+        "*": { "*.env": "ask" },
+        bash: { "*": "deny", "git *": "ask" },
+      }),
+    ).toEqual({ "*": "deny", "git *": "ask", "*.env": "deny" });
+    expect(
+      bashRulesHonoringAllTools({
+        "*": { "*.env": "ask", "*": "deny" },
+        bash: { "git status": "ask" },
+      }),
+    ).toEqual({ "git status": "ask", "*.env": "deny", "*": "deny" });
+  });
+
   it("does not let an all-tools prototype-pollution pattern touch Object.prototype", () => {
     const permission = JSON.parse(
       '{"*":{"__proto__":"deny","constructor":"deny"},"bash":{"git *":"allow"}}',
@@ -556,6 +573,26 @@ describe("honorAllToolsOnBash", () => {
   it("does not invent a bash category when none was stated", () => {
     const permission = { "*": { "rm *": "deny" as const } };
     expect(honorAllToolsOnBash(permission)).toBe(permission);
+  });
+
+  it("copies an override `*` key's stricter catch-all in place of the shared one", () => {
+    const permission = {
+      "*": { "*": "ask" as const, "*.env": "ask" as const },
+      bash: { "git *": "allow" as const },
+    };
+
+    expect(honorAllToolsOnBash(permission, { allToolsOverride: "deny" })).toEqual({
+      ...permission,
+      bash: { "*": "deny", "*.env": "deny" },
+    });
+    expect(honorAllToolsOnBash(permission, { allToolsOverride: { "*": "allow" } })).toEqual({
+      ...permission,
+      bash: { "*": "ask", "*.env": "ask" },
+    });
+    // Without a shared catch-all nothing is copied, so bash keeps overriding the override's.
+    expect(
+      honorAllToolsOnBash({ bash: { "git *": "allow" } }, { allToolsOverride: "deny" }),
+    ).toEqual({ bash: { "git *": "allow" } });
   });
 });
 

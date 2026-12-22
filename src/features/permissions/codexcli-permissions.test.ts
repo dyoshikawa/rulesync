@@ -2895,6 +2895,30 @@ command = "node"
       expect(warnings[0]).toContain('"git[ ]status"');
     });
 
+    // An import from Roo Code, Zoo Code or Bob gives a prefix deny `rm` the
+    // globs `rm *` and `rm*`. Codex writes the first two; the third only adds
+    // commands such as `rmdir`, which no prefix rule names, so dropping it is
+    // not worth the warning a dropped rule gets.
+    it("skips without a warning the prefix glob an import adds beside the words Codex writes", () => {
+      const { content, warnings } = generateRules({
+        rm: "deny",
+        "rm *": "deny",
+        "rm*": "deny",
+        "git push *": "ask",
+        "git push*": "ask",
+      });
+      expect(content).toContain('pattern = ["rm"],\n    decision = "forbidden"');
+      expect(content).toContain('pattern = ["git", "push"],\n    decision = "prompt"');
+      expect(content).not.toContain("# rm*\n");
+      expect(warnings).toEqual([]);
+    });
+
+    it("still warns about a prefix glob whose words have no rule at least as strict", () => {
+      const { warnings } = generateRules({ "rm *": "ask", "rm*": "deny" });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"rm*"');
+    });
+
     it("keeps a lone bracket as a literal token, as rulesync's glob grammar does", () => {
       const { content, warnings } = generateRules({ "[ -f": "allow" });
       expect(content).toContain('pattern = ["[", "-f"]');

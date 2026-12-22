@@ -15,8 +15,8 @@ import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
-import { type KiroAgent, KiroPermissions } from "./kiro-permissions.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type KiroAgent, KiroPermissions, kiroImportedCategoryScope } from "./kiro-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
 import { CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
@@ -237,6 +237,11 @@ const LOCATION_INDEPENDENT_FS_PATTERN = /^(?:\/|~|\*\*|[A-Za-z]:[\\/])/;
 export class KiroCapabilityPermissions extends ToolPermissions {
   constructor(params: AiFileParams) {
     super({ ...params, fileContent: params.fileContent ?? "" });
+  }
+
+  /** `edit` and `write` share the `fs_write` capability, which imports as `write`. */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    return kiroImportedCategoryScope(category);
   }
 
   override shouldSkipCreationWhenPayloadEmpty(): boolean {
@@ -755,6 +760,8 @@ function createKiroScopedPermissions(capability: typeof KiroCapabilityPermission
         ? capability.fromRulesyncPermissions(params)
         : KiroUniversalPermissions.fromRulesyncPermissions(params);
     },
+    // Both files fold `edit` into `write` the same way.
+    importedCategoryScope: kiroImportedCategoryScope,
   };
 }
 

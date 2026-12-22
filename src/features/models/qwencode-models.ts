@@ -21,6 +21,7 @@ import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -592,6 +593,18 @@ function fromQwenProvider({
     logger?.warn(
       `Qwen Code models: models of provider "${id}" use different \`baseUrl\` or \`envKey\` values; the first model's are imported for the whole provider.`,
     );
+  }
+  if (
+    api !== undefined &&
+    !isImportableBaseUrl({
+      label: "Qwen Code models",
+      providerId: id,
+      field: "baseUrl",
+      baseUrl: api,
+      logger,
+    })
+  ) {
+    return undefined;
   }
   if (envKey !== undefined && !ENV_VAR_NAME_PATTERN.test(envKey)) {
     logger?.warn(
