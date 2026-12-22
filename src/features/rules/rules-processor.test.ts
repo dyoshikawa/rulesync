@@ -2665,7 +2665,7 @@ Start with findings.`,
     ] as const)(
       "should refuse a nested $toolTarget file below a name holding a backslash",
       async ({ toolTarget, segments }) => {
-        // globby 17 reports `back\\slash` under its own name, but Rulesync reads
+        // The scan reports `back\\slash` under its own name, but Rulesync reads
         // a backslash as a separator when it derives the subproject path, so the
         // file would be imported as the subproject `back/slash` and written back
         // there by the next generate.

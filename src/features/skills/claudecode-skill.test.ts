@@ -722,7 +722,7 @@ describe("ClaudecodeSkill", () => {
     });
   });
 
-  // The nested scan follows no symbolic link and, since globby 17, reports every
+  // The nested scan follows no symbolic link and reports every
   // directory under its own name, so these paths are handed to the check directly:
   // what it guards against is where a reported path leads, however it was spelled.
   describe("checkNestedSkillsRoot", () => {

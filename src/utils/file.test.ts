@@ -720,8 +720,7 @@ describe("file utilities", () => {
       });
 
       it("should not consult the .gitignore of a parent repository", async () => {
-        // globby 17's `isGitIgnoredSync` reads every `.gitignore` up to the
-        // repository root; the scans honour only those at and below `rootDir`,
+        // The scans honour only the `.gitignore` files at and below `rootDir`,
         // so a project kept inside a directory its parent repository ignores
         // still has its nested files found.
         const repoDir = join(testDir, "repo");
@@ -839,7 +838,7 @@ describe("file utilities", () => {
       it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         "should not warn about an unreadable .gitignore inside an ignored directory",
         async () => {
-          // Neither git nor globby reads a `.gitignore` below an ignored
+          // Neither git nor this filter reads a `.gitignore` below an ignored
           // directory, so this one, above the dropped file, changes nothing.
           await writeFileContent(join(testDir, ".gitignore"), "vendored/\n");
           const gitignorePath = join(testDir, "vendored", "dep", ".gitignore");
@@ -1018,9 +1017,9 @@ describe("file utilities", () => {
     });
 
     describe("listSubdirectoryNames and listFileNames", () => {
-      it("should keep a name containing a backslash, which a glob rewrites", async () => {
-        // The bug this exists for: globby ≤16 read the backslash as a separator
-        // and returned `<root>/back/slash`, whose basename names nothing on disk.
+      it("should keep a name containing a backslash", async () => {
+        // Read as a separator, the backslash would turn the name into
+        // `back/slash`, whose basename names nothing on disk.
         await ensureDir(join(testDir, "back\\slash"));
         await ensureDir(join(testDir, "plain"));
         await writeFileContent(join(testDir, "back\\slash.md"), "content");
@@ -1233,9 +1232,8 @@ describe("file utilities", () => {
       it.skipIf(process.platform === "win32")(
         "should spell a name the way the filesystem does",
         async () => {
-          // The reason this exists rather than a `**` glob: globby reads the
-          // backslash as a separator and reports the file at `back/slash.md`,
-          // a path that belongs to no file.
+          // Read as a separator, the backslash would turn the name into
+          // `back/slash.md`, a path that belongs to no file.
           const root = join(testDir, "root");
           await writeFileContent(join(root, "back\\slash.md"), "content");
 

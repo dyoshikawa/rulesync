@@ -1,8 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-import { globbySync } from "globby";
-
+import { findFilesByGlobs } from "../src/utils/file.js";
 import { renderHookEventsMatrix } from "./hook-events-table.js";
 import { repoRoot, runOxfmt } from "./run-oxfmt.js";
 
@@ -24,15 +23,17 @@ const hookMatrixPath = join(docsRoot, "reference", "file-formats.md");
 writeFileSync(hookMatrixPath, renderHookEventsMatrix(readFileSync(hookMatrixPath, "utf8")), "utf8");
 runOxfmt([hookMatrixPath]);
 
-const filePaths = globbySync("**/*.md", {
+const foundPaths = await findFilesByGlobs("**/*.md", {
   cwd: docsRoot,
+  type: "file",
   // The VitePress internals and the landing page (theme-config frontmatter,
   // not documentation) are not documentation content.
   ignore: [".vitepress/**", "node_modules/**", "index.md"],
 });
 
-const entries = filePaths
-  .map((filePath) => {
+const entries = foundPaths
+  .map((foundPath) => {
+    const filePath = relative(docsRoot, foundPath);
     const id = filePath.split(sep).join("/").replace(/\.md$/, "");
     // Normalize line endings so a CRLF checkout (Windows autocrlf) cannot
     // drift the generated file.
