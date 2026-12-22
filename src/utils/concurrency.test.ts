@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mapWithConcurrency } from "./concurrency.js";
+import { Semaphore, mapWithConcurrency } from "./concurrency.js";
 
 describe("mapWithConcurrency", () => {
   it("should keep the input order in the results", async () => {
@@ -40,5 +40,44 @@ describe("mapWithConcurrency", () => {
     });
 
     expect(results).toEqual([]);
+  });
+});
+
+describe("Semaphore", () => {
+  it("makes the next caller wait until a permit is released, in arrival order", async () => {
+    const semaphore = new Semaphore(2);
+    await semaphore.acquire();
+    await semaphore.acquire();
+
+    const served: string[] = [];
+    const first = semaphore.acquire().then(() => served.push("first"));
+    const second = semaphore.acquire().then(() => served.push("second"));
+    await Promise.resolve();
+    expect(served).toEqual([]);
+
+    semaphore.release();
+    await first;
+    expect(served).toEqual(["first"]);
+
+    semaphore.release();
+    await second;
+    expect(served).toEqual(["first", "second"]);
+  });
+
+  it("does not raise the limit on an extra release", async () => {
+    const semaphore = new Semaphore(1);
+    semaphore.release();
+    await semaphore.acquire();
+
+    let acquired = false;
+    const waiting = semaphore.acquire().then(() => {
+      acquired = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(acquired).toBe(false);
+
+    semaphore.release();
+    await waiting;
+    expect(acquired).toBe(true);
   });
 });

@@ -2,8 +2,6 @@ import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
 
-import { Semaphore } from "es-toolkit/promise";
-
 import type { SourceEntry } from "../../config/config.js";
 import {
   FETCH_CONCURRENCY_LIMIT,
@@ -11,6 +9,7 @@ import {
   MAX_FILE_SIZE,
   MAX_FILE_SIZE_MB,
 } from "../../constants/rulesync-paths.js";
+import { Semaphore } from "../../utils/concurrency.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {

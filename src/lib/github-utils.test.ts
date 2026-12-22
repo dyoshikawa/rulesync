@@ -1,7 +1,7 @@
-import { Semaphore } from "es-toolkit/promise";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { GitHubFileEntry } from "../types/fetch.js";
+import { Semaphore } from "../utils/concurrency.js";
 import type { GitHubClient } from "./github-client.js";
 import { listDirectoryRecursive, MAX_RECURSION_DEPTH, withSemaphore } from "./github-utils.js";
 

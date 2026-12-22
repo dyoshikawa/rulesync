@@ -1,4 +1,4 @@
-import { uniq } from "es-toolkit";
+import { uniq } from "../../utils/array.js";
 
 /**
  * MCP tool naming shared by OpenCode and its forks (Kilo, MiMo Code):

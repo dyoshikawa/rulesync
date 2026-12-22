@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   REASONIX_GLOBAL_DIR,
   REASONIX_GLOBAL_PERMISSIONS_FILE_NAME,
   REASONIX_PROJECT_PERMISSIONS_FILE_NAME,
 } from "../../constants/reasonix-paths.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
+import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
 import {

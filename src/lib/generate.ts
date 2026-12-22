@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join, resolve } from "node:path";
 
-import { intersection } from "es-toolkit";
-
 import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
@@ -44,6 +42,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { intersection } from "../utils/array.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {

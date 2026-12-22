@@ -1,7 +1,5 @@
 import { isAbsolute, join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   POOL_DIR,
   POOL_GLOBAL_DIR,
@@ -11,6 +9,7 @@ import {
 } from "../../constants/pool-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";

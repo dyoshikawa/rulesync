@@ -1,6 +1,5 @@
-import { uniq } from "es-toolkit";
-
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import {
   createIntersectionBudget,
   type IntersectionBudget,

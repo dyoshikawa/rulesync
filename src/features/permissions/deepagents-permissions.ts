@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import * as smolToml from "smol-toml";
 
 import { DEEPAGENTS_CONFIG_FILE_NAME, DEEPAGENTS_DIR } from "../../constants/deepagents-paths.js";
@@ -10,6 +9,7 @@ import type {
   PermissionAction,
   PermissionsConfig,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import {
   getDeepagentsRelativeDirPath,
   getDeepagentsRulesyncOutputRoot,
