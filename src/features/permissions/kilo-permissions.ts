@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
-import { z } from "zod/mini";
 
 import {
   KILO_DIR,
@@ -17,6 +16,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   findKiloMcpToolKeyOwner,
   isKiloPermissionPattern,
@@ -37,21 +37,21 @@ import {
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
 
-const KiloPermissionSchema = z.union([
-  z.enum(["allow", "ask", "deny"]),
-  z.record(z.string(), z.enum(["allow", "ask", "deny"])),
+const KiloPermissionSchema = v.union([
+  v.picklist(["allow", "ask", "deny"]),
+  v.record(v.string(), v.picklist(["allow", "ask", "deny"])),
 ]);
 
-const KiloPermissionsConfigSchema = z.looseObject({
-  permission: z.optional(z.record(z.string(), KiloPermissionSchema)),
+const KiloPermissionsConfigSchema = v.looseObject({
+  permission: v.optional(v.record(v.string(), KiloPermissionSchema)),
   // The sandbox block Kilo runs commands in. Deliberately unconstrained: this
   // schema validates the user's own `kilo.jsonc`, and rejecting a `sandbox`
   // rulesync does not manage would abort the whole Kilo generate over content
   // outside its managed keys. Every read site narrows with `isPlainObject`.
-  sandbox: z.optional(z.unknown()),
+  sandbox: v.optional(v.unknown()),
 });
 
-type KiloPermissionsConfig = z.infer<typeof KiloPermissionsConfigSchema>;
+type KiloPermissionsConfig = v.InferOutput<typeof KiloPermissionsConfigSchema>;
 
 /**
  * Kilo permission keys that share a name with a canonical rulesync category and
@@ -276,12 +276,12 @@ export class KiloPermissions extends ToolPermissions {
     // import scenarios where the input may be intentionally permissive).
     const parsed = parseJsonc(this.fileContent || "{}");
     if (params.validate !== false) {
-      this.json = KiloPermissionsConfigSchema.parse(parsed);
+      this.json = v.parse(KiloPermissionsConfigSchema, parsed);
     } else {
       // Permissive path: do not throw. Use safeParse so we still get a typed value when the input
       // happens to match; otherwise fall back to an empty `permission`. This keeps the public
       // `getJson()` shape stable and avoids `as` type assertions.
-      const result = KiloPermissionsConfigSchema.safeParse(parsed);
+      const result = v.safeParse(KiloPermissionsConfigSchema, parsed);
       this.json = result.success ? result.data : {};
     }
   }
@@ -557,7 +557,7 @@ export class KiloPermissions extends ToolPermissions {
   validate(): ValidationResult {
     try {
       const json = parseJsonc(this.fileContent || "{}");
-      const result = KiloPermissionsConfigSchema.safeParse(json);
+      const result = v.safeParse(KiloPermissionsConfigSchema, json);
       if (!result.success) {
         return { success: false, error: result.error };
       }

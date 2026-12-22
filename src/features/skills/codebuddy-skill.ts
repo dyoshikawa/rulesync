@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { CODEBUDDY_SKILLS_DIR_PATH } from "../../constants/codebuddy-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
 import {
@@ -19,14 +18,14 @@ import {
 // `hooks`, ...) pass through the `codebuddy` section; the looseObject keeps
 // them, and any future key, on import.
 // @see https://www.codebuddy.ai/docs/cli/skills
-const CodebuddySkillFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
+const CodebuddySkillFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
 });
 
-export type CodebuddySkillFrontmatter = z.infer<typeof CodebuddySkillFrontmatterSchema>;
+export type CodebuddySkillFrontmatter = v.InferOutput<typeof CodebuddySkillFrontmatterSchema>;
 
 type CodebuddySkillSection = Record<string, unknown> & {
   "disable-model-invocation"?: boolean;
@@ -98,7 +97,7 @@ export class CodebuddySkill extends ToolSkill {
   }
 
   getFrontmatter(): CodebuddySkillFrontmatter {
-    return CodebuddySkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(CodebuddySkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

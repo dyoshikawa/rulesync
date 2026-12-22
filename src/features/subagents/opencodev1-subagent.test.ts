@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { OpenCodeSubagentFrontmatterSchema } from "./opencode-subagent.js";
 import { Opencodev1Subagent } from "./opencodev1-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
@@ -252,7 +253,7 @@ Assist with any tasks`,
   });
 
   it("should expose schema for direct validation", () => {
-    const result = OpenCodeSubagentFrontmatterSchema.safeParse({
+    const result = v.safeParse(OpenCodeSubagentFrontmatterSchema, {
       description: "Valid agent",
       mode: "subagent",
     });
@@ -263,7 +264,7 @@ Assist with any tasks`,
   it("should validate the documented field types but keep unknown fields (looseObject)", () => {
     // Known fields are now typed explicitly (strict-schema pattern, #1658)...
     expect(
-      OpenCodeSubagentFrontmatterSchema.safeParse({
+      v.safeParse(OpenCodeSubagentFrontmatterSchema, {
         description: "Agent",
         temperature: 0.4,
         top_p: 0.9,
@@ -273,13 +274,13 @@ Assist with any tasks`,
     ).toBe(true);
     // ...a wrong type for a declared field is rejected...
     expect(
-      OpenCodeSubagentFrontmatterSchema.safeParse({
+      v.safeParse(OpenCodeSubagentFrontmatterSchema, {
         description: "Agent",
         temperature: "hot",
       }).success,
     ).toBe(false);
     // ...while forward-compatible unknown fields still round-trip.
-    const loose = OpenCodeSubagentFrontmatterSchema.safeParse({
+    const loose = v.safeParse(OpenCodeSubagentFrontmatterSchema, {
       description: "Agent",
       futureOpenCodeField: "kept",
     });
@@ -291,7 +292,7 @@ Assist with any tasks`,
 
   it("should type the hidden, color, steps, and variant agent fields", () => {
     expect(
-      OpenCodeSubagentFrontmatterSchema.safeParse({
+      v.safeParse(OpenCodeSubagentFrontmatterSchema, {
         description: "Agent",
         hidden: true,
         color: "#FF5733",
@@ -300,10 +301,12 @@ Assist with any tasks`,
       }).success,
     ).toBe(true);
     expect(
-      OpenCodeSubagentFrontmatterSchema.safeParse({ description: "Agent", hidden: "yes" }).success,
+      v.safeParse(OpenCodeSubagentFrontmatterSchema, { description: "Agent", hidden: "yes" })
+        .success,
     ).toBe(false);
     expect(
-      OpenCodeSubagentFrontmatterSchema.safeParse({ description: "Agent", steps: "five" }).success,
+      v.safeParse(OpenCodeSubagentFrontmatterSchema, { description: "Agent", steps: "five" })
+        .success,
     ).toBe(false);
   });
 

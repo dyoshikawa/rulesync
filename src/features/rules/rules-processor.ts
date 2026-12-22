@@ -1,8 +1,6 @@
 import { statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
@@ -40,6 +38,7 @@ import {
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { encodeToonRecords } from "../../utils/toon.js";
+import * as v from "../../utils/valibot.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
 import {
   describeMalformedCodexReviewSection,
@@ -135,10 +134,10 @@ const composeRuleFragments = ({
   return sharedFrontmatter === undefined ? merged : `${sharedFrontmatter}${merged}\n`;
 };
 
-const RulesFeatureOptionsSchema = z.looseObject({
-  ruleDiscoveryMode: z.optional(z.enum(["none", "explicit"])),
-  includeLocalRoot: z.optional(z.boolean()),
-  includeRoot: z.optional(z.boolean()),
+const RulesFeatureOptionsSchema = v.looseObject({
+  ruleDiscoveryMode: v.optional(v.picklist(["none", "explicit"])),
+  includeLocalRoot: v.optional(v.boolean()),
+  includeRoot: v.optional(v.boolean()),
 });
 
 const resolveRuleDiscoveryMode = ({
@@ -152,7 +151,7 @@ const resolveRuleDiscoveryMode = ({
     return defaultMode;
   }
   if (!options) return defaultMode;
-  const parsed = RulesFeatureOptionsSchema.safeParse(options);
+  const parsed = v.safeParse(RulesFeatureOptionsSchema, options);
   if (!parsed.success) {
     throw new Error(
       `Invalid options for rules feature: ${parsed.error.message}. ` +
@@ -176,7 +175,7 @@ const resolveBooleanRulesOption = ({
   key: BooleanRulesOptionKey;
 }): boolean => {
   if (!options) return true;
-  const parsed = z.looseObject({ [key]: z.optional(z.boolean()) }).safeParse(options);
+  const parsed = v.safeParse(v.looseObject({ [key]: v.optional(v.boolean()) }), options);
   if (!parsed.success) {
     throw new Error(
       `Invalid options for rules feature: ${parsed.error.message}. ` +
@@ -192,7 +191,7 @@ const resolveBooleanRulesOption = ({
  */
 const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefined => {
   if (!options) return undefined;
-  const parsed = z.looseObject({ include: z.optional(z.array(z.string())) }).safeParse(options);
+  const parsed = v.safeParse(v.looseObject({ include: v.optional(v.array(v.string())) }), options);
   if (!parsed.success) {
     throw new Error(
       `Invalid options for rules feature: ${parsed.error.message}. ` +
@@ -573,7 +572,7 @@ export class RulesProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = RulesProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(RulesProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for RulesProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -3033,7 +3032,7 @@ below, in addition to the built-in functions.`;
    */
   static getFactory(target: ToolTarget): ToolRuleFactory | undefined {
     // Validate that target is supported
-    const result = RulesProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(RulesProcessorToolTargetSchema, target);
     if (!result.success) {
       return undefined;
     }

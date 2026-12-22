@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { TRAE_DIR, TRAE_USER_RULES_DIR_PATH } from "../../constants/trae-paths.js";
@@ -19,6 +18,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { CursorRule } from "./cursor-rule.js";
 import {
   foldCursorGlobs,
@@ -46,15 +46,15 @@ import {
  * comma-separated scalar (`globs: *.py`); a YAML list is accepted on import too,
  * and an empty `globs:` line parses as `null`.
  */
-const TraeRuleFrontmatterSchema = z.looseObject({
+const TraeRuleFrontmatterSchema = v.looseObject({
   // `scene: git_message` also applies the rule to AI-generated commit messages.
-  scene: z.optional(z.nullable(z.string())),
-  description: z.optional(z.nullable(z.string())),
-  globs: z.optional(z.nullable(z.union([z.string(), z.array(z.string())]))),
-  alwaysApply: z.optional(z.nullable(z.boolean())),
+  scene: v.optional(v.nullable(v.string())),
+  description: v.optional(v.nullable(v.string())),
+  globs: v.optional(v.nullable(v.union([v.string(), v.array(v.string())]))),
+  alwaysApply: v.optional(v.nullable(v.boolean())),
 });
 
-export type TraeRuleFrontmatter = z.infer<typeof TraeRuleFrontmatterSchema>;
+export type TraeRuleFrontmatter = v.InferOutput<typeof TraeRuleFrontmatterSchema>;
 
 /** The frontmatter rulesync writes: Cursor's triple, `globs` joined with commas. */
 type TraeRuleOutputFrontmatter = {
@@ -147,7 +147,7 @@ export class TraeRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: TraeRuleParams) {
     if (rest.validate) {
-      const result = TraeRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(TraeRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -424,7 +424,7 @@ export class TraeRule extends ToolRule {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = TraeRule.parseTraeFrontmatter(fileContent, filePath);
 
-    const result = TraeRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(TraeRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

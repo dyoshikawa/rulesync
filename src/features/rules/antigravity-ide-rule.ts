@@ -11,6 +11,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import {
   ANTIGRAVITY_NESTED_RULE_TARGETS,
   AntigravityRuleFrontmatter,
@@ -79,7 +80,7 @@ export class AntigravityIdeRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: AntigravityIdeRuleParams) {
     if (rest.validate !== false) {
-      const result = AntigravityRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AntigravityRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -209,7 +210,7 @@ export class AntigravityIdeRule extends ToolRule {
 
     let parsedFrontmatter: AntigravityRuleFrontmatter;
     if (validate) {
-      const result = AntigravityRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AntigravityRuleFrontmatterSchema, frontmatter);
       if (result.success) {
         parsedFrontmatter = result.data;
       } else {
@@ -378,7 +379,7 @@ export class AntigravityIdeRule extends ToolRule {
   }
 
   validate(): ValidationResult {
-    const result = AntigravityRuleFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(AntigravityRuleFrontmatterSchema, this.frontmatter);
     if (!result.success) {
       return { success: false, error: new Error(formatError(result.error)) };
     }

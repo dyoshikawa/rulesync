@@ -1,16 +1,16 @@
-import { z } from "zod/mini";
-
 import { GOOSE_CHECKS_GLOBAL_DIR, GOOSE_CHECKS_PROJECT_DIR } from "../../constants/goose-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { AmpCheck, AmpCheckFrontmatter, AmpCheckFrontmatterSchema } from "./amp-check.js";
 import type { ToolCheckSettablePaths } from "./tool-check.js";
 
 // Goose's `CheckFrontmatter` is Amp's field set plus `model` and `turn-limit`
 // (`Option<usize>`, so a non-negative integer).
 // @see https://github.com/aaif-goose/goose/blob/main/crates/goose/src/checks/mod.rs
-const GooseCheckFrontmatterSchema = z.extend(AmpCheckFrontmatterSchema, {
-  model: z.optional(z.string()),
-  "turn-limit": z.optional(z.int().check(z.nonnegative())),
+const GooseCheckFrontmatterSchema = v.looseObject({
+  ...AmpCheckFrontmatterSchema.entries,
+  model: v.optional(v.string()),
+  "turn-limit": v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
 
 /**
@@ -38,7 +38,7 @@ export class GooseCheck extends AmpCheck {
     return "goose";
   }
 
-  protected static override getFrontmatterSchema(): z.ZodMiniType<AmpCheckFrontmatter> {
+  protected static override getFrontmatterSchema(): v.GenericSchema<unknown, AmpCheckFrontmatter> {
     return GooseCheckFrontmatterSchema;
   }
 

@@ -1,7 +1,5 @@
 import { basename, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   KIMI_CODE_AGENTS_DIR_NAME,
   KIMI_CODE_SHARED_AGENTS_DIR_PATH,
@@ -20,6 +18,7 @@ import {
   getKimiCodeRelativeDirPath,
   getKimiCodeRulesyncOutputRoot,
 } from "../../utils/kimi-code.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, type RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -29,25 +28,22 @@ import {
   type ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-const KimiCodeAgentNameSchema = z.pipe(
-  z.string(),
-  z.custom<string>(
-    (value) => typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value),
-    "must be a kebab-case name",
-  ),
+const KimiCodeAgentNameSchema = v.pipe(
+  v.string(),
+  v.check((value) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), "must be a kebab-case name"),
 );
 
-const KimiCodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(KimiCodeAgentNameSchema),
-  description: z.string(),
-  whenToUse: z.optional(z.string()),
-  override: z.optional(z.boolean()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
-  subagents: z.optional(z.union([z.string(), z.array(z.string())])),
+const KimiCodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(KimiCodeAgentNameSchema),
+  description: v.string(),
+  whenToUse: v.optional(v.string()),
+  override: v.optional(v.boolean()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
+  subagents: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-type KimiCodeSubagentFrontmatter = z.infer<typeof KimiCodeSubagentFrontmatterSchema>;
+type KimiCodeSubagentFrontmatter = v.InferOutput<typeof KimiCodeSubagentFrontmatterSchema>;
 
 type KimiCodeSubagentParams = AiFileParams & {
   frontmatter: KimiCodeSubagentFrontmatter;
@@ -65,7 +61,7 @@ export class KimiCodeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: KimiCodeSubagentParams) {
     if (rest.validate !== false) {
-      const result = KimiCodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(KimiCodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -110,7 +106,7 @@ export class KimiCodeSubagent extends ToolSubagent {
 
   override getImportIdentity(): string {
     const fileName = basename(this.getRelativeFilePath(), extname(this.getRelativeFilePath()));
-    return KimiCodeAgentNameSchema.parse(this.frontmatter.name ?? fileName).toLowerCase();
+    return v.parse(KimiCodeAgentNameSchema, this.frontmatter.name ?? fileName).toLowerCase();
   }
 
   /**
@@ -159,7 +155,7 @@ export class KimiCodeSubagent extends ToolSubagent {
       toolTarget: "kimi-code",
       logger,
     });
-    const kimiCodeFrontmatter = KimiCodeSubagentFrontmatterSchema.parse({
+    const kimiCodeFrontmatter = v.parse(KimiCodeSubagentFrontmatterSchema, {
       name: frontmatter.name,
       description: frontmatter.description,
       ...toolSection,
@@ -208,7 +204,7 @@ export class KimiCodeSubagent extends ToolSubagent {
     const filePath = join(outputRoot, actualRelativeDirPath, relativeFilePath);
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
-    const result = KimiCodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(KimiCodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

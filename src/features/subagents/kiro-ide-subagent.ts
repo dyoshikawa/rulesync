@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { KIRO_AGENTS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { kiroAgentNameFromPath } from "./kiro-subagent.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -31,16 +30,16 @@ import {
  *
  * @see https://kiro.dev/docs/chat/subagents/
  */
-const KiroIdeSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  model: z.optional(z.string()),
-  includeMcpJson: z.optional(z.boolean()),
-  includePowers: z.optional(z.boolean()),
+const KiroIdeSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  model: v.optional(v.string()),
+  includeMcpJson: v.optional(v.boolean()),
+  includePowers: v.optional(v.boolean()),
 });
 
-export type KiroIdeSubagentFrontmatter = z.infer<typeof KiroIdeSubagentFrontmatterSchema>;
+export type KiroIdeSubagentFrontmatter = v.InferOutput<typeof KiroIdeSubagentFrontmatterSchema>;
 
 export type KiroIdeSubagentParams = {
   frontmatter: KiroIdeSubagentFrontmatter;
@@ -53,7 +52,7 @@ export class KiroIdeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: KiroIdeSubagentParams) {
     if (rest.validate !== false) {
-      const result = KiroIdeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(KiroIdeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -172,7 +171,7 @@ export class KiroIdeSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = KiroIdeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(KiroIdeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

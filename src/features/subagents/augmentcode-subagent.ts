@@ -1,7 +1,5 @@
 import { basename, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   AUGMENTCODE_AGENTS_DIR_PATH,
   AUGMENTCODE_ALT_AGENTS_DIR_PATH,
@@ -16,6 +14,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -29,7 +28,7 @@ import {
 // string ("Example with comma-separated format: `tools: view,
 // codebase-retrieval`" — https://docs.augmentcode.com/cli/subagents). Both are
 // accepted on import; rulesync always emits the list form.
-const AugmentcodeToolListSchema = z.union([z.array(z.string()), z.string()]);
+const AugmentcodeToolListSchema = v.union([v.array(v.string()), v.string()]);
 
 /**
  * Normalize a documented tool-list value to the list form: a string is split on
@@ -59,16 +58,18 @@ function normalizeAugmentcodeToolList(value: string[] | string): string[] | unde
 // `disabled_tools` win over `tools`, while 1.x requires a tool to be in `tools`
 // and not in `disabled_tools`. looseObject preserves unknown keys (such as the
 // 1.x `thinking`, `max_turns` or `isolation`) so they round-trip cleanly.
-const AugmentcodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  color: z.optional(z.string()),
-  model: z.optional(z.string()),
-  tools: z.optional(AugmentcodeToolListSchema),
-  disabled_tools: z.optional(AugmentcodeToolListSchema),
+const AugmentcodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  color: v.optional(v.string()),
+  model: v.optional(v.string()),
+  tools: v.optional(AugmentcodeToolListSchema),
+  disabled_tools: v.optional(AugmentcodeToolListSchema),
 });
 
-export type AugmentcodeSubagentFrontmatter = z.infer<typeof AugmentcodeSubagentFrontmatterSchema>;
+export type AugmentcodeSubagentFrontmatter = v.InferOutput<
+  typeof AugmentcodeSubagentFrontmatterSchema
+>;
 
 type AugmentcodeSubagentParams = {
   frontmatter: AugmentcodeSubagentFrontmatter;
@@ -90,7 +91,7 @@ export class AugmentcodeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: AugmentcodeSubagentParams) {
     if (rest.validate !== false) {
-      const result = AugmentcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AugmentcodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -256,7 +257,7 @@ export class AugmentcodeSubagent extends ToolSubagent {
       throw new Error(`Missing frontmatter in ${filePath}`);
     }
 
-    const result = AugmentcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(AugmentcodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

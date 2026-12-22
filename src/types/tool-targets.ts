@@ -1,5 +1,4 @@
-import { z } from "zod/mini";
-
+import * as v from "../utils/valibot.js";
 import { PerTargetFeaturesValueSchema } from "./features.js";
 import type { PerTargetFeaturesValue } from "./features.js";
 import {
@@ -10,7 +9,7 @@ import { ALL_TOOL_TARGET_TUPLES } from "./tool-target-tuples.js";
 
 // A tool exists iff at least one feature supports it, so the master list is the
 // union of every feature's tuple — no separately-maintained literal to drift.
-// The union type is preserved via the explicit annotation so `z.enum` still
+// The union type is preserved via the explicit annotation so `v.picklist` still
 // infers a literal `ToolTarget`.
 type AllToolTarget = (typeof ALL_TOOL_TARGET_TUPLES)[number][number];
 
@@ -20,9 +19,9 @@ export const ALL_TOOL_TARGETS: readonly [AllToolTarget, ...AllToolTarget[]] = [
 
 export const ALL_TOOL_TARGETS_WITH_WILDCARD = [...ALL_TOOL_TARGETS, "*"] as const;
 
-export const ToolTargetSchema = z.enum(ALL_TOOL_TARGETS);
+export const ToolTargetSchema = v.picklist(ALL_TOOL_TARGETS);
 
-export type ToolTarget = z.infer<typeof ToolTargetSchema>;
+export type ToolTarget = v.InferOutput<typeof ToolTargetSchema>;
 
 export const PACKAGING_TOOL_TARGETS = [
   "antigravity-plugin",
@@ -38,9 +37,9 @@ export const PACKAGING_TOOL_TARGETS = [
   "zcode-plugin",
 ] as const satisfies readonly ToolTarget[];
 
-export const ToolTargetsSchema = z.array(ToolTargetSchema);
+export const ToolTargetsSchema = v.array(ToolTargetSchema);
 
-export type ToolTargets = z.infer<typeof ToolTargetsSchema>;
+export type ToolTargets = v.InferOutput<typeof ToolTargetsSchema>;
 
 // `RulesyncTargetsSchema` is the legacy array-form schema. Used widely by
 // frontmatter parsers for rules / commands / mcp / subagents / skills,
@@ -48,32 +47,30 @@ export type ToolTargets = z.infer<typeof ToolTargetsSchema>;
 // Deprecated target aliases (`grokcli`) are accepted and rewritten to their
 // replacement in place, so every reader of a parsed `targets` list only ever
 // sees current target names. The cast keeps the parsed type free of aliases:
-// `z.overwrite` changes the value, not the inferred type.
-const CanonicalRulesyncTargetsSchema = z.array(z.enum(ALL_TOOL_TARGETS_WITH_WILDCARD));
-export const RulesyncTargetsSchema = z
-  .array(z.enum([...ALL_TOOL_TARGETS_WITH_WILDCARD, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES]))
-  .check(
-    z.overwrite((names) => resolveToolTargetAliasesInList({ names })),
-  ) as unknown as typeof CanonicalRulesyncTargetsSchema;
+// `v.transform` changes the value, not the inferred type.
+const CanonicalRulesyncTargetsSchema = v.array(v.picklist(ALL_TOOL_TARGETS_WITH_WILDCARD));
+export const RulesyncTargetsSchema = v.pipe(
+  v.array(v.picklist([...ALL_TOOL_TARGETS_WITH_WILDCARD, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES])),
+  v.transform((names) => resolveToolTargetAliasesInList({ names })),
+) as unknown as typeof CanonicalRulesyncTargetsSchema;
 
-export type RulesyncTargets = z.infer<typeof RulesyncTargetsSchema>;
+export type RulesyncTargets = v.InferOutput<typeof RulesyncTargetsSchema>;
 
 // `RulesyncConfigTargetsSchema` is the union (array | object) used for
 // `root.targets` inside `rulesync.jsonc`. The object form mirrors the
 // per-target object form of `features`: the keys declare which tools to
 // target, and the values carry the per-tool feature configuration.
-// NOTE: We use `z.string()` for the key schema (not `z.enum(...)`) for the
-// same reason as `RulesyncFeaturesSchema`: `z.record(z.enum(...))` requires
-// ALL enum members to be present. Unknown target names (and the `*` key) are
-// rejected at runtime by `Config#validateObjectFormTargetKeys`, which throws
-// with a descriptive message listing the valid targets.
-const RulesyncConfigTargetsObjectSchema = z.record(z.string(), PerTargetFeaturesValueSchema);
-export const RulesyncConfigTargetsSchema = z.union([
+// NOTE: The key schema is `v.string()` rather than `v.picklist(...)`: unknown
+// target names (and the `*` key) are rejected at runtime by
+// `Config#validateObjectFormTargetKeys`, which throws with a descriptive
+// message listing the valid targets.
+const RulesyncConfigTargetsObjectSchema = v.record(v.string(), PerTargetFeaturesValueSchema);
+export const RulesyncConfigTargetsSchema = v.union([
   RulesyncTargetsSchema,
   RulesyncConfigTargetsObjectSchema,
 ]);
 
-// The Zod schema infers `Record<string, ...>` (non-partial); we override
+// The schema infers `Record<string, ...>` (non-partial); we override
 // with `Partial<Record<ToolTarget, ...>>` so callers can supply just the
 // subset of targets they care about, and so typos are caught at compile
 // time.

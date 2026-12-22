@@ -1,19 +1,18 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { formatError } from "../../utils/error.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, SkillFile } from "./rulesync-skill.js";
 import { ToolSkill } from "./tool-skill.js";
 
-export const SimulatedSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+export const SimulatedSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-export type SimulatedSkillFrontmatter = z.infer<typeof SimulatedSkillFrontmatterSchema>;
+export type SimulatedSkillFrontmatter = v.InferOutput<typeof SimulatedSkillFrontmatterSchema>;
 
 export type SimulatedSkillParams = {
   outputRoot?: string;
@@ -58,7 +57,7 @@ export abstract class SimulatedSkill extends ToolSkill {
     });
 
     if (validate) {
-      const result = SimulatedSkillFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(SimulatedSkillFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(relativeDirPath, dirName)}: ${formatError(result.error)}`,
@@ -78,7 +77,7 @@ export abstract class SimulatedSkill extends ToolSkill {
   }
 
   validate(): ValidationResult {
-    const result = SimulatedSkillFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(SimulatedSkillFrontmatterSchema, this.frontmatter);
     if (result.success) {
       return { success: true, error: null };
     } else {

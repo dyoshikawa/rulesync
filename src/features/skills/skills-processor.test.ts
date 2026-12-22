@@ -23,6 +23,7 @@ import {
   writeFileContent,
 } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -3357,6 +3358,26 @@ Content that would fail parsing`;
       expect(roots).toEqual([join(".agents", "skills"), join(".rovodev", "skills")]);
     });
 
+    it("should never list ~/.agents/skills for deletion in global rovodev mode", async () => {
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "rovodev",
+        global: true,
+      });
+      const rovoDir = join(testDir, ".rovodev", "skills", "orphan-skill");
+      const agentsDir = join(testDir, ".agents", "skills", "user-skill");
+      await ensureDir(rovoDir);
+      await ensureDir(agentsDir);
+      await writeFileContent(join(rovoDir, "SKILL.md"), "x");
+      await writeFileContent(join(agentsDir, "SKILL.md"), "y");
+
+      const dirsToDelete = await processor.loadToolDirsToDelete();
+
+      expect(dirsToDelete.map((d) => d.getRelativeDirPath())).toEqual([join(".rovodev", "skills")]);
+      expect(dirsToDelete.map((d) => d.getDirName())).toEqual(["orphan-skill"]);
+    });
+
     it("should not delete the shared takt facet root when no takt skill is generated", async () => {
       // Regression test for #2777. `TaktSkill` emits flat files under
       // `.takt/facets/knowledge`, so `getDirPath()` returns that shared root for
@@ -4023,13 +4044,13 @@ Content that would fail parsing`;
   describe("type exports and constants", () => {
     it("should export SkillsProcessorToolTargetSchema", () => {
       expect(SkillsProcessorToolTargetSchema).toBeDefined();
-      expect(() => SkillsProcessorToolTargetSchema.parse("claudecode")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("claudecode-legacy")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("kilo")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("kiro")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("opencode")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("roo")).not.toThrow();
-      expect(() => SkillsProcessorToolTargetSchema.parse("invalid")).toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "claudecode")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "claudecode-legacy")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "kilo")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "kiro")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "opencode")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "roo")).not.toThrow();
+      expect(() => v.parse(SkillsProcessorToolTargetSchema, "invalid")).toThrow();
     });
   });
 

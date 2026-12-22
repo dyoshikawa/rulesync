@@ -1,11 +1,10 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { GROKBUILD_COMMANDS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import { SKILLS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { listSkillDirNames } from "../skills/skills-utils.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
@@ -29,15 +28,15 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  * false) control who may invoke it — the same pair `GrokbuildSkill` emits.
  * @see https://docs.x.ai/build/features/skills-plugins-marketplaces
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const GrokbuildCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
+// looseObject preserves unknown keys during parsing
+const GrokbuildCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type GrokbuildCommandFrontmatter = z.infer<typeof GrokbuildCommandFrontmatterSchema>;
+export type GrokbuildCommandFrontmatter = v.InferOutput<typeof GrokbuildCommandFrontmatterSchema>;
 
 export class GrokbuildCommand extends FrontmatterMarkdownToolCommand<GrokbuildCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {

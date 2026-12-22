@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   getZedGlobalDir,
   getZedOtherPlatformGlobalDir,
@@ -15,6 +13,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
@@ -29,29 +28,29 @@ import {
  * Zed agent tool-permission action values. Zed uses `confirm` where rulesync's
  * canonical model uses `ask`; `allow`/`deny` are shared.
  */
-const ZedPermissionActionSchema = z.enum(["allow", "deny", "confirm"]);
-type ZedPermissionAction = z.infer<typeof ZedPermissionActionSchema>;
+const ZedPermissionActionSchema = v.picklist(["allow", "deny", "confirm"]);
+type ZedPermissionAction = v.InferOutput<typeof ZedPermissionActionSchema>;
 
 /** A single Zed permission pattern entry (a regex plus a case-sensitivity flag). */
-const ZedPermissionPatternSchema = z.looseObject({
-  pattern: z.string(),
-  case_sensitive: z.optional(z.boolean()),
+const ZedPermissionPatternSchema = v.looseObject({
+  pattern: v.string(),
+  case_sensitive: v.optional(v.boolean()),
 });
-type ZedPermissionPattern = z.infer<typeof ZedPermissionPatternSchema>;
+type ZedPermissionPattern = v.InferOutput<typeof ZedPermissionPatternSchema>;
 
 /** Per-tool permission rules under `agent.tool_permissions.tools.<tool>`. */
-const ZedToolPermissionSchema = z.looseObject({
-  default: z.optional(ZedPermissionActionSchema),
-  always_allow: z.optional(z.array(ZedPermissionPatternSchema)),
-  always_deny: z.optional(z.array(ZedPermissionPatternSchema)),
-  always_confirm: z.optional(z.array(ZedPermissionPatternSchema)),
+const ZedToolPermissionSchema = v.looseObject({
+  default: v.optional(ZedPermissionActionSchema),
+  always_allow: v.optional(v.array(ZedPermissionPatternSchema)),
+  always_deny: v.optional(v.array(ZedPermissionPatternSchema)),
+  always_confirm: v.optional(v.array(ZedPermissionPatternSchema)),
 });
-type ZedToolPermission = z.infer<typeof ZedToolPermissionSchema>;
+type ZedToolPermission = v.InferOutput<typeof ZedToolPermissionSchema>;
 
 /** The `agent.tool_permissions` object. */
-const ZedToolPermissionsSchema = z.looseObject({
-  default: z.optional(ZedPermissionActionSchema),
-  tools: z.optional(z.record(z.string(), ZedToolPermissionSchema)),
+const ZedToolPermissionsSchema = v.looseObject({
+  default: v.optional(ZedPermissionActionSchema),
+  tools: v.optional(v.record(v.string(), ZedToolPermissionSchema)),
 });
 
 /** Zed's per-tool MCP name prefix: `mcp:<server>:<tool>`. */
@@ -779,7 +778,7 @@ export class ZedPermissions extends ToolPermissions {
 
     const agent = asRecord(settings.agent);
     const toolPermissionsRaw = agent.tool_permissions;
-    const parsed = ZedToolPermissionsSchema.safeParse(toolPermissionsRaw ?? {});
+    const parsed = v.safeParse(ZedToolPermissionsSchema, toolPermissionsRaw ?? {});
     const tools = parsed.success ? (parsed.data.tools ?? {}) : {};
     const globalDefault = parsed.success ? parsed.data.default : undefined;
 

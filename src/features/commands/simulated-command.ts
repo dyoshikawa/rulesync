@@ -1,13 +1,12 @@
-import { z } from "zod/mini";
-
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 
-const SimulatedCommandFrontmatterSchema = z.object({
-  description: z.optional(z.string()),
+const SimulatedCommandFrontmatterSchema = v.object({
+  description: v.optional(v.string()),
 });
 
-export type SimulatedCommandFrontmatter = z.infer<typeof SimulatedCommandFrontmatterSchema>;
+export type SimulatedCommandFrontmatter = v.InferOutput<typeof SimulatedCommandFrontmatterSchema>;
 
 export abstract class SimulatedCommand extends FrontmatterMarkdownToolCommand<SimulatedCommandFrontmatter> {
   protected static override getFrontmatterSchema() {

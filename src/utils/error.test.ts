@@ -1,98 +1,76 @@
 import { describe, expect, it } from "vite-plus/test";
-import { z } from "zod/mini";
 
 import { formatError } from "./error.js";
+import * as v from "./valibot.js";
 
 describe("formatError", () => {
   it("should format a single validation error without path", () => {
-    const schema = z.string();
-    const result = schema.safeParse(123);
+    const schema = v.string();
+    const result = v.safeParse(schema, 123);
 
     expect(result.success).toBe(false);
     if (!result.success) {
       const formatted = formatError(result.error);
-      expect(formatted).toContain("Invalid input");
+      expect(formatted).toBe("Invalid input: expected string, received number");
     }
   });
 
   it("should format a single validation error with path", () => {
-    const schema = z.object({
-      name: z.string(),
-      age: z.number(),
+    const schema = v.object({
+      name: v.string(),
+      age: v.number(),
     });
-    const result = schema.safeParse({ name: "John", age: "30" });
+    const result = v.safeParse(schema, { name: "John", age: "30" });
 
     expect(result.success).toBe(false);
     if (!result.success) {
       const formatted = formatError(result.error);
-      expect(formatted).toContain("Zod raw error:");
-      expect(formatted).toContain("age");
+      expect(formatted).toBe("Invalid input: age: expected number, received string");
     }
   });
 
   it("should format multiple validation errors", () => {
-    const schema = z.object({
-      name: z.string(),
-      age: z.number(),
-      count: z.number(),
+    const schema = v.object({
+      name: v.string(),
+      age: v.number(),
+      count: v.number(),
     });
-    const result = schema.safeParse({ name: 123, age: "30", count: "invalid" });
+    const result = v.safeParse(schema, { name: 123, age: "30", count: "invalid" });
 
     expect(result.success).toBe(false);
     if (!result.success) {
       const formatted = formatError(result.error);
-      expect(formatted).toContain("Zod raw error:");
-      expect(formatted).toContain("name");
-      expect(formatted).toContain("age");
-      expect(formatted).toContain("count");
+      expect(formatted).toBe(
+        "Invalid input: name: expected string, received number; age: expected number, received string; count: expected number, received string",
+      );
     }
   });
 
   it("should format nested path errors", () => {
-    const schema = z.object({
-      user: z.object({
-        profile: z.object({
-          email: z.string(),
+    const schema = v.object({
+      user: v.object({
+        profile: v.object({
+          email: v.string(),
         }),
       }),
     });
-    const result = schema.safeParse({ user: { profile: { email: 123 } } });
+    const result = v.safeParse(schema, { user: { profile: { email: 123 } } });
 
     expect(result.success).toBe(false);
     if (!result.success) {
       const formatted = formatError(result.error);
-      expect(formatted).toContain("Zod raw error:");
-      expect(formatted).toContain("user");
-      expect(formatted).toContain("email");
+      expect(formatted).toBe("Invalid input: user.profile.email: expected string, received number");
     }
   });
 
   it("should handle enum validation errors", () => {
-    const schema = z.enum(["foo", "bar"]);
-    const result = schema.safeParse("baz");
+    const schema = v.picklist(["foo", "bar"]);
+    const result = v.safeParse(schema, "baz");
 
     expect(result.success).toBe(false);
     if (!result.success) {
       const formatted = formatError(result.error);
-      expect(formatted).toBeTruthy();
-      expect(formatted.length).toBeGreaterThan(0);
-    }
-  });
-
-  it("should return JSON format for ZodError", () => {
-    const schema = z.object({
-      name: z.string(),
-      age: z.number(),
-    });
-    const result = schema.safeParse({ name: 123, age: "30" });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      const formatted = formatError(result.error);
-      // Should be JSON format with "Zod raw error:" prefix
-      expect(formatted).toContain("Zod raw error:");
-      expect(formatted).toContain("[");
-      expect(formatted).toContain("]");
+      expect(formatted).toBe('Invalid input: expected "foo" | "bar"');
     }
   });
 
@@ -139,13 +117,13 @@ describe("formatError", () => {
     expect(formatted).toBe("[object Object]");
   });
 
-  it("should bound the Zod expansion, which is sized by the input rather than by rulesync", () => {
-    const error = {
-      issues: Array.from({ length: 500 }, (_, index) => ({
+  it("should bound a list of issues, which is sized by the input rather than by rulesync", () => {
+    const error = new v.SchemaError(
+      Array.from({ length: 500 }, (_, index) => ({
         path: ["items", index],
         message: "x".repeat(200),
       })),
-    };
+    );
 
     const formatted = formatError(error);
 
@@ -181,11 +159,12 @@ describe("formatError", () => {
     expect(formatted.startsWith("plain y")).toBe(true);
   });
 
-  it("should strip the control characters JSON.stringify leaves intact in an issue", () => {
-    // `‮` reorders whatever follows it; `JSON.stringify` escapes C0 only, so it
-    // would otherwise reach the reader of the failure document unchanged.
-    const error = { issues: [{ path: ["a"], message: "left\u202eright" }] };
+  it("should strip what reorders or escapes out of an issue", () => {
+    // Both the path and a custom message can come from an untrusted document.
+    const error = new v.SchemaError([
+      { path: ["a\u001b[31m\u202eb"], message: "left\u202e right\n next" },
+    ]);
 
-    expect(formatError(error)).toBe('Zod raw error: [{"path":["a"],"message":"leftright"}]');
+    expect(formatError(error)).toBe('Invalid input: ["a\\u001b[31mb"]: left right next');
   });
 });

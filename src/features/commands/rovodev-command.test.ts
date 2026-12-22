@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -374,7 +375,8 @@ describe("RovodevCommand", () => {
       expect(auxiliaryFiles).toEqual([]);
     });
 
-    it("should fully replace the prompts array while preserving other top-level keys", async () => {
+    it("should replace stale prompts/ entries with a warning while preserving other keys and external entries", async () => {
+      const logger = createMockLogger();
       await ensureDir(join(testDir, ".rovodev"));
       await writeFileContent(
         join(testDir, ".rovodev", "prompts.yml"),
@@ -382,6 +384,11 @@ describe("RovodevCommand", () => {
           some_other_setting: true,
           prompts: [
             { name: "stale", description: "Stale prompt", content_file: "prompts/stale.md" },
+            { name: "ext", description: "External", content_file: "custom/ext.md" },
+            { name: "parent", description: "Parent", content_file: "prompts/../other.md" },
+            { name: "inline", description: "No file" },
+            { name: "review-pr", description: "Hand", content_file: "custom/review-pr.md" },
+            { name: "dot-stale", description: "Dot", content_file: "./prompts/dot-stale.md" },
           ],
         }),
       );
@@ -398,6 +405,7 @@ describe("RovodevCommand", () => {
       const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
         toolCommands: [command],
         outputRoot: testDir,
+        logger,
       });
 
       const parsed = load(auxiliaryFiles[0]?.getFileContent() ?? "");
@@ -410,11 +418,68 @@ describe("RovodevCommand", () => {
             description: "Review a pull request",
             content_file: "prompts/review-pr.md",
           },
+          { name: "ext", description: "External", content_file: "custom/ext.md" },
+          { name: "parent", description: "Parent", content_file: "prompts/../other.md" },
+          { name: "inline", description: "No file" },
         ],
       });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"review-pr"'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"stale"'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"dot-stale"'));
     });
 
-    it("should start fresh when the existing manifest cannot be parsed", async () => {
+    it("should leave an unparseable manifest unchanged and warn without leaking its content", async () => {
+      const logger = createMockLogger();
+      await ensureDir(join(testDir, ".rovodev"));
+      await writeFileContent(join(testDir, ".rovodev", "prompts.yml"), "secret: tok\nnot: [valid");
+
+      const command = new RovodevCommand({
+        outputRoot: testDir,
+        relativeDirPath: join(".rovodev", "prompts"),
+        relativeFilePath: "review-pr.md",
+        name: "review-pr",
+        description: "Review a pull request",
+        body: "Body",
+      });
+
+      const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
+        toolCommands: [command],
+        outputRoot: testDir,
+        logger,
+      });
+
+      expect(auxiliaryFiles).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("cannot be parsed"));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("tok"));
+    });
+
+    it("should leave a non-mapping or non-list-prompts manifest unchanged and warn", async () => {
+      await ensureDir(join(testDir, ".rovodev"));
+      const command = new RovodevCommand({
+        outputRoot: testDir,
+        relativeDirPath: join(".rovodev", "prompts"),
+        relativeFilePath: "review-pr.md",
+        name: "review-pr",
+        description: "Review a pull request",
+        body: "Body",
+      });
+
+      for (const content of ["- name: list-entry\n", "prompts: invalid\n"]) {
+        const logger = createMockLogger();
+        await writeFileContent(join(testDir, ".rovodev", "prompts.yml"), content);
+        const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
+          toolCommands: [command],
+          outputRoot: testDir,
+          logger,
+        });
+        expect(auxiliaryFiles).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("should skip manifest work and warnings when forDeletion is true", async () => {
+      const logger = createMockLogger();
       await ensureDir(join(testDir, ".rovodev"));
       await writeFileContent(join(testDir, ".rovodev", "prompts.yml"), "not: [valid: yaml");
 
@@ -430,10 +495,35 @@ describe("RovodevCommand", () => {
       const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
         toolCommands: [command],
         outputRoot: testDir,
+        forDeletion: true,
+        logger,
       });
 
-      const parsed = load(auxiliaryFiles[0]?.getFileContent() ?? "");
-      expect(parsed).toEqual({
+      expect(auxiliaryFiles).toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should treat an empty or comment-only manifest as empty without warning", async () => {
+      const logger = createMockLogger();
+      await ensureDir(join(testDir, ".rovodev"));
+      await writeFileContent(join(testDir, ".rovodev", "prompts.yml"), "# just a comment\n");
+
+      const command = new RovodevCommand({
+        outputRoot: testDir,
+        relativeDirPath: join(".rovodev", "prompts"),
+        relativeFilePath: "review-pr.md",
+        name: "review-pr",
+        description: "Review a pull request",
+        body: "Body",
+      });
+
+      const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
+        toolCommands: [command],
+        outputRoot: testDir,
+        logger,
+      });
+
+      expect(load(auxiliaryFiles[0]?.getFileContent() ?? "")).toEqual({
         prompts: [
           {
             name: "review-pr",
@@ -442,6 +532,7 @@ describe("RovodevCommand", () => {
           },
         ],
       });
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 });

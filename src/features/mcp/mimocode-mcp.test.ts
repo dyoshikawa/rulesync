@@ -204,7 +204,7 @@ describe("MimocodeMcp", () => {
 
     // MiMo Code reads `servers` as a server, which is neither a transport nor a toggle.
     await expect(MimocodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-      /"path": \[\s*"mcp",\s*"servers"\s*\]/,
+      /^mcp\.servers: matches none of the accepted forms/,
     );
   });
 
@@ -214,9 +214,7 @@ describe("MimocodeMcp", () => {
       JSON.stringify({ mcp: { a: { type: "local", command: ["a"], disabled: "true" } } }),
     );
 
-    await expect(MimocodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-      /"path": \[\s*"mcp",\s*"a"\s*\]/,
-    );
+    await expect(MimocodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(/^mcp\.a: /);
   });
 });
 

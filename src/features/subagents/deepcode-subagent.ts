@@ -1,7 +1,5 @@
 import { basename, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   DEEPCODE_GLOBAL_PRESETS_DIR_PATH,
   DEEPCODE_PROJECT_PRESETS_DIR_PATH,
@@ -16,6 +14,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -34,15 +33,15 @@ import {
  *
  * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/configuration.md#agent-presets
  */
-const DeepcodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  "disallowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  "prompt-mode": z.optional(z.string()),
-  "allow-spawn": z.optional(z.boolean()),
-  model: z.optional(z.string()),
-  order: z.optional(z.number()),
+const DeepcodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  "disallowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  "prompt-mode": v.optional(v.string()),
+  "allow-spawn": v.optional(v.boolean()),
+  model: v.optional(v.string()),
+  order: v.optional(v.number()),
 });
 
 /**
@@ -51,7 +50,7 @@ const DeepcodeSubagentFrontmatterSchema = z.looseObject({
  */
 const DEEPCODE_PRESET_ID = /^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-export type DeepcodeSubagentFrontmatter = z.infer<typeof DeepcodeSubagentFrontmatterSchema>;
+export type DeepcodeSubagentFrontmatter = v.InferOutput<typeof DeepcodeSubagentFrontmatterSchema>;
 
 export type DeepcodeSubagentParams = {
   frontmatter: DeepcodeSubagentFrontmatter;
@@ -77,7 +76,7 @@ export class DeepcodeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: DeepcodeSubagentParams) {
     if (rest.validate !== false) {
-      const result = DeepcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(DeepcodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -211,7 +210,7 @@ export class DeepcodeSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = DeepcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(DeepcodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

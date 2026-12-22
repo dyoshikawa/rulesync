@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { AMP_CHECKS_GLOBAL_DIR, AMP_CHECKS_PROJECT_DIR } from "../../constants/amp-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { AmpCheck, AmpCheckFrontmatterSchema } from "./amp-check.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 
 describe("AmpCheckFrontmatterSchema", () => {
   it("should require name and accept optional fields", () => {
     expect(() =>
-      AmpCheckFrontmatterSchema.parse({
+      v.parse(AmpCheckFrontmatterSchema, {
         name: "security",
         description: "Flags issues",
         "severity-default": "high",
@@ -21,12 +22,12 @@ describe("AmpCheckFrontmatterSchema", () => {
   });
 
   it("should reject frontmatter without a name", () => {
-    expect(() => AmpCheckFrontmatterSchema.parse({ description: "x" })).toThrow();
+    expect(() => v.parse(AmpCheckFrontmatterSchema, { description: "x" })).toThrow();
   });
 
   it("should reject an invalid severity-default value", () => {
     expect(() =>
-      AmpCheckFrontmatterSchema.parse({ name: "x", "severity-default": "blocker" }),
+      v.parse(AmpCheckFrontmatterSchema, { name: "x", "severity-default": "blocker" }),
     ).toThrow();
   });
 });

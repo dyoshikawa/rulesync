@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import * as v from "../utils/valibot.js";
 import { PROCESSOR_REGISTRY } from "./processor-registry.js";
 import {
   ALL_TOOL_TARGETS,
@@ -147,44 +148,44 @@ describe("tool targets", () => {
   describe("ToolTargetSchema", () => {
     it("should validate all defined tool targets", () => {
       for (const target of ALL_TOOL_TARGETS) {
-        const result = ToolTargetSchema.parse(target);
+        const result = v.parse(ToolTargetSchema, target);
         expect(result).toBe(target);
       }
     });
 
     it("should reject wildcard", () => {
-      expect(() => ToolTargetSchema.parse("*")).toThrow();
+      expect(() => v.parse(ToolTargetSchema, "*")).toThrow();
     });
 
     it("should reject invalid targets", () => {
       const invalidTargets = ["invalid-tool", "unknown", "", null, undefined, 123, [], {}];
 
       for (const target of invalidTargets) {
-        expect(() => ToolTargetSchema.parse(target)).toThrow();
+        expect(() => v.parse(ToolTargetSchema, target)).toThrow();
       }
     });
 
     it("should be case sensitive", () => {
-      expect(() => ToolTargetSchema.parse("CURSOR")).toThrow();
-      expect(() => ToolTargetSchema.parse("Cursor")).toThrow();
-      expect(ToolTargetSchema.parse("cursor")).toBe("cursor");
+      expect(() => v.parse(ToolTargetSchema, "CURSOR")).toThrow();
+      expect(() => v.parse(ToolTargetSchema, "Cursor")).toThrow();
+      expect(v.parse(ToolTargetSchema, "cursor")).toBe("cursor");
     });
   });
 
   describe("ToolTargetsSchema", () => {
     it("should validate array of valid targets", () => {
       const targets = ["cursor", "claudecode", "copilot"];
-      const result = ToolTargetsSchema.parse(targets);
+      const result = v.parse(ToolTargetsSchema, targets);
       expect(result).toEqual(targets);
     });
 
     it("should validate empty array", () => {
-      const result = ToolTargetsSchema.parse([]);
+      const result = v.parse(ToolTargetsSchema, []);
       expect(result).toEqual([]);
     });
 
     it("should validate all targets", () => {
-      const result = ToolTargetsSchema.parse(ALL_TOOL_TARGETS);
+      const result = v.parse(ToolTargetsSchema, ALL_TOOL_TARGETS);
       expect(result).toEqual(ALL_TOOL_TARGETS);
     });
 
@@ -198,7 +199,7 @@ describe("tool targets", () => {
       ];
 
       for (const array of invalidArrays) {
-        expect(() => ToolTargetsSchema.parse(array)).toThrow();
+        expect(() => v.parse(ToolTargetsSchema, array)).toThrow();
       }
     });
 
@@ -206,13 +207,13 @@ describe("tool targets", () => {
       const invalidValues = ["cursor", null, undefined, {}, 123, true];
 
       for (const value of invalidValues) {
-        expect(() => ToolTargetsSchema.parse(value)).toThrow();
+        expect(() => v.parse(ToolTargetsSchema, value)).toThrow();
       }
     });
 
     it("should preserve order", () => {
       const targets = ["roo", "cursor", "claudecode"];
-      const result = ToolTargetsSchema.parse(targets);
+      const result = v.parse(ToolTargetsSchema, targets);
       expect(result).toEqual(targets);
       expect(result[0]).toBe("roo");
       expect(result[1]).toBe("cursor");
@@ -221,7 +222,7 @@ describe("tool targets", () => {
 
     it("should allow duplicates", () => {
       const targets = ["cursor", "cursor", "claudecode"];
-      const result = ToolTargetsSchema.parse(targets);
+      const result = v.parse(ToolTargetsSchema, targets);
       expect(result).toEqual(targets);
       expect(result).toHaveLength(3);
     });
@@ -229,33 +230,36 @@ describe("tool targets", () => {
 
   describe("RulesyncTargetsSchema", () => {
     it("should rewrite the deprecated grokcli alias to grokbuild", () => {
-      expect(RulesyncTargetsSchema.parse(["cursor", "grokcli"])).toEqual(["cursor", "grokbuild"]);
-      expect(RulesyncTargetsSchema.parse(["grokcli", "grokbuild"])).toEqual(["grokbuild"]);
+      expect(v.parse(RulesyncTargetsSchema, ["cursor", "grokcli"])).toEqual([
+        "cursor",
+        "grokbuild",
+      ]);
+      expect(v.parse(RulesyncTargetsSchema, ["grokcli", "grokbuild"])).toEqual(["grokbuild"]);
     });
 
     it("should not accept the deprecated grokcli alias as a ToolTarget", () => {
-      expect(ToolTargetSchema.safeParse("grokcli").success).toBe(false);
+      expect(v.safeParse(ToolTargetSchema, "grokcli").success).toBe(false);
     });
 
     it("should validate array with wildcard", () => {
       const targets = ["cursor", "claudecode", "*"];
-      const result = RulesyncTargetsSchema.parse(targets);
+      const result = v.parse(RulesyncTargetsSchema, targets);
       expect(result).toEqual(targets);
     });
 
     it("should validate all targets with wildcard", () => {
-      const result = RulesyncTargetsSchema.parse(ALL_TOOL_TARGETS_WITH_WILDCARD);
+      const result = v.parse(RulesyncTargetsSchema, ALL_TOOL_TARGETS_WITH_WILDCARD);
       expect(result).toEqual(ALL_TOOL_TARGETS_WITH_WILDCARD);
     });
 
     it("should validate only wildcard", () => {
-      const result = RulesyncTargetsSchema.parse(["*"]);
+      const result = v.parse(RulesyncTargetsSchema, ["*"]);
       expect(result).toEqual(["*"]);
     });
 
     it("should validate without wildcard", () => {
       const targets = ["cursor", "claudecode"];
-      const result = RulesyncTargetsSchema.parse(targets);
+      const result = v.parse(RulesyncTargetsSchema, targets);
       expect(result).toEqual(targets);
     });
 
@@ -268,14 +272,14 @@ describe("tool targets", () => {
       ];
 
       for (const array of invalidArrays) {
-        expect(() => RulesyncTargetsSchema.parse(array)).toThrow();
+        expect(() => v.parse(RulesyncTargetsSchema, array)).toThrow();
       }
     });
 
     it("should handle mixed valid targets and wildcard", () => {
       const mixedTargets = ["*", "cursor", "claudecode", "copilot", "*"];
 
-      const result = RulesyncTargetsSchema.parse(mixedTargets);
+      const result = v.parse(RulesyncTargetsSchema, mixedTargets);
       expect(result).toEqual(mixedTargets);
     });
   });
@@ -284,22 +288,22 @@ describe("tool targets", () => {
     it("should have ToolTargetSchema as subset of RulesyncTargetsSchema", () => {
       // Every valid ToolTarget should be valid in RulesyncTargets
       for (const target of ALL_TOOL_TARGETS) {
-        expect(() => ToolTargetSchema.parse(target)).not.toThrow();
-        expect(() => RulesyncTargetsSchema.parse([target])).not.toThrow();
+        expect(() => v.parse(ToolTargetSchema, target)).not.toThrow();
+        expect(() => v.parse(RulesyncTargetsSchema, [target])).not.toThrow();
       }
     });
 
     it("should have RulesyncTargetsSchema accept wildcard but not ToolTargetSchema", () => {
-      expect(() => ToolTargetSchema.parse("*")).toThrow();
-      expect(() => RulesyncTargetsSchema.parse(["*"])).not.toThrow();
+      expect(() => v.parse(ToolTargetSchema, "*")).toThrow();
+      expect(() => v.parse(RulesyncTargetsSchema, ["*"])).not.toThrow();
     });
 
     it("should validate ToolTargetsSchema as valid RulesyncTargetsSchema", () => {
       const validToolTargets = ["cursor", "claudecode"];
 
       // Should be valid for both schemas
-      expect(() => ToolTargetsSchema.parse(validToolTargets)).not.toThrow();
-      expect(() => RulesyncTargetsSchema.parse(validToolTargets)).not.toThrow();
+      expect(() => v.parse(ToolTargetsSchema, validToolTargets)).not.toThrow();
+      expect(() => v.parse(RulesyncTargetsSchema, validToolTargets)).not.toThrow();
     });
   });
 

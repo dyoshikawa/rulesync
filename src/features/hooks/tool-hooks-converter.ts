@@ -1,7 +1,5 @@
 import { posix, win32 } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CONTROL_CHARS,
   type HookEvent,
@@ -17,6 +15,7 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { redactUrlForLog } from "../../utils/url-for-log.js";
+import * as v from "../../utils/valibot.js";
 import { anchorDotPaths, importProjectDirVariable } from "./hook-command-paths.js";
 
 type ToolMatcherEntry = {
@@ -1027,8 +1026,8 @@ const isEmittableObject: PassthroughValidator = ({ value }) => isPlainObject(val
  * accept an unknown key and silently validate nothing) and a typo is caught by
  * the tests instead of quietly disabling the check.
  */
-const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, z.ZodMiniType>> =
-  HookDefinitionSchema.def.shape;
+const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, v.GenericSchema>> =
+  HookDefinitionSchema.entries;
 
 /**
  * Whether a value satisfies the constraints the canonical schema puts on the
@@ -1036,7 +1035,7 @@ const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, z.ZodMiniType>> =
  *
  * Import needs this on top of the kind's shape check: a hand-written tool
  * settings file can hold `"shell": "zsh"`, which is a non-empty string but not
- * a member of the canonical `z.enum(["bash", "powershell"])`. Letting it in
+ * a member of the canonical `v.picklist(["bash", "powershell"])`. Letting it in
  * would write a `.rulesync/hooks.jsonc` that fails validation on the *next*
  * run, taking the whole hooks feature down with it.
  */
@@ -1048,11 +1047,11 @@ function satisfiesCanonicalField({
   canonical: string;
 }): boolean {
   const schema = canonicalFieldSchema(canonical);
-  return schema !== undefined && z.safeParse(schema, value).success;
+  return schema !== undefined && v.safeParse(schema, value).success;
 }
 
 /** Own properties only, so a name like `toString` resolves to nothing. */
-function canonicalFieldSchema(canonical: string): z.ZodMiniType | undefined {
+function canonicalFieldSchema(canonical: string): v.GenericSchema | undefined {
   return Object.hasOwn(CANONICAL_FIELD_SCHEMAS, canonical)
     ? CANONICAL_FIELD_SCHEMAS[canonical]
     : undefined;
@@ -1072,7 +1071,7 @@ const isImportableObject: PassthroughValidator = ({ value, canonical }) =>
  * rather than asserting a canonical rejection that may not be the reason. A
  * closed enum lists its members; a rule carrying its own message (the
  * control-character check behind `safeString`) reuses it. An object field
- * names the offending key, since zod's generic "Invalid input" would not tell
+ * names the offending key, since a message such as "is required" does not tell
  * the reader which key is missing or malformed.
  */
 function describeScalarConstraint({
@@ -1083,7 +1082,7 @@ function describeScalarConstraint({
   value: unknown;
 }): string {
   const schema = canonicalFieldSchema(canonical);
-  const result = schema === undefined ? undefined : z.safeParse(schema, value);
+  const result = schema === undefined ? undefined : v.safeParse(schema, value);
   if (result === undefined || result.success) {
     // Rejected by the kind's own rule instead: a string field is not carried
     // through empty, since the emit side would drop it again on the next run.
@@ -1934,7 +1933,7 @@ function resolveImportedHookType({
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.values(value).every((v) => typeof v === "string");
+  return Object.values(value).every((item) => typeof item === "string");
 }
 
 /** Compare object values without letting key order decide the answer. */

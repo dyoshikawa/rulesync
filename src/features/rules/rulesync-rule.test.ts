@@ -6,6 +6,7 @@ import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { WarningCollectingLogger, withFallbackLoggerTarget } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   AUTO_SUBPROJECT_PATH,
   RulesyncRule,
@@ -866,12 +867,12 @@ globs: ["packages/api/**/*"]
 
   describe("RulesyncRuleFrontmatterSchema", () => {
     it("should validate minimal valid frontmatter", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({});
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {});
       expect(result.success).toBe(true);
     });
 
     it("should accept a cline section and keep its unknown keys", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         cline: { disabled: true, enabled: false, name: "my-rule" },
       });
       expect(result.success).toBe(true);
@@ -879,7 +880,7 @@ globs: ["packages/api/**/*"]
     });
 
     it("should reject a non-boolean cline.enabled", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({ cline: { enabled: "no" } });
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, { cline: { enabled: "no" } });
       expect(result.success).toBe(false);
     });
 
@@ -896,7 +897,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data).toEqual(frontmatter);
     });
@@ -912,7 +913,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data).toEqual(frontmatter);
     });
@@ -926,7 +927,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.agentsmd?.subprojectPath).toBe("");
@@ -940,7 +941,7 @@ globs: ["packages/api/**/*"]
         agentsmd: {},
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.agentsmd).toEqual({});
@@ -954,54 +955,54 @@ globs: ["packages/api/**/*"]
         description: "Local root rule",
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data?.localRoot).toBe(true);
     });
 
     it("should reject invalid localRoot field", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         localRoot: "not-boolean",
       });
       expect(result.success).toBe(false);
     });
 
     it("should reject invalid root field", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         root: "not-boolean",
       });
       expect(result.success).toBe(false);
     });
 
     it("should reject invalid targets field", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         targets: "not-array",
       });
       expect(result.success).toBe(false);
     });
 
     it("should trim factorydroid.name and reject a blank one", () => {
-      const trimmed = RulesyncRuleFrontmatterSchema.safeParse({
+      const trimmed = v.safeParse(RulesyncRuleFrontmatterSchema, {
         factorydroid: { channel: "output-style", name: "  Review Notes  " },
       });
       expect(trimmed.success).toBe(true);
       expect(trimmed.data?.factorydroid?.name).toBe("Review Notes");
 
-      const blank = RulesyncRuleFrontmatterSchema.safeParse({
+      const blank = v.safeParse(RulesyncRuleFrontmatterSchema, {
         factorydroid: { channel: "output-style", name: "   " },
       });
       expect(blank.success).toBe(false);
     });
 
     it("should reject invalid description field", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         description: 123,
       });
       expect(result.success).toBe(false);
     });
 
     it("should reject invalid globs field", () => {
-      const result = RulesyncRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, {
         globs: "not-array",
       });
       expect(result.success).toBe(false);
@@ -1016,7 +1017,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data?.cursor).toEqual(frontmatter.cursor);
     });
@@ -1030,7 +1031,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -1041,7 +1042,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
 
       expect(result.success).toBe(true);
       expect(result.data?.copilot).toEqual(frontmatter.copilot);
@@ -1054,12 +1055,12 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
 
       expect(result.success).toBe(false);
     });
 
-    it("should preserve unknown keys in tool-specific sub-schemas via z.looseObject", () => {
+    it("should preserve unknown keys in tool-specific sub-schemas via v.looseObject", () => {
       const frontmatter = {
         cursor: {
           alwaysApply: true,
@@ -1084,7 +1085,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data?.cursor).toEqual({
         alwaysApply: true,
@@ -1116,7 +1117,7 @@ globs: ["packages/api/**/*"]
         },
       };
 
-      const result = RulesyncRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
       expect(result.success).toBe(true);
       expect(result.data?.cursor).toEqual({ alwaysApply: true });
     });

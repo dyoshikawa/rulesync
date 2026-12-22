@@ -1,4 +1,4 @@
-import { meta, z } from "zod/mini";
+import * as v from "../utils/valibot.js";
 
 const ACTIVE_FEATURES_BEFORE_IGNORE = ["rules"] as const;
 const ACTIVE_FEATURES_AFTER_IGNORE = [
@@ -36,32 +36,33 @@ const ACTIVE_FEATURES = [
   ...ACTIVE_FEATURES_AFTER_IGNORE,
 ] as const;
 
-const DeprecatedIgnoreFeatureSchema = z.literal("ignore").check(
-  meta({
+const DeprecatedIgnoreFeatureSchema = v.pipe(
+  v.literal("ignore"),
+  v.metadata({
     deprecated: true,
     description:
       "Deprecated: use the permissions feature. Ignore remains supported for compatibility throughout Rulesync 14.x.",
   }),
 );
 
-const FeatureSchema = z.union([z.enum(ACTIVE_FEATURES), DeprecatedIgnoreFeatureSchema]);
+const FeatureSchema = v.union([v.picklist(ACTIVE_FEATURES), DeprecatedIgnoreFeatureSchema]);
 
-export type Feature = z.infer<typeof FeatureSchema>;
+export type Feature = v.InferOutput<typeof FeatureSchema>;
 
-const FeaturesSchema = z.array(FeatureSchema);
+const FeaturesSchema = v.array(FeatureSchema);
 
-export type Features = z.infer<typeof FeaturesSchema>;
+export type Features = v.InferOutput<typeof FeaturesSchema>;
 
 // Type for individual feature array with wildcard support
 type FeatureWithWildcard = Feature | "*";
-const FeatureWithWildcardSchema = z.union([
-  z.enum([...ACTIVE_FEATURES, "*"]),
+const FeatureWithWildcardSchema = v.union([
+  v.picklist([...ACTIVE_FEATURES, "*"]),
   DeprecatedIgnoreFeatureSchema,
 ]);
 // "gitexclude" writes to the repository-local, untracked `info/exclude` file
 // under Git's common directory (usually `.git/info/exclude`).
-export const GitignoreDestinationSchema = z.enum(["gitignore", "gitattributes", "gitexclude"]);
-export type GitignoreDestination = z.infer<typeof GitignoreDestinationSchema>;
+export const GitignoreDestinationSchema = v.picklist(["gitignore", "gitattributes", "gitexclude"]);
+export type GitignoreDestination = v.InferOutput<typeof GitignoreDestinationSchema>;
 
 // Naming strategy for command files flattened for tools without subdirectory
 // support: "basename" keeps only the filename (`pj/test.md` -> `test.md`,
@@ -69,8 +70,8 @@ export type GitignoreDestination = z.infer<typeof GitignoreDestinationSchema>;
 // into the filename (`pj/test.md` -> `pj-test.md`), which reduces collisions
 // but cannot rule them out (a literal `pj-test.md` also maps to `pj-test.md`,
 // last write wins); the collision warning still applies.
-export const FlattenedCommandNamingSchema = z.enum(["basename", "path"]);
-export type FlattenedCommandNaming = z.infer<typeof FlattenedCommandNamingSchema>;
+export const FlattenedCommandNamingSchema = v.picklist(["basename", "path"]);
+export type FlattenedCommandNaming = v.InferOutput<typeof FlattenedCommandNamingSchema>;
 
 // Free-form options object that may be passed for a specific feature.
 // Each tool/feature is responsible for parsing and validating its own keys.
@@ -81,28 +82,26 @@ export type FeatureOptions = Record<string, unknown>;
 // Object format (array per target): { "copilot": ["commands"], "agentsmd": ["rules", "mcp"] }
 // Object format (per-feature options per target):
 //   { "claudecode": { "ignore": { "fileMode": "local" }, "rules": true } }
-const FeatureOptionsSchema = z.record(z.string(), z.unknown());
-const FeatureValueSchema = z.union([z.boolean(), FeatureOptionsSchema, GitignoreDestinationSchema]);
-// NOTE: We use `z.string()` as the key schema instead of `z.enum(...)` because
-// `z.record(z.enum(...))` requires ALL enum members to be present, which
-// rejects valid partial configs like `{ ignore: { fileMode: "local" } }`.
-// Unknown feature names (typos) are caught at runtime by
-// `warnInvalidFeatures` in gitignore-entries.ts instead of at parse time.
-const PerFeatureConfigSchema = z.record(z.string(), FeatureValueSchema);
-export const PerTargetFeaturesValueSchema = z.union([
-  z.array(FeatureWithWildcardSchema),
+const FeatureOptionsSchema = v.record(v.string(), v.unknown());
+const FeatureValueSchema = v.union([v.boolean(), FeatureOptionsSchema, GitignoreDestinationSchema]);
+// NOTE: The key schema is `v.string()` rather than `v.picklist(...)`: unknown
+// feature names (typos) are not refused here but warned about at runtime, by
+// `warnInvalidFeatures` in gitignore-entries.ts.
+const PerFeatureConfigSchema = v.record(v.string(), FeatureValueSchema);
+export const PerTargetFeaturesValueSchema = v.union([
+  v.array(FeatureWithWildcardSchema),
   PerFeatureConfigSchema,
 ]);
-export const RulesyncFeaturesSchema = z.array(FeatureWithWildcardSchema);
+export const RulesyncFeaturesSchema = v.array(FeatureWithWildcardSchema);
 
-// zod's `z.record(K, V)` infers `Record<K, V>` (non-partial), but at runtime
+// `v.record(K, V)` infers `Record<K, V>` (non-partial), but at runtime
 // missing keys are perfectly valid. We surface that to TS by wrapping the
 // inferred types in `Partial<...>` so callers can provide just the subset of
 // targets / features they care about.
 
 // Per-feature configuration map for a single target.
 // Example: { ignore: { fileMode: "local" }, rules: true }
-export type PerFeatureConfig = Partial<z.infer<typeof PerFeatureConfigSchema>>;
+export type PerFeatureConfig = Partial<v.InferOutput<typeof PerFeatureConfigSchema>>;
 
 // Per-target features value: either the existing array form or the new
 // per-feature object form.

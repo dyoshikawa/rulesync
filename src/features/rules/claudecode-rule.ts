@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CLAUDECODE_DIR,
   CLAUDECODE_LOOP_FILE_NAME,
@@ -26,6 +24,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
 import {
   buildOutputStyleFrontmatter,
@@ -52,11 +51,11 @@ import {
  * Frontmatter schema for Claude Code modular rules
  * @see https://code.claude.com/docs/en/memory#modular-rules-with-clauderules
  */
-const ClaudecodeRuleFrontmatterSchema = z.object({
-  paths: z.optional(z.array(z.string())),
+const ClaudecodeRuleFrontmatterSchema = v.object({
+  paths: v.optional(v.array(v.string())),
 });
 
-export type ClaudecodeRuleFrontmatter = z.infer<typeof ClaudecodeRuleFrontmatterSchema>;
+export type ClaudecodeRuleFrontmatter = v.InferOutput<typeof ClaudecodeRuleFrontmatterSchema>;
 
 /**
  * Frontmatter of a Claude Code custom output style, as rulesync writes and
@@ -515,7 +514,7 @@ export class ClaudecodeRule extends ToolRule {
   }: ClaudecodeRuleParams) {
     // Validate frontmatter before calling super
     if (rest.validate) {
-      const result = ClaudecodeRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ClaudecodeRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -639,7 +638,7 @@ export class ClaudecodeRule extends ToolRule {
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
     // Validate frontmatter
-    const result = ClaudecodeRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ClaudecodeRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

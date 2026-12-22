@@ -1,7 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   AUGMENTCODE_AGENTS_COMMANDS_DIR_PATH,
   AUGMENTCODE_COMMANDS_DIR_PATH,
@@ -15,6 +13,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -24,16 +23,18 @@ import {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const AugmentcodeCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const AugmentcodeCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
   // Augment Code custom commands also support `argument-hint` and `model`
   // frontmatter fields. https://docs.augmentcode.com/cli/custom-commands
-  "argument-hint": z.optional(z.string()),
-  model: z.optional(z.string()),
+  "argument-hint": v.optional(v.string()),
+  model: v.optional(v.string()),
 });
 
-export type AugmentcodeCommandFrontmatter = z.infer<typeof AugmentcodeCommandFrontmatterSchema>;
+export type AugmentcodeCommandFrontmatter = v.InferOutput<
+  typeof AugmentcodeCommandFrontmatterSchema
+>;
 
 export type AugmentcodeCommandParams = {
   frontmatter: AugmentcodeCommandFrontmatter;
@@ -47,7 +48,7 @@ export class AugmentcodeCommand extends ToolCommand {
   constructor({ frontmatter, body, ...rest }: AugmentcodeCommandParams) {
     // Validate frontmatter before calling super to avoid validation order issues
     if (rest.validate) {
-      const result = AugmentcodeCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AugmentcodeCommandFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -188,7 +189,7 @@ export class AugmentcodeCommand extends ToolCommand {
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
     // Validate required fields using AugmentcodeCommandFrontmatterSchema
-    const result = AugmentcodeCommandFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(AugmentcodeCommandFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }
@@ -320,7 +321,7 @@ export class AugmentcodeCommand extends ToolCommand {
       logger?.warn(`Skipping ${filePath}: ${invalidReason} (${formatError(error)}).`);
       return undefined;
     }
-    const result = AugmentcodeCommandFrontmatterSchema.safeParse(parsed.frontmatter);
+    const result = v.safeParse(AugmentcodeCommandFrontmatterSchema, parsed.frontmatter);
     if (!result.success) {
       logger?.warn(`Skipping ${filePath}: ${invalidReason} (${formatError(result.error)}).`);
       return undefined;

@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import * as v from "../utils/valibot.js";
 
 /**
  * The handshake-based MCP revisions this server speaks, newest first. A client
@@ -19,53 +19,57 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
 
-const requestIdSchema = z.union([z.string(), z.int()]);
+const requestIdSchema = v.union([v.string(), v.pipe(v.number(), v.safeInteger())]);
 
-const paramsSchema = z.looseObject({
-  _meta: z.optional(z.looseObject({ progressToken: z.optional(z.union([z.string(), z.int()])) })),
+const paramsSchema = v.looseObject({
+  _meta: v.optional(
+    v.looseObject({
+      progressToken: v.optional(v.union([v.string(), v.pipe(v.number(), v.safeInteger())])),
+    }),
+  ),
 });
 
 // Strict, so that a request without a usable id is not taken for a notification.
-const requestSchema = z.strictObject({
-  jsonrpc: z.literal("2.0"),
+const requestSchema = v.strictObject({
+  jsonrpc: v.literal("2.0"),
   id: requestIdSchema,
-  method: z.string(),
-  params: z.optional(paramsSchema),
+  method: v.string(),
+  params: v.optional(paramsSchema),
 });
 
-const notificationSchema = z.strictObject({
-  jsonrpc: z.literal("2.0"),
-  method: z.string(),
-  params: z.optional(paramsSchema),
+const notificationSchema = v.strictObject({
+  jsonrpc: v.literal("2.0"),
+  method: v.string(),
+  params: v.optional(paramsSchema),
 });
 
 // The schemas below include the `params` level so that the paths in their error
 // messages start from the request, e.g. `["params", "name"]`.
-const initializeSchema = z.object({
-  params: z.looseObject({
-    protocolVersion: z.string(),
+const initializeSchema = v.object({
+  params: v.looseObject({
+    protocolVersion: v.string(),
     // Never acted on: this server sends the client no requests.
-    capabilities: z.looseObject({}),
-    clientInfo: z.looseObject({ name: z.string(), version: z.string() }),
+    capabilities: v.looseObject({}),
+    clientInfo: v.looseObject({ name: v.string(), version: v.string() }),
   }),
 });
 
-const listToolsSchema = z.object({
-  params: z.optional(z.looseObject({ cursor: z.optional(z.string()) })),
+const listToolsSchema = v.object({
+  params: v.optional(v.looseObject({ cursor: v.optional(v.string()) })),
 });
 
-const callToolSchema = z.object({
-  params: z.looseObject({
-    task: z.optional(z.looseObject({ ttl: z.optional(z.number()) })),
-    name: z.string(),
-    arguments: z.optional(z.record(z.string(), z.unknown())),
+const callToolSchema = v.object({
+  params: v.looseObject({
+    task: v.optional(v.looseObject({ ttl: v.optional(v.number()) })),
+    name: v.string(),
+    arguments: v.optional(v.record(v.string(), v.unknown())),
   }),
 });
 
-const cancelledSchema = z.object({ params: z.looseObject({ requestId: requestIdSchema }) });
+const cancelledSchema = v.object({ params: v.looseObject({ requestId: requestIdSchema }) });
 
-type RequestId = z.infer<typeof requestIdSchema>;
-type Request = z.infer<typeof requestSchema>;
+type RequestId = v.InferOutput<typeof requestIdSchema>;
+type Request = v.InferOutput<typeof requestSchema>;
 
 export type JsonRpcResponse = {
   jsonrpc: "2.0";
@@ -83,7 +87,9 @@ export type McpServer = {
 type McpTool<Args> = {
   name: string;
   description: string;
-  parameters: z.ZodMiniType<Args>;
+  parameters: v.GenericSchema<unknown, Args>;
+  /** `parameters` as JSON Schema, for the client. */
+  inputSchema: Record<string, unknown>;
   execute: (args: Args) => Promise<string>;
 };
 
@@ -97,28 +103,24 @@ class ProtocolError extends Error {
   }
 }
 
-function parseRequest<T>({ schema, request }: { schema: z.ZodMiniType<T>; request: Request }): T {
-  const parsed = schema.safeParse(request);
+function parseRequest<T>({
+  schema,
+  request,
+}: {
+  schema: v.GenericSchema<unknown, T>;
+  request: Request;
+}): T {
+  const parsed = v.safeParse(schema, request);
   if (!parsed.success) {
     throw new ProtocolError({ code: INTERNAL_ERROR, message: parsed.error.message });
   }
   return parsed.data;
 }
 
-/** Write an issue path the way JavaScript would, e.g. `options.targets[0]`. */
-function formatIssuePath(path: PropertyKey[]): string {
-  return path
-    .map((segment, index) => {
-      if (index === 0) return String(segment);
-      return typeof segment === "number" ? `[${segment}]` : `.${String(segment)}`;
-    })
-    .join("");
-}
-
-function formatIssues(issues: z.core.$ZodIssue[]): string {
+function formatIssues(issues: v.SchemaIssue[]): string {
   return issues
     .map(({ message, path }) =>
-      path.length === 0 ? message : `${message} at ${formatIssuePath(path)}`,
+      path.length === 0 ? message : `${message} at ${v.formatIssuePath(path)}`,
     )
     .join("\n");
 }
@@ -167,7 +169,7 @@ export function createMcpServer<Args>({
         {
           name: tool.name,
           description: tool.description,
-          inputSchema: z.toJSONSchema(tool.parameters, { target: "draft-7", io: "input" }),
+          inputSchema: tool.inputSchema,
           execution: { taskSupport: "forbidden" },
         },
       ],
@@ -185,7 +187,7 @@ export function createMcpServer<Args>({
     if (params.name !== tool.name) {
       return toolError(`MCP error ${INVALID_PARAMS}: Tool ${params.name} not found`);
     }
-    const args = tool.parameters.safeParse(params.arguments ?? {});
+    const args = v.safeParse(tool.parameters, params.arguments ?? {});
     if (!args.success) {
       return toolError(
         `MCP error ${INVALID_PARAMS}: Input validation error: Invalid arguments for tool ${tool.name}: ${formatIssues(args.error.issues)}`,
@@ -227,16 +229,16 @@ export function createMcpServer<Args>({
   }
 
   function cancel(notification: unknown): void {
-    const parsed = cancelledSchema.safeParse(notification);
+    const parsed = v.safeParse(cancelledSchema, notification);
     const call = parsed.success ? runningCalls.get(parsed.data.params.requestId) : undefined;
     if (call) call.cancelled = true;
   }
 
   return {
     handleMessage: async (message) => {
-      const request = requestSchema.safeParse(message);
+      const request = v.safeParse(requestSchema, message);
       if (!request.success) {
-        const notification = notificationSchema.safeParse(message);
+        const notification = v.safeParse(notificationSchema, message);
         if (notification.success && notification.data.method === "notifications/cancelled") {
           cancel(message);
         }

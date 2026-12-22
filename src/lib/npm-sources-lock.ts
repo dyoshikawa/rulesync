@@ -1,10 +1,9 @@
 import { join } from "node:path";
 
-import { optional, z } from "zod/mini";
-
 import { RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import * as v from "../utils/valibot.js";
 import { stripSourceCredentials, stripSourceQueryAndFragment } from "./source-credentials.js";
 
 /**
@@ -19,51 +18,51 @@ import { stripSourceCredentials, stripSourceQueryAndFragment } from "./source-cr
 /** Current npm lockfile format version. Bump when the schema changes. */
 export const NPM_LOCKFILE_VERSION = 1;
 
-const NpmLockedSkillSchema = z.object({
-  integrity: z.string(),
+const NpmLockedSkillSchema = v.object({
+  integrity: v.string(),
 });
 
 /**
  * Schema for a single locked npm source entry.
  */
-const NpmLockedSourceSchema = z.object({
-  registry: optional(z.string()),
-  requestedVersion: optional(z.string()),
-  resolvedVersion: z.string(),
+const NpmLockedSourceSchema = v.object({
+  registry: v.optional(v.string()),
+  requestedVersion: v.optional(v.string()),
+  resolvedVersion: v.string(),
   /** SRI integrity of the package tarball as reported by the registry. */
-  integrity: optional(z.string()),
-  resolvedAt: optional(z.string()),
-  skills: z.record(z.string(), NpmLockedSkillSchema),
+  integrity: v.optional(v.string()),
+  resolvedAt: v.optional(v.string()),
+  skills: v.record(v.string(), NpmLockedSkillSchema),
   /**
    * The normalized `skills` selection the entry was written for. Absent from
    * lockfiles written before the selection was recorded.
    */
-  skillSelection: optional(z.array(z.string())),
+  skillSelection: v.optional(v.array(v.string())),
   /**
    * The normalized path the skills were read from in the package. Absent from
    * lockfiles written before the path was recorded.
    */
-  skillsPath: optional(z.string()),
-  rules: optional(z.record(z.string(), NpmLockedSkillSchema)),
-  ruleSelection: optional(z.array(z.string())),
-  rulesPath: optional(z.string()),
-  resolvedRuleNames: optional(z.array(z.string())),
-  commands: optional(z.record(z.string(), NpmLockedSkillSchema)),
-  commandSelection: optional(z.array(z.string())),
-  commandsPath: optional(z.string()),
-  resolvedCommandNames: optional(z.array(z.string())),
-  subagents: optional(z.record(z.string(), NpmLockedSkillSchema)),
-  subagentSelection: optional(z.array(z.string())),
-  subagentsPath: optional(z.string()),
-  resolvedSubagentNames: optional(z.array(z.string())),
+  skillsPath: v.optional(v.string()),
+  rules: v.optional(v.record(v.string(), NpmLockedSkillSchema)),
+  ruleSelection: v.optional(v.array(v.string())),
+  rulesPath: v.optional(v.string()),
+  resolvedRuleNames: v.optional(v.array(v.string())),
+  commands: v.optional(v.record(v.string(), NpmLockedSkillSchema)),
+  commandSelection: v.optional(v.array(v.string())),
+  commandsPath: v.optional(v.string()),
+  resolvedCommandNames: v.optional(v.array(v.string())),
+  subagents: v.optional(v.record(v.string(), NpmLockedSkillSchema)),
+  subagentSelection: v.optional(v.array(v.string())),
+  subagentsPath: v.optional(v.string()),
+  resolvedSubagentNames: v.optional(v.array(v.string())),
 });
-export type NpmLockedSource = z.infer<typeof NpmLockedSourceSchema>;
+export type NpmLockedSource = v.InferOutput<typeof NpmLockedSourceSchema>;
 
-const NpmSourcesLockSchema = z.object({
-  lockfileVersion: z.number(),
-  sources: z.record(z.string(), NpmLockedSourceSchema),
+const NpmSourcesLockSchema = v.object({
+  lockfileVersion: v.number(),
+  sources: v.record(v.string(), NpmLockedSourceSchema),
 });
-export type NpmSourcesLock = z.infer<typeof NpmSourcesLockSchema>;
+export type NpmSourcesLock = v.InferOutput<typeof NpmSourcesLockSchema>;
 
 /**
  * Create an empty npm lockfile structure.
@@ -90,7 +89,7 @@ export async function readNpmLockFile(params: {
 
   try {
     const content = await readFileContent(lockPath);
-    const result = NpmSourcesLockSchema.safeParse(JSON.parse(content));
+    const result = v.safeParse(NpmSourcesLockSchema, JSON.parse(content));
     if (result.success) {
       return result.data;
     }

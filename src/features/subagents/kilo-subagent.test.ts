@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { KiloSubagent, KiloSubagentFrontmatterSchema } from "./kilo-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 
@@ -316,7 +317,7 @@ Assist with any tasks`,
   });
 
   it("should expose schema for direct validation", () => {
-    const result = KiloSubagentFrontmatterSchema.safeParse({
+    const result = v.safeParse(KiloSubagentFrontmatterSchema, {
       description: "Valid agent",
       mode: "subagent",
     });
@@ -345,7 +346,7 @@ Body content`,
   });
 
   it("should fail validation on invalid schema types", () => {
-    const result = KiloSubagentFrontmatterSchema.safeParse({
+    const result = v.safeParse(KiloSubagentFrontmatterSchema, {
       mode: "subagent",
       temperature: "hot", // invalid: should be number
     });
@@ -368,12 +369,8 @@ Body content`,
       relativeFilePath: "invalid-type.md",
     });
 
-    // Zod's human-readable wording for `invalid_type` differs between versions, so
-    // assert on the structured issue data that formatError serializes instead.
     await expect(resultPromise).rejects.toThrow("Invalid frontmatter in");
-    await expect(resultPromise).rejects.toThrow('"code":"invalid_type"');
-    await expect(resultPromise).rejects.toThrow('"expected":"number"');
-    await expect(resultPromise).rejects.toThrow('"path":["temperature"]');
+    await expect(resultPromise).rejects.toThrow("temperature: expected number, received string");
   });
 
   it("should preserve custom mode value when explicitly set", async () => {
@@ -492,7 +489,7 @@ Agent body`,
   });
 
   it("should validate schema accepts all explicit Kilo fields", () => {
-    const result = KiloSubagentFrontmatterSchema.safeParse({
+    const result = v.safeParse(KiloSubagentFrontmatterSchema, {
       description: "Agent",
       mode: "subagent",
       displayName: "My Agent",
@@ -527,10 +524,12 @@ Agent body`,
     // `steps` is an iteration count, so the values Kilo cannot act on are
     // rejected here rather than written into `.kilo/agents/*.md`.
     for (const steps of [0, -1, 2.5]) {
-      expect(KiloSubagentFrontmatterSchema.safeParse({ name: "agent", steps }).success).toBe(false);
+      expect(v.safeParse(KiloSubagentFrontmatterSchema, { name: "agent", steps }).success).toBe(
+        false,
+      );
     }
 
-    const cleared = KiloSubagentFrontmatterSchema.safeParse({ name: "agent", steps: null });
+    const cleared = v.safeParse(KiloSubagentFrontmatterSchema, { name: "agent", steps: null });
     expect(cleared.success).toBe(true);
     if (cleared.success) {
       expect(cleared.data.steps).toBeNull();
@@ -541,7 +540,7 @@ Agent body`,
     // Intentionally breaking: Kilo never accepted a list here, so a subagent
     // authored against the old typing produced a file Kilo ignored. Failing
     // loudly is what tells the author to convert it to an iteration count.
-    const result = KiloSubagentFrontmatterSchema.safeParse({
+    const result = v.safeParse(KiloSubagentFrontmatterSchema, {
       name: "agent",
       steps: [{ name: "step1" }],
     });
@@ -549,13 +548,13 @@ Agent body`,
   });
 
   it("should accept a per-tool permission object as well as a string", () => {
-    const stringResult = KiloSubagentFrontmatterSchema.safeParse({
+    const stringResult = v.safeParse(KiloSubagentFrontmatterSchema, {
       name: "agent",
       permission: "read-only",
     });
     expect(stringResult.success).toBe(true);
 
-    const objectResult = KiloSubagentFrontmatterSchema.safeParse({
+    const objectResult = v.safeParse(KiloSubagentFrontmatterSchema, {
       name: "agent",
       permission: {
         bash: { allow: ["git *"], deny: ["rm -rf *"] },

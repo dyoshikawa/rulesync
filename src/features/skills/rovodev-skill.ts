@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   ROVODEV_AGENTS_SKILLS_DIR_PATH,
@@ -10,6 +8,7 @@ import {
 } from "../../constants/rovodev-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { pickStandardSkillFields, resolveStandardSkillFields } from "./skills-utils.js";
 import {
@@ -20,21 +19,21 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const RovodevSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const RovodevSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Optional Agent Skills frontmatter that Rovo Dev documents besides name/description.
   // `allowed-tools` is a space-separated string upstream; a YAML list is also accepted.
   // https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  license: z.optional(z.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  license: v.optional(v.string()),
   // The Agent Skills spec defines `compatibility` as a free-form string
   // (1–500 chars); the object form stays accepted for back-compat.
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type RovodevSkillFrontmatter = z.infer<typeof RovodevSkillFrontmatterSchema>;
+export type RovodevSkillFrontmatter = v.InferOutput<typeof RovodevSkillFrontmatterSchema>;
 
 export type RovodevSkillParams = {
   outputRoot?: string;
@@ -54,6 +53,7 @@ export type RovodevSkillParams = {
  * - **User:** `~/.rovodev/skills/<skill-name>/` or `~/.agents/skills/<skill-name>/` (same relative paths under home in global mode)
  *
  * Import scans `.rovodev/skills` first, then `.agents/skills`. Generation writes only under `.rovodev/skills`.
+ * In global mode, `~/.agents/skills/` is import-only so `--delete` never removes user-owned skills there.
  *
  * @see https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/
  */
@@ -94,15 +94,23 @@ export class RovodevSkill extends ToolSkill {
 
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolSkillSettablePaths {
     // The home-directory root is applied by the processor in global mode, so
-    // only the config directory name differs between the scopes.
+    // only the config directory name differs between the scopes. In global
+    // mode, `~/.agents/skills/` is shared across tools and user-owned, so
+    // import from it without letting `--delete` sweep it.
+    if (global) {
+      return {
+        relativeDirPath: join(this.globalConfigDir, "skills"),
+        importOnlySkillRoots: [ROVODEV_AGENTS_SKILLS_DIR_PATH],
+      };
+    }
     return {
-      relativeDirPath: global ? join(this.globalConfigDir, "skills") : ROVODEV_SKILLS_DIR_PATH,
+      relativeDirPath: ROVODEV_SKILLS_DIR_PATH,
       alternativeSkillRoots: [ROVODEV_AGENTS_SKILLS_DIR_PATH],
     };
   }
 
   getFrontmatter(): RovodevSkillFrontmatter {
-    const result = RovodevSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(RovodevSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

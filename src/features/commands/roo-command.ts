@@ -1,21 +1,20 @@
-import { z } from "zod/mini";
-
 import { ROO_COMMANDS_DIR_PATH } from "../../constants/roo-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const RooCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const RooCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
   // Mode slug (e.g. "code", "architect") to switch to before running the command body.
   // https://roocodeinc.github.io/Roo-Code/features/slash-commands
-  mode: z.optional(z.string()),
+  mode: v.optional(v.string()),
 });
 
-export type RooCommandFrontmatter = z.infer<typeof RooCommandFrontmatterSchema>;
+export type RooCommandFrontmatter = v.InferOutput<typeof RooCommandFrontmatterSchema>;
 
 export class RooCommand extends FrontmatterMarkdownToolCommand<RooCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {

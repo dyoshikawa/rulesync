@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { ALL_FEATURES } from "../types/features.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
+import * as v from "../utils/valibot.js";
 import {
   assertTargetsFeaturesExclusive,
   Config,
@@ -14,7 +15,7 @@ import {
 } from "./config.js";
 
 const parseSources = (sources: unknown[]) =>
-  ConfigFileSchema.safeParse({ targets: ["cursor"], sources });
+  v.safeParse(ConfigFileSchema, { targets: ["cursor"], sources });
 
 describe("Config", () => {
   const defaultConfig: ConfigParams = {
@@ -278,12 +279,16 @@ describe("Config", () => {
 
     it("should be accepted by the config file schema", () => {
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: true })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: true,
+        }).success,
       ).toBe(true);
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: "yes" })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: "yes",
+        }).success,
       ).toBe(false);
     });
   });
@@ -349,8 +354,12 @@ describe("Config", () => {
     });
 
     it("accepts gitexclude in the config file schema and rejects unknown values", () => {
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "gitexclude" }).success).toBe(true);
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "exclude" }).success).toBe(false);
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "gitexclude" }).success).toBe(
+        true,
+      );
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "exclude" }).success).toBe(
+        false,
+      );
     });
 
     it("supports root-level destination", () => {

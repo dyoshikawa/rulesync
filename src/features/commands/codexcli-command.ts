@@ -1,20 +1,19 @@
-import { z } from "zod/mini";
-
 import { CODEXCLI_PROMPTS_DIR_PATH } from "../../constants/codexcli-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
 // looseObject preserves unknown keys during parsing so future Codex frontmatter
 // additions survive a round trip. https://developers.openai.com/codex/custom-prompts
-const CodexcliCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+const CodexcliCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type CodexcliCommandFrontmatter = z.infer<typeof CodexcliCommandFrontmatterSchema>;
+export type CodexcliCommandFrontmatter = v.InferOutput<typeof CodexcliCommandFrontmatterSchema>;
 
 /**
  * Generates Codex CLI's global-only custom prompts under `~/.codex/prompts/*.md`.

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { CopilotRule, CopilotRuleFrontmatterSchema } from "./copilot-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -1064,7 +1065,7 @@ description: "Test trimming"
         applyTo: "*.js",
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, validFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -1075,7 +1076,7 @@ description: "Test trimming"
     it("should validate frontmatter with optional fields missing", () => {
       const minimalFrontmatter = {};
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(minimalFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, minimalFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -1088,7 +1089,7 @@ description: "Test trimming"
         description: "Only description",
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(partialFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, partialFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -1101,7 +1102,7 @@ description: "Test trimming"
         applyTo: "*.ts",
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(partialFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, partialFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -1114,7 +1115,7 @@ description: "Test trimming"
         excludeAgent: "coding-agent" as const,
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(frontmatterWithExclude);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, frontmatterWithExclude);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -1123,7 +1124,7 @@ description: "Test trimming"
     });
 
     it("should accept the documented cloud-agent excludeAgent value", () => {
-      const result = CopilotRuleFrontmatterSchema.safeParse({ excludeAgent: "cloud-agent" });
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, { excludeAgent: "cloud-agent" });
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.excludeAgent).toBe("cloud-agent");
@@ -1135,7 +1136,7 @@ description: "Test trimming"
         excludeAgent: "invalid-agent",
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
@@ -1146,7 +1147,7 @@ description: "Test trimming"
         applyTo: true,
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
@@ -1158,7 +1159,7 @@ description: "Test trimming"
         extraField: "kept by looseObject",
       };
 
-      const result = CopilotRuleFrontmatterSchema.safeParse(extraFieldsFrontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, extraFieldsFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {

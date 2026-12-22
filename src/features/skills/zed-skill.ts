@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ZED_SKILLS_DIR_PATH } from "../../constants/zed-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { type Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   collectSkillNameViolations,
@@ -21,13 +20,13 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const ZedSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  "disable-model-invocation": z.optional(z.boolean()),
+const ZedSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type ZedSkillFrontmatter = z.infer<typeof ZedSkillFrontmatterSchema>;
+export type ZedSkillFrontmatter = v.InferOutput<typeof ZedSkillFrontmatterSchema>;
 
 // Zed applies the Agent Skills name and description limits (shared through
 // `skills-utils.ts`) when it loads a skill. A `name` outside those rules makes
@@ -142,7 +141,7 @@ export class ZedSkill extends ToolSkill {
   }
 
   getFrontmatter(): ZedSkillFrontmatter {
-    return ZedSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(ZedSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

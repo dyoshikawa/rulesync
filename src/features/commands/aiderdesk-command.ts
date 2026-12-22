@@ -1,12 +1,11 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AIDERDESK_COMMANDS_DIR_PATH } from "../../constants/aiderdesk-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import type {
@@ -27,12 +26,12 @@ import type {
  * @see https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/core/commands.md
  * @see https://github.com/magiksoft/aider-desk/blob/main/src/main/custom-commands/custom-command-manager.ts
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const AiderdeskCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const AiderdeskCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
 });
 
-export type AiderdeskCommandFrontmatter = z.infer<typeof AiderdeskCommandFrontmatterSchema>;
+export type AiderdeskCommandFrontmatter = v.InferOutput<typeof AiderdeskCommandFrontmatterSchema>;
 
 // A line that is only a universal inline shell expansion, `` !`cmd` ``.
 const UNIVERSAL_SHELL_LINE = /^!`([^`\n]+)`[ \t]*$/;

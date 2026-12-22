@@ -8,6 +8,7 @@ import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-path
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   OpenCodeSkill,
   OpenCodeSkillFrontmatter,
@@ -642,12 +643,12 @@ Body content.`;
         "allowed-tools": ["Bash"],
       };
 
-      const result = OpenCodeSkillFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(OpenCodeSkillFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
     });
 
     it("should accept packaging metadata shapes a typed schema would reject", () => {
-      const result = OpenCodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(OpenCodeSkillFrontmatterSchema, {
         name: "Test Skill",
         description: "Test description",
         license: 2024,

@@ -13,6 +13,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 
 const TOOL_LABEL = "GitLab Duo CLI";
 
@@ -190,7 +191,7 @@ export async function createGitlabduoSandboxFile({
   // Duo rejects the whole file for one unknown key or wrong type, and the
   // keys kept from the existing file are not checked anywhere else. The
   // content is still written as merged: rulesync never rewrites user keys.
-  const validation = GitlabduoSandboxSchema.safeParse(merged);
+  const validation = v.safeParse(GitlabduoSandboxSchema, merged);
   if (!validation.success) {
     warnWithFallback(
       logger,
@@ -264,7 +265,7 @@ export function parseGitlabduoSandboxForImport({
     warnWithFallback(logger, `${formatError(error)}; the sandbox policy was not imported.`);
     return undefined;
   }
-  const result = GitlabduoSandboxSchema.safeParse(document);
+  const result = v.safeParse(GitlabduoSandboxSchema, document);
   if (!result.success) {
     warnWithFallback(
       logger,

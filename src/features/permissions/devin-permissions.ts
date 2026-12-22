@@ -20,6 +20,7 @@ import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -442,7 +443,7 @@ export class DevinPermissions extends ToolPermissions {
     for (const key of DEVIN_PLUGIN_GOVERNANCE_KEYS) {
       const value = settings[key];
       if (value === undefined) continue;
-      if (DEVIN_PLUGIN_GOVERNANCE_SCHEMAS[key].safeParse(value).success) {
+      if (v.safeParse(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS[key], value).success) {
         devinOverride[key] = value;
       } else {
         logger?.warn(
@@ -508,7 +509,7 @@ function importPermissionMode({
     );
     return undefined;
   }
-  const parsed = DevinPermissionModeSchema.safeParse(value);
+  const parsed = v.safeParse(DevinPermissionModeSchema, value);
   if (!parsed.success) {
     logger?.warn(
       `Skipped Devin \`permission_mode\` ${quoteValueForWarning(value)} on import: expected one of ${DevinPermissionModeSchema.options.join(", ")}.`,

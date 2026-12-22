@@ -5,8 +5,6 @@
 // literal key.
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
@@ -15,6 +13,7 @@ import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   lowerOpencodeV2ModelSelection,
   readOpencodeDotDirConfigLayers,
@@ -55,33 +54,33 @@ import {
   type ToolModelsSettablePaths,
 } from "./tool-models.js";
 
-const LimitSchema = z.looseObject({
-  context: z.optional(z.number()),
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
+const LimitSchema = v.looseObject({
+  context: v.optional(v.number()),
+  input: v.optional(v.number()),
+  output: v.optional(v.number()),
 });
 
-const ModalitiesSchema = z.looseObject({
-  input: z.optional(z.array(z.string())),
-  output: z.optional(z.array(z.string())),
+const ModalitiesSchema = v.looseObject({
+  input: v.optional(v.array(v.string())),
+  output: v.optional(v.array(v.string())),
 });
 
 // models.dev cost fields (USD per million tokens), used as is by OpenCode V1.
-const CostSchema = z.looseObject({
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
-  cache_read: z.optional(z.number()),
-  cache_write: z.optional(z.number()),
+const CostSchema = v.looseObject({
+  input: v.optional(v.number()),
+  output: v.optional(v.number()),
+  cache_read: v.optional(v.number()),
+  cache_write: v.optional(v.number()),
 });
 
 // OpenCode V2 cost: cache pricing moves under `cache.read` / `cache.write`.
-const OpencodeV2CostSchema = z.looseObject({
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
-  cache: z.optional(
-    z.looseObject({
-      read: z.optional(z.number()),
-      write: z.optional(z.number()),
+const OpencodeV2CostSchema = v.looseObject({
+  input: v.optional(v.number()),
+  output: v.optional(v.number()),
+  cache: v.optional(
+    v.looseObject({
+      read: v.optional(v.number()),
+      write: v.optional(v.number()),
     }),
   ),
 });
@@ -89,83 +88,83 @@ const OpencodeV2CostSchema = z.looseObject({
 // OpenCode V1 (`provider.<id>`): `npm`, `options.baseURL`, `options.apiKey`
 // (`{env:VAR}`), and models.dev-style model entries.
 // @see https://opencode.ai/v1/docs/providers/
-const OpencodeV1ModelSchema = z.looseObject({
-  id: z.optional(z.string()),
-  name: z.optional(z.string()),
-  family: z.optional(z.string()),
-  limit: z.optional(LimitSchema),
-  tool_call: z.optional(z.boolean()),
-  reasoning: z.optional(z.boolean()),
-  attachment: z.optional(z.boolean()),
-  temperature: z.optional(z.boolean()),
-  release_date: z.optional(z.string()),
-  modalities: z.optional(ModalitiesSchema),
-  cost: z.optional(CostSchema),
+const OpencodeV1ModelSchema = v.looseObject({
+  id: v.optional(v.string()),
+  name: v.optional(v.string()),
+  family: v.optional(v.string()),
+  limit: v.optional(LimitSchema),
+  tool_call: v.optional(v.boolean()),
+  reasoning: v.optional(v.boolean()),
+  attachment: v.optional(v.boolean()),
+  temperature: v.optional(v.boolean()),
+  release_date: v.optional(v.string()),
+  modalities: v.optional(ModalitiesSchema),
+  cost: v.optional(CostSchema),
 });
 
-const OpencodeV1ProviderSchema = z.looseObject({
-  api: z.optional(z.string()),
-  npm: z.optional(z.string()),
-  name: z.optional(z.string()),
-  env: z.optional(z.array(z.string())),
-  options: z.optional(
-    z.looseObject({
-      baseURL: z.optional(z.string()),
-      apiKey: z.optional(z.string()),
+const OpencodeV1ProviderSchema = v.looseObject({
+  api: v.optional(v.string()),
+  npm: v.optional(v.string()),
+  name: v.optional(v.string()),
+  env: v.optional(v.array(v.string())),
+  options: v.optional(
+    v.looseObject({
+      baseURL: v.optional(v.string()),
+      apiKey: v.optional(v.string()),
     }),
   ),
-  models: z.optional(z.record(z.string(), OpencodeV1ModelSchema)),
+  models: v.optional(v.record(v.string(), OpencodeV1ModelSchema)),
 });
 
 // OpenCode V2 (`providers.<id>`): `env`, `package`, `settings.baseURL`, and
 // model entries with `modelID`, `capabilities` and `limit`.
 // @see https://opencode.ai/docs/providers/
 // @see https://opencode.ai/docs/models/
-const OpencodeV2ModelSchema = z.looseObject({
-  modelID: z.optional(z.string()),
-  name: z.optional(z.string()),
-  family: z.optional(z.string()),
-  releaseDate: z.optional(z.string()),
-  capabilities: z.optional(
-    z.looseObject({
-      tools: z.optional(z.boolean()),
-      input: z.optional(z.array(z.string())),
-      output: z.optional(z.array(z.string())),
-      temperature: z.optional(z.boolean()),
-      reasoning: z.optional(z.looseObject({ supported: z.optional(z.boolean()) })),
+const OpencodeV2ModelSchema = v.looseObject({
+  modelID: v.optional(v.string()),
+  name: v.optional(v.string()),
+  family: v.optional(v.string()),
+  releaseDate: v.optional(v.string()),
+  capabilities: v.optional(
+    v.looseObject({
+      tools: v.optional(v.boolean()),
+      input: v.optional(v.array(v.string())),
+      output: v.optional(v.array(v.string())),
+      temperature: v.optional(v.boolean()),
+      reasoning: v.optional(v.looseObject({ supported: v.optional(v.boolean()) })),
     }),
   ),
-  limit: z.optional(LimitSchema),
+  limit: v.optional(LimitSchema),
   // A single price, or tiered prices (`tier: { type: "context", size }`).
-  cost: z.optional(z.union([OpencodeV2CostSchema, z.array(OpencodeV2CostSchema)])),
+  cost: v.optional(v.union([OpencodeV2CostSchema, v.array(OpencodeV2CostSchema)])),
 });
 
-const OpencodeV2ProviderSchema = z.looseObject({
-  name: z.optional(z.string()),
-  env: z.optional(z.array(z.string())),
-  package: z.optional(z.string()),
-  settings: z.optional(
-    z.looseObject({
-      baseURL: z.optional(z.string()),
-      apiKey: z.optional(z.string()),
+const OpencodeV2ProviderSchema = v.looseObject({
+  name: v.optional(v.string()),
+  env: v.optional(v.array(v.string())),
+  package: v.optional(v.string()),
+  settings: v.optional(
+    v.looseObject({
+      baseURL: v.optional(v.string()),
+      apiKey: v.optional(v.string()),
     }),
   ),
-  models: z.optional(z.record(z.string(), OpencodeV2ModelSchema)),
+  models: v.optional(v.record(v.string(), OpencodeV2ModelSchema)),
 });
 
 // Loose so every other OpenCode key survives untouched.
-const OpencodeModelsConfigSchema = z.looseObject({
-  provider: z.optional(z.record(z.string(), OpencodeV1ProviderSchema)),
-  providers: z.optional(z.record(z.string(), OpencodeV2ProviderSchema)),
+const OpencodeModelsConfigSchema = v.looseObject({
+  provider: v.optional(v.record(v.string(), OpencodeV1ProviderSchema)),
+  providers: v.optional(v.record(v.string(), OpencodeV2ProviderSchema)),
   // A `provider/model[#variant]` string, or V2's `{ providerID, model, variant }`.
-  model: z.optional(z.union([z.string(), z.looseObject({})])),
+  model: v.optional(v.union([v.string(), v.looseObject({})])),
 });
 
-type OpencodeModelsConfig = z.infer<typeof OpencodeModelsConfigSchema>;
-type OpencodeV1Provider = z.infer<typeof OpencodeV1ProviderSchema>;
-type OpencodeV1Model = z.infer<typeof OpencodeV1ModelSchema>;
-type OpencodeV2Provider = z.infer<typeof OpencodeV2ProviderSchema>;
-type OpencodeV2Model = z.infer<typeof OpencodeV2ModelSchema>;
+type OpencodeModelsConfig = v.InferOutput<typeof OpencodeModelsConfigSchema>;
+type OpencodeV1Provider = v.InferOutput<typeof OpencodeV1ProviderSchema>;
+type OpencodeV1Model = v.InferOutput<typeof OpencodeV1ModelSchema>;
+type OpencodeV2Provider = v.InferOutput<typeof OpencodeV2ProviderSchema>;
+type OpencodeV2Model = v.InferOutput<typeof OpencodeV2ModelSchema>;
 
 // AI SDK packages carry the `aisdk:` prefix in OpenCode V2's `package` field.
 // A models.dev `npm` value is an AI SDK provider package by definition (in or
@@ -214,7 +213,7 @@ const OPENCODE_ENV_REFERENCE: ToolEnvReference = {
   form: "{env:VAR}",
 };
 
-function pickLimit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
+function pickLimit(limit: RulesyncModel["limit"]): v.InferOutput<typeof LimitSchema> | undefined {
   if (!limit) return undefined;
   const picked = {
     // Token limits are integers (a fractional one would make OpenCode 2.x
@@ -304,7 +303,7 @@ function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
   // Checked against the source schema so a pair it would reject (e.g. a `#`
   // or `/` in the object form's `providerID`) is dropped rather than failing
   // the whole import.
-  return candidate && ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  return candidate && v.safeParse(ModelsDefaultSchema, candidate).success ? candidate : undefined;
 }
 
 /**
@@ -312,7 +311,7 @@ function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
  * models.dev does, so a partial cost is not written rather than producing a
  * config OpenCode rejects.
  */
-function pickCost(cost: RulesyncModel["cost"]): z.infer<typeof CostSchema> | undefined {
+function pickCost(cost: RulesyncModel["cost"]): v.InferOutput<typeof CostSchema> | undefined {
   if (!cost || cost.input === undefined || cost.output === undefined) return undefined;
   const picked = {
     ...(cost.input !== undefined && { input: cost.input }),
@@ -324,14 +323,14 @@ function pickCost(cost: RulesyncModel["cost"]): z.infer<typeof CostSchema> | und
 }
 
 /** OpenCode V1 requires both `context` and `output` in a model's `limit`. */
-function pickV1Limit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
+function pickV1Limit(limit: RulesyncModel["limit"]): v.InferOutput<typeof LimitSchema> | undefined {
   const picked = pickLimit(limit);
   return picked?.context !== undefined && picked.output !== undefined ? picked : undefined;
 }
 
 function toOpencodeV2Cost(
   cost: RulesyncModel["cost"],
-): z.infer<typeof OpencodeV2CostSchema> | undefined {
+): v.InferOutput<typeof OpencodeV2CostSchema> | undefined {
   const picked = pickCost(cost);
   if (!picked) return undefined;
   const cache = {
@@ -346,7 +345,10 @@ function toOpencodeV2Cost(
 }
 
 function fromOpencodeV2Cost(
-  value: z.infer<typeof OpencodeV2CostSchema> | z.infer<typeof OpencodeV2CostSchema>[] | undefined,
+  value:
+    | v.InferOutput<typeof OpencodeV2CostSchema>
+    | v.InferOutput<typeof OpencodeV2CostSchema>[]
+    | undefined,
 ): RulesyncModel["cost"] {
   // Tiered prices have no models.dev equivalent; the entry without a tier (the base
   // price) is imported when there is one.
@@ -597,7 +599,7 @@ function applyOpencodeV2Discovery({
   }
   if (!Object.hasOwn(merged, "discovery")) return;
   logger?.warn(
-    OpencodeDiscoverySchema.safeParse(merged.discovery).success
+    v.safeParse(OpencodeDiscoverySchema, merged.discovery).success
       ? `OpenCode models: provider "${id}" keeps the \`discovery\` in ${filePath}, which .rulesync/models.jsonc does not declare; set it on \`opencode.providers.${id}\` to manage it there, or set \`"discovery": null\` there to remove it.`
       : `OpenCode models: provider "${id}" keeps a \`discovery\` in ${filePath} that OpenCode rejects (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host); fix it, or set \`"discovery": null\` on \`opencode.providers.${id}\` in .rulesync/models.jsonc to remove it.`,
   );
@@ -927,7 +929,7 @@ function fromOpencodeV2Discoveries({
   for (const [id, provider] of Object.entries(providers)) {
     if (isPrototypePollutionKey(id) || !Object.hasOwn(imported, id)) continue;
     if (!Object.hasOwn(provider, "discovery")) continue;
-    const parsed = OpencodeDiscoverySchema.safeParse(provider.discovery);
+    const parsed = v.safeParse(OpencodeDiscoverySchema, provider.discovery);
     if (!parsed.success) {
       logger?.warn(
         `OpenCode models: not importing the \`discovery\` of provider "${id}": OpenCode rejects it (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host).`,
@@ -968,7 +970,7 @@ export class OpencodeModels extends ToolModels {
     }
     // Without validation (e.g. the deletion stub) a shape this feature does
     // not recognize reads as "no models content" instead of failing.
-    const parsed = OpencodeModelsConfigSchema.safeParse(parseJsonc(this.fileContent || "{}"));
+    const parsed = v.safeParse(OpencodeModelsConfigSchema, parseJsonc(this.fileContent || "{}"));
     this.json = parsed.success ? parsed.data : {};
   }
 
@@ -1213,7 +1215,7 @@ export class OpencodeModels extends ToolModels {
   }
 
   validate(): ValidationResult {
-    const result = OpencodeModelsConfigSchema.safeParse(parseJsonc(this.fileContent || "{}"));
+    const result = v.safeParse(OpencodeModelsConfigSchema, parseJsonc(this.fileContent || "{}"));
     if (!result.success) {
       return { success: false, error: result.error };
     }

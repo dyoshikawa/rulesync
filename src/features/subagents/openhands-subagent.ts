@@ -1,7 +1,5 @@
 import { basename, extname, join, resolve } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   OPENHANDS_AGENTS_DIR_PATH,
   OPENHANDS_PERSISTENCE_DIR_ENV,
@@ -13,6 +11,7 @@ import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagent,
@@ -29,20 +28,20 @@ import type {
 // whose value is not one of the three modes.
 // @see https://docs.openhands.dev/sdk/guides/agent-file-based
 // @see https://github.com/OpenHands/software-agent-sdk/blob/v1.65.0/openhands-sdk/openhands/sdk/subagent/schema.py
-const OpenhandsSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  color: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  skills: z.optional(z.union([z.string(), z.array(z.string())])),
-  max_iteration_per_run: z.optional(z.number()),
-  max_budget_per_run: z.optional(z.number()),
-  permission_mode: z.optional(z.enum(["always_confirm", "never_confirm", "confirm_risky"])),
-  profile_store_dir: z.optional(z.string()),
+const OpenhandsSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  color: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  skills: v.optional(v.union([v.string(), v.array(v.string())])),
+  max_iteration_per_run: v.optional(v.number()),
+  max_budget_per_run: v.optional(v.number()),
+  permission_mode: v.optional(v.picklist(["always_confirm", "never_confirm", "confirm_risky"])),
+  profile_store_dir: v.optional(v.string()),
 });
 
-type OpenhandsSubagentFrontmatter = z.infer<typeof OpenhandsSubagentFrontmatterSchema>;
+type OpenhandsSubagentFrontmatter = v.InferOutput<typeof OpenhandsSubagentFrontmatterSchema>;
 
 /** Loggers already told about `OH_PERSISTENCE_DIR`, so one run warns once. */
 const warnedRelocationLoggers = new WeakSet<Logger>();
@@ -110,7 +109,7 @@ export class OpenhandsSubagent extends FrontmatterMarkdownToolSubagent<Openhands
           ? basename(relativeFilePath, extname(relativeFilePath))
           : rawName,
     };
-    const result = OpenhandsSubagentFrontmatterSchema.safeParse(withName);
+    const result = v.safeParse(OpenhandsSubagentFrontmatterSchema, withName);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

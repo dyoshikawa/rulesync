@@ -1,13 +1,13 @@
 import { basename, join } from "node:path";
 
 import * as smolToml from "smol-toml";
-import { z } from "zod/mini";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -362,23 +362,23 @@ function promptSlug(relativeFilePath: string): string {
     .replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-export const VibeSubagentTomlSchema = z.looseObject({
-  agent_type: z.enum(["agent", "subagent"]),
-  display_name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  safety: z.optional(z.string()),
-  active_model: z.optional(z.string()),
-  thinking: z.optional(z.unknown()),
-  system_prompt: z.optional(z.string()),
-  system_prompt_id: z.optional(z.string()),
-  compaction_prompt: z.optional(z.string()),
-  compaction_prompt_id: z.optional(z.string()),
-  enabled_tools: z.optional(z.array(z.string())),
-  disabled_tools: z.optional(z.array(z.string())),
-  tools: z.optional(z.record(z.string(), z.looseObject({}))),
+export const VibeSubagentTomlSchema = v.looseObject({
+  agent_type: v.picklist(["agent", "subagent"]),
+  display_name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  safety: v.optional(v.string()),
+  active_model: v.optional(v.string()),
+  thinking: v.optional(v.unknown()),
+  system_prompt: v.optional(v.string()),
+  system_prompt_id: v.optional(v.string()),
+  compaction_prompt: v.optional(v.string()),
+  compaction_prompt_id: v.optional(v.string()),
+  enabled_tools: v.optional(v.array(v.string())),
+  disabled_tools: v.optional(v.array(v.string())),
+  tools: v.optional(v.record(v.string(), v.looseObject({}))),
 });
 
-type VibeSubagentToml = z.infer<typeof VibeSubagentTomlSchema>;
+type VibeSubagentToml = v.InferOutput<typeof VibeSubagentTomlSchema>;
 
 export type VibeSubagentParams = {
   body: string;
@@ -399,7 +399,7 @@ export class VibeSubagent extends ToolSubagent {
   constructor({ body, promptFile = false, resolvedSystemPrompt, ...rest }: VibeSubagentParams) {
     if (rest.validate !== false && !promptFile) {
       try {
-        VibeSubagentTomlSchema.parse(smolToml.parse(body));
+        v.parse(VibeSubagentTomlSchema, smolToml.parse(body));
       } catch (error) {
         throw new Error(
           `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
@@ -432,7 +432,7 @@ export class VibeSubagent extends ToolSubagent {
   toRulesyncSubagent(): RulesyncSubagent {
     let parsed: VibeSubagentToml;
     try {
-      parsed = VibeSubagentTomlSchema.parse(smolToml.parse(this.body));
+      parsed = v.parse(VibeSubagentTomlSchema, smolToml.parse(this.body));
     } catch (error) {
       throw new Error(
         `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -618,7 +618,7 @@ export class VibeSubagent extends ToolSubagent {
 
   validate(): ValidationResult {
     try {
-      VibeSubagentTomlSchema.parse(smolToml.parse(this.body));
+      v.parse(VibeSubagentTomlSchema, smolToml.parse(this.body));
       return { success: true, error: null };
     } catch (error) {
       return {
@@ -688,7 +688,7 @@ export class VibeSubagent extends ToolSubagent {
   }): Promise<string | undefined> {
     let promptId: unknown;
     try {
-      promptId = VibeSubagentTomlSchema.parse(smolToml.parse(fileContent)).system_prompt_id;
+      promptId = v.parse(VibeSubagentTomlSchema, smolToml.parse(fileContent)).system_prompt_id;
     } catch {
       return undefined;
     }

@@ -5,6 +5,7 @@ import { CrushChannelReplySchema, McpServers } from "../../types/mcp.js";
 import { type Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   crushConfigImportContent,
   getCrushConfigSettablePaths,
@@ -68,19 +69,19 @@ const CRUSH_ONLY_KEYS: readonly (ToolOnlyMcpKey & {
   {
     canonical: "crushOauth",
     native: "oauth",
-    accepts: (v) => typeof v === "boolean",
+    accepts: (value) => typeof value === "boolean",
     rawFallback: false,
   },
   {
     canonical: "crushOauthClientId",
     native: "oauth_client_id",
-    accepts: (v) => typeof v === "string",
+    accepts: (value) => typeof value === "string",
     rawFallback: true,
   },
   {
     canonical: "crushOauthClientSecret",
     native: "oauth_client_secret",
-    accepts: (v) => typeof v === "string",
+    accepts: (value) => typeof value === "string",
     rawFallback: true,
   },
   {
@@ -88,19 +89,19 @@ const CRUSH_ONLY_KEYS: readonly (ToolOnlyMcpKey & {
     // whole config file fail to load.
     canonical: "crushOauthCallbackPort",
     native: "oauth_callback_port",
-    accepts: (v) => Number.isInteger(v),
+    accepts: (value) => Number.isInteger(value),
     rawFallback: true,
   },
   {
     canonical: "crushSessionless",
     native: "sessionless",
-    accepts: (v) => typeof v === "boolean",
+    accepts: (value) => typeof value === "boolean",
     rawFallback: true,
   },
   {
     canonical: "crushChannelEnabled",
     native: "channel_enabled",
-    accepts: (v) => typeof v === "boolean",
+    accepts: (value) => typeof value === "boolean",
     rawFallback: true,
   },
   {
@@ -109,7 +110,7 @@ const CRUSH_ONLY_KEYS: readonly (ToolOnlyMcpKey & {
     // it is dropped with a warning instead of breaking the whole config.
     canonical: "crushChannelReply",
     native: "channel_reply",
-    accepts: (v) => CrushChannelReplySchema.safeParse(v).success,
+    accepts: (value) => v.safeParse(CrushChannelReplySchema, value).success,
     rawFallback: true,
   },
 ];

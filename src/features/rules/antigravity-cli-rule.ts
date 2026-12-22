@@ -10,6 +10,7 @@ import {
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import {
   ANTIGRAVITY_NESTED_RULE_TARGETS,
   AntigravityRuleFrontmatter,
@@ -278,7 +279,7 @@ export class AntigravityCliRule extends ToolRule {
     }
     try {
       const { frontmatter } = this.parseNonRootContent();
-      const result = AntigravityRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AntigravityRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         return { success: false as const, error: new Error(formatError(result.error)) };
       }

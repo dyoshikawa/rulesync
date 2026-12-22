@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { AIASSISTANT_SKILLS_DIR_PATH } from "../../constants/aiassistant-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -12,12 +11,12 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const AiassistantSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const AiassistantSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-export type AiassistantSkillFrontmatter = z.infer<typeof AiassistantSkillFrontmatterSchema>;
+export type AiassistantSkillFrontmatter = v.InferOutput<typeof AiassistantSkillFrontmatterSchema>;
 
 export type AiassistantSkillParams = {
   outputRoot?: string;
@@ -88,7 +87,7 @@ export class AiassistantSkill extends ToolSkill {
   }
 
   getFrontmatter(): AiassistantSkillFrontmatter {
-    const result = AiassistantSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(AiassistantSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

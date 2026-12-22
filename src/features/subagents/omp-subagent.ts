@@ -1,10 +1,9 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { OMP_AGENTS_DIR_NAME, OMP_LAYOUT, type OmpLayout } from "../../constants/omp-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { getPiLayoutDir } from "../../utils/omp.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagentFromRulesyncSubagentParams,
@@ -17,12 +16,12 @@ import type {
  * without both `name` and `description`; the other keys (`tools`, `model`,
  * `spawns`, `thinkingLevel`, `blocking`, ...) pass through unchanged.
  */
-const OmpSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const OmpSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-type OmpSubagentFrontmatter = z.infer<typeof OmpSubagentFrontmatterSchema>;
+type OmpSubagentFrontmatter = v.InferOutput<typeof OmpSubagentFrontmatterSchema>;
 
 /**
  * Subagent generator for oh-my-pi (`omp`): `.omp/agents/*.md` (project) and

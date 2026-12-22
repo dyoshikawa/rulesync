@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import * as v from "../utils/valibot.js";
 import {
   appendLanguageBlock,
   buildLanguageInstruction,
@@ -13,15 +14,15 @@ import {
 describe("LanguageSchema", () => {
   it("accepts every supported code", () => {
     for (const code of LANGUAGE_CODES) {
-      expect(LanguageSchema.safeParse(code).success).toBe(true);
+      expect(v.safeParse(LanguageSchema, code).success).toBe(true);
     }
   });
 
   it("rejects unknown and mis-cased codes", () => {
-    expect(LanguageSchema.safeParse("jp").success).toBe(false);
-    expect(LanguageSchema.safeParse("JA").success).toBe(false);
-    expect(LanguageSchema.safeParse("zh-cn").success).toBe(false);
-    expect(LanguageSchema.safeParse("").success).toBe(false);
+    expect(v.safeParse(LanguageSchema, "jp").success).toBe(false);
+    expect(v.safeParse(LanguageSchema, "JA").success).toBe(false);
+    expect(v.safeParse(LanguageSchema, "zh-cn").success).toBe(false);
+    expect(v.safeParse(LanguageSchema, "").success).toBe(false);
   });
 });
 

@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
 import type { HooksConfig } from "../../types/hooks.js";
 import {
@@ -17,6 +15,7 @@ import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
@@ -375,48 +374,48 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
 
 /**
  * Qwen Code hook entry as stored in each matcher group's `hooks` array.
- * Uses `z.looseObject` so that unknown fields added by future Qwen Code
+ * Uses `v.looseObject` so that unknown fields added by future Qwen Code
  * versions are accepted and silently ignored during import.
  */
-const QwencodeHookEntrySchema = z.looseObject({
-  type: z.optional(z.string()),
-  command: z.optional(z.string()),
+const QwencodeHookEntrySchema = v.looseObject({
+  type: v.optional(v.string()),
+  command: v.optional(v.string()),
   // Exec-form argument list (Qwen Code v0.29.2, PR #18818). Read as `unknown`
   // so a malformed value is handled by `readQwencodeArgs` instead of failing
   // the whole matcher group.
-  args: z.optional(z.unknown()),
+  args: v.optional(v.unknown()),
   // Target URL for `http` hooks (the hook POSTs JSON to this URL).
-  url: z.optional(z.string()),
+  url: v.optional(v.string()),
   // A numeric string is accepted because Qwen Code honors one; see
   // `readQwencodeTimeout`.
-  timeout: z.optional(z.union([z.number(), z.string()])),
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
+  timeout: v.optional(v.union([v.number(), v.string()])),
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
   // Progress text shown while the hook runs (command and http hooks).
-  statusMessage: z.optional(z.string()),
+  statusMessage: v.optional(v.string()),
   // Command-hook fields (Qwen Code PR #2827): background execution, extra
   // subprocess env vars, and shell interpreter selection.
-  async: z.optional(z.boolean()),
-  env: z.optional(z.record(z.string(), z.string())),
-  shell: z.optional(z.string()),
+  async: v.optional(v.boolean()),
+  env: v.optional(v.record(v.string(), v.string())),
+  shell: v.optional(v.string()),
   // Http-hook fields (Qwen Code PR #2827): request headers, env-var allowlist
   // for `${VAR}` interpolation, and once-per-session execution.
-  headers: z.optional(z.record(z.string(), z.string())),
-  allowedEnvVars: z.optional(z.array(z.string())),
-  once: z.optional(z.boolean()),
+  headers: v.optional(v.record(v.string(), v.string())),
+  allowedEnvVars: v.optional(v.array(v.string())),
+  once: v.optional(v.boolean()),
   // Prompt-hook fields (Qwen Code PR #3388): the LLM prompt body (required
   // upstream) and optional model override.
-  prompt: z.optional(z.string()),
-  model: z.optional(z.string()),
+  prompt: v.optional(v.string()),
+  model: v.optional(v.string()),
   // Command/http failure handling (Qwen Code v0.29.4) and the per-hook
   // permission-rule filter (v0.29.9). Read as `unknown` so a malformed value is
   // handled per hook instead of failing the whole matcher group.
-  onFailure: z.optional(z.unknown()),
-  if: z.optional(z.unknown()),
+  onFailure: v.optional(v.unknown()),
+  if: v.optional(v.unknown()),
   // Per-hook switch (Qwen Code v0.30.0). Read as `unknown` because Qwen Code
   // ignores a value that is not a boolean (and runs the hook) instead of
   // skipping the hook.
-  enabled: z.optional(z.unknown()),
+  enabled: v.optional(v.unknown()),
 });
 
 /**
@@ -424,10 +423,10 @@ const QwencodeHookEntrySchema = z.looseObject({
  * Each event maps to an array of these groups. The `sequential` flag (parallel
  * by default) makes the group's hooks run one after another.
  */
-const QwencodeMatcherEntrySchema = z.looseObject({
-  matcher: z.optional(z.string()),
-  hooks: z.optional(z.array(QwencodeHookEntrySchema)),
-  sequential: z.optional(z.boolean()),
+const QwencodeMatcherEntrySchema = v.looseObject({
+  matcher: v.optional(v.string()),
+  hooks: v.optional(v.array(QwencodeHookEntrySchema)),
+  sequential: v.optional(v.boolean()),
 });
 
 type QwencodeArgsReadResult =
@@ -574,7 +573,7 @@ function qwencodeHookEntryToCanonical({
   eventName,
   logger,
 }: {
-  hook: z.infer<typeof QwencodeHookEntrySchema>;
+  hook: v.InferOutput<typeof QwencodeHookEntrySchema>;
   sequential: boolean;
   matcher: string | undefined;
   eventName: string;
@@ -652,7 +651,7 @@ function qwencodeMatcherEntryToCanonical({
   eventName,
   logger,
 }: {
-  entry: z.infer<typeof QwencodeMatcherEntrySchema>;
+  entry: v.InferOutput<typeof QwencodeMatcherEntrySchema>;
   eventName: string;
   logger?: Logger;
 }): HooksConfig["hooks"][string] {
@@ -691,7 +690,7 @@ function qwencodeHooksToCanonical({
     if (!Array.isArray(matcherEntries)) continue;
     const defs: HooksConfig["hooks"][string] = [];
     for (const rawEntry of matcherEntries) {
-      const parseResult = QwencodeMatcherEntrySchema.safeParse(rawEntry);
+      const parseResult = v.safeParse(QwencodeMatcherEntrySchema, rawEntry);
       if (!parseResult.success) continue;
       defs.push(...qwencodeMatcherEntryToCanonical({ entry: parseResult.data, eventName, logger }));
     }

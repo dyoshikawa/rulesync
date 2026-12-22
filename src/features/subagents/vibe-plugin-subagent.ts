@@ -1,7 +1,6 @@
 import { basename, join } from "node:path";
 
 import * as smolToml from "smol-toml";
-import { z } from "zod/mini";
 
 import {
   VIBE_PLUGIN_AGENTS_DIR_NAME,
@@ -12,6 +11,7 @@ import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, type RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -51,21 +51,21 @@ const VIBE_PLUGIN_AGENT_FILE_STEM_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 const VIBE_PLUGIN_AGENT_DESCRIPTION_MAX_LENGTH = 300;
 
-const VibePluginAgentTomlSchema = z.looseObject({
-  schema_version: z.literal(1),
-  agent_type: z.literal("subagent"),
-  display_name: z.optional(z.string()),
-  description: z.string(),
-  safety: z.optional(z.string()),
-  active_model: z.optional(z.string()),
-  thinking: z.optional(z.unknown()),
-  instructions: z.optional(z.string()),
-  enabled_tools: z.optional(z.array(z.string())),
-  disabled_tools: z.optional(z.array(z.string())),
-  tools: z.optional(z.record(z.string(), z.looseObject({}))),
+const VibePluginAgentTomlSchema = v.looseObject({
+  schema_version: v.literal(1),
+  agent_type: v.literal("subagent"),
+  display_name: v.optional(v.string()),
+  description: v.string(),
+  safety: v.optional(v.string()),
+  active_model: v.optional(v.string()),
+  thinking: v.optional(v.unknown()),
+  instructions: v.optional(v.string()),
+  enabled_tools: v.optional(v.array(v.string())),
+  disabled_tools: v.optional(v.array(v.string())),
+  tools: v.optional(v.record(v.string(), v.looseObject({}))),
 });
 
-type VibePluginAgentToml = z.infer<typeof VibePluginAgentTomlSchema>;
+type VibePluginAgentToml = v.InferOutput<typeof VibePluginAgentTomlSchema>;
 
 /**
  * Keep the `vibe` section keys a plugin agent document accepts, warning about
@@ -149,7 +149,7 @@ export class VibePluginSubagent extends ToolSubagent {
   constructor({ body, ...rest }: { body: string } & AiFileParams) {
     if (rest.validate !== false) {
       try {
-        VibePluginAgentTomlSchema.parse(smolToml.parse(body));
+        v.parse(VibePluginAgentTomlSchema, smolToml.parse(body));
       } catch (error) {
         throw new Error(
           `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
@@ -172,7 +172,7 @@ export class VibePluginSubagent extends ToolSubagent {
   toRulesyncSubagent(): RulesyncSubagent {
     let parsed: VibePluginAgentToml;
     try {
-      parsed = VibePluginAgentTomlSchema.parse(smolToml.parse(this.body));
+      parsed = v.parse(VibePluginAgentTomlSchema, smolToml.parse(this.body));
     } catch (error) {
       throw new Error(
         `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -272,7 +272,7 @@ export class VibePluginSubagent extends ToolSubagent {
 
   validate(): ValidationResult {
     try {
-      VibePluginAgentTomlSchema.parse(smolToml.parse(this.body));
+      v.parse(VibePluginAgentTomlSchema, smolToml.parse(this.body));
       return { success: true, error: null };
     } catch (error) {
       return {

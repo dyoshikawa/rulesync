@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CLAUDECODE_AGENTS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -14,6 +12,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -25,28 +24,30 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const ClaudecodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
-  permissionMode: z.optional(z.string()),
-  maxTurns: z.optional(z.number()),
-  skills: z.optional(z.union([z.string(), z.array(z.string())])),
-  color: z.optional(z.string()),
-  memory: z.optional(z.string()),
-  effort: z.optional(z.string()),
-  isolation: z.optional(z.string()),
-  background: z.optional(z.boolean()),
-  initialPrompt: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const ClaudecodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
+  permissionMode: v.optional(v.string()),
+  maxTurns: v.optional(v.number()),
+  skills: v.optional(v.union([v.string(), v.array(v.string())])),
+  color: v.optional(v.string()),
+  memory: v.optional(v.string()),
+  effort: v.optional(v.string()),
+  isolation: v.optional(v.string()),
+  background: v.optional(v.boolean()),
+  initialPrompt: v.optional(v.string()),
   // Nested config objects are accepted loosely for now; dedicated schemas are a follow-up.
-  mcpServers: z.optional(z.unknown()),
-  hooks: z.optional(z.unknown()),
+  mcpServers: v.optional(v.unknown()),
+  hooks: v.optional(v.unknown()),
 });
 
-export type ClaudecodeSubagentFrontmatter = z.infer<typeof ClaudecodeSubagentFrontmatterSchema>;
+export type ClaudecodeSubagentFrontmatter = v.InferOutput<
+  typeof ClaudecodeSubagentFrontmatterSchema
+>;
 
 export type ClaudecodeSubagentParams = {
   frontmatter: ClaudecodeSubagentFrontmatter;
@@ -60,7 +61,7 @@ export class ClaudecodeSubagent extends ToolSubagent {
   constructor({ frontmatter, body, ...rest }: ClaudecodeSubagentParams) {
     // Set properties before calling super to ensure they're available for validation
     if (rest.validate !== false) {
-      const result = ClaudecodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ClaudecodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -249,7 +250,7 @@ export class ClaudecodeSubagent extends ToolSubagent {
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
     // Validate frontmatter using ClaudecodeSubagentFrontmatterSchema
-    const result = ClaudecodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ClaudecodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

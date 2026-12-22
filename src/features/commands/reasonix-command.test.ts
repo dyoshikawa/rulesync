@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { ReasonixCommand, ReasonixCommandFrontmatterSchema } from "./reasonix-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -369,7 +370,7 @@ Commit command body`;
 
   describe("ReasonixCommandFrontmatterSchema", () => {
     it("should validate correct frontmatter", () => {
-      const result = ReasonixCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(ReasonixCommandFrontmatterSchema, {
         description: "Valid description",
         "argument-hint": "[message]",
       });
@@ -378,12 +379,12 @@ Commit command body`;
     });
 
     it("should reject frontmatter with non-string description", () => {
-      const result = ReasonixCommandFrontmatterSchema.safeParse({ description: 123 });
+      const result = v.safeParse(ReasonixCommandFrontmatterSchema, { description: 123 });
       expect(result.success).toBe(false);
     });
 
     it("should allow additional properties (loose object)", () => {
-      const result = ReasonixCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(ReasonixCommandFrontmatterSchema, {
         description: "Valid description",
         extra: "property",
       });

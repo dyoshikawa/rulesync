@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   DEEPAGENTS_GLOBAL_SKILLS_DIR_PATH,
   DEEPAGENTS_SKILLS_DIR_PATH,
@@ -11,6 +9,7 @@ import {
   getDeepagentsRelativeDirPath,
   getDeepagentsRulesyncOutputRoot,
 } from "../../utils/deepagents.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   pickStandardSkillFields,
@@ -26,14 +25,14 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const DeepagentsSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const DeepagentsSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // dcode's `_parse_allowed_tools` only accepts a space-delimited string; a YAML
   // list is rejected at runtime (the allowlist is silently dropped). A list is
   // still accepted here for tolerant parsing of hand-written files, but on emit
   // rulesync always writes the space-delimited string form.
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // dcode's `_parse_skill_metadata` reads `license`, `compatibility`, and
   // `metadata` (see langchain-ai/deepagents
   // libs/deepagents/deepagents/middleware/skills.py), but it never hard-fails
@@ -42,12 +41,12 @@ const DeepagentsSkillFrontmatterSchema = z.looseObject({
   // `metadata` is replaced with `{}` and a logged warning via
   // `_validate_metadata`. Left untyped so rulesync never aborts on a value
   // the underlying tool itself tolerates.
-  license: z.optional(z.unknown()),
-  compatibility: z.optional(z.unknown()),
-  metadata: z.optional(z.unknown()),
+  license: v.optional(v.unknown()),
+  compatibility: v.optional(v.unknown()),
+  metadata: v.optional(v.unknown()),
 });
 
-export type DeepagentsSkillFrontmatter = z.infer<typeof DeepagentsSkillFrontmatterSchema>;
+export type DeepagentsSkillFrontmatter = v.InferOutput<typeof DeepagentsSkillFrontmatterSchema>;
 
 export type DeepagentsSkillParams = {
   outputRoot?: string;
@@ -106,7 +105,7 @@ export class DeepagentsSkill extends ToolSkill {
   }
 
   getFrontmatter(): DeepagentsSkillFrontmatter {
-    const result = DeepagentsSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(DeepagentsSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

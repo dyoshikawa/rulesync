@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import * as v from "../utils/valibot.js";
 import { McpServerSchema, isEnvVarEntryArray, isMcpServers } from "./mcp.js";
 
 describe("isMcpServers", () => {
@@ -24,7 +25,7 @@ describe("isMcpServers", () => {
 
 describe("McpServerSchema", () => {
   it("should accept valid uppercase envVars names", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "node",
       envVars: ["OPENAI_API_KEY", "_PRIVATE", "KEY_123"],
     });
@@ -32,7 +33,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should accept valid lowercase envVars names (POSIX compliant)", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "node",
       envVars: ["openai_api_key", "_private_key"],
     });
@@ -40,7 +41,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should reject envVars names starting with a digit", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "node",
       envVars: ["1BAD"],
     });
@@ -48,7 +49,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should reject envVars names with invalid characters like dashes", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "node",
       envVars: ["HAS-DASH"],
     });
@@ -56,7 +57,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should reject empty envVars names", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "node",
       envVars: [""],
     });
@@ -64,7 +65,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should accept the WebSocket transport (type/transport: ws)", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       type: "ws",
       transport: "ws",
       url: "wss://mcp.example.com/socket",
@@ -74,7 +75,7 @@ describe("McpServerSchema", () => {
   });
 
   it("should accept streamable-http as an alias of http (type/transport)", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       type: "streamable-http",
       transport: "streamable-http",
       url: "https://mcp.example.com/mcp",
@@ -84,19 +85,19 @@ describe("McpServerSchema", () => {
 
   it("should still accept the existing http/stdio/sse/local transports", () => {
     for (const type of ["local", "stdio", "sse", "http"] as const) {
-      expect(McpServerSchema.safeParse({ type, transport: type }).success).toBe(true);
+      expect(v.safeParse(McpServerSchema, { type, transport: type }).success).toBe(true);
     }
   });
 
   it("should reject an unknown transport value", () => {
-    const result = McpServerSchema.safeParse({ type: "grpc" });
+    const result = v.safeParse(McpServerSchema, { type: "grpc" });
     expect(result.success).toBe(false);
   });
 });
 
 describe("envVars entries", () => {
   it("should accept bare names and the object form naming a source", () => {
-    const result = McpServerSchema.safeParse({
+    const result = v.safeParse(McpServerSchema, {
       command: "uvx",
       envVars: [
         "LOCAL_TOKEN",
@@ -110,19 +111,19 @@ describe("envVars entries", () => {
   it("should reject an object entry carrying a key Codex would not accept", () => {
     // Upstream deny_unknown_fields: one stray key rejects the whole config.toml.
     expect(
-      McpServerSchema.safeParse({ command: "uvx", envVars: [{ name: "A", extra: 1 }] }).success,
+      v.safeParse(McpServerSchema, { command: "uvx", envVars: [{ name: "A", extra: 1 }] }).success,
     ).toBe(false);
   });
 
   it("should reject an unknown source and a non-name entry", () => {
     expect(
-      McpServerSchema.safeParse({ command: "uvx", envVars: [{ name: "A", source: "bogus" }] })
+      v.safeParse(McpServerSchema, { command: "uvx", envVars: [{ name: "A", source: "bogus" }] })
         .success,
     ).toBe(false);
     expect(
-      McpServerSchema.safeParse({ command: "uvx", envVars: [{ source: "remote" }] }).success,
+      v.safeParse(McpServerSchema, { command: "uvx", envVars: [{ source: "remote" }] }).success,
     ).toBe(false);
-    expect(McpServerSchema.safeParse({ command: "uvx", envVars: ["1BAD"] }).success).toBe(false);
+    expect(v.safeParse(McpServerSchema, { command: "uvx", envVars: ["1BAD"] }).success).toBe(false);
   });
 });
 

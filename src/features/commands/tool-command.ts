@@ -139,6 +139,7 @@ export abstract class ToolCommand extends AiFile {
     outputRoot?: string;
     global?: boolean;
     forDeletion?: boolean;
+    logger?: Logger;
   }): Promise<ToolFile[]> {
     return [];
   }

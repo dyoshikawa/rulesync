@@ -285,6 +285,29 @@ describe("RooSubagent", () => {
         }),
       ).rejects.toThrow();
     });
+
+    it("refuses a group with a third item instead of dropping its restriction", async () => {
+      await writeFileContent(
+        join(testDir, ".roomodes"),
+        [
+          "customModes:",
+          "  - slug: docs",
+          "    name: Docs",
+          "    roleDefinition: Role.",
+          "    groups:",
+          '      - ["edit", {}, { fileRegex: "\\\\.md$" }]',
+          "",
+        ].join("\n"),
+      );
+
+      await expect(
+        RooSubagent.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: ".roomodes",
+          validate: true,
+        }),
+      ).rejects.toThrow("customModes[0].groups[0][2]: is one item too many");
+    });
   });
 
   describe("validate", () => {

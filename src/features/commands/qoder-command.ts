@@ -1,22 +1,21 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QODER_COMMANDS_DIR_PATH, QODER_DIR } from "../../constants/qoder-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const QoderCommandFrontmatterSchema = z.looseObject({
+// looseObject preserves unknown keys during parsing
+const QoderCommandFrontmatterSchema = v.looseObject({
   // Required by Qoder: shown in the TUI command list.
-  description: z.optional(z.string()),
+  description: v.optional(v.string()),
   // Display name in the TUI only; the invocation name always comes from the
   // file path, so rulesync never derives it.
-  name: z.optional(z.string()),
+  name: v.optional(v.string()),
 });
 
-export type QoderCommandFrontmatter = z.infer<typeof QoderCommandFrontmatterSchema>;
+export type QoderCommandFrontmatter = v.InferOutput<typeof QoderCommandFrontmatterSchema>;
 
 /**
  * Custom slash command for Qoder.

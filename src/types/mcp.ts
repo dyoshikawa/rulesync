@@ -1,13 +1,12 @@
-import { refine, z } from "zod/mini";
+import * as v from "../utils/valibot.js";
 
-const EnvVarNameSchema = z
-  .string()
-  .check(
-    refine(
-      (value) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value),
-      "envVars entries must be valid environment variable names",
-    ),
-  );
+const EnvVarNameSchema = v.pipe(
+  v.string(),
+  v.check(
+    (value) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value),
+    "envVars entries must be valid environment variable names",
+  ),
+);
 
 /**
  * One `envVars` entry. A bare name reads the variable from Codex's own
@@ -15,15 +14,15 @@ const EnvVarNameSchema = z
  * `source = "remote"` reads from the remote executor environment.
  * @see https://learn.chatgpt.com/docs/extend/mcp
  */
-const EnvVarEntrySchema = z.union([
+const EnvVarEntrySchema = v.union([
   EnvVarNameSchema,
   // Strict, unlike the loose objects elsewhere in this file: upstream's
   // `McpServerEnvVar` denies unknown fields, so one stray key here
   // makes Codex reject the whole `config.toml` — every MCP server with it, not
   // just this entry. Failing on the rulesync side names the offending file.
-  z.strictObject({
+  v.strictObject({
     name: EnvVarNameSchema,
-    source: z.optional(z.enum(["local", "remote"])),
+    source: v.optional(v.picklist(["local", "remote"])),
   }),
 ]);
 
@@ -34,7 +33,9 @@ const EnvVarEntrySchema = z.union([
  * parse.
  */
 export function isEnvVarEntryArray(value: unknown): value is (string | { name: string })[] {
-  return Array.isArray(value) && value.every((entry) => EnvVarEntrySchema.safeParse(entry).success);
+  return (
+    Array.isArray(value) && value.every((entry) => v.safeParse(EnvVarEntrySchema, entry).success)
+  );
 }
 
 /**
@@ -47,9 +48,9 @@ export function isEnvVarEntryArray(value: unknown): value is (string | { name: s
  * @see https://github.com/openai/codex/blob/rust-v0.161.0/codex-rs/config/src/mcp_types.rs
  * @see https://learn.chatgpt.com/docs/config-file/config-reference
  */
-const CodexcliMcpToolConfigSchema = z.looseObject({
-  approval_mode: z.optional(z.enum(["auto", "prompt", "writes", "approve"])),
-  output_token_limit: z.optional(z.int().check(z.positive())),
+const CodexcliMcpToolConfigSchema = v.looseObject({
+  approval_mode: v.optional(v.picklist(["auto", "prompt", "writes", "approve"])),
+  output_token_limit: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
 });
 
 /**
@@ -57,35 +58,35 @@ const CodexcliMcpToolConfigSchema = z.looseObject({
  * directions by the codex adapter, like {@link isEnvVarEntryArray}.
  */
 export function isCodexcliToolConfig(value: unknown): value is Record<string, unknown> {
-  return CodexcliMcpToolConfigSchema.safeParse(value).success;
+  return v.safeParse(CodexcliMcpToolConfigSchema, value).success;
 }
 
 // Crush's `MCPChannelReply` (v0.97.0): Go decodes it into a typed struct, so
 // a malformed value (a route that is not an object, or one without `tool`)
 // would fail the whole crush.json load rather than just this server.
 // https://github.com/charmbracelet/crush/blob/v0.98.1/internal/config/config.go
-const CrushChannelReplyRouteSchema = z.looseObject({
-  tool: z.string(),
-  target_param: z.optional(z.string()),
-  target_meta: z.optional(z.string()),
+const CrushChannelReplyRouteSchema = v.looseObject({
+  tool: v.string(),
+  target_param: v.optional(v.string()),
+  target_meta: v.optional(v.string()),
 });
-export const CrushChannelReplySchema = z.looseObject({
-  user: z.optional(CrushChannelReplyRouteSchema),
-  group: z.optional(CrushChannelReplyRouteSchema),
-  message_param: z.optional(z.string()),
-  suppress_tools: z.optional(z.array(z.string())),
+export const CrushChannelReplySchema = v.looseObject({
+  user: v.optional(CrushChannelReplyRouteSchema),
+  group: v.optional(CrushChannelReplyRouteSchema),
+  message_param: v.optional(v.string()),
+  suppress_tools: v.optional(v.array(v.string())),
 });
 
-export const McpServerSchema = z.looseObject({
+export const McpServerSchema = v.looseObject({
   // `streamable-http` is the MCP spec's transport name and an accepted alias for
   // `http` (Claude Code), so configs copied from server docs work unchanged.
   // `ws` is Claude Code's WebSocket transport (same url/headers/timeout fields as http).
-  type: z.optional(z.enum(["local", "stdio", "sse", "http", "ws", "streamable-http"])),
-  command: z.optional(z.union([z.string(), z.array(z.string())])),
-  args: z.optional(z.array(z.string())),
-  url: z.optional(z.string()),
-  httpUrl: z.optional(z.string()),
-  env: z.optional(z.record(z.string(), z.string())),
+  type: v.optional(v.picklist(["local", "stdio", "sse", "http", "ws", "streamable-http"])),
+  command: v.optional(v.union([v.string(), v.array(v.string())])),
+  args: v.optional(v.array(v.string())),
+  url: v.optional(v.string()),
+  httpUrl: v.optional(v.string()),
+  env: v.optional(v.record(v.string(), v.string())),
   // Codex CLI-specific: list of shell env var names that codex should pass
   // through from the user's environment to the MCP server process.
   // Distinct from `env` (a literal name→value map): `envVars` is a list of
@@ -95,7 +96,7 @@ export const McpServerSchema = z.looseObject({
   // `enabledTools`→`enabled_tools` precedent in `codexcli-mcp.ts`).
   // Stripped by `RulesyncMcp.getMcpServers()` so it does not leak into
   // other tools' configs.
-  envVars: z.optional(z.array(EnvVarEntrySchema)),
+  envVars: v.optional(v.array(EnvVarEntrySchema)),
   // Codex CLI-specific: the id of the environment Codex starts (stdio) or
   // connects to (url) the server through — `local` by default, or a
   // registered executor id such as `remote`. Kept as a plain string because
@@ -103,7 +104,7 @@ export const McpServerSchema = z.looseObject({
   // (Codex renamed it from `experimental_environment`, which it no longer
   // reads) and stripped by `RulesyncMcp.getMcpServers()`, like `envVars`.
   // https://learn.chatgpt.com/docs/extend/mcp
-  experimentalEnvironment: z.optional(z.string()),
+  experimentalEnvironment: v.optional(v.string()),
   // Codex CLI-specific: per-tool settings keyed by tool name, written as
   // Codex's `[mcp_servers.<name>.tools.<tool>]` tables. Namespaced because the
   // canonical `tools` is a string array, while Codex reads `tools` as this
@@ -111,24 +112,24 @@ export const McpServerSchema = z.looseObject({
   // `RulesyncMcp.getMcpServers()` so it does not leak into other tools'
   // configs, like `envVars`.
   // https://learn.chatgpt.com/docs/config-file/config-reference
-  codexcliTools: z.optional(z.record(z.string(), CodexcliMcpToolConfigSchema)),
-  disabled: z.optional(z.boolean()),
-  networkTimeout: z.optional(z.number()),
-  timeout: z.optional(z.number()),
-  trust: z.optional(z.boolean()),
-  cwd: z.optional(z.string()),
-  transport: z.optional(z.enum(["local", "stdio", "sse", "http", "ws", "streamable-http"])),
-  alwaysAllow: z.optional(z.array(z.string())),
-  tools: z.optional(z.array(z.string())),
+  codexcliTools: v.optional(v.record(v.string(), CodexcliMcpToolConfigSchema)),
+  disabled: v.optional(v.boolean()),
+  networkTimeout: v.optional(v.number()),
+  timeout: v.optional(v.number()),
+  trust: v.optional(v.boolean()),
+  cwd: v.optional(v.string()),
+  transport: v.optional(v.picklist(["local", "stdio", "sse", "http", "ws", "streamable-http"])),
+  alwaysAllow: v.optional(v.array(v.string())),
+  tools: v.optional(v.array(v.string())),
   // Kiro authoring keys, translated by `kiro-mcp.ts` onto the fields Kiro reads
   // (`autoApprove` / `disabledTools`). https://kiro.dev/docs/mcp/configuration/
-  kiroAutoApprove: z.optional(z.array(z.string())),
+  kiroAutoApprove: v.optional(v.array(v.string())),
   // Prefer the canonical `disabledTools` below. `disabledTools` is the only
   // block list Kiro reads, so `kiroAutoBlock` is a redundant spelling of it with
   // no import counterpart: a Kiro config imported after a generate comes back as
   // canonical `disabledTools`, which then also reaches the other targets that
   // support it. Authoring `disabledTools` directly makes that scope explicit.
-  kiroAutoBlock: z.optional(z.array(z.string())),
+  kiroAutoBlock: v.optional(v.array(v.string())),
   // Muse Code-specific: `required` (Muse Code's default) aborts the whole run
   // when the server fails to start, `optional` makes Muse Code skip it with a
   // warning. Emitted as `mode` by `musecode-mcp.ts` and stripped by
@@ -138,7 +139,7 @@ export const McpServerSchema = z.looseObject({
   // decides abort-vs-skip, so a value Muse Code does not recognize is the one
   // case where naming the file that holds the typo beats passing it along.
   // https://dev.meta.ai/docs/muse-code/extending.md
-  musecodeMode: z.optional(z.enum(["required", "optional"])),
+  musecodeMode: v.optional(v.picklist(["required", "optional"])),
   // Rovo Dev-specific: decides whether this server's initialization-response
   // instructions join the agent's system prompt. A tri-state: absent or `true`
   // surfaces them, `false` suppresses them. Atlassian inverted this default on
@@ -150,7 +151,7 @@ export const McpServerSchema = z.looseObject({
   // text joins the model's prompt, so it must not reach a tool the author was
   // not writing about.
   // https://support.atlassian.com/rovo/docs/connect-to-an-mcp-server-in-rovo-dev-cli/
-  rovodevEnableInstructions: z.optional(z.boolean()),
+  rovodevEnableInstructions: v.optional(v.boolean()),
   // Crush-specific: the OAuth 2.1 flow Crush runs for an HTTP server
   // (`oauth`, `oauth_client_id`, `oauth_client_secret`, `oauth_callback_port`)
   // its `sessionless` marker for a server that issues no `Mcp-Session-Id`,
@@ -162,13 +163,13 @@ export const McpServerSchema = z.looseObject({
   // Namespaced because the canonical `oauth` key already carries Claude
   // Code's `{ clientId }` object, which Codex CLI reads.
   // https://github.com/charmbracelet/crush/blob/main/internal/config/config.go
-  crushOauth: z.optional(z.boolean()),
-  crushOauthClientId: z.optional(z.string()),
-  crushOauthClientSecret: z.optional(z.string()),
-  crushOauthCallbackPort: z.optional(z.int()),
-  crushSessionless: z.optional(z.boolean()),
-  crushChannelEnabled: z.optional(z.boolean()),
-  crushChannelReply: z.optional(CrushChannelReplySchema),
+  crushOauth: v.optional(v.boolean()),
+  crushOauthClientId: v.optional(v.string()),
+  crushOauthClientSecret: v.optional(v.string()),
+  crushOauthCallbackPort: v.optional(v.pipe(v.number(), v.safeInteger())),
+  crushSessionless: v.optional(v.boolean()),
+  crushChannelEnabled: v.optional(v.boolean()),
+  crushChannelReply: v.optional(CrushChannelReplySchema),
   // ZCode-specific: the per-server `oauth` ZCode runs for an http/sse server,
   // `{ type: "client_credentials", clientId, clientSecret, clientName?, scope? }`
   // or `{ type: "authorization_code", clientId?, clientSecret?, clientName?,
@@ -179,11 +180,11 @@ export const McpServerSchema = z.looseObject({
   // canonical `oauth` key already carries Claude Code's `{ clientId }` object.
   // Any object is accepted here: `zcode-mcp.ts` drops one that names no ZCode
   // flow with a warning instead of failing the whole file.
-  zcodeOauth: z.optional(z.looseObject({})),
+  zcodeOauth: v.optional(v.looseObject({})),
   // Zero-specific: the per-server `oauth` block of `.zero/config.json`. Written
   // as `oauth` by `zero-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`,
   // like `zcodeOauth`, so it never reaches another tool's config.
-  zeroOauth: z.optional(z.looseObject({})),
+  zeroOauth: v.optional(v.looseObject({})),
   // Factory Droid-specific: the per-server `oauth` overrides of
   // `.factory/mcp.json` (`scopes`, `resource`, `authorizationServerIssuer`,
   // `clientId`, `clientSecret`, `clientMetadataUrl`, `tokenEndpointAuthMethod`,
@@ -191,7 +192,7 @@ export const McpServerSchema = z.looseObject({
   // `RulesyncMcp.getMcpServers()`, like `zeroOauth`: it may carry a client
   // secret, and its fields differ from Claude Code's canonical `oauth` shape.
   // https://docs.factory.com/harness/mcp
-  factorydroidOauth: z.optional(z.looseObject({})),
+  factorydroidOauth: v.optional(v.looseObject({})),
   // DeepSeek Harness-specific: the per-server `oauth` object of a
   // `@deepseek-ai/dsh-mcp-client` Streamable HTTP row (`credentialKey`,
   // `clientId`, `scope`, `requestTimeoutMs`, `authorizationTimeoutMs`).
@@ -199,7 +200,7 @@ export const McpServerSchema = z.looseObject({
   // `RulesyncMcp.getMcpServers()`, like `zcodeOauth`: the canonical `oauth`
   // key already carries Claude Code's `{ clientId }` object.
   // https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md#oauth
-  dshOauth: z.optional(z.looseObject({})),
+  dshOauth: v.optional(v.looseObject({})),
   // GitHub Copilot CLI-specific: the OAuth fields of a remote server with no
   // canonical counterpart — `oauthPublicClient` (`false` for a confidential
   // client) and `oauthGrantType` (`"authorization_code"` or
@@ -208,15 +209,14 @@ export const McpServerSchema = z.looseObject({
   // spellings, like the `crush*` OAuth keys, so they never reach another
   // tool's config. Strict like those: a value of the wrong type, or a blank
   // grant type, rejects the source file. The blank check is a refinement rather
-  // than `z.trim()`, so the generator, which parses servers through this
+  // than `v.trim()`, so the generator, which parses servers through this
   // schema, writes the value as authored.
   // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
-  copilotcliOauthPublicClient: z.optional(z.boolean()),
-  copilotcliOauthGrantType: z.optional(
-    z.string().check(
-      z.refine((value) => value.trim() !== "", {
-        message: "copilotcliOauthGrantType must not be blank",
-      }),
+  copilotcliOauthPublicClient: v.optional(v.boolean()),
+  copilotcliOauthGrantType: v.optional(
+    v.pipe(
+      v.string(),
+      v.check((value) => value.trim() !== "", "copilotcliOauthGrantType must not be blank"),
     ),
   ),
   // GitHub Copilot CLI-specific: `oidc`, which enables OIDC token injection.
@@ -227,15 +227,15 @@ export const McpServerSchema = z.looseObject({
   // `copilotcli-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()` together
   // with the raw spelling, like `copilotcliOauthPublicClient`.
   // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
-  copilotcliOidc: z.optional(z.boolean()),
+  copilotcliOidc: v.optional(v.boolean()),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like
   // `envVars`: the key is an approval decision only Pool reads, and a bare
   // `allow` would otherwise be copied verbatim into every other tool's config.
   // https://docs.poolside.ai/settings-file-reference
-  poolAllow: z.optional(z.array(z.string())),
-  headers: z.optional(z.record(z.string(), z.string())),
+  poolAllow: v.optional(v.array(v.string())),
+  headers: v.optional(v.record(v.string(), v.string())),
   /**
    * The canonical per-server tool allowlist.
    *
@@ -256,13 +256,13 @@ export const McpServerSchema = z.looseObject({
    *   `codexcli-mcp.ts`, where Codex reads it as a per-tool approval table;
    *   that table is authored through the namespaced `codexcliTools` instead).
    */
-  enabledTools: z.optional(z.array(z.string())),
-  disabledTools: z.optional(z.array(z.string())),
+  enabledTools: v.optional(v.array(v.string())),
+  disabledTools: v.optional(v.array(v.string())),
 });
 
-const McpServersSchema = z.record(z.string(), McpServerSchema);
-export type McpServers = z.infer<typeof McpServersSchema>;
-export type McpServer = z.infer<typeof McpServerSchema>;
+const McpServersSchema = v.record(v.string(), McpServerSchema);
+export type McpServers = v.InferOutput<typeof McpServersSchema>;
+export type McpServer = v.InferOutput<typeof McpServerSchema>;
 
 /**
  * Loose guard for `mcpServers` values from parsed JSON: a non-null plain object.

@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AMP_CHECKS_GLOBAL_DIR, AMP_CHECKS_PROJECT_DIR } from "../../constants/amp-paths.js";
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCheck, RulesyncCheckFrontmatter } from "./rulesync-check.js";
 import {
   ToolCheck,
@@ -22,18 +21,18 @@ import {
   ToolCheckSettablePaths,
 } from "./tool-check.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
+// looseObject preserves unknown keys during parsing
 // so unknown Amp-specific keys survive a generate/import round-trip.
 // `severity-default` is bounded and documented, so a strict enum is appropriate.
 // @see https://ampcode.com/docs/review
-export const AmpCheckFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  "severity-default": z.optional(z.enum(["low", "medium", "high", "critical"])),
-  tools: z.optional(z.array(z.string())),
+export const AmpCheckFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  "severity-default": v.optional(v.picklist(["low", "medium", "high", "critical"])),
+  tools: v.optional(v.array(v.string())),
 });
 
-export type AmpCheckFrontmatter = z.infer<typeof AmpCheckFrontmatterSchema>;
+export type AmpCheckFrontmatter = v.InferOutput<typeof AmpCheckFrontmatterSchema>;
 
 type AmpCheckParams = {
   frontmatter: AmpCheckFrontmatter;
@@ -62,7 +61,10 @@ export class AmpCheck extends ToolCheck {
   constructor({ frontmatter, body, fileContent, ...rest }: AmpCheckParams) {
     // Set properties before calling super to ensure they're available for validation
     if (rest.validate !== false) {
-      const result = (new.target as typeof AmpCheck).getFrontmatterSchema().safeParse(frontmatter);
+      const result = v.safeParse(
+        (new.target as typeof AmpCheck).getFrontmatterSchema(),
+        frontmatter,
+      );
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -90,7 +92,7 @@ export class AmpCheck extends ToolCheck {
   }
 
   /** The frontmatter schema a check file of this tool is validated against. */
-  protected static getFrontmatterSchema(): z.ZodMiniType<AmpCheckFrontmatter> {
+  protected static getFrontmatterSchema(): v.GenericSchema<unknown, AmpCheckFrontmatter> {
     return AmpCheckFrontmatterSchema;
   }
 
@@ -201,7 +203,7 @@ export class AmpCheck extends ToolCheck {
       ...toolSection,
     };
 
-    const result = this.getFrontmatterSchema().safeParse(rawAmpFrontmatter);
+    const result = v.safeParse(this.getFrontmatterSchema(), rawAmpFrontmatter);
     if (!result.success) {
       throw new Error(
         `Invalid ${toolTarget} check frontmatter in ${relativeFilePath}: ${formatError(result.error)}`,
@@ -257,7 +259,7 @@ export class AmpCheck extends ToolCheck {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = this.getFrontmatterSchema().safeParse(frontmatter);
+    const result = v.safeParse(this.getFrontmatterSchema(), frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

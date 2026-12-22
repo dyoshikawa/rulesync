@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type {
@@ -15,6 +13,7 @@ import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -37,17 +36,17 @@ import {
  * entries like `Bash(<pattern>)`, `Read(<pattern>)`, etc.
  */
 
-const QwenSettingsPermissionsSchema = z.looseObject({
-  allow: z.optional(z.array(z.string())),
-  ask: z.optional(z.array(z.string())),
-  deny: z.optional(z.array(z.string())),
+const QwenSettingsPermissionsSchema = v.looseObject({
+  allow: v.optional(v.array(v.string())),
+  ask: v.optional(v.array(v.string())),
+  deny: v.optional(v.array(v.string())),
 });
 
-const QwenSettingsSchema = z.looseObject({
-  permissions: z.optional(QwenSettingsPermissionsSchema),
+const QwenSettingsSchema = v.looseObject({
+  permissions: v.optional(QwenSettingsPermissionsSchema),
 });
 
-type QwenSettings = z.infer<typeof QwenSettingsSchema>;
+type QwenSettings = v.InferOutput<typeof QwenSettingsSchema>;
 
 // Shared fallback logger used by the importing direction (toRulesyncPermissions), where the
 // instance method has no `logger` parameter. The exporting direction (fromRulesyncPermissions)
@@ -259,7 +258,7 @@ const QWEN_OVERRIDE_GENERAL_KEYS = ["outputStyle"] as const;
  *   settles how much the agent may do on its own for every project on the
  *   machine, which is worth naming even though no scope forbids it.
  * - `unmodeled` — the fallback for any other key the override carries. The
- *   `tools`/`security`/`skills`/`general` schemas are `z.looseObject`s so a key Qwen Code adds
+ *   `tools`/`security`/`skills`/`general` schemas are `v.looseObject`s so a key Qwen Code adds
  *   works before rulesync knows about it, and some of those keys are as
  *   powerful as the modeled ones (`tools.discoveryCommand`, for instance, is
  *   spawned at startup). Rulesync cannot describe what it does not model, so it
@@ -666,7 +665,7 @@ function autonomyProjectNote({
 
 /**
  * Quote a `group.key` pair for a warning. The key goes through the same quoting
- * a value does, because it is one: the override's groups are `z.looseObject`s,
+ * a value does, because it is one: the override's groups are `v.looseObject`s,
  * so a key the scope gate names may have been written by whoever authored the
  * `.rulesync/permissions.jsonc` rather than chosen from a list rulesync knows.
  * Serializing it — rather than wrapping it in quotes of our own — is what keeps
@@ -720,7 +719,7 @@ function sameSettingsValue(a: unknown, b: unknown): boolean {
  * machine. So the new value is named alongside the one it replaces, exactly as
  * the deepagents startup override announces its own relaxations. Every key the
  * override writes is announced, not only the ones with a scope rule — the
- * groups are `z.looseObject`s, so an unmodeled key falls back to the
+ * groups are `v.looseObject`s, so an unmodeled key falls back to the
  * `unmodeled` rule rather than slipping past the gate that the modeled ones
  * pass through.
  */
@@ -928,7 +927,7 @@ export class QwencodePermissions extends ToolPermissions {
     let settings: QwenSettings;
     try {
       const parsed = JSON.parse(existingContent);
-      const result = QwenSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -1065,7 +1064,7 @@ export class QwencodePermissions extends ToolPermissions {
     let settings: QwenSettings;
     try {
       const parsed = JSON.parse(this.getFileContent());
-      const result = QwenSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -1129,7 +1128,7 @@ export class QwencodePermissions extends ToolPermissions {
     // pipeline.
     try {
       const parsed = JSON.parse(this.fileContent || "{}");
-      const result = QwenSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };
       }

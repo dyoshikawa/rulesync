@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CODEWHALE_COMMANDS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
@@ -9,6 +7,7 @@ import { readFileContent } from "../../utils/file.js";
 import { validateFrontmatterSchema } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -39,12 +38,12 @@ import {
  * @see https://github.com/Hmbown/Codewhale/blob/main/crates/tui/src/commands/user_commands.rs
  * @see https://github.com/Hmbown/Codewhale/blob/main/crates/tui/src/commands/user_registry.rs
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const CodewhaleCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const CodewhaleCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
 });
 
-export type CodewhaleCommandFrontmatter = z.infer<typeof CodewhaleCommandFrontmatterSchema>;
+export type CodewhaleCommandFrontmatter = v.InferOutput<typeof CodewhaleCommandFrontmatterSchema>;
 
 export type CodewhaleCommandParams = {
   frontmatter: CodewhaleCommandFrontmatter;
@@ -326,7 +325,7 @@ export class CodewhaleCommand extends ToolCommand {
   constructor({ frontmatter, body, ...rest }: CodewhaleCommandParams) {
     // Validate frontmatter before calling super to avoid validation order issues
     if (rest.validate) {
-      const result = CodewhaleCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CodewhaleCommandFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -452,7 +451,7 @@ export class CodewhaleCommand extends ToolCommand {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseCodewhaleCommandFile(fileContent);
 
-    const result = CodewhaleCommandFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CodewhaleCommandFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

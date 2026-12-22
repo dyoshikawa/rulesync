@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
 import { convertFromTool, type ConvertResult } from "../lib/convert.js";
@@ -8,6 +6,7 @@ import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
+import * as v from "../utils/valibot.js";
 import { runMcpOperation } from "./command-runner.js";
 import { assertOutputRootsOutsideRulesyncDir } from "./path-options.js";
 import { type McpResultCounts, type McpWarnings, warningsField } from "./types.js";
@@ -22,15 +21,15 @@ import { type McpResultCounts, type McpWarnings, warningsField } from "./types.j
  * this schema: conversion always reads and writes under process.cwd() (or the
  * home directory with `global`).
  */
-export const convertOptionsSchema = z.object({
-  from: z.string(),
-  to: z.array(z.string()),
-  features: z.optional(z.array(z.string())),
-  global: z.optional(z.boolean()),
-  dryRun: z.optional(z.boolean()),
+export const convertOptionsSchema = v.object({
+  from: v.string(),
+  to: v.array(v.string()),
+  features: v.optional(v.array(v.string())),
+  global: v.optional(v.boolean()),
+  dryRun: v.optional(v.boolean()),
 });
 
-export type ConvertOptions = z.infer<typeof convertOptionsSchema>;
+export type ConvertOptions = v.InferOutput<typeof convertOptionsSchema>;
 
 export type McpConvertResult = {
   success: boolean;
@@ -46,7 +45,7 @@ export type McpConvertResult = {
 } & McpWarnings;
 
 function parseToolTarget(value: string, label: string): ToolTarget {
-  const result = ToolTargetSchema.safeParse(resolveToolTargetAlias({ name: value }));
+  const result = v.safeParse(ToolTargetSchema, resolveToolTargetAlias({ name: value }));
   if (!result.success) {
     throw new Error(
       `Invalid ${label} tool '${value}'. Must be one of: ${ALL_TOOL_TARGETS.join(", ")}`,

@@ -6,6 +6,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { OpenCodeCommand, OpenCodeCommandFrontmatterSchema } from "./opencode-command.js";
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
 
@@ -65,19 +66,21 @@ describe("OpenCodeCommand", () => {
 
   it("should type the variant field", () => {
     expect(
-      OpenCodeCommandFrontmatterSchema.safeParse({ description: "Cmd", variant: "high" }).success,
+      v.safeParse(OpenCodeCommandFrontmatterSchema, { description: "Cmd", variant: "high" })
+        .success,
     ).toBe(true);
     expect(
-      OpenCodeCommandFrontmatterSchema.safeParse({ description: "Cmd", variant: 1 }).success,
+      v.safeParse(OpenCodeCommandFrontmatterSchema, { description: "Cmd", variant: 1 }).success,
     ).toBe(false);
   });
 
   it("should type the subagent field", () => {
     expect(
-      OpenCodeCommandFrontmatterSchema.safeParse({ description: "Cmd", subagent: true }).success,
+      v.safeParse(OpenCodeCommandFrontmatterSchema, { description: "Cmd", subagent: true }).success,
     ).toBe(true);
     expect(
-      OpenCodeCommandFrontmatterSchema.safeParse({ description: "Cmd", subagent: "yes" }).success,
+      v.safeParse(OpenCodeCommandFrontmatterSchema, { description: "Cmd", subagent: "yes" })
+        .success,
     ).toBe(false);
   });
 
@@ -215,7 +218,7 @@ describe("OpenCodeCommand", () => {
       });
 
       expect(command).toBeInstanceOf(OpenCodeCommand);
-      expect(OpenCodeCommandFrontmatterSchema.safeParse(command.getFrontmatter()).success).toBe(
+      expect(v.safeParse(OpenCodeCommandFrontmatterSchema, command.getFrontmatter()).success).toBe(
         true,
       );
       expect(command.getBody()).toBe("Check @src/components/Button.tsx");

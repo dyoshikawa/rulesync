@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   OPENBITFUN_AGENTS_DIR_PATH,
   openbitfunGlobalAgentsDir,
@@ -17,6 +15,7 @@ import {
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOpenbitfunXdgOverride } from "../../utils/openbitfun.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -40,17 +39,19 @@ const OPENBITFUN_SUBAGENT_KIND = "subagent";
  *
  * @see https://github.com/openBitFun/OpenBitFun/blob/main/src/crates/execution/agent-runtime/src/custom_agent.rs
  */
-const OpenbitfunSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  kind: z.optional(z.enum(["mode", "subagent"])),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  model: z.optional(z.string()),
-  readonly: z.optional(z.boolean()),
-  review: z.optional(z.boolean()),
+const OpenbitfunSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  kind: v.optional(v.picklist(["mode", "subagent"])),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  model: v.optional(v.string()),
+  readonly: v.optional(v.boolean()),
+  review: v.optional(v.boolean()),
 });
 
-export type OpenbitfunSubagentFrontmatter = z.infer<typeof OpenbitfunSubagentFrontmatterSchema>;
+export type OpenbitfunSubagentFrontmatter = v.InferOutput<
+  typeof OpenbitfunSubagentFrontmatterSchema
+>;
 
 export type OpenbitfunSubagentParams = {
   frontmatter: OpenbitfunSubagentFrontmatter;
@@ -77,7 +78,7 @@ export class OpenbitfunSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: OpenbitfunSubagentParams) {
     if (rest.validate !== false) {
-      const result = OpenbitfunSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(OpenbitfunSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -226,7 +227,7 @@ export class OpenbitfunSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = OpenbitfunSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(OpenbitfunSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

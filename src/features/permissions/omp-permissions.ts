@@ -22,6 +22,7 @@ import {
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -913,7 +914,7 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
   const restrictedFolders = importRestrictedFolders(tools[RESTRICTED_FOLDERS_KEY]);
   // Carried only in a shape the override accepts, so a malformed block is not
   // imported into an invalid permissions file.
-  const toolInterceptor = OmpToolInterceptorSchema.safeParse(config[TOOL_INTERCEPTOR_KEY]);
+  const toolInterceptor = v.safeParse(OmpToolInterceptorSchema, config[TOOL_INTERCEPTOR_KEY]);
   const omp: OmpPermissionsOverride = {
     // oh-my-pi matches the mode exactly and falls back to `yolo` otherwise, so
     // only a value it honors is carried into the override.

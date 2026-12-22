@@ -1,10 +1,9 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { KIRO_SKILLS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveStandardSkillFields } from "./skills-utils.js";
 import {
@@ -15,19 +14,19 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const KiroSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const KiroSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Kiro's remaining documented SKILL.md fields. `compatibility` is a free-form
   // string in the Agent Skills spec Kiro defers to; the object form stays
   // accepted for back-compat with existing rulesync skill files.
   // https://kiro.dev/docs/skills/
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-type KiroSkillFrontmatter = z.infer<typeof KiroSkillFrontmatterSchema>;
+type KiroSkillFrontmatter = v.InferOutput<typeof KiroSkillFrontmatterSchema>;
 
 type KiroSkillParams = {
   outputRoot?: string;
@@ -92,7 +91,7 @@ export class KiroSkill extends ToolSkill {
   }
 
   getFrontmatter(): KiroSkillFrontmatter {
-    const result = KiroSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(KiroSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

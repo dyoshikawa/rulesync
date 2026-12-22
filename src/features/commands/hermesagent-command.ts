@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   HERMESAGENT_CONFIG_FILE_PATH,
   HERMESAGENT_GLOBAL_DIR,
@@ -36,6 +34,7 @@ import {
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
 import { getPreviewWrite, recordPreviewWrite } from "../../utils/preview-write-overlay.js";
+import * as v from "../../utils/valibot.js";
 import {
   getHermesPluginDisabledConfigContent,
   getHermesPluginEnabledConfigContent,
@@ -56,13 +55,13 @@ import {
   type ToolCommandFromRulesyncCommandParams,
 } from "./tool-command.js";
 
-const HermesCommandSpecSchema = z.object({
-  slug: z.string(),
-  description: z.string(),
-  prompt: z.string(),
+const HermesCommandSpecSchema = v.object({
+  slug: v.string(),
+  description: v.string(),
+  prompt: v.string(),
 });
 
-type HermesCommandSpec = z.infer<typeof HermesCommandSpecSchema>;
+type HermesCommandSpec = v.InferOutput<typeof HermesCommandSpecSchema>;
 
 function getPluginManifestContent(): string {
   return [
@@ -525,7 +524,7 @@ export class HermesagentCommand extends ToolCommand {
 
   validate(): ValidationResult {
     try {
-      const result = HermesCommandSpecSchema.safeParse(JSON.parse(this.fileContent));
+      const result = v.safeParse(HermesCommandSpecSchema, JSON.parse(this.fileContent));
       if (result.success) return { success: true, error: null };
       return { success: false, error: result.error };
     } catch (error) {
@@ -534,7 +533,7 @@ export class HermesagentCommand extends ToolCommand {
   }
 
   toRulesyncCommand(): RulesyncCommand {
-    const spec = HermesCommandSpecSchema.parse(JSON.parse(this.fileContent));
+    const spec = v.parse(HermesCommandSpecSchema, JSON.parse(this.fileContent));
     return new RulesyncCommand({
       relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
       relativeFilePath: `${spec.slug}.md`,

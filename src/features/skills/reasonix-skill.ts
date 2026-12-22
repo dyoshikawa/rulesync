@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   REASONIX_MANUAL_INVOCATION,
@@ -11,6 +9,7 @@ import {
 import { ValidationResult } from "../../types/ai-dir.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatterWithYamlRepair } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
 import {
@@ -45,15 +44,15 @@ import {
 // so an imported file carrying extra keys still parses.
 // https://github.com/esengine/DeepSeek-Reasonix/blob/v2.31.0/internal/ext/skill/invocation_flags.go
 // https://github.com/esengine/DeepSeek-Reasonix/blob/v1.39.8/internal/skill/skill.go
-const ReasonixSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  invocation: z.optional(z.unknown()),
-  "disable-model-invocation": z.optional(z.unknown()),
-  "user-invocable": z.optional(z.unknown()),
+const ReasonixSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  invocation: v.optional(v.unknown()),
+  "disable-model-invocation": v.optional(v.unknown()),
+  "user-invocable": v.optional(v.unknown()),
 });
 
-export type ReasonixSkillFrontmatter = z.infer<typeof ReasonixSkillFrontmatterSchema>;
+export type ReasonixSkillFrontmatter = v.InferOutput<typeof ReasonixSkillFrontmatterSchema>;
 
 export type ReasonixSkillParams = {
   outputRoot?: string;
@@ -117,7 +116,7 @@ export class ReasonixSkill extends ToolSkill {
   }
 
   getFrontmatter(): ReasonixSkillFrontmatter {
-    return ReasonixSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(ReasonixSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

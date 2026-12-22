@@ -1088,7 +1088,7 @@ describe("PermissionsConfigSchema tool keys", () => {
         ),
       ),
     ].toSorted();
-    const actual = Object.keys(PermissionsConfigSchema.shape)
+    const actual = Object.keys(PermissionsConfigSchema.entries)
       .filter((key) => key !== "permission")
       .toSorted();
 

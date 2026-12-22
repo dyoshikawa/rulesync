@@ -10,6 +10,7 @@ import { formatError } from "../../utils/error.js";
 import { findFilesByGlobs, readFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { AntigravityIdeSkill } from "../skills/antigravity-ide-skill.js";
 import { AntigravityCommandFrontmatterSchema } from "./antigravity-command.js";
 import { AntigravitySharedCommand } from "./antigravity-shared-command.js";
@@ -67,7 +68,7 @@ export class AntigravityIdeCommand extends AntigravitySharedCommand {
       filePaths.map(async (filePath) => {
         const fileContent = await readFileContent(filePath);
         const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
-        const result = AntigravityCommandFrontmatterSchema.safeParse(frontmatter);
+        const result = v.safeParse(AntigravityCommandFrontmatterSchema, frontmatter);
         if (!result.success) {
           logger?.warn(`Skipping ${filePath}: invalid frontmatter (${formatError(result.error)}).`);
           return undefined;

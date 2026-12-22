@@ -3730,9 +3730,7 @@ describe("OpencodeMcp", () => {
         JSON.stringify({ mcp: { servers: { a: "not a server" } } }),
       );
 
-      await expect(OpencodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-        /"path": \[\s*"mcp",\s*"a"\s*\]/,
-      );
+      await expect(OpencodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(/^mcp\.a: /);
     });
 
     it("should pass oauth: false through", () => {
@@ -3862,9 +3860,7 @@ describe("OpencodeMcp", () => {
     ])("should reject %s on import", async (_label, servers) => {
       await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ mcp: { servers } }));
 
-      await expect(OpencodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-        /"path": \[\s*"mcp",\s*"a"\s*\]/,
-      );
+      await expect(OpencodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(/^mcp\.a: /);
     });
 
     it("should still accept a toggle carrying both enabled and disabled", async () => {

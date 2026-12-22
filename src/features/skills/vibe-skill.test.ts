@@ -7,6 +7,7 @@ import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-path
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 import { VibeSkill, VibeSkillFrontmatterSchema } from "./vibe-skill.js";
 
@@ -25,7 +26,7 @@ describe("VibeSkill", () => {
   });
 
   it("should validate Vibe skill frontmatter fields", () => {
-    const result = VibeSkillFrontmatterSchema.parse({
+    const result = v.parse(VibeSkillFrontmatterSchema, {
       name: "review",
       description: "Review changes",
       license: "MIT",
@@ -348,7 +349,7 @@ Body`,
     });
 
     it("should reject a non-boolean value", () => {
-      const result = VibeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(VibeSkillFrontmatterSchema, {
         name: "explicit-only",
         description: "Explicit-only skill",
         "disable-model-invocation": "yes",

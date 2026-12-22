@@ -10,6 +10,7 @@ import {
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 import { WarpSkill, WarpSkillFrontmatter, WarpSkillFrontmatterSchema } from "./warp-skill.js";
 
@@ -500,12 +501,12 @@ Shared skill body.`;
         description: "Test description",
       };
 
-      expect(WarpSkillFrontmatterSchema.safeParse(validFrontmatter).success).toBe(true);
-      expect(WarpSkillFrontmatterSchema.safeParse({}).success).toBe(true);
-      expect(WarpSkillFrontmatterSchema.safeParse({ name: "x" }).success).toBe(true);
-      expect(WarpSkillFrontmatterSchema.safeParse({ description: "y" }).success).toBe(true);
-      expect(WarpSkillFrontmatterSchema.safeParse({ name: 123 }).success).toBe(false);
-      expect(WarpSkillFrontmatterSchema.safeParse({ description: 123 }).success).toBe(false);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, validFrontmatter).success).toBe(true);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, {}).success).toBe(true);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, { name: "x" }).success).toBe(true);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, { description: "y" }).success).toBe(true);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, { name: 123 }).success).toBe(false);
+      expect(v.safeParse(WarpSkillFrontmatterSchema, { description: 123 }).success).toBe(false);
     });
   });
 
