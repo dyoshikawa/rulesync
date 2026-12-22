@@ -41,3 +41,55 @@ export async function mapWithConcurrency<TItem, TResult>({
 
   return results;
 }
+
+type Waiter = { wake: () => void; next?: Waiter };
+
+/**
+ * Lets at most `limit` callers hold a permit at a time; the others wait and are
+ * served in arrival order. Use it through `withSemaphore`
+ * (`src/lib/github-utils.ts`), which gives the permit back on a throw too.
+ *
+ * The waiters form a linked list because callers queue every file of a fetched
+ * tree at once, and taking the first element off a long array is slow.
+ */
+export class Semaphore {
+  private held = 0;
+  private firstWaiter: Waiter | undefined;
+  private lastWaiter: Waiter | undefined;
+
+  constructor(private readonly limit: number) {}
+
+  /** Take a permit, waiting until one is free. */
+  async acquire(): Promise<void> {
+    if (this.held < this.limit) {
+      this.held += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const waiter: Waiter = { wake: resolve };
+      if (this.lastWaiter === undefined) {
+        this.firstWaiter = waiter;
+      } else {
+        this.lastWaiter.next = waiter;
+      }
+      this.lastWaiter = waiter;
+    });
+  }
+
+  /**
+   * Give a permit back. The longest waiter takes it over, so `held` changes
+   * only when nobody waits. An extra call does not raise the limit.
+   */
+  release(): void {
+    const waiter = this.firstWaiter;
+    if (waiter === undefined) {
+      this.held = Math.max(0, this.held - 1);
+      return;
+    }
+    this.firstWaiter = waiter.next;
+    if (this.firstWaiter === undefined) {
+      this.lastWaiter = undefined;
+    }
+    waiter.wake();
+  }
+}

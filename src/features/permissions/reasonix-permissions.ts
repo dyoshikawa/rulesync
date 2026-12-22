@@ -1,6 +1,5 @@
 import { join, posix, win32 } from "node:path";
 
-import { uniq } from "es-toolkit";
 import * as smolToml from "smol-toml";
 
 import {
@@ -18,6 +17,7 @@ import type {
   PermissionsConfig,
   ReasonixPermissionsOverride,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";

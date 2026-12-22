@@ -1,8 +1,6 @@
 import { lstat, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 
-import { Semaphore } from "es-toolkit/promise";
-
 import { SKILL_FILE_NAME } from "../constants/general.js";
 import {
   FEATURE_SOURCE_TREE_ENTRIES,
@@ -44,6 +42,7 @@ import type {
 } from "../types/fetch.js";
 import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { Semaphore } from "../utils/concurrency.js";
 import { describeConfusableNames, readingFormOf } from "../utils/confusable-names.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";

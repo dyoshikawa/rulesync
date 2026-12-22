@@ -11,6 +11,7 @@ globs: ["**/*.ts"]
   - Not only function arguments, but also class constructor those.
 - If you have to write validation logics, please consider using `zod/mini` to do it actively.
   - `zod/mini` is a subset of `zod` to minimize the bundle size.
+- Do not add a runtime dependency; write the code yourself. See the "Dependency Policy" in `CONTRIBUTING.md`.
 - To import codes, you should always use static imports. You should not use dynamic imports.
   - Because static imports are easier to analyze and optimize by bundlers such as tree-shaking.
 - TypeScript file names should be in kebab-case, even for class implementation files.

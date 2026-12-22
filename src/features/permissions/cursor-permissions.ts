@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   CURSOR_DIR,
   CURSOR_PERMISSIONS_FILE_NAME,
@@ -11,6 +9,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import type { ToolFile } from "../../types/tool-file.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";

@@ -28,7 +28,26 @@ Execute the following in parallel:
 - Call code-reviewer subagent to review the code changes in $target_pr. Pass along the rule that the local branch must not be switched and that diffs must be obtained via `git`/`gh` commands.
 - Call security-reviewer subagent to review the security issues in $target_pr. Pass along the rule that the local branch must not be switched and that diffs must be obtained via `git`/`gh` commands.
 
+Pass the "Dependency Policy Check" section below to both subagents.
+
 Integrate and report the execution results from each subagent. Additionaly, please output PR number in the result so that the user can easily find the PR.
+
+## Dependency Policy Check
+
+Check the PR against the "Dependency Policy" in `CONTRIBUTING.md`, read from `origin/main` rather than from the PR, when it does any of the following:
+
+- changes dependency fields, `scripts` or `pnpm` settings in `package.json`, or `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs` or `patches/`;
+- imports a package not used before, or adds code that downloads and runs one (`npx`, `pnpm dlx`, `curl`);
+- adds or changes an action in `.github/`. Apply `github-actions-security.md` there too.
+
+What to report:
+
+- A new runtime dependency without the maintainer's agreement is a finding of severity `high`, even when its code is clean. Open the issue the PR cites and confirm that a maintainer (a repository owner or member) wrote the agreement; the PR's own claim is not enough. A maintainer's own PR needs the reasons in its description instead. Name the packages it adds, transitive ones included, and say what our own implementation would take.
+- These count as a new dependency, not as a version update: a specifier, `overrides` or `catalog` entry, or lockfile resolution that points to another package (`npm:` alias), a git or tarball URL, or another registry; a package bundled into `dist`, including a `devDependency` that non-test code under `src/` imports; a library's source copied into the repository.
+- Allowing a build script, or weakening `minimumReleaseAge` or the registry setting, is `high` unless a maintainer agreed to it.
+- A new `devDependency` that is new or little used is `mid`.
+- Code that replaces a library must keep generated output and safety checks the same. Ask for the comparison if the PR does not show one.
+- A routine version update of a package already in use, from the same source, needs no agreement. Report as `low` any package it adds to the production install (`pnpm ls --prod --depth Infinity`).
 
 ## Reporting Rules
 

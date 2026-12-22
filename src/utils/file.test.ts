@@ -2930,7 +2930,7 @@ describe("file utilities", () => {
 
     describe("mixed formats", () => {
       it("should handle mixed case and underscores", () => {
-        // es-toolkit's kebabCase adds hyphens before numbers
+        // kebabCase adds hyphens before numbers
         expect(toKebabCaseFilename("API_Guide_v2.md")).toBe("api-guide-v-2.md");
         expect(toKebabCaseFilename("My_CodingStyle.md")).toBe("my-coding-style.md");
       });
@@ -2955,13 +2955,13 @@ describe("file utilities", () => {
 
       it("should preserve file extensions", () => {
         expect(toKebabCaseFilename("MyFile.txt")).toBe("my-file.txt");
-        // es-toolkit treats everything before the last dot as the name
+        // Everything before the last dot is the name
         expect(toKebabCaseFilename("MyFile.test.ts")).toBe("my-file-test.ts");
         expect(toKebabCaseFilename("MyFile")).toBe("my-file");
       });
 
       it("should handle filenames with numbers", () => {
-        // es-toolkit's kebabCase adds hyphens before numbers
+        // kebabCase adds hyphens before numbers
         expect(toKebabCaseFilename("version2.md")).toBe("version-2.md");
         expect(toKebabCaseFilename("File123.md")).toBe("file-123.md");
         expect(toKebabCaseFilename("v2APIGuide.md")).toBe("v-2-api-guide.md");
