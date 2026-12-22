@@ -1,9 +1,12 @@
+import { PassThrough } from "node:stream";
+
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { createRulesyncMcpServer } from "./server.js";
+import { serveStdio } from "./stdio.js";
 
 describe("createRulesyncMcpServer", () => {
   let testDir: string;
@@ -14,10 +17,16 @@ describe("createRulesyncMcpServer", () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
 
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await createRulesyncMcpServer({ version: "1.2.3" }).connect(serverTransport);
+    const toServer = new PassThrough();
+    const fromServer = new PassThrough();
+    void serveStdio({
+      server: createRulesyncMcpServer({ version: "1.2.3" }),
+      input: toServer,
+      output: fromServer,
+    });
     client = new Client({ name: "test-client", version: "0.0.0" });
-    await client.connect(clientTransport);
+    // The transport only reads and writes lines, so it serves a client as well.
+    await client.connect(new StdioServerTransport(fromServer, toServer));
   });
 
   afterEach(async () => {

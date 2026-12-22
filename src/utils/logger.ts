@@ -484,8 +484,7 @@ export const fallbackLogger: Logger = {
   // Configures the default target rather than an adopted one. An adopted logger
   // belongs to the operation that handed it over and is configured by it; what
   // `wrapCommand` and `ConfigResolver` are keeping in sync here is where
-  // warnings go when nothing has been adopted — which is what `rulesync mcp
-  // --silent` leaves in place for the lifetime of the server.
+  // warnings go when nothing has been adopted.
   configure(options: { verbose: boolean; silent: boolean }): void {
     defaultFallbackTarget.configure(options);
   },

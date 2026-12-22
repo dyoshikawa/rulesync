@@ -35,9 +35,6 @@ importers:
       '@inquirer/checkbox':
         specifier: 7.0.1
         version: 7.0.1(@types/node@26.6.12)
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.3
-        version: 1.32.3(zod@4.6.7)
       chokidar:
         specifier: 6.0.1
         version: 6.0.1
@@ -69,6 +66,9 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.352
         version: 0.3.352(@anthropic-ai/sdk@1.22.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.3
+        version: 1.32.3(zod@4.6.7)
       '@openrouter/sdk':
         specifier: 1.5.255
         version: 1.5.255
