@@ -445,6 +445,23 @@ describe("GitHubClient", () => {
     });
   });
 
+  describe("getFileContent without a file in the response", () => {
+    it.each([
+      [204, undefined, "Unexpected response format for file content"],
+      [304, undefined, "GitHub API error: Not modified"],
+      [302, "moved", "GitHub API error: moved"],
+    ])("fails on %i", async (status, body, message) => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(body, { status }));
+
+      const error = await new GitHubClient()
+        .getFileContent("owner", "repo", "SKILL.md")
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(GitHubClientError);
+      expect(String(error)).toContain(message);
+    });
+  });
+
   describe("validateRepository", () => {
     it("should return true for existing repository", async () => {
       vi.spyOn(global, "fetch").mockResolvedValueOnce(
@@ -479,13 +496,14 @@ describe("GitHubClient", () => {
     it("refuses dot segments before a request is sent", async () => {
       const mockFetch = vi.spyOn(global, "fetch");
       const client = new GitHubClient({ token: "my-token" });
-      const message = '".." cannot be used in a GitHub API request';
+      const refused = (name: string) => `The ${name} ".." cannot be used in a GitHub API request`;
 
-      await expect(client.getRepoInfo("..", "user")).rejects.toThrow(message);
-      await expect(client.resolveRefToSha("owner", "repo", "..")).rejects.toThrow(message);
-      await expect(client.getFileInfo("owner", "repo", "..")).rejects.toThrow(message);
+      await expect(client.getRepoInfo("..", "user")).rejects.toThrow(refused("owner"));
+      await expect(client.getRepoInfo("owner", "..")).rejects.toThrow(refused("repository"));
+      await expect(client.resolveRefToSha("owner", "repo", "..")).rejects.toThrow(refused("ref"));
+      await expect(client.getFileInfo("owner", "repo", "..")).rejects.toThrow(refused("path"));
       await expect(client.getReleaseByTag({ owner: "o", repo: "r", tag: ".." })).rejects.toThrow(
-        GitHubClientError,
+        refused("tag"),
       );
       expect(mockFetch).not.toHaveBeenCalled();
     });

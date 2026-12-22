@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -43,9 +45,8 @@ describe("requestGitHubApi", () => {
     api = await startServer((req, res) => handler(req, res));
     other = await startServer((_req, res) => sendJson(res, { from: "other" }));
     stderr = [];
-    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-      stderr.push(String(chunk));
-      return true;
+    vi.spyOn(console, "error").mockImplementation((line) => {
+      stderr.push(String(line));
     });
   });
 
@@ -117,7 +118,10 @@ describe("requestGitHubApi", () => {
       ["a\r\nb", "a%0D%0Ab"],
       ["...", "..."],
     ])("keeps %j one segment of the path", async (value, encoded) => {
-      await get({ segments: ["repos", "o", "r", "commits", value], query: { ref: value } });
+      await get({
+        segments: ["repos", "o", "r", "commits", { name: "ref", value }],
+        query: { ref: value },
+      });
 
       expect(api.requests).toHaveLength(1);
       const url = new URL(api.requests[0]?.url ?? "", api.baseUrl);
@@ -126,8 +130,10 @@ describe("requestGitHubApi", () => {
     });
 
     it.each(["", ".", ".."])("refuses %j, which would change the endpoint", async (value) => {
-      await expect(get({ segments: ["repos", value, "r"], token: "t" })).rejects.toThrow(
-        `${JSON.stringify(value)} cannot be used in a GitHub API request`,
+      await expect(
+        get({ segments: ["repos", { name: "owner", value }, "r"], token: "t" }),
+      ).rejects.toThrow(
+        `The owner ${JSON.stringify(value)} cannot be used in a GitHub API request`,
       );
       expect(api.requests).toEqual([]);
     });
@@ -269,7 +275,64 @@ describe("requestGitHubApi", () => {
     });
   });
 
+  describe("responses that are neither a success nor an error", () => {
+    it.each([
+      [304, {}, "Not modified"],
+      [302, {}, "moved"],
+      [300, { location: "/x" }, "moved"],
+    ])("fails on %i with %j instead of returning its body", async (status, headers, message) => {
+      handler = (_req, res) => {
+        res.writeHead(status, { "content-type": "text/plain", ...headers });
+        res.end(status === 304 ? undefined : "moved");
+      };
+
+      await expect(get({ raw: true })).rejects.toMatchObject({
+        name: "GitHubRequestError",
+        status,
+        message,
+      });
+    });
+
+    it.each([204, 205])("tells %i, which has no content, from an empty file", async (status) => {
+      handler = (_req, res) => {
+        res.writeHead(status).end();
+      };
+      await expect(get({ raw: true })).resolves.toBeUndefined();
+
+      handler = (_req, res) => {
+        res
+          .writeHead(200, { "content-type": "application/vnd.github.v3.raw; charset=utf-8" })
+          .end();
+      };
+      await expect(get({ raw: true })).resolves.toBe("");
+    });
+  });
+
   describe("errors", () => {
+    it("lets the caller recover when nothing reads stderr any more", async () => {
+      handler = (_req, res) => sendJson(res, { message: "Not Found" }, 404);
+      const moduleUrl = pathToFileURL(`${import.meta.dirname}/github-api.ts`).href;
+      const script = `
+        import { requestGitHubApi } from ${JSON.stringify(moduleUrl)};
+        const request = () =>
+          requestGitHubApi({ baseUrl: ${JSON.stringify(api.baseUrl)}, segments: ["x"] });
+        for (let i = 0; i < 3; i++) await request().catch(() => {});
+        console.log("recovered");
+      `;
+      const child = spawn(
+        process.execPath,
+        ["--import", import.meta.resolve("tsx"), "--input-type=module", "--eval", script],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      child.stderr.destroy();
+      let stdout = "";
+      child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+      const exitCode = await new Promise((resolve) => child.on("close", resolve));
+
+      expect({ exitCode, stdout }).toEqual({ exitCode: 0, stdout: "recovered\n" });
+      expect(api.requests).toHaveLength(3);
+    }, 30_000);
+
     it.each([
       ["application/json", '{"message":"Not Found","documentation_url":"u"}', "Not Found"],
       ["application/json", '"why"', "why"],
@@ -299,7 +362,7 @@ describe("requestGitHubApi", () => {
 
       await expect(get({ token: "secret", query: { ref: "main" } })).rejects.toThrow("no");
       expect(stderr).toHaveLength(1);
-      expect(stderr[0]).toMatch(/^GET \/repos\/o\/r\?ref=main - 403 with id AB:12 in \d+ms\n$/);
+      expect(stderr[0]).toMatch(/^GET \/repos\/o\/r\?ref=main - 403 with id AB:12 in \d+ms$/);
     });
 
     it("reports the reason a request got no answer, as status 500", async () => {
@@ -310,7 +373,7 @@ describe("requestGitHubApi", () => {
         status: 500,
         message: expect.stringContaining("ECONNREFUSED"),
       });
-      expect(stderr[0]).toMatch(/ - 500 with id UNKNOWN in \d+ms\n$/);
+      expect(stderr[0]).toMatch(/ - 500 with id UNKNOWN in \d+ms$/);
     });
   });
 });

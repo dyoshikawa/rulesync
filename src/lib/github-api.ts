@@ -1,4 +1,5 @@
 import { stripControlCharacters } from "../utils/control-characters.js";
+import { printToStderr } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
 
 /**
@@ -15,8 +16,14 @@ const MAX_REDIRECTS = 20;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
- * A request GitHub answered with an error status, or one that got no answer at
- * all, which is reported as status 500. `message` is empty when the response
+ * A segment of an API path: a fixed part of the endpoint, or a value from
+ * outside, whose `name` tells the user which one was refused.
+ */
+export type GitHubApiPathSegment = string | { name: string; value: string };
+
+/**
+ * A request GitHub answered with anything but a success status, or one that got
+ * no answer at all, which is reported as status 500. `message` is empty when the response
  * says nothing about the reason.
  */
 export class GitHubRequestError extends Error {
@@ -30,7 +37,7 @@ export class GitHubRequestError extends Error {
 }
 
 /**
- * Percent-encode a value as one segment of an API path. Everything but the
+ * Percent-encode a value from outside as one segment of an API path. Everything but the
  * unreserved characters of RFC 3986 is encoded, `/` included, so a value can
  * add neither a segment nor a query string.
  *
@@ -39,9 +46,13 @@ export class GitHubRequestError extends Error {
  * send the request, token included, to another endpoint. No owner, repository
  * or ref has such a name, so these are refused.
  */
-function encodePathSegment(value: string): string {
+function encodePathSegment(segment: GitHubApiPathSegment): string {
+  if (typeof segment === "string") {
+    return segment;
+  }
+  const { name, value } = segment;
   if (value === "" || value === "." || value === "..") {
-    throw new Error(`${JSON.stringify(value)} cannot be used in a GitHub API request`);
+    throw new Error(`The ${name} ${JSON.stringify(value)} cannot be used in a GitHub API request`);
   }
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
@@ -50,7 +61,7 @@ function encodePathSegment(value: string): string {
 }
 
 function buildPath(params: {
-  segments: readonly string[];
+  segments: readonly GitHubApiPathSegment[];
   query?: Readonly<Record<string, string | number | undefined>>;
 }): string {
   const path = params.segments.map((segment) => `/${encodePathSegment(segment)}`).join("");
@@ -129,10 +140,14 @@ async function fetchFollowingRedirects(params: {
 
 /**
  * The body as its content type describes it: parsed JSON, or text. JSON that
- * does not parse is returned as text, and a body that is neither is
- * `undefined`.
+ * does not parse is returned as text. `undefined` is a body that is neither, or
+ * a response defined to have none, which is not the same as an empty file.
  */
 async function readBody(response: Response): Promise<unknown> {
+  if (response.status === 204 || response.status === 205) {
+    return undefined;
+  }
+
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   const mediaType = contentType.split(";", 1)[0]?.trim() ?? "";
 
@@ -159,8 +174,12 @@ async function readBody(response: Response): Promise<unknown> {
   return undefined;
 }
 
-/** What an error response says about the reason, in GitHub's words if any. */
-function describeErrorBody(body: unknown): string {
+/** What a failed response says about the reason, in GitHub's words if any. */
+function describeFailure(params: { status: number; body: unknown }): string {
+  const { status, body } = params;
+  if (status === 304) {
+    return "Not modified";
+  }
   if (typeof body === "string") {
     return body;
   }
@@ -189,7 +208,7 @@ async function send(params: { url: string; headers: Record<string, string> }): P
     const response = await fetchFollowingRedirects(params);
     const { status } = response;
     const requestId = response.headers.get("x-github-request-id");
-    if (status < 400) {
+    if (response.ok) {
       return { body: await readBody(response), requestId };
     }
     // The status is worth reporting even when the body cannot be read.
@@ -197,7 +216,7 @@ async function send(params: { url: string; headers: Record<string, string> }): P
     return {
       body,
       requestId,
-      error: new GitHubRequestError({ message: describeErrorBody(body), status }),
+      error: new GitHubRequestError({ message: describeFailure({ status, body }), status }),
     };
   } catch (error) {
     return {
@@ -222,8 +241,8 @@ async function send(params: { url: string; headers: Record<string, string> }): P
 export async function requestGitHubApi(params: {
   baseUrl: string;
   token?: string;
-  /** The segments of the path, unencoded. A slash in one is encoded. */
-  segments: readonly string[];
+  /** The segments of the path. A value from outside is given with its name. */
+  segments: readonly GitHubApiPathSegment[];
   query?: Readonly<Record<string, string | number | undefined>>;
   /** Ask for the bytes of a file rather than its JSON description. */
   raw?: boolean;
@@ -236,9 +255,7 @@ export async function requestGitHubApi(params: {
   const { body, requestId, error } = await send({ url: `${baseUrl}${path}`, headers });
   if (error) {
     const id = stripControlCharacters(requestId || "UNKNOWN");
-    process.stderr.write(
-      `GET ${path} - ${error.status} with id ${id} in ${Date.now() - startedAt}ms\n`,
-    );
+    printToStderr(`GET ${path} - ${error.status} with id ${id} in ${Date.now() - startedAt}ms`);
     throw error;
   }
   return body;

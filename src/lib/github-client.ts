@@ -17,7 +17,12 @@ import { quoteForLog, stripControlCharacters } from "../utils/control-characters
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
-import { GITHUB_API_BASE_URL, GitHubRequestError, requestGitHubApi } from "./github-api.js";
+import {
+  GITHUB_API_BASE_URL,
+  type GitHubApiPathSegment,
+  GitHubRequestError,
+  requestGitHubApi,
+} from "./github-api.js";
 
 /**
  * GitHub's Contents API returns at most 1,000 entries for a directory and says
@@ -197,7 +202,7 @@ export class GitHubClient {
         data: await this.request({
           owner,
           repo,
-          endpoint: ["git", "trees", ref],
+          endpoint: ["git", "trees", { name: "ref", value: ref }],
           query: { recursive: 1 },
         }),
         name: "tree",
@@ -302,7 +307,11 @@ export class GitHubClient {
    */
   async resolveRefToSha(owner: string, repo: string, ref: string): Promise<string> {
     try {
-      const data = await this.request({ owner, repo, endpoint: ["commits", ref] });
+      const data = await this.request({
+        owner,
+        repo,
+        endpoint: ["commits", { name: "ref", value: ref }],
+      });
       return parseResponse({ schema: GitHubCommitSchema, data, name: "commit" }).sha;
     } catch (error) {
       throw this.handleError(error);
@@ -323,18 +332,18 @@ export class GitHubClient {
   }): Promise<string | undefined> {
     const { owner, repo, ref } = params;
     try {
-      const readObject = async (endpoint: string[]) =>
+      const readObject = async (endpoint: GitHubApiPathSegment[]) =>
         parseResponse({
           schema: GitHubGitObjectSchema,
           data: await this.request({ owner, repo, endpoint }),
           name: "Git object",
         }).object;
 
-      let { type, sha } = await readObject(["git", "ref", ref]);
+      let { type, sha } = await readObject(["git", "ref", { name: "ref", value: ref }]);
       // A tag object may point to another tag object; Git does not bound the
       // chain, but rulesync does.
       for (let depth = 0; type === "tag" && depth < MAX_TAG_PEEL_DEPTH; depth++) {
-        ({ type, sha } = await readObject(["git", "tags", sha]));
+        ({ type, sha } = await readObject(["git", "tags", { name: "tag object", value: sha }]));
       }
       if (type !== "commit") {
         throw new GitHubClientError(`${ref} does not point to a commit (${type})`);
@@ -367,7 +376,7 @@ export class GitHubClient {
       const data = await this.request({
         owner,
         repo,
-        endpoint: ["compare", `${base}...${head}`],
+        endpoint: ["compare", { name: "comparison", value: `${base}...${head}` }],
         // Only the status is needed, not the commit list or the file diff.
         query: { per_page: 1 },
       });
@@ -426,7 +435,11 @@ export class GitHubClient {
   }): Promise<GitHubRelease> {
     const { owner, repo, tag } = params;
     try {
-      const data = await this.request({ owner, repo, endpoint: ["releases", "tags", tag] });
+      const data = await this.request({
+        owner,
+        repo,
+        endpoint: ["releases", "tags", { name: "tag", value: tag }],
+      });
       return this.parseRelease(data);
     } catch (error) {
       throw this.handleError(error);
@@ -437,7 +450,7 @@ export class GitHubClient {
   private request(params: {
     owner: string;
     repo: string;
-    endpoint: string[];
+    endpoint: GitHubApiPathSegment[];
     query?: Record<string, string | number | undefined>;
     raw?: boolean;
   }): Promise<unknown> {
@@ -445,7 +458,12 @@ export class GitHubClient {
     return requestGitHubApi({
       baseUrl: this.baseUrl,
       token: this.#token,
-      segments: ["repos", owner, repo, ...endpoint],
+      segments: [
+        "repos",
+        { name: "owner", value: owner },
+        { name: "repository", value: repo },
+        ...endpoint,
+      ],
       query,
       raw,
     });
@@ -464,7 +482,7 @@ export class GitHubClient {
     return this.request({
       owner,
       repo,
-      endpoint: isRoot ? ["contents"] : ["contents", path],
+      endpoint: isRoot ? ["contents"] : ["contents", { name: "path", value: path }],
       query: { ref },
       raw,
     });
