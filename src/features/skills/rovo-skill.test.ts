@@ -45,7 +45,7 @@ describe("RovoSkill", () => {
     });
     expect(RovodevSkill.getSettablePaths({ global: true })).toEqual({
       relativeDirPath: join(".rovodev", "skills"),
-      alternativeSkillRoots: [join(".agents", "skills")],
+      importOnlySkillRoots: [join(".agents", "skills")],
     });
   });
 

@@ -43,10 +43,10 @@ describe("RovodevSkill", () => {
       });
     });
 
-    it("should return the same roots for global mode (under home outputRoot)", () => {
+    it("should mark .agents/skills as import-only in global mode", () => {
       expect(RovodevSkill.getSettablePaths({ global: true })).toEqual({
         relativeDirPath: rovodevSkillsRel(),
-        alternativeSkillRoots: [agentsSkillsRel()],
+        importOnlySkillRoots: [agentsSkillsRel()],
       });
     });
   });

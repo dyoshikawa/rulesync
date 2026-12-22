@@ -151,6 +151,7 @@ type ToolCommandFactory = {
       outputRoot?: string;
       global?: boolean;
       forDeletion?: boolean;
+      logger?: Logger;
     }): Promise<ToolFile[]> | ToolFile[];
     /**
      * Optional import-only filter: whether a file found in the commands
@@ -1426,6 +1427,7 @@ export class CommandsProcessor extends FeatureProcessor {
       toolCommands,
       outputRoot: this.outputRoot,
       global: this.global,
+      logger: this.logger,
     });
 
     const result: ToolFile[] = [...toolCommands];
@@ -1728,6 +1730,7 @@ export class CommandsProcessor extends FeatureProcessor {
         outputRoot: this.outputRoot,
         global: this.global,
         forDeletion: true,
+        logger: this.logger,
       });
 
       this.logger.debug(

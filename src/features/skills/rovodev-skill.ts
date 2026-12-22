@@ -54,6 +54,7 @@ export type RovodevSkillParams = {
  * - **User:** `~/.rovodev/skills/<skill-name>/` or `~/.agents/skills/<skill-name>/` (same relative paths under home in global mode)
  *
  * Import scans `.rovodev/skills` first, then `.agents/skills`. Generation writes only under `.rovodev/skills`.
+ * In global mode, `~/.agents/skills/` is import-only so `--delete` never removes user-owned skills there.
  *
  * @see https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/
  */
@@ -94,9 +95,17 @@ export class RovodevSkill extends ToolSkill {
 
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolSkillSettablePaths {
     // The home-directory root is applied by the processor in global mode, so
-    // only the config directory name differs between the scopes.
+    // only the config directory name differs between the scopes. In global
+    // mode, `~/.agents/skills/` is shared across tools and user-owned, so
+    // import from it without letting `--delete` sweep it.
+    if (global) {
+      return {
+        relativeDirPath: join(this.globalConfigDir, "skills"),
+        importOnlySkillRoots: [ROVODEV_AGENTS_SKILLS_DIR_PATH],
+      };
+    }
     return {
-      relativeDirPath: global ? join(this.globalConfigDir, "skills") : ROVODEV_SKILLS_DIR_PATH,
+      relativeDirPath: ROVODEV_SKILLS_DIR_PATH,
       alternativeSkillRoots: [ROVODEV_AGENTS_SKILLS_DIR_PATH],
     };
   }

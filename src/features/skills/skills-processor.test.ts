@@ -3357,6 +3357,26 @@ Content that would fail parsing`;
       expect(roots).toEqual([join(".agents", "skills"), join(".rovodev", "skills")]);
     });
 
+    it("should never list ~/.agents/skills for deletion in global rovodev mode", async () => {
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "rovodev",
+        global: true,
+      });
+      const rovoDir = join(testDir, ".rovodev", "skills", "orphan-skill");
+      const agentsDir = join(testDir, ".agents", "skills", "user-skill");
+      await ensureDir(rovoDir);
+      await ensureDir(agentsDir);
+      await writeFileContent(join(rovoDir, "SKILL.md"), "x");
+      await writeFileContent(join(agentsDir, "SKILL.md"), "y");
+
+      const dirsToDelete = await processor.loadToolDirsToDelete();
+
+      expect(dirsToDelete.map((d) => d.getRelativeDirPath())).toEqual([join(".rovodev", "skills")]);
+      expect(dirsToDelete.map((d) => d.getDirName())).toEqual(["orphan-skill"]);
+    });
+
     it("should not delete the shared takt facet root when no takt skill is generated", async () => {
       // Regression test for #2777. `TaktSkill` emits flat files under
       // `.takt/facets/knowledge`, so `getDirPath()` returns that shared root for
