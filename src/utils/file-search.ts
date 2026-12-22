@@ -1,22 +1,15 @@
-import {
-  type Dirent,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  type Stats,
-  statSync,
-} from "node:fs";
+import { type Dirent, lstatSync, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { gitIgnoresCase } from "./git-ignore-case.js";
 import {
   foldCase,
-  type IgnoreRules,
+  type IgnoreRule,
   judgeDirectory,
   parseIgnoreRules,
-  toByteString,
+  toByteNames,
 } from "./gitignore-rules.js";
+import { readRegularFileSync } from "./regular-file.js";
 import {
   advanceMatch,
   canContinue,
@@ -429,6 +422,9 @@ const DIRECTORIES_WITHOUT_IGNORE_FILES: ReadonlySet<string> = new Set([".git", "
 
 const GITIGNORE_FILE_NAME = ".gitignore";
 
+/** The rules of an ignore file, the depth of its directory, and the ones above it. */
+type RuleScope = { rules: readonly IgnoreRule[]; depth: number; outer: RuleScope | undefined };
+
 /**
  * Read the `.gitignore` files at and below `rootDir` and return a check that
  * tells whether they ignore a directory, given as an absolute posix-separated
@@ -456,7 +452,8 @@ export function readGitignoreFiles({
   // The directory of an ignore file is compared like the names in its rules.
   const keyOf = (directory: string): string => (ignoreCase ? foldCase(directory) : directory);
   /** The rules by the directory of their file, relative to the root (`""`). */
-  const rulesByDirectory = new Map<string, IgnoreRules>();
+  const rulesByDirectory = new Map<string, readonly IgnoreRule[]>();
+  const scopes = new Map<string, RuleScope | undefined>();
   const verdicts = new Map<string, boolean>([["", false]]);
 
   /** Whether a directory, spelled relative to the root, is ignored. */
@@ -472,19 +469,27 @@ export function readGitignoreFiles({
 
   /** What the closest ignore file with a rule about a directory says. */
   const judgeByNearestRule = (directory: string): boolean | undefined => {
-    for (let holder = parentOf(directory); ; holder = parentOf(holder)) {
-      const rules = rulesByDirectory.get(keyOf(holder));
-      if (rules !== undefined) {
-        const below = holder === "" ? directory : directory.slice(holder.length + 1);
-        const judged = judgeDirectory(rules, toByteString(below).split("/"));
-        if (judged !== undefined) {
-          return judged;
-        }
-      }
-      if (holder === "") {
-        return undefined;
+    const names = toByteNames(directory, ignoreCase);
+    for (let scope = scopeIn(parentOf(directory)); scope !== undefined; scope = scope.outer) {
+      const judged = judgeDirectory(scope.rules, names, scope.depth);
+      if (judged !== undefined) {
+        return judged;
       }
     }
+    return undefined;
+  };
+
+  /** The ignore files that apply to what `directory` holds, the closest one first. */
+  const scopeIn = (directory: string): RuleScope | undefined => {
+    if (scopes.has(directory)) {
+      return scopes.get(directory);
+    }
+    const outer = directory === "" ? undefined : scopeIn(parentOf(directory));
+    const rules = rulesByDirectory.get(keyOf(directory));
+    const depth = directory === "" ? 0 : directory.split("/").length;
+    const scope = rules === undefined ? outer : { rules, depth, outer };
+    scopes.set(directory, scope);
+    return scope;
   };
 
   let failure: Error | undefined;
@@ -501,18 +506,12 @@ export function readGitignoreFiles({
     ) {
       const filePath = join(path, GITIGNORE_FILE_NAME);
       try {
-        const content = readFileSync(filePath, "utf8");
-        const parsed = parseIgnoreRules({ content, ignoreCase });
-        const known = rulesByDirectory.get(keyOf(directory));
-        if (known === undefined) {
-          rulesByDirectory.set(keyOf(directory), parsed);
-        } else {
-          // Directories whose names differ in case only share their rules.
-          rulesByDirectory.set(keyOf(directory), {
-            ...parsed,
-            rules: [...known.rules, ...parsed.rules],
-          });
-        }
+        const content = readRegularFileSync(filePath);
+        // Directories whose names differ in case only share their rules.
+        rulesByDirectory.set(keyOf(directory), [
+          ...(rulesByDirectory.get(keyOf(directory)) ?? []),
+          ...parseIgnoreRules({ content, ignoreCase }),
+        ]);
       } catch (error) {
         // A directory that cannot be read is reported before a file that cannot.
         failure ??= new Error(
@@ -536,6 +535,7 @@ export function readGitignoreFiles({
   // matter only to a directory sharing them because of its case.
   verdicts.clear();
   verdicts.set("", false);
+  scopes.clear();
 
   // The caller spells a backslash in a name as `/`, so the root is spelled that way too.
   const prefix = `${root.replaceAll("\\", "/").replace(/\/$/, "")}/`;

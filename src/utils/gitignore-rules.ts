@@ -22,18 +22,24 @@ type RuleSegment = { kind: "anyDepth" } | { kind: "name"; tokens: readonly Token
 
 const ANY_NAME: RuleSegment = { kind: "name", tokens: [{ kind: "star" }] };
 
-type IgnoreRule = {
+export type IgnoreRule = {
   /** A `!` rule, which includes again what an earlier rule excluded. */
   negated: boolean;
   segments: readonly RuleSegment[];
 };
 
-/** The rules of one ignore file, in the order they were written. */
-export type IgnoreRules = { rules: readonly IgnoreRule[]; ignoreCase: boolean };
-
 /** Encode text as a string holding one character per UTF-8 byte. */
 export function toByteString(text: string): string {
   return Buffer.from(text, "utf8").toString("latin1");
+}
+
+/**
+ * The segments of a posix-separated path as rules are compared with them. With
+ * `ignoreCase` they are folded, as the rules have to be parsed to match.
+ */
+export function toByteNames(path: string, ignoreCase: boolean): string[] {
+  const bytes = toByteString(path);
+  return (ignoreCase ? foldCase(bytes) : bytes).split("/");
 }
 
 /** The members of `[[:name:]]`, which like Git cover ASCII only. */
@@ -47,7 +53,8 @@ const NAMED_CLASSES: Readonly<Record<string, (code: number) => boolean>> = {
   lower: (code) => isLower(code),
   print: (code) => code >= 0x20 && code < 0x7f,
   punct: (code) => code > 0x20 && code < 0x7f && !isAlpha(code) && !isDigit(code),
-  space: (code) => code === 0x20 || (code >= 0x09 && code <= 0x0d),
+  // Git leaves out the form feed and the vertical tab.
+  space: (code) => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d,
   upper: (code) => isUpper(code),
   xdigit: (code) =>
     isDigit(code) || (code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66),
@@ -247,8 +254,8 @@ function matchesToken(token: Token | undefined, byte: string): boolean {
 }
 
 /**
- * Match a sequence against a pattern in which `isWild` elements stand for any
- * run of elements. Falling back to the most recent one is enough: an earlier
+ * Match the elements of `values` from `start` up to `end` against a pattern in
+ * which `isWild` elements stand for any run of elements. Falling back to the most recent one is enough: an earlier
  * one can always give up whatever the later one needed.
  */
 function matchesSequence<P, V>(
@@ -256,13 +263,18 @@ function matchesSequence<P, V>(
   values: ArrayLike<V>,
   isWild: (element: P | undefined) => boolean,
   matches: (element: P | undefined, value: V) => boolean,
+  start = 0,
+  end = values.length,
 ): boolean {
   let patternIndex = 0;
   let wildIndex = -1;
   let wildValueIndex = 0;
-  let valueIndex = 0;
-  while (valueIndex < values.length) {
+  let valueIndex = start;
+  while (valueIndex < end) {
     if (isWild(pattern[patternIndex])) {
+      if (patternIndex === pattern.length - 1) {
+        return true;
+      }
       wildIndex = patternIndex;
       wildValueIndex = valueIndex;
       patternIndex += 1;
@@ -291,20 +303,19 @@ function matchesNameTokens(tokens: readonly Token[], name: string): boolean {
   return matchesSequence(tokens, name, (token) => token?.kind === "star", matchesToken);
 }
 
-/**
- * Whether `names`, the segments of a path as byte strings, match `segments`.
- * `ignoreCase` has to be what the segments were parsed with.
- */
+/** Whether `names`, as {@link toByteNames} returns them, match `segments` from `start` on. */
 export function matchesWildmatch(
   segments: readonly RuleSegment[],
   names: readonly string[],
-  ignoreCase: boolean,
+  start = 0,
 ): boolean {
-  return matchesSequence(
-    segments,
-    ignoreCase ? names.map(foldCase) : names,
-    isAnyDepth,
-    matchesSegment,
+  // The last segment always stands for exactly one name. Looking at that name
+  // first settles nearly every rule without going through a deep path.
+  const last = names.length - 1;
+  return (
+    last >= start &&
+    matchesSegment(segments.at(-1), names[last] ?? "") &&
+    matchesSequence(segments.slice(0, -1), names, isAnyDepth, matchesSegment, start, last)
   );
 }
 
@@ -368,9 +379,11 @@ export function parseIgnoreRules({
 }: {
   content: string;
   ignoreCase: boolean;
-}): IgnoreRules {
+}): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
-  for (const line of toByteString(content.replace(/^\uFEFF/, "")).split("\n")) {
+  for (const text of toByteString(content.replace(/^\uFEFF/, "")).split("\n")) {
+    // Git reads a line up to the first NUL.
+    const [line = ""] = text.split("\0", 1);
     if (line.startsWith("#")) {
       continue;
     }
@@ -380,21 +393,20 @@ export function parseIgnoreRules({
       rules.push(rule);
     }
   }
-  return { rules, ignoreCase };
+  return rules;
 }
 
 /**
  * What the last rule matching a directory says about it: `true` to ignore it,
  * `false` to include it again, `undefined` when no rule names it. `names` are
- * the segments of its path below the ignore file, as byte strings.
+ * the segments of its path, as {@link toByteNames} returns them; the ones from
+ * `start` on are below the ignore file.
  */
 export function judgeDirectory(
-  { rules, ignoreCase }: IgnoreRules,
+  rules: readonly IgnoreRule[],
   names: readonly string[],
+  start = 0,
 ): boolean | undefined {
-  const folded = ignoreCase ? names.map(foldCase) : names;
-  const rule = rules.findLast(({ segments }) =>
-    matchesSequence(segments, folded, isAnyDepth, matchesSegment),
-  );
+  const rule = rules.findLast(({ segments }) => matchesWildmatch(segments, names, start));
   return rule === undefined ? undefined : !rule.negated;
 }

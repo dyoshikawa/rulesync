@@ -41,11 +41,16 @@ describe("gitIgnoresCase", () => {
     ["[core]\n\tignorecase\n", true],
     ['[core]\n\tignorecase = "tr"ue\n', true],
     ["[core]\n\tignorecase =\n", false],
+    ["[core]\n\tignorecase = true\\\n", false],
+    ["[core]\n\tignorecase = \\true\n", false],
     ["[core]\n\tignorecase = true\n\tignorecase = 0\n", false],
     ['[core "x"]\n\tignorecase = true\n', false],
     ["[core.x]\n\tignorecase = true\n", false],
     ["[core\n\tignorecase = true\n", false],
     ["[other]\n\tignorecase = true\n", false],
+    ["[core]\n\tignorecase = true\0\n", false],
+    ["[core]\n\tignorecase =\ryes\r\r\n", true],
+    ["[core]\n\tignorecase = true\n\tignorecase = fal\rse\n", true],
   ])("should read the config %j as %s", async (config, expected) => {
     await write(".git/config", config);
     await write("sub/file", "");
@@ -61,6 +66,23 @@ describe("gitIgnoresCase", () => {
     expect(gitIgnoresCase(join(testDir, "w"))).toBe(false);
   });
 
+  it("should read a pointer file up to its end, white space aside", async () => {
+    await write("main/config", "[core]\n\tignorecase = false\n");
+    for (const [pointer, expected] of [
+      ["gitdir: ../main\n", false],
+      ["GITDIR:  ../main \t\r\n", false],
+      ["gitdir: ../main\nmore\n", true],
+      [" gitdir: ../main\n", true],
+      ["gitdir: ../main\0\n", true],
+    ] as const) {
+      await write("w/.git", pointer);
+      expect({ pointer, ignoresCase: gitIgnoresCase(join(testDir, "w")) }).toEqual({
+        pointer,
+        ignoresCase: expected,
+      });
+    }
+  });
+
   it("should read included files in place", async () => {
     const enabled = "[core]\n\tignorecase = true\n";
     await write(".git/extra/on", enabled);
@@ -74,6 +96,16 @@ describe("gitIgnoresCase", () => {
   it("should end when a config includes itself", async () => {
     await write(".git/config", "[include]\n\tpath = config\n".repeat(50));
     expect(gitIgnoresCase(testDir)).toBe(false);
+  });
+
+  it("should assume yes when a config includes more files than are followed", async () => {
+    const include = (count: number): string =>
+      Array.from({ length: count }, (_, index) => `[include]\n\tpath = on-${index}\n`).join("");
+    const disabled = "[core]\n\tignorecase = false\n";
+    await write(".git/config", `${disabled}${include(100)}`);
+    expect(gitIgnoresCase(testDir)).toBe(false);
+    await write(".git/config", `${disabled}${include(101)}`);
+    expect(gitIgnoresCase(testDir)).toBe(true);
   });
 
   it("should read a conditional include only for a matching repository", async () => {

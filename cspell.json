@@ -36,6 +36,7 @@
     "magiksoft",
     "aisdk",
     "bunx",
+    "mkfifo",
     "ollama",
     "cimd",
     "codebuff",

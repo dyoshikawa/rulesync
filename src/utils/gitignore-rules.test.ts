@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { judgeDirectory, parseIgnoreRules, toByteString } from "./gitignore-rules.js";
+import { judgeDirectory, parseIgnoreRules, toByteNames } from "./gitignore-rules.js";
 
 function judge(
   content: string,
   path: string,
   { ignoreCase = false }: { ignoreCase?: boolean } = {},
 ): boolean | undefined {
-  return judgeDirectory(
-    parseIgnoreRules({ content, ignoreCase }),
-    path.split("/").map(toByteString),
-  );
+  return judgeDirectory(parseIgnoreRules({ content, ignoreCase }), toByteNames(path, ignoreCase));
 }
 
 describe("gitignore-rules", () => {
@@ -50,6 +47,23 @@ describe("gitignore-rules", () => {
     ["a\\ \t", ["a \t"], ["a "]],
     ["a\\", [], ["a", "a\\"]],
     ["a\\/b", ["a/b"], ["a"]],
+    // Git reads a line up to its first NUL
+    ["a\0", ["a"], ["a\0"]],
+    ["a\0b", ["a"], ["b", "ab"]],
+    ["a/\0b", ["a"], ["b"]],
+    ["a  \0", ["a"], ["a  "]],
+    ["a\r\0", ["a"], ["a\r"]],
+    ["\0a", [], ["a", "\0a"]],
+    ["[a\0]", [], ["a"]],
+    // Other control characters are characters like any other
+    ["a\f", ["a\f"], ["a"]],
+    ["a\v", ["a\v"], ["a"]],
+    ["a\rb", ["a\rb"], ["a", "b"]],
+    ["a\r\r", ["a\r"], ["a"]],
+    ["\u0001a", ["\u0001a"], ["a"]],
+    ["[[:space:]]x", [" x", "\tx", "\rx"], ["\fx", "\vx"]],
+    ["[[:cntrl:]]x", ["\fx", "\u007Fx"], [" x"]],
+    ["a\uFFFD", ["a\uFFFD"], ["a"]],
     // Names a wildcard reads byte by byte
     ["??", ["ab", "\u00E9"], ["a", "\u65E5"]],
     // No effect
@@ -68,6 +82,39 @@ describe("gitignore-rules", () => {
   it("should let the last matching rule decide", () => {
     expect(judge("a*\n!ab\n", "ab")).toBe(false);
     expect(judge("!ab\na*\n", "ab")).toBe(true);
+  });
+
+  it("should end a negated rule at a NUL as well", () => {
+    expect(judge("a\n!a\0b\n", "a")).toBe(false);
+    expect(judge("#\0\na\n", "a")).toBe(true);
+  });
+
+  it("should look at the last name only when that rules a rule out", () => {
+    // Nested ignore files in a deep tree ask about long paths over and over, so
+    // the work per rule must not grow with the depth. Reads are counted rather
+    // than timed.
+    let reads = 0;
+    const names = new Proxy(
+      Array.from({ length: 1000 }, () => "a"),
+      {
+        get: (target, key, receiver) => {
+          reads += typeof key === "string" && /^\d+$/.test(key) ? 1 : 0;
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    const content = Array.from({ length: 100 }, (_, index) =>
+      ["/x/b", "b", "*b", "**/a/**/b", "/a/**/a/b"].map((rule) => `${rule}${index}`).join("\n"),
+    ).join("\n");
+    const rules = parseIgnoreRules({ content, ignoreCase: false });
+
+    expect(rules).toHaveLength(500);
+    expect(judgeDirectory(rules, names)).toBeUndefined();
+    expect(reads).toBeLessThanOrEqual(rules.length);
+    // One that applies at any depth is settled by that name alone.
+    reads = 0;
+    expect(judgeDirectory(parseIgnoreRules({ content: "a", ignoreCase: false }), names)).toBe(true);
+    expect(reads).toBeLessThanOrEqual(2);
   });
 
   it("should read CRLF line ends, a missing last line end and a byte order mark", () => {

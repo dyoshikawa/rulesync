@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { readGitignoreFiles, searchFiles } from "./file-search.js";
+import { toByteString } from "./gitignore-rules.js";
 
 const isWindows = process.platform === "win32";
 const canLock = !isWindows && process.getuid?.() !== 0;
@@ -188,6 +189,20 @@ describe("file-search", () => {
       ]);
     });
 
+    it("should encode a path once per directory, however many ignore files apply", () => {
+      const depth = 40;
+      for (let level = 0; level <= depth; level += 1) {
+        write([...Array.from({ length: level }, () => "a"), ".gitignore"].join("/"), "b\n/c\n");
+      }
+      const encode = vi.spyOn(Buffer, "from");
+      try {
+        expect(check()(Array.from({ length: depth }, () => "a").join("/"))).toBe(false);
+        expect(encode.mock.calls.length).toBeLessThan(4 * depth);
+      } finally {
+        encode.mockRestore();
+      }
+    });
+
     it("should never ignore a path outside the root or the root itself", () => {
       write(".gitignore", "*\n");
       const isIgnored = check();
@@ -265,6 +280,7 @@ describe("file-search", () => {
       "a-b",
       "Build",
       ...(isWindows ? [] : ["A", "*.md", "b\\ack", "nl\nx", "trail ", "a|b"]),
+      ...(isWindows ? [] : ["a\r", "a\f", "\va", "\u0001", "a\u007F", "\uFEFFa", "a\uFFFD", "\t"]),
     ];
     const FILE_NAMES = [
       "a.md",
@@ -283,6 +299,7 @@ describe("file-search", () => {
       "a.b.md",
       ".rules",
       ...(isWindows ? [] : ["A.md", "agents.md", "*.md", "n\nl.md", "b\\s.md", "a.md "]),
+      ...(isWindows ? [] : ["a\r.md", "\f.md", "a\u0001.md", "\uFEFF.md", "\u2028.md"]),
     ];
     const NAMES_IN_PATTERNS = [
       "a",
@@ -477,9 +494,40 @@ describe("file-search", () => {
           random.pick(["", "", "", "  ", "\\ ", "\t"]),
         ].join("");
       };
+      // NUL, control characters, stray and cut-short UTF-8, byte order marks and
+      // line separators, anywhere in the file. One character stands for one byte.
+      const SPECIAL_BYTES = [
+        "\0",
+        "\0",
+        "\0",
+        "\r",
+        "\r\r",
+        "\f",
+        "\v",
+        "\u0001",
+        "\u001B",
+        "\u007F",
+      ].concat([
+        "\u00FF",
+        "\u00C3",
+        "\u00E2\u0080",
+        "\u00EF\u00BB\u00BF",
+        "\u00FF\u00FE",
+        "\u00E2\u0080\u00A8",
+      ]);
+      const withSpecialBytes = (text: string): string => {
+        let bytes = toByteString(text);
+        for (let count = 1 + random.below(3); count > 0; count -= 1) {
+          const lineEnd = bytes.indexOf("\n");
+          const at = random.pick([0, Math.max(lineEnd, 0), lineEnd + 1, bytes.length]);
+          const position = random.chance(50) ? at : random.below(bytes.length + 1);
+          bytes = bytes.slice(0, position) + random.pick(SPECIAL_BYTES) + bytes.slice(position);
+        }
+        return bytes;
+      };
       let compared = 0;
       let ignored = 0;
-      for (let tree = 0; tree < 120; tree += 1) {
+      for (let tree = 0; tree < 200; tree += 1) {
         const root = join(testDir, `tree-${tree}`);
         const directories = createTree(random, root);
         const config = random.pick(["none", "", "ignorecase = true", "ignorecase = false"]);
@@ -491,9 +539,10 @@ describe("file-search", () => {
         for (const directory of [root, random.pick(directories), random.pick(directories)]) {
           const lineEnd = random.pick(["\n", "\n", "\r\n"]);
           const lines = Array.from({ length: 1 + random.below(4) }, createRule);
-          const content = `${random.chance(10) ? "\uFEFF" : ""}${lines.join(lineEnd)}`;
+          const text = `${random.chance(10) ? "\uFEFF" : ""}${lines.join(lineEnd)}`;
+          const content = random.chance(50) ? withSpecialBytes(text) : toByteString(text);
           rules[directory] = content;
-          writeFileSync(join(directory, ".gitignore"), content);
+          writeFileSync(join(directory, ".gitignore"), content, "latin1");
         }
         const paths = directories.map((path) => `${path.replaceAll("\\", "/")}/`);
         const expected = isIgnoredByIgnoreFilesSync("**/.gitignore", { cwd: root });

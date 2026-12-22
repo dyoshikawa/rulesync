@@ -24,6 +24,9 @@ import { posix, win32 } from "node:path";
  * wrong files.
  */
 
+/** Invisible characters, which no pattern of ours holds other than by mistake. */
+const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
 /** Characters with a meaning in other glob dialects and none in this one. */
 const UNSUPPORTED_CHARACTERS = /[\\?[\]()|!{}"'`]/;
 
@@ -116,6 +119,9 @@ function parseSegment(pattern: string, segment: string): PatternSegment {
   }
   if (UNSUPPORTED_CHARACTERS.test(segment)) {
     throw invalidPattern(pattern, "only `*`, `**` and `{a,b}` are supported");
+  }
+  if (INVISIBLE_CHARACTERS.test(segment) || segment.trim() !== segment) {
+    throw invalidPattern(pattern, "a segment holds an invisible character or a space at its end");
   }
   if (segment.includes("**")) {
     throw invalidPattern(pattern, "`**` must be a whole path segment");
