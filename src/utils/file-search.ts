@@ -144,6 +144,14 @@ export function searchFiles({
     // Whether `dir/**` includes `dir` itself is clear for an exclusion only.
     throw new Error("Unsupported file search: a pattern cannot end in `**`; add `/*`.");
   }
+  if (!followSymbolicLinks && startsAtSeveralLevels(patterns)) {
+    // A search follows a link its pattern spells out at the start. Next to a
+    // pattern that starts in `cwd`, which leaves the same link out, that would
+    // report what the caller asked not to follow.
+    throw new Error(
+      "Unsupported file search: without following links, patterns with a wildcard must all start in `cwd` or all name a directory first; search for them one by one.",
+    );
+  }
   const hidden = ignore.flatMap((pattern) => parse(pattern, true));
   // A hidden directory is only kept from being read when `dot` is set or the
   // exclusion spells its dot out.
@@ -165,6 +173,17 @@ export function searchFiles({
     }
   }
   return found;
+}
+
+/** Whether some of the patterns to search for start in `cwd` and others below it. */
+function startsAtSeveralLevels(patterns: readonly string[]): boolean {
+  const searched = patterns
+    .flatMap((pattern) => parseSearchPattern({ pattern, dot: false }))
+    .filter(hasWildcard);
+  return (
+    searched.some((pattern) => pattern.literalPrefixLength === 0) &&
+    searched.some((pattern) => pattern.literalPrefixLength > 0)
+  );
 }
 
 /**

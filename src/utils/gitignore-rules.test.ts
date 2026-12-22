@@ -102,7 +102,7 @@ describe("gitignore-rules", () => {
     expect(judge("#\0\na\n", "a")).toBe(true);
   });
 
-  it("should look at the last name only when that rules a rule out", () => {
+  it("should look at the last names only when those rule a rule out", () => {
     // Nested ignore files in a deep tree ask about long paths over and over, so
     // the work per rule must not grow with the depth. Reads are counted rather
     // than timed.
@@ -124,6 +124,15 @@ describe("gitignore-rules", () => {
     expect(rules).toHaveLength(500);
     expect(judgeDirectory(rules, names)).toBeUndefined();
     expect(reads).toBeLessThanOrEqual(rules.length);
+    // Every rule here ends in `a`, so the name before that settles it.
+    reads = 0;
+    const sameLast = Array.from({ length: 100 }, () =>
+      ["**/x/a", "/a/**/b/a", "**/a/**/c/a", "/b/a"].join("\n"),
+    ).join("\n");
+    const sameLastRules = parseIgnoreRules({ content: sameLast, ignoreCase: false });
+    expect(sameLastRules).toHaveLength(400);
+    expect(judgeDirectory(sameLastRules, names)).toBeUndefined();
+    expect(reads).toBeLessThanOrEqual(2 * sameLastRules.length);
     // One that applies at any depth is settled by that name alone.
     reads = 0;
     expect(judgeDirectory(parseIgnoreRules({ content: "a", ignoreCase: false }), names)).toBe(true);

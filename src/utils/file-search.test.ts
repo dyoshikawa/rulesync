@@ -124,6 +124,28 @@ describe("file-search", () => {
       expect(() => search(testDir, "*.md", { ignore: ["{a,b}/**"] })).toThrow("cannot hold braces");
     });
 
+    it("should refuse patterns that disagree about a link when links are not followed", () => {
+      write("out/SECRET.md");
+      write("in/sub/a.md");
+      if (!isWindows) {
+        symlinkSync("../out", join(testDir, "in", ".claude"));
+      }
+      const root = join(testDir, "in");
+      const patterns = [".claude/**/*.md", "**/*.md"];
+      expect(() => search(root, patterns, { followSymbolicLinks: false })).toThrow(
+        "Unsupported file search: without following links",
+      );
+      expect(search(root, "**/*.md", { followSymbolicLinks: false })).toEqual(["sub/a.md"]);
+      // The combinations `generate --delete` sweeps with.
+      for (const swept of [
+        ["*.md", "*/*.md"],
+        ["*/profile.json", "*/prompt.md"],
+        ["config.yaml", "checks/rulesync/*.yaml", "checks/rulesync-global/*.yaml"],
+      ]) {
+        expect(() => search(root, swept, { followSymbolicLinks: false })).not.toThrow();
+      }
+    });
+
     it("should find nothing in a missing directory and refuse a file as one", () => {
       write("file");
       expect(search(join(testDir, "missing"), ["*.md", "a.md"])).toEqual([]);
@@ -186,6 +208,19 @@ describe("file-search", () => {
         "a/own",
         "gen/sub",
       ]);
+    });
+
+    it("should share rules between directories that differ in case, whichever is read first", () => {
+      // A Git directory without a config: case is ignored.
+      mkdirSync(join(testDir, ".git"));
+      write("docs/.gitignore", "gen/\n");
+      write("docs/out/file");
+      write("Docs/gen/file");
+      if (readdirSync(testDir).includes("Docs")) {
+        write("Docs/.gitignore", "out/\n");
+        const isIgnored = check();
+        expect(["Docs/gen", "docs/out", "docs/gen", "Docs/out"].filter(isIgnored)).toHaveLength(4);
+      }
     });
 
     it("should encode a path once per directory, however many ignore files apply", () => {

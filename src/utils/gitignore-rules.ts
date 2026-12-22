@@ -253,8 +253,9 @@ function matchesToken(token: Token | undefined, byte: string): boolean {
 
 /**
  * Match the elements of `values` from `start` up to `end` against a pattern in
- * which `isWild` elements stand for any run of elements. Falling back to the most recent one is enough: an earlier
- * one can always give up whatever the later one needed.
+ * which `isWild` elements stand for any run of elements. Falling back to the
+ * most recent one is enough: an earlier one can always give up whatever the
+ * later one needed.
  */
 function matchesSequence<P, V>(
   pattern: readonly P[],
@@ -307,13 +308,22 @@ export function matchesWildmatch(
   names: readonly string[],
   start = 0,
 ): boolean {
-  // The last segment always stands for exactly one name. Looking at that name
-  // first settles nearly every rule without going through a deep path.
-  const last = names.length - 1;
+  // What follows the last `**` stands for one name each. Looking at those names
+  // first, from the end, settles nearly every rule without going through a deep
+  // path.
+  const wild = segments.findLastIndex(isAnyDepth);
+  const split = names.length - (segments.length - 1 - wild);
+  if (split < start || (wild === -1 && split !== start)) {
+    return false;
+  }
+  for (let index = names.length - 1; index >= split; index -= 1) {
+    if (!matchesSegment(segments[wild + 1 + index - split], names[index] ?? "")) {
+      return false;
+    }
+  }
   return (
-    last >= start &&
-    matchesSegment(segments.at(-1), names[last] ?? "") &&
-    matchesSequence(segments.slice(0, -1), names, isAnyDepth, matchesSegment, start, last)
+    wild === -1 ||
+    matchesSequence(segments.slice(0, wild + 1), names, isAnyDepth, matchesSegment, start, split)
   );
 }
 

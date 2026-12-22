@@ -98,6 +98,20 @@ describe("gitIgnoresCase", () => {
     expect(gitIgnoresCase(testDir)).toBe(false);
   });
 
+  it("should not follow includes nested more than ten deep", async () => {
+    const writeChain = async (length: number): Promise<void> => {
+      await write(".git/config", "[include]\n\tpath = c1\n");
+      for (let index = 1; index < length; index += 1) {
+        await write(`.git/c${index}`, `[include]\n\tpath = c${index + 1}\n`);
+      }
+      await write(`.git/c${length}`, "[core]\n\tignorecase = true\n");
+    };
+    await writeChain(10);
+    expect(gitIgnoresCase(testDir)).toBe(true);
+    await writeChain(11);
+    expect(gitIgnoresCase(testDir)).toBe(false);
+  });
+
   it("should assume yes when a config includes more files than are followed", async () => {
     const include = (count: number): string =>
       Array.from({ length: count }, (_, index) => `[include]\n\tpath = on-${index}\n`).join("");

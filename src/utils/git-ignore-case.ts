@@ -5,6 +5,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { matchesWildmatch, parseWildmatch, toByteNames, toByteString } from "./gitignore-rules.js";
 import { readRegularFileSync } from "./regular-file.js";
 
+/** How deep includes may nest, as in Git. */
+const MAX_INCLUDE_DEPTH = 10;
+
 /** Most files the includes of one config are followed to; one normally has none or a few. */
 const MAX_INCLUDED_FILES = 100;
 
@@ -115,7 +118,7 @@ function readIgnoreCase({
         (section === "includeif" &&
           subsection !== undefined &&
           matchesGitDirectory({ condition: subsection, configPath, gitDirectory })));
-    if (!isIncluded || !value) {
+    if (!isIncluded || !value || including.length >= MAX_INCLUDE_DEPTH) {
       continue;
     }
     const includedPath = resolve(dirname(configPath), expandHome(value));
