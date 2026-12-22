@@ -1,6 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { omit } from "es-toolkit/object";
 import { z } from "zod/mini";
 
 import {
@@ -26,6 +25,7 @@ import { formatError } from "../../utils/error.js";
 import { fileExistsStrict, readFileContent, toPosixPath } from "../../utils/file.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
+import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import {
   getRulesyncSourceCandidates,
@@ -723,7 +723,7 @@ export class RulesyncMcp extends RulesyncFile {
           // leaked value would silently collide with.
           return [
             serverName,
-            omit(serverConfig, [
+            withoutKeys(serverConfig, [
               "targets",
               "description",
               "exposed",

@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
 import { z } from "zod/mini";
 
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
@@ -10,6 +9,7 @@ import type {
   PermissionsConfig,
   QwencodePermissionsOverride,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../../utils/logger.js";

@@ -1,6 +1,5 @@
 import { basename, dirname, join } from "node:path";
 
-import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
@@ -41,6 +40,7 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
+import { encodeToonRecords } from "../../utils/toon.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import {
   isZedCommandSkillFile,
@@ -2188,7 +2188,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
       ...skill,
       path: `@${skill.path}`,
     }));
-    const toonContent = encode({ skillList: skillListWithAtPrefix });
+    const toonContent = encodeToonRecords({
+      name: "skillList",
+      records: skillListWithAtPrefix,
+    });
 
     return `## Simulated Skills
 

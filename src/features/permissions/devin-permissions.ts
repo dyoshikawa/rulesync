@@ -1,8 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { uniq } from "es-toolkit";
-
 import {
   DEVIN_CONFIG_FILE_NAME,
   DEVIN_DIR,
@@ -15,6 +13,7 @@ import {
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";

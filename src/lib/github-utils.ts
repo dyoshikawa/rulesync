@@ -1,6 +1,5 @@
-import { Semaphore } from "es-toolkit/promise";
-
 import type { GitHubFileEntry } from "../types/fetch.js";
+import { Semaphore } from "../utils/concurrency.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";

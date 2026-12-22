@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { uniq } from "es-toolkit";
-
 import {
   ANTIGRAVITY_CLI_PERMISSIONS_DIR_PATH,
   ANTIGRAVITY_CLI_PERMISSIONS_FILE_NAME,
@@ -12,6 +10,7 @@ import {
   ANTIGRAVITY_CLI_ARTIFACT_REVIEW_POLICIES,
   ANTIGRAVITY_CLI_TOOL_PERMISSIONS,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { fallbackLogger, type Logger } from "../../utils/logger.js";

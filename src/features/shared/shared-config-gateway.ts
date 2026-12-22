@@ -1,4 +1,3 @@
-import { uniq } from "es-toolkit";
 import { dump } from "js-yaml";
 import {
   getNodeValue,
@@ -19,6 +18,7 @@ import {
 import { THEIA_MCP_SERVERS_KEY } from "../../constants/theia-paths.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import type { Feature } from "../../types/features.js";
+import { uniq } from "../../utils/array.js";
 import { type BoundedWalk, createBoundedWalk } from "../../utils/bounded-walk.js";
 import { structuredValuesEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
