@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 15, 2026
+Last updated: December 22, 2026
 
 This policy describes how the Rulesync command-line application and its Model
 Context Protocol (MCP) server handle information. It covers the standalone
@@ -47,9 +47,8 @@ remote resources. These operations include:
   be redirected to GitHub's release-asset infrastructure. The requested asset
   identifies its operating system and processor architecture.
 
-GitHub API requests carry the default `User-Agent` header of the Octokit
-client library, which identifies the library version and the JavaScript runtime
-and its version.
+GitHub API requests carry the `User-Agent` header `rulesync`, without a version
+or any detail of your system.
 
 The receiving services can see normal connection and request information, such
 as your IP address, the requested resource, and request headers. Authenticated
