@@ -40,20 +40,26 @@ function parseRovodevMcpJson(
   fileContent: string,
   relativeDirPath: string,
   relativeFilePath: string,
+  configErrorName: string,
 ): Record<string, unknown> {
   const configPath = join(relativeDirPath, relativeFilePath);
   let parsed: unknown;
   try {
     parsed = JSON.parse(fileContent);
   } catch (error) {
-    throw new Error(`Failed to parse Rovodev MCP config at ${configPath}: ${formatError(error)}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Failed to parse ${configErrorName} MCP config at ${configPath}: ${formatError(error)}`,
+      {
+        cause: error,
+      },
+    );
   }
   // `isPlainObject` (not `isRecord`) rejects class instances for
   // prototype-pollution hardening; `JSON.parse` always yields a plain object.
   if (!isPlainObject(parsed)) {
-    throw new Error(`Failed to parse Rovodev MCP config at ${configPath}: expected a JSON object`);
+    throw new Error(
+      `Failed to parse ${configErrorName} MCP config at ${configPath}: expected a JSON object`,
+    );
   }
   return parsed;
 }
@@ -401,11 +407,162 @@ function stdioServerIdentifiers(server: Record<string, unknown>): string[] {
   }
   const prefix = `stdio:${command}`;
   if (args === undefined || args.length === 0) {
-    // Accept the bare form too: the exact spelling Rovo CLI writes for a
-    // command with no arguments is not documented.
-    return [`${prefix}:`, prefix];
+    // Accept the bare form too when `command` has no colon: the exact spelling
+    // Rovo CLI writes for a command with no arguments is not documented, but a
+    // bare `stdio:a:b` would collide with `{ command: "a", args: ["b"] }`.
+    return command.includes(":") ? [`${prefix}:`] : [`${prefix}:`, prefix];
   }
   return [`${prefix}:${args.join(" ")}`];
+}
+
+function isRovoMcpServerIdentifier(entry: string): boolean {
+  return entry.startsWith("stdio:") || entry.startsWith("url:");
+}
+
+function formatQuotedWarningList(names: readonly string[]): string {
+  return names.map((name) => quoteValueForWarning(name)).join(", ");
+}
+
+function overlayIdentifierDisabledServers({
+  servers,
+  disabledEntries,
+  layout,
+  logger,
+}: {
+  servers: Record<string, unknown>;
+  disabledEntries: readonly string[];
+  layout: RovodevMcpLayout;
+  logger?: Logger;
+}): void {
+  const disabledIdentifiers = new Set(disabledEntries);
+  const matchedEntries = new Set<string>();
+  for (const [name, server] of Object.entries(servers)) {
+    if (!isPlainObject(server)) {
+      continue;
+    }
+    const matching = stdioServerIdentifiers(server).filter((identifier) =>
+      disabledIdentifiers.has(identifier),
+    );
+    if (matching.length === 0) {
+      continue;
+    }
+    servers[name] = { ...server, disabled: true };
+    for (const identifier of matching) {
+      matchedEntries.add(identifier);
+    }
+  }
+
+  const plainNameEntries: string[] = [];
+  let unmatchedCount = 0;
+  for (const entry of disabledEntries) {
+    if (matchedEntries.has(entry)) {
+      continue;
+    }
+    if (!isRovoMcpServerIdentifier(entry) && Object.hasOwn(servers, entry)) {
+      plainNameEntries.push(entry);
+    } else {
+      unmatchedCount += 1;
+    }
+  }
+
+  const uniquePlainNames = [...new Set(plainNameEntries)];
+  if (uniquePlainNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: mcp.disabledMcpServers lists ${formatQuotedWarningList(uniquePlainNames)} by name, ` +
+        `which ${layout.productName} does not match; importing ${uniquePlainNames.length === 1 ? "it" : "them"} as enabled.`,
+    );
+  }
+  if (unmatchedCount > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: ${unmatchedCount} ${unmatchedCount === 1 ? "entry" : "entries"} in ` +
+        `mcp.disabledMcpServers did not match any imported stdio server and ` +
+        `${unmatchedCount === 1 ? "was" : "were"} not imported as disabled.`,
+    );
+  }
+}
+
+function reconcileIdentifierDisabledMcpServers({
+  servers,
+  existingDisabled,
+  layout,
+  logger,
+}: {
+  servers: Record<string, unknown>;
+  existingDisabled: readonly string[];
+  layout: RovodevMcpLayout;
+  logger?: Logger;
+}): { mergedDisabled: string[]; liveNames: string[] } {
+  const existingDisabledSet = new Set(existingDisabled);
+  const enabledManagedNameSet = new Set<string>();
+  const keptDisabledIdentifiers = new Set<string>();
+  const enabledIdentifierToServerNames = new Map<string, string[]>();
+  const liveNames: string[] = [];
+
+  for (const [name, rawServer] of Object.entries(servers)) {
+    if (!isRecord(rawServer)) {
+      continue;
+    }
+    if (toRovodevServer({ name, server: rawServer, productName: layout.productName }) === null) {
+      continue;
+    }
+    const identifiers = stdioServerIdentifiers(rawServer);
+    if (rawServer.disabled === true) {
+      if (identifiers.some((identifier) => existingDisabledSet.has(identifier))) {
+        for (const identifier of identifiers) {
+          keptDisabledIdentifiers.add(identifier);
+        }
+      }
+      continue;
+    }
+    enabledManagedNameSet.add(name);
+    for (const identifier of identifiers) {
+      const names = enabledIdentifierToServerNames.get(identifier);
+      if (names !== undefined) {
+        names.push(name);
+      } else {
+        enabledIdentifierToServerNames.set(identifier, [name]);
+      }
+    }
+    if (MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => rawServer[endpointKey] !== undefined)) {
+      liveNames.push(name);
+    }
+  }
+
+  const removedIdentifierEntries = existingDisabled.filter(
+    (entry) => enabledIdentifierToServerNames.has(entry) && !keptDisabledIdentifiers.has(entry),
+  );
+  const reenabledServerNames = [
+    ...new Set(
+      removedIdentifierEntries.flatMap((entry) => enabledIdentifierToServerNames.get(entry) ?? []),
+    ),
+  ];
+  if (reenabledServerNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: re-enabling ${formatQuotedWarningList(reenabledServerNames)} — the canonical config does not mark ` +
+        `${reenabledServerNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
+        `.rulesync/mcp.jsonc to keep a managed server off.`,
+    );
+  }
+
+  const removedIneffectiveNames = [
+    ...new Set(
+      existingDisabled.filter(
+        (entry) => enabledManagedNameSet.has(entry) && !isRovoMcpServerIdentifier(entry),
+      ),
+    ),
+  ];
+  if (removedIneffectiveNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: removing ${formatQuotedWarningList(removedIneffectiveNames)} from mcp.disabledMcpServers — ` +
+        `${layout.productName} matches those entries against its own server identifiers, not server names, ` +
+        `so a name entry never disabled anything.`,
+    );
+  }
+
+  const entriesToRemove = new Set([...removedIdentifierEntries, ...removedIneffectiveNames]);
+  const mergedDisabled = existingDisabled.filter((entry) => !entriesToRemove.has(entry)).toSorted();
+
+  return { mergedDisabled, liveNames };
 }
 
 /**
@@ -455,6 +612,8 @@ export type RovodevMcpLayout = {
   configSharedFileKey: string;
   /** The product name messages start with. */
   productName: string;
+  /** The product name used in MCP JSON parse errors. */
+  configErrorName: string;
   /**
    * A second `mcpConfigPath` default the product's docs name, if any (see
    * {@link ROVODEV_ALTERNATE_MCP_FILE_NAME}).
@@ -480,6 +639,7 @@ const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
   dir: ROVODEV_DIR,
   configSharedFileKey: ROVODEV_CONFIG_SHARED_FILE_KEY,
   productName: "Rovo Dev",
+  configErrorName: "Rovodev",
   alternateMcpFileName: ROVODEV_ALTERNATE_MCP_FILE_NAME,
   globalMcpFileIsDefault: false,
   disablesServersByName: true,
@@ -949,10 +1109,12 @@ export class RovodevMcp extends ToolMcp {
   constructor(params: ToolMcpParams) {
     super(params);
     if (this.fileContent !== undefined) {
+      const { configErrorName } = (this.constructor as typeof RovodevMcp).layout;
       this.json = parseRovodevMcpJson(
         this.fileContent,
         this.relativeDirPath,
         this.relativeFilePath,
+        configErrorName,
       );
     } else {
       this.json = {};
@@ -990,7 +1152,12 @@ export class RovodevMcp extends ToolMcp {
       layout,
     });
     const fileContent = (await readFileContentOrNull(paths.filePath)) ?? '{"mcpServers":{}}';
-    const json = parseRovodevMcpJson(fileContent, paths.relativeDirPath, paths.relativeFilePath);
+    const json = parseRovodevMcpJson(
+      fileContent,
+      paths.relativeDirPath,
+      paths.relativeFilePath,
+      layout.configErrorName,
+    );
     const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
 
     // Rovo Dev disables servers by name through `mcp.disabledMcpServers` in
@@ -1016,17 +1183,7 @@ export class RovodevMcp extends ToolMcp {
           }
         }
       } else {
-        // A plain server name in Rovo CLI's list switches nothing off, so it
-        // must not mark a server disabled on import; identifier entries do.
-        const disabledIdentifiers = new Set(disabledEntries);
-        for (const [name, server] of Object.entries(servers)) {
-          if (
-            isPlainObject(server) &&
-            stdioServerIdentifiers(server).some((identifier) => disabledIdentifiers.has(identifier))
-          ) {
-            servers[name] = { ...server, disabled: true };
-          }
-        }
+        overlayIdentifierDisabledServers({ servers, disabledEntries, layout, logger });
       }
     }
 
@@ -1054,19 +1211,26 @@ export class RovodevMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
-    const json = parseRovodevMcpJson(fileContent, paths.relativeDirPath, paths.relativeFilePath);
+    const json = parseRovodevMcpJson(
+      fileContent,
+      paths.relativeDirPath,
+      paths.relativeFilePath,
+      layout.configErrorName,
+    );
 
     // The off-switch for disabled servers lives in the sibling `config.yml`
     // (written by `getAuxiliaryFiles`). When that file exists but cannot be
     // parsed, the toggle cannot be written — so a disabled server's runnable
     // definition must NOT be written either, or it would simply run
     // (fail-closed: restore the old skip for exactly those entries).
+    let existingConfig: Record<string, unknown> | null = null;
     let canWriteDisableToggle = true;
     try {
-      await readRovodevConfigYaml({ outputRoot, layout });
+      existingConfig = await readRovodevConfigYaml({ outputRoot, layout });
     } catch {
       canWriteDisableToggle = false;
     }
+    const existingDisabledSet = new Set(disabledNamesOf(existingConfig));
 
     // Use getMcpServers() (not getJson()) so rulesync-only fields and
     // codex-only fields (`envVars`) are stripped before writing the
@@ -1090,20 +1254,25 @@ export class RovodevMcp extends ToolMcp {
               rovodevEnableInstructions: enableInstructions,
             }),
           };
-          if (record.disabled === true && !layout.disablesServersByName) {
-            logger?.warn(
-              `${layout.productName} MCP: skipping disabled server "${name}". ${layout.productName} matches ` +
-                `mcp.disabledMcpServers against its own server identifier, not the server name, so ` +
-                `rulesync cannot switch it off.`,
-            );
-            return null;
-          }
           if (record.disabled === true && !canWriteDisableToggle) {
             logger?.warn(
-              `${layout.productName} MCP: skipping disabled server "${name}" because config.yml cannot be ` +
+              `${layout.productName} MCP: skipping disabled server ${quoteValueForWarning(name)} because config.yml cannot be ` +
                 `parsed, so mcp.disabledMcpServers cannot be written to switch it off.`,
             );
             return null;
+          }
+          if (record.disabled === true && !layout.disablesServersByName) {
+            const alreadyDisabledByIdentifier = stdioServerIdentifiers(record).some((identifier) =>
+              existingDisabledSet.has(identifier),
+            );
+            if (!alreadyDisabledByIdentifier) {
+              logger?.warn(
+                `${layout.productName} MCP: skipping disabled server ${quoteValueForWarning(name)}. ${layout.productName} matches ` +
+                  `mcp.disabledMcpServers against its own server identifier, not the server name, so ` +
+                  `rulesync cannot switch it off.`,
+              );
+              return null;
+            }
           }
           const converted = toRovodevServer({
             name,
@@ -1159,22 +1328,6 @@ export class RovodevMcp extends ToolMcp {
     const { layout } = this;
     const targeted = rulesyncMcp.forTarget({ toolTarget: layout.toolTarget, global, logger });
     const servers = targeted.getMcpServers();
-    // Only servers whose entry is actually emitted to `mcp.json` count as
-    // managed here: one with an unsupported transport (`ws`) is skipped by
-    // `toRovodevServer`, and a disabled one is skipped where the product does
-    // not disable servers by name, so its name must neither gain a stale toggle
-    // nor strip a same-named user-authored entry from the existing disabled list.
-    const managedNames = Object.keys(servers).filter((name) => {
-      const server = servers[name] as Record<string, unknown>;
-      if (server.disabled === true && !layout.disablesServersByName) {
-        return false;
-      }
-      return toRovodevServer({ name, server, productName: layout.productName }) !== null;
-    });
-    const disabledNames = managedNames.filter((name) => {
-      const server = servers[name];
-      return isRecord(server) && server.disabled === true;
-    });
 
     const configPath = join(outputRoot, layout.dir, ROVODEV_CONFIG_FILE_NAME);
     const existingContent = (await readFileContentOrNull(configPath)) ?? "";
@@ -1198,57 +1351,75 @@ export class RovodevMcp extends ToolMcp {
     const existingDisabled = isStringArray(existingMcp.disabledMcpServers)
       ? existingMcp.disabledMcpServers
       : [];
-    // rulesync owns the toggle for the servers it manages; names it does not
-    // manage keep their existing state. Because removal flips an off-switch,
-    // a managed name that was disabled on disk but is enabled canonically is
-    // called out: as a re-enable where names are the toggle, or as an
-    // ineffective name entry where the product matches identifiers instead.
-    const managedNameSet = new Set(managedNames);
-    const droppedDisabledNames = existingDisabled.filter(
-      (name) => managedNameSet.has(name) && !disabledNames.includes(name),
-    );
-    if (droppedDisabledNames.length > 0) {
-      if (layout.disablesServersByName) {
+
+    let mergedDisabled: string[];
+    let liveNames: string[];
+    if (layout.disablesServersByName) {
+      // Only servers whose entry is actually emitted to `mcp.json` count as
+      // managed here: one with an unsupported transport (`ws`) is skipped by
+      // `toRovodevServer`, so its name must neither gain a stale toggle nor
+      // strip a same-named user-authored entry from the existing disabled list.
+      const managedNames = Object.keys(servers).filter((name) => {
+        const server = servers[name] as Record<string, unknown>;
+        return toRovodevServer({ name, server, productName: layout.productName }) !== null;
+      });
+      const disabledNames = managedNames.filter((name) => {
+        const server = servers[name];
+        return isRecord(server) && server.disabled === true;
+      });
+      // rulesync owns the toggle for the servers it manages; names it does not
+      // manage keep their existing state. Because removal flips an off-switch,
+      // a managed name that was disabled on disk but is enabled canonically is
+      // called out.
+      const managedNameSet = new Set(managedNames);
+      const droppedDisabledNames = [
+        ...new Set(
+          existingDisabled.filter(
+            (name) => managedNameSet.has(name) && !disabledNames.includes(name),
+          ),
+        ),
+      ];
+      if (droppedDisabledNames.length > 0) {
         logger?.warn(
-          `${layout.productName} MCP: re-enabling ${droppedDisabledNames.join(", ")} — the canonical config does not mark ` +
+          `${layout.productName} MCP: re-enabling ${formatQuotedWarningList(droppedDisabledNames)} — the canonical config does not mark ` +
             `${droppedDisabledNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
             `.rulesync/mcp.jsonc to keep a managed server off.`,
         );
-      } else {
-        logger?.warn(
-          `${layout.productName} MCP: removing ${droppedDisabledNames.join(", ")} from mcp.disabledMcpServers — ` +
-            `${layout.productName} matches those entries against its own server identifiers, not server names, ` +
-            `so a name entry never disabled anything.`,
-        );
       }
+      mergedDisabled = [
+        ...existingDisabled.filter((name) => !managedNameSet.has(name)),
+        ...disabledNames,
+      ].toSorted();
+      // What the pointer has to be worth: a server Rovo Dev can actually start.
+      // A name rulesync just switched off through `disabledMcpServers` does not
+      // count, and neither does an entry with no endpoint at all — the canonical
+      // schema does not require `command`/`url`, so an entry naming only its
+      // targets reaches this far and would otherwise be enough to take the
+      // project off the global MCP config in exchange for nothing.
+      liveNames = managedNames.filter((name) => {
+        if (disabledNames.includes(name)) {
+          return false;
+        }
+        const server = servers[name];
+        return (
+          isRecord(server) &&
+          MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => server[endpointKey] !== undefined)
+        );
+      });
+    } else {
+      ({ mergedDisabled, liveNames } = reconcileIdentifierDisabledMcpServers({
+        servers,
+        existingDisabled,
+        layout,
+        logger,
+      }));
     }
-    const mergedDisabled = [
-      ...existingDisabled.filter((name) => !managedNameSet.has(name)),
-      ...disabledNames,
-    ].toSorted();
 
     if (mergedDisabled.length > 0) {
       existingMcp.disabledMcpServers = mergedDisabled;
     } else {
       delete existingMcp.disabledMcpServers;
     }
-
-    // What the pointer has to be worth: a server Rovo Dev can actually start.
-    // A name rulesync just switched off through `disabledMcpServers` does not
-    // count, and neither does an entry with no endpoint at all — the canonical
-    // schema does not require `command`/`url`, so an entry naming only its
-    // targets reaches this far and would otherwise be enough to take the
-    // project off the global MCP config in exchange for nothing.
-    const liveNames = managedNames.filter((name) => {
-      if (disabledNames.includes(name)) {
-        return false;
-      }
-      const server = servers[name];
-      return (
-        isRecord(server) &&
-        MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => server[endpointKey] !== undefined)
-      );
-    });
 
     const wrotePointer = await applyMcpConfigPointer({
       existingMcp,
