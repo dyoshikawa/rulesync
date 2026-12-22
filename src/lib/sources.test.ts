@@ -1304,7 +1304,7 @@ describe("resolveAndFetchSources", () => {
       },
     );
     mockClientInstance.getFileBuffer = vi.fn(async (_owner: string, _repo: string, path: string) =>
-      path.endsWith("logo.png") ? bytes : "# My Skill\nContent here.",
+      path.endsWith("logo.png") ? bytes : Buffer.from("# My Skill\nContent here."),
     );
 
     const result = await resolveAndFetchSources({
@@ -1323,7 +1323,10 @@ describe("resolveAndFetchSources", () => {
       "my-skill",
       "SKILL.md",
     );
-    expect(writeFileContent).toHaveBeenCalledWith(expectedFilePath, "# My Skill\nContent here.");
+    expect(writeFileBuffer).toHaveBeenCalledWith(
+      expectedFilePath,
+      Buffer.from("# My Skill\nContent here."),
+    );
     expect(
       writtenFiles.get(
         join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "my-skill", "logo.png"),

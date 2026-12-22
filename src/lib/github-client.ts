@@ -240,8 +240,15 @@ export class GitHubClient {
         ref,
         raw: { fileSize: file.size },
       });
-      if (Buffer.isBuffer(data)) return data;
-      throw new GitHubClientError("Unexpected response format for file content");
+      if (!Buffer.isBuffer(data)) {
+        throw new GitHubClientError("Unexpected response format for file content");
+      }
+      if (data.length !== file.size) {
+        throw new GitHubClientError(
+          `Unexpected file size: expected ${file.size} bytes, received ${data.length}`,
+        );
+      }
+      return data;
     } catch (error) {
       throw this.handleError(error);
     }

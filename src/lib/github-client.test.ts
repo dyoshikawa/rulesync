@@ -458,6 +458,28 @@ describe("GitHubClient", () => {
       ).toEqual(asset);
     });
 
+    it.each([
+      ["a partial raw response", new Response(bytes.subarray(0, 3))],
+      [
+        "metadata without file contents",
+        Response.json({ type: "file", encoding: "none", content: "" }),
+      ],
+      [
+        "a partial base64 response",
+        Response.json({ type: "file", encoding: "base64", content: "Zg==" }),
+      ],
+    ] as const)("rejects %s instead of installing the wrong bytes", async (_, response) => {
+      vi.spyOn(global, "fetch").mockResolvedValueOnce(response);
+      const client = new GitHubClient();
+      await expect(
+        client.getFileBuffer({
+          owner: "owner",
+          repo: "repo",
+          file: { path: "logo.png", size: bytes.length },
+        }),
+      ).rejects.toThrow("Unexpected file size");
+    });
+
     it("decodes the base64 contents response without converting it to text", async () => {
       vi.spyOn(global, "fetch").mockResolvedValueOnce(
         Response.json({ type: "file", encoding: "base64", content: bytes.toString("base64") }),
