@@ -99,6 +99,37 @@ describe("serveStdio", () => {
     expect(await readAll(output)).toBe(`${JSON.stringify(response(1))}\n`);
   });
 
+  it("answers a result that cannot be serialized with an error and keeps serving", async () => {
+    const slow = Promise.withResolvers<JsonRpcResponse>();
+    const tooLong = {
+      toJSON: () => {
+        throw new RangeError("Invalid string length");
+      },
+    };
+    handleMessage
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce({ jsonrpc: "2.0", id: 2, result: { tooLong } })
+      .mockResolvedValueOnce(response(3));
+    const { input, output, closed } = start();
+    input.write("1\n2\n");
+    await new Promise(setImmediate);
+    input.end("3\n");
+    await new Promise(setImmediate);
+    slow.resolve(response(1));
+    await closed;
+
+    const lines = (await readAll(output)).trimEnd().split("\n");
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        error: { code: -32603, message: "The response could not be serialized" },
+      },
+      response(3),
+      response(1),
+    ]);
+  });
+
   it("delivers everything, in order, to a client that reads slowly", async () => {
     let written = "";
     const slowOutput = new Writable({

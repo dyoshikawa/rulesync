@@ -1,6 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 
-import type { JsonRpcResponse, McpServer } from "./protocol.js";
+import { INTERNAL_ERROR, type JsonRpcResponse, type McpServer } from "./protocol.js";
 
 /** The longest message accepted, which also bounds the memory a line can take. */
 export const MAX_MESSAGE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -67,6 +67,16 @@ function parseJson(line: string): unknown {
   }
 }
 
+/** Encode a response, or an error in its place when it is too long for a string. */
+function serializeResponse(response: JsonRpcResponse): string {
+  try {
+    return `${JSON.stringify(response)}\n`;
+  } catch {
+    const error = { code: INTERNAL_ERROR, message: "The response could not be serialized" };
+    return `${JSON.stringify({ jsonrpc: "2.0", id: response.id, error })}\n`;
+  }
+}
+
 /**
  * Serve MCP over a pair of streams, one JSON-RPC message per line.
  *
@@ -96,17 +106,18 @@ export async function serveStdio({
 
   // The stream queues what the client is not ready to read. Pausing the input
   // meanwhile could deadlock with a client that writes before it reads.
-  const send = async (response: JsonRpcResponse): Promise<void> => {
+  const send = async (line: string): Promise<void> => {
     await new Promise<void>((resolve) => {
-      output.write(`${JSON.stringify(response)}\n`, () => {
+      output.write(line, () => {
         resolve();
       });
     });
   };
 
+  // Never rejects: `handleMessage`, `serializeResponse` and `send` do not.
   const handleLine = async (line: string): Promise<void> => {
     const response = await server.handleMessage(parseJson(line));
-    if (response && !outputFailed) await send(response);
+    if (response && !outputFailed) await send(serializeResponse(response));
   };
 
   const splitter = new LineSplitter();

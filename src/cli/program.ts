@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { en } from "zod/locales";
+import { z } from "zod/mini";
 
 import { addCommand, type AddCommandOptions } from "../lib/add.js";
 import { doctorCommand, type DoctorOptions } from "../lib/doctor.js";
@@ -53,6 +55,13 @@ function withConfigPath<T extends { config?: string }>(
 }
 
 export function createProgram(): Command {
+  // `zod/mini` registers no locale and would report every issue as "Invalid
+  // input". Messages are resolved when a value is parsed, so setting it here
+  // covers every command. The library entry leaves the global setting alone.
+  // Imported by name because `z.locales.en` would bundle every locale into the
+  // release binaries.
+  z.config(en());
+
   const program = new Command();
 
   const version = getVersion();

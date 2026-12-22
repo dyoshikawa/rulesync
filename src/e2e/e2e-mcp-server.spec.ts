@@ -327,6 +327,23 @@ describe("E2E: mcp server (daemon over stdio JSON-RPC)", () => {
     },
   );
 
+  it("should explain invalid arguments in English", { timeout: 30_000 }, async () => {
+    const child = spawnServer();
+    child.stdin.end(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "rulesyncTool", arguments: {} },
+      })}\n`,
+    );
+    const stdout = await text(child.stdout);
+
+    expect(resultText(JSON.parse(stdout).result)).toContain(
+      'Invalid option: expected one of "list"|"get"|"put"|"delete"|"run" at operation',
+    );
+  });
+
   it("should exit cleanly when the client stops reading stdout", { timeout: 30_000 }, async () => {
     const child = spawnServer();
     child.stdin.on("error", () => {

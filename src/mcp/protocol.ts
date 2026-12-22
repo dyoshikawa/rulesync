@@ -17,7 +17,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
-const INTERNAL_ERROR = -32603;
+export const INTERNAL_ERROR = -32603;
 
 const requestIdSchema = z.union([z.string(), z.int()]);
 

@@ -312,3 +312,19 @@ describe("E2E: generate exit code for sources that fail to load", () => {
     expect(await fileExists(outputPath)).toBe(true);
   });
 });
+
+describe("E2E: generate with an invalid configuration file", () => {
+  const { getTestDir } = useTestDirectory();
+
+  it("should say in English what is wrong with the value", async () => {
+    await writeFileContent(
+      join(getTestDir(), "rulesync.jsonc"),
+      JSON.stringify({ targets: "cursor" }),
+    );
+
+    const failure = await runGenerateExpectingFailure({ target: "cursor", features: "rules" });
+
+    expect(failure?.code).toBe(1);
+    expect(failure?.stderr).toContain("Invalid input: expected array, received string");
+  });
+});
