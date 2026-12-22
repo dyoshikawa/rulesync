@@ -44,9 +44,6 @@ importers:
       '@octokit/rest':
         specifier: 22.0.1
         version: 22.0.1
-      '@toon-format/toon':
-        specifier: 4.4.0
-        version: 4.4.0
       chokidar:
         specifier: 6.0.1
         version: 6.0.1
@@ -87,6 +84,9 @@ importers:
       '@secretlint/secretlint-rule-preset-recommend':
         specifier: 13.1.0
         version: 13.1.0
+      '@toon-format/toon':
+        specifier: 4.4.0
+        version: 4.4.0
       '@tsconfig/node24':
         specifier: 24.0.6
         version: 24.0.6
