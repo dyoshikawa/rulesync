@@ -1,7 +1,7 @@
-import checkbox from "@inquirer/checkbox";
-
 import { describeConfusableNames, readingFormOf } from "../utils/confusable-names.js";
 import { ELLIPSIS_WIDTH, displayWidthOf, shortenToWidth } from "../utils/display-width.js";
+import { CHOICE_PREFIX_WIDTH } from "./checkbox-prompt-view.js";
+import { CheckboxPromptCancelledError, checkboxPrompt } from "./checkbox-prompt.js";
 
 /**
  * Thrown when the user cancels the interactive skill selection (e.g. Ctrl+C).
@@ -15,13 +15,13 @@ export class SkillSelectionCancelledError extends Error {
 }
 
 /**
- * Key bindings offered by the checkbox prompt, pinned rather than left to the
- * library default. Nothing is checked when the prompt opens, so `a` is the
- * shortcut that makes "fetch everything" a single keystroke and `i` covers the
- * inverse "everything except these" flow. `a` toggles: it checks everything
- * while anything is unchecked, and clears the list once all of it is checked.
- * Both keys are listed in the prompt's own help line, and spelling them out
- * here keeps the binding visible next to the empty default it exists for.
+ * Key bindings that act on the whole list of the checkbox prompt. Nothing is
+ * checked when the prompt opens, so `a` is the shortcut that makes "fetch
+ * everything" a single keystroke and `i` covers the inverse "everything except
+ * these" flow. `a` toggles: it checks everything while anything is unchecked,
+ * and clears the list once all of it is checked. Both keys are listed in the
+ * prompt's own help line, and spelling them out here keeps the binding visible
+ * next to the empty default it exists for.
  */
 const SKILL_PROMPT_SHORTCUTS = {
   all: "a",
@@ -48,123 +48,39 @@ const SKILL_PROMPT_SHORTCUTS = {
 const MAX_SKILL_LABEL_WIDTH = 72;
 
 /**
- * What the prompt draws in front of a label, in columns.
- *
- * `@inquirer/checkbox` renders each row as `${cursor}${checkbox} ${name}` (its
- * `renderItem`, as of 5.2.2): the pointer, the box, and the space between the
- * box and the label. Nothing is drawn in front of a continuation line, so a
- * label that overruns the row paints its tail flush against the left margin,
- * which is exactly where a padded name wants it.
- *
- * The widest the three can come to rather than the width they usually are, and
- * what sets that is the fallback. `@inquirer/figures` draws the pointer and the
- * box as `❯` and `◯` where the terminal has the font for them and as `>` and
- * `( )` where it does not — the Linux console, and the older Windows console
- * outside Terminal — and the fallback box alone is three columns, for five in
- * all. The Unicode spelling comes to four at its widest: of the three glyphs
- * only `◯` is East Asian Ambiguous, which a terminal set to draw the ambiguous
- * characters wide draws at two columns — and which `displayWidthOf` counts at
- * two for the same reason, so the four is what measuring the prefix with it
- * would give — while the pointer `❯` and the checked box `◉` are Neutral and
- * stay at one either way.
- *
- * Five, then, because a budget two columns short is a row that wraps, and two
- * columns spent on a prefix that turned out to be narrower is two characters of
- * a name.
- */
-const CHOICE_PREFIX_WIDTH = 5;
-
-/**
- * The width to assume when neither the terminal nor `CLI_WIDTH` says how wide
- * it is.
- *
- * The same 80 that `@inquirer/core` falls back to when it wraps the rows
- * (`readlineWidth`, by way of `cli-width`), so the budget is derived from the
- * width the rows are actually broken at rather than from a second guess.
- */
-const FALLBACK_TERMINAL_WIDTH = 80;
-
-/**
- * The width `cli-width` takes from the `CLI_WIDTH` environment variable when the
- * stream it measures reports none, parsed the way it parses it: `parseInt` in
- * base ten, kept unless it comes out as `NaN` or zero. Nothing else is filtered
- * because nothing else is filtered there — a negative value is what the rows
- * are broken at too, and the floor below absorbs it — so the budget follows the
- * renderer rather than second-guessing the variable it reads.
- */
-function configuredTerminalWidth(): number | undefined {
-  const value = process.env.CLI_WIDTH;
-  if (value === undefined) {
-    return undefined;
-  }
-  const width = Number.parseInt(value, 10);
-  return Number.isNaN(width) || width === 0 ? undefined : width;
-}
-
-/**
  * How much of a name survives however long the note in front of it is. A name
  * cut to nothing would leave the picker choosing between rows it cannot tell
  * apart at all, which is worse than a name cut short.
  *
  * It is what a name is given where there is that much to give: in a terminal
  * too narrow for both, the row is shared out rather than overrun, since a label
- * wider than its budget wraps onto a line that carries no marker of the
- * prompt's own — which is the row this whole module exists to keep a name from
- * painting.
+ * wider than its budget is cut again by the prompt, which knows nothing of the
+ * two halves.
  */
 const MIN_SHORTENED_NAME_WIDTH = 16;
 
 /**
- * How wide a label may be in the terminal it is about to be drawn in.
+ * How wide a label may be in a terminal of `columns` columns.
  *
- * The cap above is not enough on its own: `@inquirer/core` breaks every
- * rendered row at the real terminal width, and the columns of pointer and
- * checkbox come out of that width without being repeated on the continuation
- * line. In anything narrower than 77 columns — a 120-column window split in
- * half is 60 — a 72-column label wraps, and the second line a name can paint
- * beneath itself is back, carrying no note, since a name padded with ordinary
- * visible characters is not confusable with anything.
+ * The cap above is not enough on its own: the pointer and the checkbox come out
+ * of the terminal's width too, so in anything narrower than 77 columns — a
+ * 120-column window split in half is 60 — a 72-column label is wider than its
+ * row. The prompt cuts every row at the width of the terminal whatever it is
+ * handed, so a label over the budget would not wrap, but it would be cut
+ * blindly from its tail, and the tail of a label carrying a note is the name.
+ * Budgeting for the row here is what lets the note and the name share it.
  *
- * A width of zero is treated as no width at all rather than as a terminal three
- * columns narrower than nothing. A TTY reports it while it is being resized,
- * and `cli-width` — which is what decides where the rows are actually broken —
- * passes a zero over exactly as it passes over a width that was never reported,
- * so taking it literally would budget against a width the renderer never uses.
- * (What the renderer measures is not `process.stdout` itself: `@inquirer/core`
- * pipes a `MuteStream` to the output stream and hands that to `cli-width`,
- * which asks it for a `getWindowSize` it does not have, then `tty` for one
- * current Node no longer defines, then reads the stream's `columns` — which
- * `MuteStream` proxies from the stream it is piped to, so a zero on
- * `process.stdout` is a zero there — and, finding it falsy, `CLI_WIDTH` from the
- * environment, and only then falls back to 80.) A zero, then, lands on
- * `CLI_WIDTH` before it lands on 80, and so does this: the variable is parsed
- * the way `cli-width` parses it, so that a picker resized to nothing under a
- * `CLI_WIDTH` narrower than 77 has its labels cut to the width the rows are
- * broken at rather than to a 72 that wraps.
- *
- * `process.stdout` stands in for that `MuteStream` because `checkbox` is called
- * without an `output` option, so the output `@inquirer/core` pipes to is
- * `process.stdout` and the proxied `columns` is the one read here. A caller
- * that passed an `output` would decouple the budget from the width the rows
- * are broken at.
- *
- * Read once, before the prompt opens, where the renderer re-measures on every
- * render: a window narrowed while the picker is up puts the labels back over
- * the wrap point until it is closed and reopened. Recorded rather than solved,
- * since the checkbox API offers no way to relabel a prompt in flight.
+ * Asked for again whenever the window is resized, so the labels follow it.
  *
  * The floor is the one a name is kept to anyway, and below it there is nothing
  * left to shorten toward: a label cut past that point is an ellipsis and little
- * else, and a list of rows that cannot be told apart at all is worse than one
- * whose rows are too long for the window. In a terminal that narrow the row
- * wraps whatever this returns, so the floor is where the shortening stops
- * rather than a width anything is promised to fit in.
+ * else. In a terminal that narrow it is the prompt's own cut that keeps the row
+ * on one line, so the floor is where the sharing out stops rather than a width
+ * anything is promised to fit in.
  */
-function skillLabelBudget(): number {
-  const terminalWidth =
-    process.stdout.columns || configuredTerminalWidth() || FALLBACK_TERMINAL_WIDTH;
+function skillLabelBudget(columns: number): number {
   return Math.max(
-    Math.min(MAX_SKILL_LABEL_WIDTH, terminalWidth - CHOICE_PREFIX_WIDTH),
+    Math.min(MAX_SKILL_LABEL_WIDTH, columns - CHOICE_PREFIX_WIDTH),
     MIN_SHORTENED_NAME_WIDTH,
   );
 }
@@ -201,9 +117,8 @@ const NOTE_SEPARATOR = " \u2014 ";
  * the `ELLIPSIS_WIDTH` columns a cut note is still drawn in. That is what
  * shares out a terminal too narrow to seat both, and the composed label is cut
  * to the budget on the way out, so what is returned is the width it was
- * budgeted or less however the pieces fall — a wider label wraps onto a line
- * the prompt draws no marker on, which is the row this module exists to keep a
- * name from painting.
+ * budgeted or less however the pieces fall — a wider label is cut again by the
+ * prompt, from its tail, which is where the name is.
  */
 function formatSkillChoiceLabel(params: {
   name: string;
@@ -361,29 +276,29 @@ export async function promptSkillSelection(params: {
   // be drawn identically. The labels carry the note that says so, and are made
   // distinct from each other; `value` stays the real name, so what is written
   // is still exactly what was checked.
-  const labels = formatSkillChoiceLabels({
-    names: availableSkills,
-    notes: confusableNotes,
-    budget: skillLabelBudget(),
-  });
+  const labelsAt = (columns: number): string[] =>
+    formatSkillChoiceLabels({
+      names: availableSkills,
+      notes: confusableNotes,
+      budget: skillLabelBudget(columns),
+    });
 
   try {
-    return await checkbox({
+    return await checkboxPrompt({
       message: `Select skills to fetch (press <${SKILL_PROMPT_SHORTCUTS.all}> to select/deselect all)`,
-      choices: availableSkills.map((name, index) => ({
-        name: labels[index] ?? name,
+      choices: availableSkills.map((name) => ({
         value: name,
         // Start from nothing selected. Fetching writes files into the user's
         // project, so an unattended <enter> should fetch nothing rather than
         // every skill the source repository happens to publish.
         checked: preselectedSkills.includes(name),
       })),
+      labelsAt,
       shortcuts: SKILL_PROMPT_SHORTCUTS,
     });
   } catch (error) {
-    // @inquirer prompts reject with ExitPromptError when the user presses
-    // Ctrl+C; surface that as a graceful cancel instead of a failure.
-    if (error instanceof Error && error.name === "ExitPromptError") {
+    // Ctrl+C is a graceful cancel instead of a failure.
+    if (error instanceof CheckboxPromptCancelledError) {
       throw new SkillSelectionCancelledError();
     }
     throw error;

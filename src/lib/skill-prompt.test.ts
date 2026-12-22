@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { displayWidthOf } from "../utils/display-width.js";
+import { CheckboxPromptCancelledError } from "./checkbox-prompt.js";
 import {
   isInteractiveTerminal,
   promptSkillSelection,
@@ -12,9 +13,24 @@ const { checkboxMock } = vi.hoisted(() => ({
   checkboxMock: vi.fn(),
 }));
 
-vi.mock("@inquirer/checkbox", () => ({
-  default: checkboxMock,
-}));
+// The prompt itself is tested in `checkbox-prompt.test.ts`. Here it is handed
+// over with the labels it would draw first, in the terminal the test pinned.
+vi.mock("./checkbox-prompt.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("./checkbox-prompt.js")>("./checkbox-prompt.js");
+  return {
+    ...actual,
+    checkboxPrompt: (params: Parameters<typeof actual.checkboxPrompt>[0]) => {
+      const { message, choices, labelsAt, shortcuts } = params;
+      const labels = labelsAt(actual.terminalColumns(process.stdout));
+      return checkboxMock({
+        message,
+        choices: choices.map((choice, index) => ({ name: labels[index], ...choice })),
+        shortcuts,
+      });
+    },
+  };
+});
 
 /**
  * What `process.stdout.columns` was before a test pinned it. A pipe has no such
@@ -260,8 +276,8 @@ describe("promptSkillSelection", () => {
     // 60 box-drawing characters and `● pdf-tools` pass the hidden-character
     // check, are 71 columns under a Latin font — inside the budget — and are
     // 132 columns in a terminal set to draw the East Asian Ambiguous class
-    // wide, which is a common setting in CJK locales. The prompt's own renderer
-    // counts them at one column each too, so the terminal is what breaks the
+    // wide, which is a common setting in CJK locales. Nothing says which of the
+    // two a terminal does, and measured at one column the terminal breaks the
     // row: 38 of them in front of the four-column prefix put the break exactly
     // before `●`, and `● pdf-tools` lands at the left margin of a line that
     // carries no pointer and no checkbox.
@@ -566,10 +582,9 @@ describe("promptSkillSelection", () => {
     );
   });
 
-  it("should assume the width its own renderer assumes when the terminal is silent", async () => {
+  it("should assume 80 columns when the terminal is silent", async () => {
     checkboxMock.mockResolvedValue([]);
-    // A pipe carries no width, and the renderer wraps at 80 when asked one it
-    // cannot answer, so the label is budgeted against the same 80.
+    // A pipe carries no width, so the label is budgeted against 80.
     setTerminalWidth(undefined);
     const long = `pdf${"o".repeat(100)}`;
 
@@ -585,10 +600,9 @@ describe("promptSkillSelection", () => {
 
   it("should treat a width of zero as a terminal that did not answer", async () => {
     checkboxMock.mockResolvedValue([]);
-    // A TTY reports zero columns while it is being resized. The renderer breaks
-    // the rows at 80 in that case rather than at nothing, so the budget has to
-    // land on the same 80 — read literally, it would cut every name down to the
-    // floor while the row it is drawn on has room for the whole 72.
+    // A TTY reports zero columns while it is being resized. The budget lands
+    // on 80 in that case — read literally, a zero would cut every name down to
+    // the floor.
     setTerminalWidth(0);
     const long = `pdf${"o".repeat(100)}`;
 
@@ -604,10 +618,9 @@ describe("promptSkillSelection", () => {
 
   it("should budget against CLI_WIDTH when the terminal reports zero columns", async () => {
     checkboxMock.mockResolvedValue([]);
-    // The stream the renderer measures proxies the zero from `process.stdout`,
-    // and `cli-width` skips a zero for `CLI_WIDTH` before it falls back to 80.
-    // The rows are broken at 60, so the label has the same 55 to fit in as it
-    // would in a 60-column terminal that had said so itself.
+    // A zero is passed over for `CLI_WIDTH` before it falls back to 80, so the
+    // label has the same 55 to fit in as it would in a 60-column terminal that
+    // had said so itself.
     setTerminalWidth(0);
     vi.stubEnv("CLI_WIDTH", "60");
     const long = `pdf${"o".repeat(100)}`;
@@ -626,12 +639,11 @@ describe("promptSkillSelection", () => {
   it.each([
     ["is not a number", "abc"],
     ["is zero", "0"],
+    ["is negative", "-5"],
     ["is empty", ""],
-  ])("should fall back to 80 alongside the renderer when CLI_WIDTH %s", async (_case, cliWidth) => {
+  ])("should fall back to 80 when CLI_WIDTH %s", async (_case, cliWidth) => {
     checkboxMock.mockResolvedValue([]);
-    // `cli-width` parses the variable in base ten and takes anything but
-    // `NaN` and zero, so these are the values it passes over on its way to
-    // 80, and the budget passes over them too.
+    // Only a positive number is a width; anything else is passed over.
     setTerminalWidth(0);
     vi.stubEnv("CLI_WIDTH", cliWidth);
     const long = `pdf${"o".repeat(100)}`;
@@ -648,9 +660,8 @@ describe("promptSkillSelection", () => {
 
   it("should leave CLI_WIDTH unread while the terminal reports a width", async () => {
     checkboxMock.mockResolvedValue([]);
-    // `cli-width` reads the stream's `columns` before the environment, so a
-    // `CLI_WIDTH` narrower than the terminal does not narrow the rows, and it
-    // must not narrow the budget either.
+    // What the terminal says about itself comes before the environment, so a
+    // `CLI_WIDTH` narrower than the terminal must not narrow the budget.
     setTerminalWidth(80);
     vi.stubEnv("CLI_WIDTH", "40");
     const long = `pdf${"o".repeat(100)}`;
@@ -667,9 +678,9 @@ describe("promptSkillSelection", () => {
 
   it("should keep a name readable in a terminal too narrow for any label", async () => {
     checkboxMock.mockResolvedValue([]);
-    // Nothing fits in ten columns, and a row cut to an ellipsis is worse than a
-    // row that wraps: the floor is the width a name keeps however little room
-    // the terminal gives it.
+    // Nothing fits in ten columns, and the prompt cuts the row to them itself:
+    // the floor is the width a name keeps however little room the terminal
+    // gives it.
     setTerminalWidth(10);
     const long = `pdf${"o".repeat(100)}`;
 
@@ -687,8 +698,7 @@ describe("promptSkillSelection", () => {
     checkboxMock.mockResolvedValue([]);
     // Sixteen columns is the floor, and a marker, a separator and a note will
     // not fit beside a whole name in it. The name gives way rather than the
-    // label running past the row: a label wider than the row wraps onto a line
-    // the prompt draws no checkbox on, which is the row a padded name wants.
+    // label running past the row, where the prompt would cut it from its tail.
     // With the separator and the ellipsis at two columns apiece, the number,
     // the marker and the separator leave the name and the note a mark of the
     // cut each and nothing more.
@@ -714,14 +724,14 @@ describe("promptSkillSelection", () => {
     expect(choices[1]?.value).toBe(cyrillic);
   });
 
-  it("should shorten a name padded with the joiners the renderer spends a column on", async () => {
+  it("should shorten a name padded with the joiners a terminal may spend a column on", async () => {
     checkboxMock.mockResolvedValue([]);
     // The zero-width joiners are the only invisible characters a name may carry
     // and still be offered — a word written with one is written the way its
-    // script writes it — and the prompt's own renderer counts each of them as a
-    // column. A name of 39 Arabic letters and 38 joiners is drawn in 39 columns
-    // and wrapped as if it were 77, which is a forged row underneath it unless
-    // the budget counts them the way the renderer does.
+    // script writes it — and a terminal that knows nothing of them gives each a
+    // cell. A name of 39 Arabic letters and 38 joiners is drawn in 39 columns by
+    // one terminal and in 77 by another, which is a forged row underneath it
+    // unless the budget counts them.
     const joined = `${"\u0627\u200c".repeat(38)}\u0627`;
 
     await promptSkillSelection({
@@ -735,8 +745,8 @@ describe("promptSkillSelection", () => {
       value: string;
     }>;
     // To the column, like its siblings: a bound would be met by counting a
-    // joiner at two columns, or at five, as readily as at the one the renderer
-    // spends on it.
+    // joiner at two columns, or at five, as readily as at the one it is
+    // counted at.
     expect(choices[0]?.name).toBe(`${"\u0627\u200c".repeat(35)}\u2026`);
     expect(displayWidthOf(choices[0]?.name ?? "")).toBe(72);
     expect(choices[0]?.value).toBe(joined);
@@ -760,10 +770,8 @@ describe("promptSkillSelection", () => {
     expect(displayWidthOf(choices[0]?.name ?? "")).toBe(55);
   });
 
-  it("should convert ExitPromptError (Ctrl+C) into SkillSelectionCancelledError", async () => {
-    const exitError = new Error("User force closed the prompt");
-    exitError.name = "ExitPromptError";
-    checkboxMock.mockRejectedValue(exitError);
+  it("should convert a cancelled prompt (Ctrl+C) into SkillSelectionCancelledError", async () => {
+    checkboxMock.mockRejectedValue(new CheckboxPromptCancelledError());
 
     await expect(
       promptSkillSelection({
