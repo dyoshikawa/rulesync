@@ -14,11 +14,13 @@
  * - `constructor` and `prototype` are ordinary keys, e.g. of a server someone
  *   named that way. Valibot drops them without a word. `__proto__` is dropped.
  * - A number is finite.
+ * - A tuple has no further items. Valibot's `tuple` drops them without a word.
  * - `parse` and `safeParse` report what was expected and where, never the value
  *   itself. Valibot quotes the value, which can be a credential.
  */
 import * as valibot from "valibot";
 
+import { stripControlCharacters } from "./control-characters.js";
 import { isPlainObject, isRecord } from "./type-guards.js";
 
 // By name, not `export *`: the bundler of the published type definitions leaves
@@ -44,10 +46,10 @@ export {
   regex,
   required,
   safeInteger,
+  strictTuple as tuple,
   string,
   transform,
   trim,
-  tuple,
   unknown,
 } from "valibot";
 export type { GenericSchema, InferInput, InferOutput } from "valibot";
@@ -73,12 +75,22 @@ export function formatIssuePath(path: SchemaIssue["path"]): string {
     .join("");
 }
 
-/** The input did not match a schema. The message lists every issue. */
+/** How many issues the message of a {@link SchemaError} lists. */
+const MAX_LISTED_ISSUES = 20;
+
+/**
+ * The input did not match a schema. The message lists the first issues, without
+ * the control characters a key of the input can bring along.
+ */
 export class SchemaError extends Error {
   readonly issues: SchemaIssue[];
 
   constructor(issues: SchemaIssue[]) {
-    super(formatSchemaIssues(issues));
+    const unlisted = issues.length - MAX_LISTED_ISSUES;
+    super(
+      stripControlCharacters(formatSchemaIssues(issues.slice(0, MAX_LISTED_ISSUES))) +
+        (unlisted > 0 ? `; and ${unlisted} more` : ""),
+    );
     this.name = "SchemaError";
     this.issues = issues;
   }
@@ -99,20 +111,43 @@ const withoutParentheses = (expected: string): string => expected.replace(/^\((.
 const describeExpected = (expected: string): string =>
   withoutParentheses(expected).replaceAll(/\b(?:Object|Array)\b/g, (name) => name.toLowerCase());
 
+/** `required` expects `!undefined`, which says no more than "is required". */
 const describeMissing = (expected: string): string =>
-  `is required, expected ${describeExpected(expected)}`;
+  expected === "!undefined" ? "is required" : `is required, expected ${describeExpected(expected)}`;
+
+/** "at least 1 item" for a list, "at least 1 character" for a string. */
+function describeLength({ limit, count, input }: { limit: string; count: number; input: unknown }) {
+  const unit = typeof input === "string" ? "character" : "item";
+  return `expected ${limit} ${count} ${unit}${count === 1 ? "" : "s"}`;
+}
 
 /** The message of an issue whose schema carries none of its own. */
 function describeIssue(issue: valibot.BaseIssue<unknown>): string {
-  if (issue.type === "strict_object" && issue.expected === "never") return "is not a known key";
-  const expected = issue.expected ?? "another value";
+  const { input, requirement } = issue;
+  switch (issue.type) {
+    case "strict_object":
+      if (issue.expected === "never") return "is not a known key";
+      break;
+    case "strict_tuple":
+      if (issue.expected === "never") return "is one item too many";
+      break;
+    case "safe_integer":
+      return Number.isInteger(input)
+        ? `expected an integer up to ${Number.MAX_SAFE_INTEGER}`
+        : "expected an integer";
+    case "min_length":
+      return describeLength({ limit: "at least", count: Number(requirement), input });
+    case "max_length":
+      return describeLength({ limit: "at most", count: Number(requirement), input });
+  }
+  if (issue.expected === null) return "is not an accepted value";
+  if (input === undefined) return describeMissing(issue.expected);
   // A literal or an option of the right type is wrong by its value, and a pipe
   // action measures the value: neither may quote it.
-  if (issue.input === undefined) return describeMissing(expected);
   if (issue.kind !== "schema" || issue.type === "picklist" || issue.type === "literal") {
-    return `expected ${withoutParentheses(expected)}`;
+    return `expected ${withoutParentheses(issue.expected)}`;
   }
-  return `expected ${describeExpected(expected)}, received ${describeType(issue.input)}`;
+  return `expected ${describeExpected(issue.expected)}, received ${describeType(input)}`;
 }
 
 function toSchemaIssue({ path, message }: valibot.BaseIssue<unknown>): SchemaIssue {
@@ -246,7 +281,27 @@ export function strictObject<const TEntries extends valibot.ObjectEntries>(
   return withInput({
     schema: valibot.strictObject(entries),
     accepts: isNotArray,
-    check: checkObject,
+    check: ({ self, run, value, config }) => {
+      const dataset = checkObject({ self, run, value, config });
+      // Valibot stops at the first unknown key.
+      const reported = dataset.issues?.find(
+        ({ type, expected, path }) =>
+          type === self.type && expected === "never" && path?.length === 1,
+      );
+      if (reported === undefined || !isRecord(value)) return dataset;
+      const [, ...others] = Object.keys(value).filter((key) => !Object.hasOwn(entries, key));
+      for (const key of others) {
+        const item: valibot.ObjectPathItem = {
+          type: "object",
+          origin: "key",
+          input: value,
+          key,
+          value: value[key],
+        };
+        dataset.issues?.push({ ...reported, input: key, path: [item] });
+      }
+      return dataset;
+    },
   });
 }
 
@@ -296,10 +351,12 @@ export function objectWithRest<
         },
         config,
       );
-      dataset.value = Object.fromEntries([
-        ...Object.entries(dataset.value),
-        ...Object.entries(dropped.value as Record<string, unknown>),
-      ]);
+      const checked = { ...dataset.value, ...(dropped.value as Record<string, unknown>) };
+      const known = Object.keys(checked).filter((key) => Object.hasOwn(self.entries, key));
+      const unknown = Object.keys(value).filter(
+        (key) => !Object.hasOwn(self.entries, key) && Object.hasOwn(checked, key),
+      );
+      dataset.value = Object.fromEntries([...known, ...unknown].map((key) => [key, checked[key]]));
       const [first, ...more] = [...(dataset.issues ?? []), ...(dropped.issues ?? [])];
       return first === undefined
         ? dataset
@@ -360,13 +417,18 @@ export function union<
     accepts: () => true,
     check: ({ self, value, config }) => {
       const nearMisses: (readonly valibot.BaseIssue<unknown>[])[] = [];
+      const typed: Dataset[] = [];
       for (const option of self.options) {
         const dataset = option["~run"]({ value }, config);
         if (dataset.issues === undefined) return dataset;
+        if (dataset.typed) typed.push(dataset);
         if (dataset.typed || dataset.issues.some(({ path }) => path !== undefined)) {
           nearMisses.push(dataset.issues);
         }
       }
+      // Of the right type down to its items, so its own checks say it best, also
+      // where the union has a message.
+      if (typed.length === 1 && typed[0] !== undefined) return typed[0];
       const [first, ...others] = nearMisses;
       if (message === undefined && first?.[0] !== undefined && others.length === 0) {
         return { typed: false, value, issues: [first[0], ...first.slice(1)] };

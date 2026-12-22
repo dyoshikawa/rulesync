@@ -26,6 +26,8 @@ const VALUES: unknown[] = [
   "a",
   [],
   ["a"],
+  ["a", "b"],
+  ["a", "b", "c"],
   [1],
   {},
   new Date(0),
@@ -75,6 +77,7 @@ describe("valibot", () => {
     ],
     ["record", v.record(v.string(), v.string()), z.record(z.string(), z.string())],
     ["record of anything", v.record(v.string(), v.unknown()), z.record(z.string(), z.unknown())],
+    ["tuple", v.tuple([v.string()]), z.tuple([z.string()])],
     ["number", v.number(), z.number()],
     ["safe integer", v.pipe(v.number(), v.safeInteger()), z.int()],
     [
@@ -112,9 +115,10 @@ describe("valibot", () => {
     expect(v.safeParse(schema, { role: { name: 1 } }).error?.message).toBe(
       "role.name: expected string, received number",
     );
-    expect(v.safeParse(schema, { constructor: { name: "a" } }).data).toEqual({
-      constructor: { name: "a" },
-    });
+    const roles = { constructor: { name: "a" }, role: { name: "b" }, limit: 1 };
+    expect(JSON.stringify(v.safeParse(schema, roles).data)).toBe(
+      '{"limit":1,"constructor":{"name":"a"},"role":{"name":"b"}}',
+    );
     expect(v.safeParse(schema, { constructor: { name: 1 } }).error?.issues).toEqual([
       { path: ["constructor", "name"], message: "expected string, received number" },
     ]);
@@ -136,13 +140,18 @@ describe("valibot", () => {
         'name: is required, expected string; mode: expected "a" | "b"; rules["git *"][1]: expected number, received string',
       );
       expect(messageOf(schema, [])).toBe("expected object, received array");
+      expect(messageOf(v.required(v.object({ a: v.optional(v.string()) })), {})).toBe(
+        "a: is required",
+      );
     });
 
     it("name an unknown key of a strict object", () => {
       const schema = v.strictObject({ a: v.optional(v.string()) });
 
       expect(messageOf(schema, { b: 1 })).toBe("b: is not a known key");
-      expect(messageOf(schema, { toString: 1 })).toBe("toString: is not a known key");
+      expect(messageOf(schema, { toString: 1, b: 1, a: "x" })).toBe(
+        "toString: is not a known key; b: is not a known key",
+      );
     });
 
     it("explain a union by the option that came closest", () => {
@@ -157,6 +166,47 @@ describe("valibot", () => {
       );
     });
 
+    it("say how a number, a list or a text misses its limit", () => {
+      const integer = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+
+      expect(messageOf(integer, 1.5)).toBe("expected an integer");
+      expect(messageOf(integer, 2 ** 60)).toBe("expected an integer up to 9007199254740991");
+      expect(messageOf(integer, 0)).toBe("expected >=1");
+      expect(messageOf(v.pipe(v.string(), v.minLength(1)), "")).toBe(
+        "expected at least 1 character",
+      );
+      expect(messageOf(v.pipe(v.array(v.string()), v.minLength(2)), [])).toBe(
+        "expected at least 2 items",
+      );
+      expect(messageOf(v.pipe(v.string(), v.maxLength(2)), "abc")).toBe(
+        "expected at most 2 characters",
+      );
+      expect(messageOf(v.tuple([v.string()]), ["a", "b"])).toBe("[1]: is one item too many");
+      expect(
+        messageOf(
+          v.pipe(
+            v.string(),
+            v.check(() => false),
+          ),
+          "a",
+        ),
+      ).toBe("is not an accepted value");
+    });
+
+    it("carry no control character of a key and stay short", () => {
+      const schema = v.record(v.string(), v.string());
+
+      expect(messageOf(schema, { "a\u009b31m\u202e": 1 })).toBe(
+        '["a31m"]: expected string, received number',
+      );
+      const items = messageOf(
+        v.array(v.string()),
+        Array.from({ length: 100_000 }, () => 1),
+      );
+      expect(items).toContain("[19]: expected string, received number; and 99980 more");
+      expect(items?.length).toBeLessThan(2_000);
+    });
+
     it("use the message a schema brings along", () => {
       expect(messageOf(v.pipe(v.string(), v.minLength(1, "must not be blank")), "")).toBe(
         "must not be blank",
@@ -164,6 +214,11 @@ describe("valibot", () => {
       expect(messageOf(v.union([v.string(), v.number()], "must be text or a number"), null)).toBe(
         "must be text or a number",
       );
+      // An option that only fails its own check says more than the union does.
+      const names = v.array(v.pipe(v.string(), v.regex(/^\w+$/, "must be a plain name")));
+      const nameList = v.union([v.boolean(), names], "must be true, false or a list of names");
+      expect(messageOf(nameList, ["a", "b*"])).toBe("[1]: must be a plain name");
+      expect(messageOf(nameList, ["a", 1])).toBe("must be true, false or a list of names");
     });
 
     it("never quote the value, which can be a credential", () => {
