@@ -57,6 +57,7 @@ import { QodercnPermissions } from "./qodercn-permissions.js";
 import { QwencodePermissions } from "./qwencode-permissions.js";
 import { ReasonixPermissions } from "./reasonix-permissions.js";
 import { RooPermissions } from "./roo-permissions.js";
+import { RovoPermissions } from "./rovo-permissions.js";
 import { RovodevPermissions } from "./rovodev-permissions.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { TabninePermissions } from "./tabnine-permissions.js";
@@ -642,6 +643,19 @@ export const toolPermissionsFactories = new Map<
         // model, so only project scope is supported.
         supportsProject: true,
         supportsGlobal: false,
+      },
+    },
+  ],
+  [
+    "rovo",
+    {
+      // Rovo CLI, the successor to Rovo Dev CLI, reads the same
+      // `toolPermissions` block from `~/.rovo/config.yml`, not
+      // `~/.rovodev/config.yml`. Global-only, like the rest of the `rovo` target.
+      class: RovoPermissions,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
       },
     },
   ],
