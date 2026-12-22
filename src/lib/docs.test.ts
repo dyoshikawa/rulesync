@@ -59,6 +59,35 @@ describe("searchDocuments", () => {
     expect(matches[0]?.snippet.toLowerCase()).toContain("gitignore");
   });
 
+  it.each([
+    ["global mode", "guide/global-mode"],
+    ["GLOBAL-MODE", "guide/global-mode"],
+    ["how do I use global mode", "guide/global-mode"],
+    ["dry run", "guide/dry-run"],
+    ["installation", "getting-started/installation"],
+    ["configuration", "guide/configuration"],
+    ["declarative sources", "guide/declarative-sources"],
+    ["mcp server", "reference/mcp-server"],
+    ["file formats", "reference/file-formats"],
+    ["supported tools", "reference/supported-tools"],
+    ["cli commands", "reference/cli-commands"],
+    ["$ARGUMENTS", "reference/command-syntax"],
+    ["why rulesync", "guide/why-rulesync"],
+    ["programmatic api", "api/programmatic-api"],
+    ["takt", "tools/takt"],
+  ])("ranks the page about '%s' first", (query, id) => {
+    expect(searchDocuments(query)[0]?.id).toBe(id);
+  });
+
+  it("returns at most 10 matches, each with an identifier and a snippet", () => {
+    const matches = searchDocuments("rulesync");
+    expect(matches).toHaveLength(10);
+    for (const match of matches) {
+      expect(Object.keys(match)).toEqual(["id", "snippet"]);
+      expect(match.snippet.length).toBeLessThanOrEqual(160);
+    }
+  });
+
   it("returns no matches for an unknown word and throws for empty text", () => {
     expect(searchDocuments("zzzqqqnotaword")).toEqual([]);
     expect(() => searchDocuments("   ")).toThrow("non-empty");

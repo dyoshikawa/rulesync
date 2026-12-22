@@ -926,7 +926,7 @@ rulesync docs --search "global mode"
 
 ### Search
 
-`--search <text>` builds an in-memory BM25+ index (via MiniSearch) over document paths, titles, headings, and body content, with stronger boosts for titles and headings. Up to 10 results are printed, one per line, as `<document> — <matching context>`. Matching is exact-term; no prefix or fuzzy expansion is applied.
+`--search <text>` ranks documents with BM25 over their paths, titles, headings, and body content, with stronger boosts for titles and headings. Up to 10 results are printed, one per line, as `<document> — <matching context>`. Matching is case-insensitive and on whole words; no prefix or fuzzy expansion is applied.
 
 ### Behavior
 

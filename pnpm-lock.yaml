@@ -50,9 +50,6 @@ importers:
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
-      minisearch:
-        specifier: 7.2.0
-        version: 7.2.0
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
