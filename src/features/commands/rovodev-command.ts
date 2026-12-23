@@ -233,21 +233,26 @@ export class RovodevCommand extends ToolCommand {
 
     const existingContent = await readFileContentOrNull(targetPath);
     if (existingContent === null) return unchanged;
+    const manifestLabel = global
+      ? posix.join("~", toPosixPath(relativePath))
+      : toPosixPath(relativePath);
     const existing = parseExistingPromptsManifest({
       existingContent,
       displayName: this.displayName,
-      manifestLabel: global
-        ? posix.join("~", toPosixPath(relativePath))
-        : toPosixPath(relativePath),
+      manifestLabel,
       logger,
     });
     if (!Array.isArray(existing?.prompts)) return unchanged;
 
-    const removed = new Set(removedPaths.map(({ path }) => path));
-    const prompts = existing.prompts.filter((entry: unknown) => {
-      if (!isRecord(entry) || typeof entry.content_file !== "string") return true;
-      const file = posix.normalize(toPosixPath(entry.content_file));
-      return !file.startsWith("prompts/") || !removed.has(posix.join(toPosixPath(dir), file));
+    const prompts = reconcilePromptsEntries({
+      existingPrompts: existing.prompts,
+      generatedPrompts: [],
+      removedContentFiles: new Set(
+        removedPaths.map(({ path }) => posix.relative(toPosixPath(dir), toPosixPath(path))),
+      ),
+      displayName: this.displayName,
+      manifestLabel,
+      logger,
     });
     if (prompts.length === existing.prompts.length) return unchanged;
 
@@ -423,12 +428,14 @@ function parseExistingPromptsManifest({
 function reconcilePromptsEntries({
   existingPrompts,
   generatedPrompts,
+  removedContentFiles,
   displayName,
   manifestLabel,
   logger,
 }: {
   existingPrompts: unknown[];
   generatedPrompts: GeneratedPromptEntry[];
+  removedContentFiles?: ReadonlySet<string>;
   displayName: string;
   manifestLabel: string;
   logger?: Logger;
@@ -444,6 +451,10 @@ function reconcilePromptsEntries({
       const normalizedContentFile = posix.normalize(
         toPosixPath((entry.content_file as string).trim()),
       );
+      if (removedContentFiles && !removedContentFiles.has(normalizedContentFile)) {
+        preserved.push(entry);
+        continue;
+      }
       const matchesGenerated =
         generatedContentFiles.has(normalizedContentFile) ||
         (typeof entry.name === "string" && generatedNames.has(entry.name));

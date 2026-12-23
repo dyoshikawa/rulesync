@@ -27,13 +27,23 @@ describe("RovodevCommand", () => {
   });
 
   describe("removeOrphanAiFiles", () => {
-    async function sweep(toolTarget: "rovo" | "rovodev", global: boolean, dryRun = false) {
+    async function sweep({
+      toolTarget,
+      global,
+      dryRun = false,
+      logger = createMockLogger(),
+    }: {
+      toolTarget: "rovo" | "rovodev";
+      global: boolean;
+      dryRun?: boolean;
+      logger?: ReturnType<typeof createMockLogger>;
+    }) {
       const processor = new CommandsProcessor({
         outputRoot: testDir,
         toolTarget,
         global,
         dryRun,
-        logger: createMockLogger(),
+        logger,
       });
       const existingFiles = await processor.loadToolFiles({ forDeletion: true });
       await processor.removeOrphanAiFiles(existingFiles, []);
@@ -53,6 +63,7 @@ describe("RovodevCommand", () => {
         const keep = [
           { name: "external", content_file: "prompts/../custom/mine.md" },
           { name: "inline", content: "custom" },
+          { name: "missing", content_file: "prompts/missing.md" },
           { name: "other", content_file: "prompts/extra.txt" },
         ];
         const original = dump({
@@ -63,14 +74,16 @@ describe("RovodevCommand", () => {
         await writeFileContent(body, "body");
 
         const writes = [`.${toolTarget}/prompts.yml`];
-        expect(await sweep(toolTarget, global, true)).toEqual(writes);
+        expect(await sweep({ toolTarget, global, dryRun: true })).toEqual(writes);
         expect(await readFileContent(path)).toBe(original);
         expect(await readFileContent(body)).toBe("body");
 
-        expect(await sweep(toolTarget, global)).toEqual(writes);
+        const logger = createMockLogger();
+        expect(await sweep({ toolTarget, global, logger })).toEqual(writes);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"review"'));
         expect(await fileExists(body)).toBe(false);
         expect(load(await readFileContent(path))).toEqual({ setting: true, prompts: keep });
-        expect(await sweep(toolTarget, global, true)).toEqual([]);
+        expect(await sweep({ toolTarget, global, dryRun: true })).toEqual([]);
       },
     );
 
@@ -80,7 +93,7 @@ describe("RovodevCommand", () => {
         const path = join(testDir, ".rovo", "prompts.yml");
         await writeFileContent(path, content);
         await writeFileContent(join(testDir, ".rovo", "prompts", "removed.md"), "body");
-        expect(await sweep("rovo", true)).toEqual([]);
+        expect(await sweep({ toolTarget: "rovo", global: true })).toEqual([]);
         expect(await readFileContent(path)).toBe(content);
       },
     );
