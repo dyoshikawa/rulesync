@@ -392,27 +392,72 @@ function disabledNamesOf(config: Record<string, unknown> | null): string[] {
 }
 
 /**
- * The `mcp.disabledMcpServers` identifiers Rovo CLI uses for a stdio server:
- * `stdio:<command>:<args>`, with the arguments space-joined. A server without
- * a string `command` (or with a malformed `args`) has no identifier rulesync
- * can match.
+ * The `mcp.disabledMcpServers` identifier parts Rovo CLI uses for a stdio
+ * server: `stdio:<command>:<args>`, with the arguments space-joined. A server
+ * with a remote endpoint or non-stdio transport, without a string `command`,
+ * or with malformed `args` has no stdio identifier rulesync can match.
  */
-function stdioServerIdentifiers(server: Record<string, unknown>): string[] {
+function stdioServerIdentifierParts(
+  server: Record<string, unknown>,
+): { full: string; bare?: string } | null {
+  if (server.url !== undefined || server.httpUrl !== undefined) {
+    return null;
+  }
+  const declared =
+    typeof server.transport === "string"
+      ? server.transport
+      : typeof server.type === "string"
+        ? server.type
+        : undefined;
+  if (
+    declared !== undefined &&
+    lookupTransport(CANONICAL_TO_ROVODEV_TRANSPORT, declared) !== "stdio"
+  ) {
+    return null;
+  }
   const { command, args } = server;
   if (typeof command !== "string" || command === "") {
-    return [];
+    return null;
   }
   if (args !== undefined && !isStringArray(args)) {
-    return [];
+    return null;
   }
   const prefix = `stdio:${command}`;
   if (args === undefined || args.length === 0) {
-    // Accept the bare form too when `command` has no colon: the exact spelling
-    // Rovo CLI writes for a command with no arguments is not documented, but a
-    // bare `stdio:a:b` would collide with `{ command: "a", args: ["b"] }`.
-    return command.includes(":") ? [`${prefix}:`] : [`${prefix}:`, prefix];
+    return { full: `${prefix}:`, bare: prefix };
   }
-  return [`${prefix}:${args.join(" ")}`];
+  return { full: `${prefix}:${args.join(" ")}` };
+}
+
+function collectFullStdioIdentifiers(servers: Iterable<unknown>): Set<string> {
+  const fullIdentifiers = new Set<string>();
+  for (const server of servers) {
+    if (!isPlainObject(server)) {
+      continue;
+    }
+    const parts = stdioServerIdentifierParts(server);
+    if (parts !== null) {
+      fullIdentifiers.add(parts.full);
+    }
+  }
+  return fullIdentifiers;
+}
+
+function stdioServerIdentifiers(
+  server: Record<string, unknown>,
+  fullIdentifiers?: ReadonlySet<string>,
+): string[] {
+  const parts = stdioServerIdentifierParts(server);
+  if (parts === null) {
+    return [];
+  }
+  // Accept the bare form too when no other server uses that exact string as
+  // its full identifier: Rovo CLI's exact spelling for a command with no
+  // arguments is not documented, and Windows paths contain colons.
+  if (parts.bare !== undefined && !fullIdentifiers?.has(parts.bare)) {
+    return [parts.full, parts.bare];
+  }
+  return [parts.full];
 }
 
 function isRovoMcpServerIdentifier(entry: string): boolean {
@@ -435,12 +480,13 @@ function overlayIdentifierDisabledServers({
   logger?: Logger;
 }): void {
   const disabledIdentifiers = new Set(disabledEntries);
+  const fullIdentifiers = collectFullStdioIdentifiers(Object.values(servers));
   const matchedEntries = new Set<string>();
   for (const [name, server] of Object.entries(servers)) {
     if (!isPlainObject(server)) {
       continue;
     }
-    const matching = stdioServerIdentifiers(server).filter((identifier) =>
+    const matching = stdioServerIdentifiers(server, fullIdentifiers).filter((identifier) =>
       disabledIdentifiers.has(identifier),
     );
     if (matching.length === 0) {
@@ -481,6 +527,43 @@ function overlayIdentifierDisabledServers({
   }
 }
 
+function warnReconciledIdentifierChanges({
+  blockedEnabledServerNames,
+  reenabledServerNames,
+  removedIneffectiveNames,
+  layout,
+  logger,
+}: {
+  blockedEnabledServerNames: readonly string[];
+  reenabledServerNames: readonly string[];
+  removedIneffectiveNames: readonly string[];
+  layout: RovodevMcpLayout;
+  logger?: Logger;
+}): void {
+  if (blockedEnabledServerNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: ${formatQuotedWarningList(blockedEnabledServerNames)} ` +
+        `${blockedEnabledServerNames.length === 1 ? "shares" : "share"} a server identifier ` +
+        `with a disabled server in mcp.disabledMcpServers, so ${layout.productName} will keep ` +
+        `${blockedEnabledServerNames.length === 1 ? "it" : "them"} disabled.`,
+    );
+  }
+  if (reenabledServerNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: re-enabling ${formatQuotedWarningList(reenabledServerNames)} — the canonical config does not mark ` +
+        `${reenabledServerNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
+        `.rulesync/mcp.jsonc to keep a managed server off.`,
+    );
+  }
+  if (removedIneffectiveNames.length > 0) {
+    logger?.warn(
+      `${layout.productName} MCP: removing ${formatQuotedWarningList(removedIneffectiveNames)} from mcp.disabledMcpServers — ` +
+        `${layout.productName} matches those entries against its own server identifiers, not server names, ` +
+        `so a name entry never disabled anything.`,
+    );
+  }
+}
+
 function reconcileIdentifierDisabledMcpServers({
   servers,
   existingDisabled,
@@ -493,8 +576,10 @@ function reconcileIdentifierDisabledMcpServers({
   logger?: Logger;
 }): { mergedDisabled: string[]; liveNames: string[] } {
   const existingDisabledSet = new Set(existingDisabled);
+  const fullIdentifiers = collectFullStdioIdentifiers(Object.values(servers));
   const enabledManagedNameSet = new Set<string>();
   const keptDisabledIdentifiers = new Set<string>();
+  const addedDisabledIdentifiers = new Set<string>();
   const enabledIdentifierToServerNames = new Map<string, string[]>();
   const liveNames: string[] = [];
 
@@ -505,11 +590,19 @@ function reconcileIdentifierDisabledMcpServers({
     if (toRovodevServer({ name, server: rawServer, productName: layout.productName }) === null) {
       continue;
     }
-    const identifiers = stdioServerIdentifiers(rawServer);
+    const identifiers = stdioServerIdentifiers(rawServer, fullIdentifiers);
     if (rawServer.disabled === true) {
-      if (identifiers.some((identifier) => existingDisabledSet.has(identifier))) {
-        for (const identifier of identifiers) {
+      const matched = identifiers.filter((identifier) => existingDisabledSet.has(identifier));
+      if (matched.length > 0) {
+        const fullIdentifier = identifiers[0];
+        for (const identifier of matched) {
           keptDisabledIdentifiers.add(identifier);
+        }
+        if (fullIdentifier !== undefined) {
+          keptDisabledIdentifiers.add(fullIdentifier);
+          if (!existingDisabledSet.has(fullIdentifier)) {
+            addedDisabledIdentifiers.add(fullIdentifier);
+          }
         }
       }
       continue;
@@ -528,6 +621,13 @@ function reconcileIdentifierDisabledMcpServers({
     }
   }
 
+  const blockedEnabledServerNames = [
+    ...new Set(
+      [...keptDisabledIdentifiers].flatMap(
+        (identifier) => enabledIdentifierToServerNames.get(identifier) ?? [],
+      ),
+    ),
+  ];
   const removedIdentifierEntries = existingDisabled.filter(
     (entry) => enabledIdentifierToServerNames.has(entry) && !keptDisabledIdentifiers.has(entry),
   );
@@ -536,14 +636,6 @@ function reconcileIdentifierDisabledMcpServers({
       removedIdentifierEntries.flatMap((entry) => enabledIdentifierToServerNames.get(entry) ?? []),
     ),
   ];
-  if (reenabledServerNames.length > 0) {
-    logger?.warn(
-      `${layout.productName} MCP: re-enabling ${formatQuotedWarningList(reenabledServerNames)} — the canonical config does not mark ` +
-        `${reenabledServerNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
-        `.rulesync/mcp.jsonc to keep a managed server off.`,
-    );
-  }
-
   const removedIneffectiveNames = [
     ...new Set(
       existingDisabled.filter(
@@ -551,16 +643,22 @@ function reconcileIdentifierDisabledMcpServers({
       ),
     ),
   ];
-  if (removedIneffectiveNames.length > 0) {
-    logger?.warn(
-      `${layout.productName} MCP: removing ${formatQuotedWarningList(removedIneffectiveNames)} from mcp.disabledMcpServers — ` +
-        `${layout.productName} matches those entries against its own server identifiers, not server names, ` +
-        `so a name entry never disabled anything.`,
-    );
-  }
+
+  warnReconciledIdentifierChanges({
+    blockedEnabledServerNames,
+    reenabledServerNames,
+    removedIneffectiveNames,
+    layout,
+    logger,
+  });
 
   const entriesToRemove = new Set([...removedIdentifierEntries, ...removedIneffectiveNames]);
-  const mergedDisabled = existingDisabled.filter((entry) => !entriesToRemove.has(entry)).toSorted();
+  const mergedDisabled = [
+    ...new Set([
+      ...existingDisabled.filter((entry) => !entriesToRemove.has(entry)),
+      ...addedDisabledIdentifiers,
+    ]),
+  ].toSorted();
 
   return { mergedDisabled, liveNames };
 }
@@ -629,7 +727,8 @@ export type RovodevMcpLayout = {
    * Whether the product matches `mcp.disabledMcpServers` entries against server
    * names. Rovo CLI matches them against its own server identifier (for a stdio
    * server, `stdio:<command>:<args>`), so a name written there switches nothing
-   * off and a disabled server is left out of `mcp.json` instead.
+   * off: a disabled stdio server is only written to `mcp.json` when its
+   * identifier is already in `mcp.disabledMcpServers`, and otherwise left out.
    */
   disablesServersByName: boolean;
 };
@@ -1238,8 +1337,10 @@ export class RovodevMcp extends ToolMcp {
     // pass — it must not reach the other targets — so the unfiltered source is
     // read back here to recover it for the target that owns it, the way codex
     // recovers `envVars` and musecode recovers `musecodeMode`.
+    const canonicalServers = rulesyncMcp.getMcpServers();
+    const fullIdentifiers = collectFullStdioIdentifiers(Object.values(canonicalServers));
     const mcpServers = Object.fromEntries(
-      Object.entries(rulesyncMcp.getMcpServers())
+      Object.entries(canonicalServers)
         .map(([name, server]) => {
           const rawServer = rulesyncMcp.getRawMcpServer(name);
           // Both spellings are accepted in `.rulesync/mcp.json`: the canonical
@@ -1262,9 +1363,10 @@ export class RovodevMcp extends ToolMcp {
             return null;
           }
           if (record.disabled === true && !layout.disablesServersByName) {
-            const alreadyDisabledByIdentifier = stdioServerIdentifiers(record).some((identifier) =>
-              existingDisabledSet.has(identifier),
-            );
+            const alreadyDisabledByIdentifier = stdioServerIdentifiers(
+              record,
+              fullIdentifiers,
+            ).some((identifier) => existingDisabledSet.has(identifier));
             if (!alreadyDisabledByIdentifier) {
               logger?.warn(
                 `${layout.productName} MCP: skipping disabled server ${quoteValueForWarning(name)}. ${layout.productName} matches ` +

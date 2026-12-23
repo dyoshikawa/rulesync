@@ -412,7 +412,159 @@ describe("RovoMcp", () => {
     });
 
     expect(auxiliary[0]!.getFileContent()).toContain("stdio:npx:-y x");
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Rovo CLI MCP: "enabledCopy" shares a server identifier with a disabled server in ' +
+        "mcp.disabledMcpServers, so Rovo CLI will keep it disabled.",
+    );
+  });
+
+  it("should add the full stdio identifier when preserving a disabled server matched by bare form", async () => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      [
+        "mcp:",
+        "  mcpConfigPath: ~/.rovo/mcp.json",
+        "  disabledMcpServers:",
+        "    - 'stdio:foo'",
+      ].join("\n"),
+    );
+    const logger = createMockLogger();
+    const rulesyncMcp = makeRulesyncMcp({
+      mcpServers: { foo: { command: "foo", disabled: true } },
+    });
+
+    const generated = await RovoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger,
+    });
+    const auxiliary = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp,
+      logger,
+    });
+
     expect(logger.warn).not.toHaveBeenCalled();
+    expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({
+      foo: { command: "foo" },
+    });
+    const configContent = auxiliary[0]!.getFileContent();
+    expect(configContent).toContain("- stdio:foo\n");
+    expect(configContent).toContain("- 'stdio:foo:'");
+  });
+
+  it("should match and round-trip a Windows path command using the bare identifier form", async () => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(
+      join(testDir, ".rovo", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          win: { command: "C:\\tools\\srv.exe" },
+        },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      [
+        "mcp:",
+        "  mcpConfigPath: ~/.rovo/mcp.json",
+        "  disabledMcpServers:",
+        "    - 'stdio:C:\\tools\\srv.exe'",
+      ].join("\n"),
+    );
+
+    const importLogger = createMockLogger();
+    const imported = await RovoMcp.fromFile({
+      outputRoot: testDir,
+      global: true,
+      logger: importLogger,
+    });
+    expect(importLogger.warn).not.toHaveBeenCalled();
+
+    const canonical = imported.toRulesyncMcp();
+    expect(JSON.parse(canonical.getFileContent()).mcpServers).toEqual({
+      win: { command: "C:\\tools\\srv.exe", disabled: true },
+    });
+
+    const generateLogger = createMockLogger();
+    const generated = await RovoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: canonical,
+      global: true,
+      logger: generateLogger,
+    });
+    const auxiliary = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp: canonical,
+      logger: generateLogger,
+    });
+
+    expect(generateLogger.warn).not.toHaveBeenCalled();
+    expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({
+      win: { command: "C:\\tools\\srv.exe" },
+    });
+    const configContent = auxiliary[0]!.getFileContent();
+    expect(configContent).toContain("stdio:C:\\tools\\srv.exe");
+    expect(configContent).toContain("stdio:C:\\tools\\srv.exe:");
+  });
+
+  it("should not match stdio identifiers for remote servers with a leftover command", async () => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(
+      join(testDir, ".rovo", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          withUrl: { command: "foo", url: "https://example.com/mcp" },
+          withRemoteTransport: { command: "bar", transport: "http" },
+        },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      [
+        "mcp:",
+        "  mcpConfigPath: ~/.rovo/mcp.json",
+        "  disabledMcpServers:",
+        "    - 'stdio:foo:'",
+        "    - 'stdio:bar:'",
+      ].join("\n"),
+    );
+
+    const importLogger = createMockLogger();
+    const imported = await RovoMcp.fromFile({
+      outputRoot: testDir,
+      global: true,
+      logger: importLogger,
+    });
+    expect(JSON.parse(imported.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
+      withUrl: { command: "foo", url: "https://example.com/mcp" },
+      withRemoteTransport: { command: "bar", type: "http" },
+    });
+    expect(importLogger.warn).toHaveBeenCalledWith(
+      "Rovo CLI MCP: 2 entries in mcp.disabledMcpServers did not match any imported stdio server " +
+        "and were not imported as disabled.",
+    );
+
+    const generateLogger = createMockLogger();
+    const rulesyncMcp = makeRulesyncMcp({
+      mcpServers: {
+        withUrl: { command: "foo", url: "https://example.com/mcp", disabled: true },
+        withRemoteType: { command: "bar", type: "http", disabled: true },
+      },
+    });
+    const generated = await RovoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger: generateLogger,
+    });
+    expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({});
+    expect(generateLogger.warn).toHaveBeenCalledTimes(2);
   });
 
   it("should warn with count only for unmatched disabledMcpServers entries on import", async () => {
