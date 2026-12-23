@@ -1333,7 +1333,7 @@ user-invocable: false
 # `compatibility` to a string and stringify `metadata` values — apply the same
 # normalization to a root value as to a section value.
 # `license`: claudecode, opencode, mimocode, kilo, kiro, deepagents, copilot, copilotcli, crush,
-# pi, omp, gajaecode, replit, rovodev, factorydroid, agentsskills (plus hermesagent and agentsmd), vibe,
+# pi, omp, gajaecode, replit, rovodev, rovo, factorydroid, agentsskills (plus hermesagent and agentsmd), vibe,
 # zcode, commandcode, grokbuild, musecode.
 license: MIT
 # `compatibility`: the same tools minus copilot, copilotcli and zcode. A free-form string
