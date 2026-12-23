@@ -504,7 +504,8 @@ export class AugmentcodePermissions extends ToolPermissions {
     const basicExistingEntries = existingEntries.filter((entry) => !isSpecialEntry(entry));
 
     // Preservation policy (fail-closed) for basic entries:
-    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace).
+    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace),
+    //   except for a row this run emits again, such as the one the last run wrote.
     // - Entries with managed toolNames AND `permission.type === "deny"`: preserved so user-added
     //   denies cannot be silently dropped by regeneration. This applies to ALL managed tools
     //   (launch-process / view / str-replace-editor / save-file / web-fetch / web-search, or the
@@ -518,7 +519,9 @@ export class AugmentcodePermissions extends ToolPermissions {
     // passed-through current name (a canonical `terminal` category is emitted verbatim) must
     // not retire an existing legacy-named deny, which is the spelling the shipped CLI honours.
     const generatedKeys = new Set(
-      generated.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
+      [...generated, ...authoredBasics].map(
+        (e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`,
+      ),
     );
 
     const preservedBasicEntries = basicExistingEntries.filter((entry) => {
@@ -526,16 +529,18 @@ export class AugmentcodePermissions extends ToolPermissions {
       // name, but AugmentCode only matches exact tool names. Remove that known-inert legacy row.
       if (entry.toolName === "*") return false;
 
-      // Keep all entries whose toolName is unmanaged. A current alias (`terminal`, `read`, ...)
+      // Keep entries whose toolName is unmanaged. A current alias (`terminal`, `read`, ...)
       // names the same tool as the legacy name rulesync emits, so it is managed too.
       const legacyToolName = toLegacyAugmentToolName(entry.toolName);
-      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return true;
+      const suffix = `|${entry.shellInputRegex ?? ""}|${entry.permission.type}`;
+      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) {
+        return !generatedKeys.has(`${entry.toolName}${suffix}`);
+      }
 
       // For ANY managed tool: keep existing `deny` entries (fail-closed) unless they are
       // duplicated by a generated entry (which would be re-emitted with the same shape under
       // the legacy name).
       if (entry.permission.type === "deny") {
-        const suffix = `|${entry.shellInputRegex ?? ""}|${entry.permission.type}`;
         return (
           !generatedKeys.has(`${entry.toolName}${suffix}`) &&
           !generatedKeys.has(`${legacyToolName}${suffix}`)

@@ -382,6 +382,59 @@ describe("AugmentcodePermissions", () => {
     ).toBeDefined();
   });
 
+  it("should not add rows for unmanaged tools or authored basic rules again on every run", async () => {
+    const settingsPath = join(testDir, ".augment", "settings.json");
+    await ensureDir(join(testDir, ".augment"));
+    await writeFileContent(
+      settingsPath,
+      JSON.stringify({
+        toolPermissions: [
+          { toolName: "custom-tool", permission: { type: "allow" } },
+          // Same tool as a generated row, but another action: a row the user wrote.
+          { toolName: "mcp__github__search", permission: { type: "ask-user" } },
+        ],
+      }),
+    );
+
+    const rulesyncPermissions = new RulesyncPermissions({
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: {
+          mcp__github__search: { "*": "allow" },
+          "read*": { "*": "deny" },
+        },
+        augmentcode: {
+          toolPermissions: [
+            { toolName: "other-tool", permission: { type: "ask-user" } },
+            { toolName: "view", permission: { type: "deny" } },
+          ],
+        },
+      }),
+    });
+
+    const generate = async () => {
+      const instance = await AugmentcodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+      });
+      await writeFileContent(settingsPath, instance.getFileContent());
+      return instance.getFileContent();
+    };
+
+    const first = await generate();
+    expect(JSON.parse(first).toolPermissions).toEqual([
+      { toolName: "read*", permission: { type: "deny" } },
+      { toolName: "view", permission: { type: "deny" } },
+      { toolName: "mcp__github__search", permission: { type: "ask-user" } },
+      { toolName: "other-tool", permission: { type: "ask-user" } },
+      { toolName: "mcp__github__search", permission: { type: "allow" } },
+      { toolName: "custom-tool", permission: { type: "allow" } },
+    ]);
+    // Unchanged on the next run, so `generate --check` finds nothing to write.
+    expect(await generate()).toBe(first);
+  });
+
   it("should preserve custom-policy / eventType / webhookUrl / script entries verbatim and place them first", async () => {
     const settingsDir = join(testDir, ".augment");
     await ensureDir(settingsDir);
