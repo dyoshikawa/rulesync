@@ -24,6 +24,7 @@ import {
 } from "../utils/file.js";
 import { stringifyFrontmatter } from "../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { recordPreviewChange } from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { hasIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
@@ -223,7 +224,7 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       let dirHasChanges = false;
 
       // Compute content for main file
-      let mainFileContent: string | undefined;
+      let mainFileContent = "";
       if (mainFile) {
         const mainFilePath = join(dirPath, mainFile.name);
         const content = stringifyFrontmatter(mainFile.body, mainFile.frontmatter, {
@@ -293,15 +294,15 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would create directory: ${stripControlCharacters(dirPath)}`);
         if (mainFile) {
-          this.logger.info(
-            `[DRY RUN] Would write: ${stripControlCharacters(join(dirPath, mainFile.name))}`,
-          );
+          const filePath = join(dirPath, mainFile.name);
+          this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
+          recordPreviewChange({ filePath, content: mainFileContent });
           changedPaths.push(join(relativeDir, mainFile.name));
         }
         for (const file of otherFiles) {
-          this.logger.info(
-            `[DRY RUN] Would write: ${stripControlCharacters(join(dirPath, file.relativeFilePathToDirPath))}`,
-          );
+          const filePath = join(dirPath, file.relativeFilePathToDirPath);
+          this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
+          recordPreviewChange({ filePath, content: file.fileBuffer });
           changedPaths.push(join(relativeDir, file.relativeFilePathToDirPath));
         }
       } else {
@@ -652,6 +653,7 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);
+        recordPreviewChange({ filePath: targetPath, content: null });
       } else {
         // `rm` cannot empty a directory, or unlink a file from one, this run
         // may not read or write, and a path that is still there is neither

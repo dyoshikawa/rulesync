@@ -99,6 +99,9 @@ export const RULESYNC_TOOL_INPUT_SCHEMA: Record<string, unknown> = {
         check: {
           type: "boolean",
         },
+        diff: {
+          type: "boolean",
+        },
         strict: {
           type: "boolean",
         },

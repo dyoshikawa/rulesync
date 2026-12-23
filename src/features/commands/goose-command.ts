@@ -19,6 +19,7 @@ import {
   toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
+import { recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
@@ -371,6 +372,7 @@ export class GooseCommand extends ToolCommand {
     await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: configPath });
     if (dryRun) {
       logger.info(`[DRY RUN] Would write: ${configPath}`);
+      recordPreviewWrite({ filePath: configPath, content: nextContent });
     } else {
       await writeFileContent(configPath, nextContent);
     }

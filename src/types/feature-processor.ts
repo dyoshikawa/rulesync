@@ -40,7 +40,12 @@ import {
   writeLandingPath,
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
-import { getPreviewWrite, recordPreviewWrite } from "../utils/preview-write-overlay.js";
+import {
+  getPreviewChanges,
+  getPreviewWrite,
+  recordPreviewChange,
+  recordPreviewWrite,
+} from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { AiFile } from "./ai-file.js";
 import { RulesyncFile } from "./rulesync-file.js";
@@ -710,6 +715,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
+        // Deleted by an earlier sweep of this preview, though still on disk.
+        if (getPreviewChanges().get(resolve(filePath)) === null) continue;
         // Unlike `rm`, the rewrite below reads and writes through a link at
         // the file itself, so the file is judged the way a write is: not
         // through a link out of the root or into version-control metadata.
@@ -736,6 +743,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           await warnIfWriteFollowsLink({ logger: this.logger, rootPath, targetPath: filePath });
           if (this.dryRun) {
             this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
+            recordPreviewWrite({ filePath, content: outcome.content });
           } else {
             await writeFileContent(filePath, outcome.content);
             this.logger.info(`Removed the generated block from: ${loggedPath}`);
@@ -747,6 +755,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       }
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete: ${loggedPath}`);
+        recordPreviewChange({ filePath, content: null });
       } else {
         // A file `rm` could not unlink (a directory this run may not write) is
         // neither logged nor counted as deleted, and the run goes on.
