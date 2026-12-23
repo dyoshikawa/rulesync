@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { COMMANDCODE_AGENTS_DIR_PATH } from "../../constants/commandcode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagentFromRulesyncSubagentParams,
@@ -16,20 +15,20 @@ import type {
 // every tool). Unknown keys pass through so newer Command Code releases keep
 // round-tripping.
 // @see https://commandcode.ai/docs/agents
-const CommandcodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
-  model: z.optional(z.string()),
-  reasoningEffort: z.optional(z.string()),
-  maxTurns: z.optional(z.number()),
-  permissionMode: z.optional(z.string()),
-  background: z.optional(z.boolean()),
-  showOutput: z.optional(z.boolean()),
+const CommandcodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
+  model: v.optional(v.string()),
+  reasoningEffort: v.optional(v.string()),
+  maxTurns: v.optional(v.number()),
+  permissionMode: v.optional(v.string()),
+  background: v.optional(v.boolean()),
+  showOutput: v.optional(v.boolean()),
 });
 
-type CommandcodeSubagentFrontmatter = z.infer<typeof CommandcodeSubagentFrontmatterSchema>;
+type CommandcodeSubagentFrontmatter = v.InferOutput<typeof CommandcodeSubagentFrontmatterSchema>;
 
 /**
  * Names Command Code's built-in agents own. The loader runs the frontmatter

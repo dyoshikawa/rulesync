@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import {
@@ -18,121 +16,122 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
+// looseObject preserves unknown keys during parsing
 // Tool-specific sections (e.g., claudecode:) are preserved as additional keys
-export const RulesyncSubagentFrontmatterSchema = z.looseObject({
-  targets: z._default(RulesyncTargetsSchema, ["*"]),
-  name: z.string(),
-  description: z.optional(z.string()),
+export const RulesyncSubagentFrontmatterSchema = v.looseObject({
+  targets: v.optional(RulesyncTargetsSchema, ["*"]),
+  name: v.string(),
+  description: v.optional(v.string()),
   // Amp custom agents, generated as `amp.createAgent` configs in a
   // rulesync-owned plugin. `model` is required by Amp; `toolName` and
   // `description` describe the delegating tool; every other key is passed to
   // `createAgent` as is. https://ampcode.com/docs/plugin-api
-  amp: z.optional(
-    z.looseObject({
-      model: z.optional(z.string()),
-      toolName: z.optional(z.string()),
-      description: z.optional(z.string()),
-      instructions: z.optional(z.string()),
-      reasoningEffort: z.optional(z.string()),
-      omitDefaultSystemPrompt: z.optional(z.boolean()),
-      compactionThresholdTokens: z.optional(z.number().check(z.int(), z.positive())),
-      features: z.optional(z.array(z.string())),
-      display: z.optional(z.looseObject({ label: z.string(), color: z.optional(z.string()) })),
+  amp: v.optional(
+    v.looseObject({
+      model: v.optional(v.string()),
+      toolName: v.optional(v.string()),
+      description: v.optional(v.string()),
+      instructions: v.optional(v.string()),
+      reasoningEffort: v.optional(v.string()),
+      omitDefaultSystemPrompt: v.optional(v.boolean()),
+      compactionThresholdTokens: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+      features: v.optional(v.array(v.string())),
+      display: v.optional(v.looseObject({ label: v.string(), color: v.optional(v.string()) })),
     }),
   ),
-  takt: z.optional(
-    z.looseObject({
-      name: z.optional(z.string()),
+  takt: v.optional(
+    v.looseObject({
+      name: v.optional(v.string()),
     }),
   ),
-  roo: z.optional(
-    z.looseObject({
-      slug: z.optional(z.string()),
-      whenToUse: z.optional(z.string()),
-      roleDefinition: z.optional(z.string()),
-      customInstructions: z.optional(z.string()),
-      groups: z.optional(z.array(z.unknown())),
+  roo: v.optional(
+    v.looseObject({
+      slug: v.optional(v.string()),
+      whenToUse: v.optional(v.string()),
+      roleDefinition: v.optional(v.string()),
+      customInstructions: v.optional(v.string()),
+      groups: v.optional(v.array(v.unknown())),
     }),
   ),
   // IBM Bob custom modes: Roo's mode fields, in their own section because Bob
   // spells its tool groups differently (`execute` rather than `command`).
-  bob: z.optional(
-    z.looseObject({
-      slug: z.optional(z.string()),
-      whenToUse: z.optional(z.string()),
-      roleDefinition: z.optional(z.string()),
-      customInstructions: z.optional(z.string()),
-      groups: z.optional(z.array(z.unknown())),
+  bob: v.optional(
+    v.looseObject({
+      slug: v.optional(v.string()),
+      whenToUse: v.optional(v.string()),
+      roleDefinition: v.optional(v.string()),
+      customInstructions: v.optional(v.string()),
+      groups: v.optional(v.array(v.unknown())),
       // `allowedSubagents` is left untyped: import lifts whatever a hand-written
       // file holds, and generation emits it only when it is a string list.
     }),
   ),
   // Zoo Code (community continuation of Roo Code): shared mode fields ride the
   // `roo:` section above; this section carries only the post-fork divergence.
-  zoocode: z.optional(
-    z.looseObject({
+  zoocode: v.optional(
+    v.looseObject({
       /** Per-mode MCP server allowlist (Zoo Code v3.60.0+); omitted = all. */
-      allowedMcpServers: z.optional(z.array(z.string())),
+      allowedMcpServers: v.optional(v.array(v.string())),
     }),
   ),
   // ZCode's documented subagent keys, spelled out so their types are checked
   // here rather than only once the file is written. They are camelCase and
   // case-sensitive; unknown keys still ride through, as everywhere else.
-  zcode: z.optional(
-    z.looseObject({
-      model: z.optional(z.string()),
-      thoughtLevel: z.optional(z.string()),
-      color: z.optional(z.string()),
-      tools: z.optional(z.array(z.string())),
-      disallowedTools: z.optional(z.array(z.string())),
-      maxTurns: z.optional(z.number().check(z.int(), z.positive())),
-      injectAgentsMd: z.optional(z.boolean()),
-      mcpServers: z.optional(z.array(z.string())),
+  zcode: v.optional(
+    v.looseObject({
+      model: v.optional(v.string()),
+      thoughtLevel: v.optional(v.string()),
+      color: v.optional(v.string()),
+      tools: v.optional(v.array(v.string())),
+      disallowedTools: v.optional(v.array(v.string())),
+      maxTurns: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+      injectAgentsMd: v.optional(v.boolean()),
+      mcpServers: v.optional(v.array(v.string())),
     }),
   ),
   // Pool's documented per-agent keys (`subagents.agents.<name>` of its
   // settings file), spelled out so their types are checked when the rulesync
   // file is read. `description`/`instructions` override the shared field and
   // the body; unknown keys still ride through, as everywhere else.
-  pool: z.optional(
-    z.looseObject({
-      type: z.optional(z.enum(["in_process", "command", "agent_server"])),
-      description: z.optional(z.string()),
-      instructions: z.optional(z.string()),
-      command: z.optional(z.string()),
-      args: z.optional(z.array(z.string())),
-      env: z.optional(z.record(z.string(), z.string())),
-      agent_server: z.optional(z.string()),
-      session_config_options: z.optional(z.record(z.string(), z.unknown())),
-      inherit_agent_config: z.optional(z.boolean()),
-      disabled: z.optional(z.boolean()),
+  pool: v.optional(
+    v.looseObject({
+      type: v.optional(v.picklist(["in_process", "command", "agent_server"])),
+      description: v.optional(v.string()),
+      instructions: v.optional(v.string()),
+      command: v.optional(v.string()),
+      args: v.optional(v.array(v.string())),
+      env: v.optional(v.record(v.string(), v.string())),
+      agent_server: v.optional(v.string()),
+      session_config_options: v.optional(v.record(v.string(), v.unknown())),
+      inherit_agent_config: v.optional(v.boolean()),
+      disabled: v.optional(v.boolean()),
     }),
   ),
-  vibe: z.optional(
-    z.looseObject({
-      agent_type: z.optional(z.enum(["agent", "subagent"])),
-      display_name: z.optional(z.string()),
-      description: z.optional(z.string()),
-      safety: z.optional(z.string()),
-      active_model: z.optional(z.string()),
-      system_prompt: z.optional(z.string()),
-      system_prompt_id: z.optional(z.string()),
-      compaction_prompt: z.optional(z.string()),
-      compaction_prompt_id: z.optional(z.string()),
-      enabled_tools: z.optional(z.array(z.string())),
-      disabled_tools: z.optional(z.array(z.string())),
-      tools: z.optional(z.record(z.string(), z.looseObject({}))),
+  vibe: v.optional(
+    v.looseObject({
+      agent_type: v.optional(v.picklist(["agent", "subagent"])),
+      display_name: v.optional(v.string()),
+      description: v.optional(v.string()),
+      safety: v.optional(v.string()),
+      active_model: v.optional(v.string()),
+      system_prompt: v.optional(v.string()),
+      system_prompt_id: v.optional(v.string()),
+      compaction_prompt: v.optional(v.string()),
+      compaction_prompt_id: v.optional(v.string()),
+      enabled_tools: v.optional(v.array(v.string())),
+      disabled_tools: v.optional(v.array(v.string())),
+      tools: v.optional(v.record(v.string(), v.looseObject({}))),
     }),
   ),
 });
 
 // Input type allows targets to be omitted (will use default value)
-type RulesyncSubagentFrontmatterInput = z.input<typeof RulesyncSubagentFrontmatterSchema> &
+type RulesyncSubagentFrontmatterInput = v.InferInput<typeof RulesyncSubagentFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 // Output type has targets always present after parsing
-export type RulesyncSubagentFrontmatter = z.infer<typeof RulesyncSubagentFrontmatterSchema> &
+export type RulesyncSubagentFrontmatter = v.InferOutput<typeof RulesyncSubagentFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 
 export type RulesyncSubagentParams = Omit<RulesyncFileParams, "fileContent"> & {
@@ -158,7 +157,7 @@ export class RulesyncSubagent extends RulesyncFile {
       label: join(rest.relativeDirPath, rest.relativeFilePath),
     }) as RulesyncSubagentParams["frontmatter"];
     // Parse frontmatter to apply defaults and validate
-    const parseResult = RulesyncSubagentFrontmatterSchema.safeParse(frontmatter);
+    const parseResult = v.safeParse(RulesyncSubagentFrontmatterSchema, frontmatter);
     if (!parseResult.success && rest.validate !== false) {
       throw new Error(
         `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(parseResult.error)}`,
@@ -228,7 +227,7 @@ export class RulesyncSubagent extends RulesyncFile {
     }
 
     // Validate frontmatter using SubagentFrontmatterSchema
-    const result = RulesyncSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(RulesyncSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${relativeFilePath}: ${formatError(result.error)}`);
     }

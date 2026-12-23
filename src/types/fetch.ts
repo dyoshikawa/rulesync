@@ -1,5 +1,4 @@
-import { z } from "zod/mini";
-
+import * as v from "../utils/valibot.js";
 import { ALL_FEATURES_WITH_WILDCARD } from "./features.js";
 import { FetchTargetSchema } from "./fetch-targets.js";
 import type { GitProvider } from "./git-provider.js";
@@ -7,26 +6,26 @@ import type { GitProvider } from "./git-provider.js";
 /**
  * Conflict resolution strategies for fetch command
  */
-const ConflictStrategySchema = z.enum(["skip", "overwrite"]);
-export type ConflictStrategy = z.infer<typeof ConflictStrategySchema>;
+const ConflictStrategySchema = v.picklist(["skip", "overwrite"]);
+export type ConflictStrategy = v.InferOutput<typeof ConflictStrategySchema>;
 
 /**
  * GitHub file type from API response
  */
-const GitHubFileTypeSchema = z.enum(["file", "dir", "symlink", "submodule"]);
+const GitHubFileTypeSchema = v.picklist(["file", "dir", "symlink", "submodule"]);
 
 /**
  * GitHub file/directory entry from contents API
  */
-export const GitHubFileEntrySchema = z.looseObject({
-  name: z.string(),
-  path: z.string(),
-  sha: z.string(),
-  size: z.number(),
+export const GitHubFileEntrySchema = v.looseObject({
+  name: v.string(),
+  path: v.string(),
+  sha: v.string(),
+  size: v.number(),
   type: GitHubFileTypeSchema,
-  download_url: z.nullable(z.string()),
+  download_url: v.nullable(v.string()),
 });
-export type GitHubFileEntry = z.infer<typeof GitHubFileEntrySchema>;
+export type GitHubFileEntry = v.InferOutput<typeof GitHubFileEntrySchema>;
 
 /**
  * Parsed source specification for fetch command
@@ -42,27 +41,27 @@ export type ParsedSource = {
 /**
  * Fetch command options
  */
-const FetchOptionsSchema = z.looseObject({
-  target: z.optional(FetchTargetSchema),
-  features: z.optional(z.array(z.enum(ALL_FEATURES_WITH_WILDCARD))),
-  ref: z.optional(z.string()),
-  path: z.optional(z.string()),
-  output: z.optional(z.string()),
-  conflict: z.optional(ConflictStrategySchema),
-  prune: z.optional(z.boolean()),
-  skills: z.optional(z.array(z.string())),
-  interactive: z.optional(z.boolean()),
-  token: z.optional(z.string()),
-  verbose: z.optional(z.boolean()),
-  silent: z.optional(z.boolean()),
+const FetchOptionsSchema = v.looseObject({
+  target: v.optional(FetchTargetSchema),
+  features: v.optional(v.array(v.picklist(ALL_FEATURES_WITH_WILDCARD))),
+  ref: v.optional(v.string()),
+  path: v.optional(v.string()),
+  output: v.optional(v.string()),
+  conflict: v.optional(ConflictStrategySchema),
+  prune: v.optional(v.boolean()),
+  skills: v.optional(v.array(v.string())),
+  interactive: v.optional(v.boolean()),
+  token: v.optional(v.string()),
+  verbose: v.optional(v.boolean()),
+  silent: v.optional(v.boolean()),
 });
-export type FetchOptions = z.infer<typeof FetchOptionsSchema>;
+export type FetchOptions = v.InferOutput<typeof FetchOptionsSchema>;
 
 /**
  * Result status for a single file fetch operation
  */
-const FetchFileStatusSchema = z.enum(["created", "overwritten", "skipped", "deleted"]);
-type FetchFileStatus = z.infer<typeof FetchFileStatusSchema>;
+const FetchFileStatusSchema = v.picklist(["created", "overwritten", "skipped", "deleted"]);
+type FetchFileStatus = v.InferOutput<typeof FetchFileStatusSchema>;
 
 /**
  * Result of a single file fetch operation
@@ -104,36 +103,36 @@ export type GitHubClientConfig = {
 /**
  * Repository information from GitHub API
  */
-export const GitHubRepoInfoSchema = z.looseObject({
-  default_branch: z.string(),
-  private: z.boolean(),
+export const GitHubRepoInfoSchema = v.looseObject({
+  default_branch: v.string(),
+  private: v.boolean(),
 });
-export type GitHubRepoInfo = z.infer<typeof GitHubRepoInfoSchema>;
+export type GitHubRepoInfo = v.InferOutput<typeof GitHubRepoInfoSchema>;
 
 /**
  * GitHub release asset from releases API
  */
-const GitHubReleaseAssetSchema = z.looseObject({
-  name: z.string(),
-  browser_download_url: z.string(),
-  size: z.number(),
+const GitHubReleaseAssetSchema = v.looseObject({
+  name: v.string(),
+  browser_download_url: v.string(),
+  size: v.number(),
 });
-export type GitHubReleaseAsset = z.infer<typeof GitHubReleaseAssetSchema>;
+export type GitHubReleaseAsset = v.InferOutput<typeof GitHubReleaseAssetSchema>;
 
 /**
  * GitHub release from releases API
  */
-export const GitHubReleaseSchema = z.looseObject({
-  tag_name: z.string(),
-  name: z.nullable(z.string()),
-  prerelease: z.boolean(),
-  draft: z.boolean(),
-  assets: z.array(GitHubReleaseAssetSchema),
+export const GitHubReleaseSchema = v.looseObject({
+  tag_name: v.string(),
+  name: v.nullable(v.string()),
+  prerelease: v.boolean(),
+  draft: v.boolean(),
+  assets: v.array(GitHubReleaseAssetSchema),
   // Drafts have no publication date, and older API mirrors may omit the
   // remaining descriptive fields entirely, so all of them stay optional.
-  published_at: z.optional(z.nullable(z.string())),
-  created_at: z.optional(z.nullable(z.string())),
-  body: z.optional(z.nullable(z.string())),
-  html_url: z.optional(z.string()),
+  published_at: v.optional(v.nullable(v.string())),
+  created_at: v.optional(v.nullable(v.string())),
+  body: v.optional(v.nullable(v.string())),
+  html_url: v.optional(v.string()),
 });
-export type GitHubRelease = z.infer<typeof GitHubReleaseSchema>;
+export type GitHubRelease = v.InferOutput<typeof GitHubReleaseSchema>;

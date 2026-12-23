@@ -8,6 +8,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { HooksConfigSchema } from "../../types/hooks.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeHooks } from "./claudecode-hooks.js";
 import {
   HOOKS_OWNERSHIP_LOCK_FILE_NAME,
@@ -1968,7 +1969,7 @@ describe("ClaudecodeHooks", () => {
       const overrideHooks = (json as { claudecode?: { hooks?: Record<string, unknown[]> } })
         .claudecode?.hooks;
       expect(overrideHooks?.BrandNewEvent).toHaveLength(1);
-      expect(HooksConfigSchema.safeParse(json).success).toBe(true);
+      expect(v.safeParse(HooksConfigSchema, json).success).toBe(true);
     });
   });
 

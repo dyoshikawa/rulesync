@@ -1,18 +1,17 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { ROVODEV_DIR, ROVODEV_SUBAGENTS_DIR_PATH } from "../../constants/rovodev-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
 
-const RovodevSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+const RovodevSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
 });
 
-type RovodevSubagentFrontmatter = z.infer<typeof RovodevSubagentFrontmatterSchema>;
+type RovodevSubagentFrontmatter = v.InferOutput<typeof RovodevSubagentFrontmatterSchema>;
 
 /**
  * Rovo Dev CLI subagents: markdown with YAML frontmatter plus body (system prompt).

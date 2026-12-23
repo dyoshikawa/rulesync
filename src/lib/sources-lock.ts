@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-import { optional, refine, z } from "zod/mini";
-
 import { getSourceTransport, type SourceEntry } from "../config/config.js";
 import { RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import {
@@ -12,6 +10,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import * as v from "../utils/valibot.js";
 import { sourceHasCredentials, stripSourceCredentials } from "./source-credentials.js";
 
 /** Current lockfile format version. Bump when the schema changes. */
@@ -20,74 +19,75 @@ export const LOCKFILE_VERSION = 1;
 /**
  * Schema for a single locked skill entry with content integrity.
  */
-const LockedSkillSchema = z.object({
-  integrity: z.string(),
+const LockedSkillSchema = v.object({
+  integrity: v.string(),
 });
-export type LockedSkill = z.infer<typeof LockedSkillSchema>;
+export type LockedSkill = v.InferOutput<typeof LockedSkillSchema>;
 
 /** Schema for a single locked rule entry with content integrity. */
-const LockedRuleSchema = z.object({
-  integrity: z.string(),
+const LockedRuleSchema = v.object({
+  integrity: v.string(),
 });
-export type LockedRule = z.infer<typeof LockedRuleSchema>;
+export type LockedRule = v.InferOutput<typeof LockedRuleSchema>;
 
 /**
  * Schema for a single locked source entry.
  */
-const LockedSourceSchema = z.object({
-  requestedRef: optional(z.string()),
-  resolvedRef: z
-    .string()
-    .check(refine((v) => /^[0-9a-f]{40}$/.test(v), "resolvedRef must be a 40-character hex SHA")),
-  resolvedAt: optional(z.string()),
-  skills: z.record(z.string(), LockedSkillSchema),
+const LockedSourceSchema = v.object({
+  requestedRef: v.optional(v.string()),
+  resolvedRef: v.pipe(
+    v.string(),
+    v.check((value) => /^[0-9a-f]{40}$/.test(value), "resolvedRef must be a 40-character hex SHA"),
+  ),
+  resolvedAt: v.optional(v.string()),
+  skills: v.record(v.string(), LockedSkillSchema),
   /**
    * The normalized `skills` selection the entry was written for. Absent from
    * lockfiles written before the selection was recorded.
    */
-  skillSelection: optional(z.array(z.string())),
+  skillSelection: v.optional(v.array(v.string())),
   /**
    * The normalized path the skills were read from in the source. Absent from
    * lockfiles written before the path was recorded.
    */
-  skillsPath: optional(z.string()),
-  rules: optional(z.record(z.string(), LockedRuleSchema)),
-  ruleSelection: optional(z.array(z.string())),
-  rulesPath: optional(z.string()),
-  resolvedRuleNames: optional(z.array(z.string())),
+  skillsPath: v.optional(v.string()),
+  rules: v.optional(v.record(v.string(), LockedRuleSchema)),
+  ruleSelection: v.optional(v.array(v.string())),
+  rulesPath: v.optional(v.string()),
+  resolvedRuleNames: v.optional(v.array(v.string())),
   // Commands and subagents mirror the rule fields above. They are optional so
   // lockfiles written before sources could install them keep parsing as they
   // are, without a `lockfileVersion` bump.
-  commands: optional(z.record(z.string(), LockedRuleSchema)),
-  commandSelection: optional(z.array(z.string())),
-  commandsPath: optional(z.string()),
-  resolvedCommandNames: optional(z.array(z.string())),
-  subagents: optional(z.record(z.string(), LockedRuleSchema)),
-  subagentSelection: optional(z.array(z.string())),
-  subagentsPath: optional(z.string()),
-  resolvedSubagentNames: optional(z.array(z.string())),
+  commands: v.optional(v.record(v.string(), LockedRuleSchema)),
+  commandSelection: v.optional(v.array(v.string())),
+  commandsPath: v.optional(v.string()),
+  resolvedCommandNames: v.optional(v.array(v.string())),
+  subagents: v.optional(v.record(v.string(), LockedRuleSchema)),
+  subagentSelection: v.optional(v.array(v.string())),
+  subagentsPath: v.optional(v.string()),
+  resolvedSubagentNames: v.optional(v.array(v.string())),
 });
-export type LockedSource = z.infer<typeof LockedSourceSchema>;
+export type LockedSource = v.InferOutput<typeof LockedSourceSchema>;
 
 /**
  * Schema for the full lockfile (current version).
  */
-const SourcesLockSchema = z.object({
-  lockfileVersion: z.number(),
-  sources: z.record(z.string(), LockedSourceSchema),
+const SourcesLockSchema = v.object({
+  lockfileVersion: v.number(),
+  sources: v.record(v.string(), LockedSourceSchema),
 });
-export type SourcesLock = z.infer<typeof SourcesLockSchema>;
+export type SourcesLock = v.InferOutput<typeof SourcesLockSchema>;
 
 /**
  * Schema for the legacy v0 lockfile format (skills as string array, no version field).
  */
-const LegacyLockedSourceSchema = z.object({
-  resolvedRef: z.string(),
-  skills: z.array(z.string()),
+const LegacyLockedSourceSchema = v.object({
+  resolvedRef: v.string(),
+  skills: v.array(v.string()),
 });
 
-const LegacySourcesLockSchema = z.object({
-  sources: z.record(z.string(), LegacyLockedSourceSchema),
+const LegacySourcesLockSchema = v.object({
+  sources: v.record(v.string(), LegacyLockedSourceSchema),
 });
 
 /**
@@ -95,7 +95,7 @@ const LegacySourcesLockSchema = z.object({
  * Skills get empty integrity since we can't compute it retroactively.
  */
 function migrateLegacyLock(params: {
-  legacy: z.infer<typeof LegacySourcesLockSchema>;
+  legacy: v.InferOutput<typeof LegacySourcesLockSchema>;
   logger: Logger;
 }): SourcesLock {
   const { legacy, logger } = params;
@@ -144,13 +144,13 @@ export async function readLockFile(params: {
     const data = JSON.parse(content);
 
     // Try current schema first
-    const result = SourcesLockSchema.safeParse(data);
+    const result = v.safeParse(SourcesLockSchema, data);
     if (result.success) {
       return result.data;
     }
 
     // Try legacy schema (no lockfileVersion, skills as string[])
-    const legacyResult = LegacySourcesLockSchema.safeParse(data);
+    const legacyResult = v.safeParse(LegacySourcesLockSchema, data);
     if (legacyResult.success) {
       return migrateLegacyLock({ legacy: legacyResult.data, logger });
     }

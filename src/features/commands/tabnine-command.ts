@@ -1,13 +1,13 @@
 import { join } from "node:path";
 
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { z } from "zod/mini";
 
 import { TABNINE_COMMANDS_DIR_PATH } from "../../constants/tabnine-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -17,10 +17,10 @@ import {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const TabnineCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  prompt: z.string(),
+// looseObject preserves unknown keys during parsing
+export const TabnineCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  prompt: v.string(),
 });
 
 /**
@@ -69,7 +69,7 @@ function translateTabnineBodyToRulesync(body: string): string {
   return body.replace(/\{\{\s*args\s*\}\}/g, "$ARGUMENTS").replace(/!\{([^}\n]+?)\}/g, "!`$1`");
 }
 
-export type TabnineCommandFrontmatter = z.infer<typeof TabnineCommandFrontmatterSchema>;
+export type TabnineCommandFrontmatter = v.InferOutput<typeof TabnineCommandFrontmatterSchema>;
 
 /**
  * Tabnine CLI custom slash commands: TOML files with `description` and
@@ -98,7 +98,7 @@ export class TabnineCommand extends ToolCommand {
   private parseTomlContent(content: string): TabnineCommandFrontmatter {
     try {
       const parsed = parseToml(content);
-      const result = TabnineCommandFrontmatterSchema.safeParse(parsed);
+      const result = v.safeParse(TabnineCommandFrontmatterSchema, parsed);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(this.relativeDirPath, this.relativeFilePath)}: ${formatError(result.error)}`,

@@ -1,5 +1,4 @@
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import {
   CODEXCLI_OPENAI_YAML_RELATIVE_PATH,
@@ -10,6 +9,7 @@ import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-path
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { toStringMetadata } from "./agentsskills-skill.js";
 import {
@@ -26,22 +26,22 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const CodexCliSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  metadata: z.optional(
-    z.looseObject({
-      "short-description": z.optional(z.string()),
+const CodexCliSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  metadata: v.optional(
+    v.looseObject({
+      "short-description": v.optional(v.string()),
     }),
   ),
   // Codex itself ignores this key (its `SkillFrontmatter` struct does not deny
   // unknown fields) and reads the invocation policy from `agents/openai.yaml`.
   // It is kept in `SKILL.md` because `.agents/skills/` is the shared Agent
   // Skills interop root, and other clients reading it honor the flag.
-  "disable-model-invocation": z.optional(z.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type CodexCliSkillFrontmatter = z.infer<typeof CodexCliSkillFrontmatterSchema>;
+export type CodexCliSkillFrontmatter = v.InferOutput<typeof CodexCliSkillFrontmatterSchema>;
 
 /**
  * Relative path (within a skill directory) of the Codex `agents/openai.yaml` sidecar.
@@ -300,7 +300,7 @@ export class CodexCliSkill extends ToolSkill {
   }
 
   getFrontmatter(): CodexCliSkillFrontmatter {
-    const result = CodexCliSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CodexCliSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

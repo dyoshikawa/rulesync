@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CODEBUDDY_AGENTS_DIR_PATH } from "../../constants/codebuddy-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -29,12 +28,12 @@ import {
 // strings or lists, so they are not typed here.
 // See https://www.codebuddy.ai/docs/cli/sub-agents
 // looseObject preserves unknown keys so future fields round-trip cleanly.
-const CodebuddySubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+const CodebuddySubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
 });
 
-type CodebuddySubagentFrontmatter = z.infer<typeof CodebuddySubagentFrontmatterSchema>;
+type CodebuddySubagentFrontmatter = v.InferOutput<typeof CodebuddySubagentFrontmatterSchema>;
 
 type CodebuddySubagentParams = {
   frontmatter: CodebuddySubagentFrontmatter;
@@ -56,7 +55,7 @@ export class CodebuddySubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: CodebuddySubagentParams) {
     if (rest.validate !== false) {
-      const result = CodebuddySubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CodebuddySubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -182,7 +181,7 @@ export class CodebuddySubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = CodebuddySubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CodebuddySubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

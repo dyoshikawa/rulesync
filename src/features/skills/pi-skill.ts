@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { PI_LAYOUT, type PiLayout } from "../../constants/pi-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { getPiLayoutDir } from "../../utils/omp.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   pickStandardSkillFields,
@@ -29,22 +28,22 @@ import {
  * Additional fields are preserved via `looseObject` so Pi-specific metadata
  * passes through unchanged.
  */
-const PiSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const PiSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Pi implements the Agent Skills spec, which types this as a space-delimited
   // string; the array form stays accepted for existing rulesync inputs.
   // https://agentskills.io/specification
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  "disable-model-invocation": z.optional(z.boolean()),
-  license: z.optional(z.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  "disable-model-invocation": v.optional(v.boolean()),
+  license: v.optional(v.string()),
   // The spec types this as a 1-500 character string; the object form stays
   // accepted for back-compat.
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type PiSkillFrontmatter = z.infer<typeof PiSkillFrontmatterSchema>;
+export type PiSkillFrontmatter = v.InferOutput<typeof PiSkillFrontmatterSchema>;
 
 export type PiSkillParams = {
   outputRoot?: string;
@@ -112,7 +111,7 @@ export class PiSkill extends ToolSkill {
   }
 
   getFrontmatter(): PiSkillFrontmatter {
-    return PiSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(PiSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

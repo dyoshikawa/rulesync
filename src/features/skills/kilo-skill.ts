@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { KILO_SKILLS_DIR_PATH } from "../../constants/kilo-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { pickStandardSkillFields, resolveStandardSkillFields } from "./skills-utils.js";
 import {
@@ -13,9 +12,9 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const KiloSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+export const KiloSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Kilo Code documents `name`, `description`, `license`, `compatibility`,
   // and `metadata` (https://kilo.ai/docs/customize/skills), but its SKILL.md
   // parser is forked from OpenCode's engine, whose `Frontmatter` schema
@@ -23,15 +22,15 @@ export const KiloSkillFrontmatterSchema = z.looseObject({
   // `license`, `compatibility`, or `metadata` at all, so it cannot reject any
   // shape rulesync writes for them. Left untyped so rulesync never aborts on
   // a value the underlying tool itself tolerates.
-  license: z.optional(z.unknown()),
-  compatibility: z.optional(z.unknown()),
-  metadata: z.optional(z.unknown()),
+  license: v.optional(v.unknown()),
+  compatibility: v.optional(v.unknown()),
+  metadata: v.optional(v.unknown()),
   // `allowed-tools` is NOT recognized by Kilo; it is retained for backward
   // compatibility with existing rulesync skill files.
-  "allowed-tools": z.optional(z.array(z.string())),
+  "allowed-tools": v.optional(v.array(v.string())),
 });
 
-export type KiloSkillFrontmatter = z.infer<typeof KiloSkillFrontmatterSchema>;
+export type KiloSkillFrontmatter = v.InferOutput<typeof KiloSkillFrontmatterSchema>;
 
 export type KiloSkillParams = {
   outputRoot?: string;
@@ -85,7 +84,7 @@ export class KiloSkill extends ToolSkill {
   }
 
   getFrontmatter(): KiloSkillFrontmatter {
-    const result = KiloSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(KiloSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

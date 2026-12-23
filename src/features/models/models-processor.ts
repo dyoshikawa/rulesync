@@ -1,7 +1,5 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_MODELS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { FeatureProcessor, pickLastRootWithFile } from "../../types/feature-processor.js";
 import type { RulesyncFile } from "../../types/rulesync-file.js";
@@ -10,6 +8,7 @@ import { modelsProcessorToolTargetTuple } from "../../types/tool-target-tuples.j
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { GooseModels } from "./goose-models.js";
 import { HermesagentModels } from "./hermesagent-models.js";
 import { JunieModels } from "./junie-models.js";
@@ -28,7 +27,7 @@ import {
 
 export type ModelsProcessorToolTarget = (typeof modelsProcessorToolTargetTuple)[number];
 
-export const ModelsProcessorToolTargetSchema = z.enum(modelsProcessorToolTargetTuple);
+export const ModelsProcessorToolTargetSchema = v.picklist(modelsProcessorToolTargetTuple);
 
 type ToolModelsFactory = {
   class: {
@@ -108,7 +107,7 @@ export class ModelsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = ModelsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(ModelsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for ModelsProcessor: ${toolTarget}. ${formatError(result.error)}`,

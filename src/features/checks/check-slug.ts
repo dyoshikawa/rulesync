@@ -1,9 +1,8 @@
 import { basename } from "node:path";
 
-import type { z } from "zod/mini";
-
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import type { RulesyncCheck } from "./rulesync-check.js";
 
 /**
@@ -72,7 +71,7 @@ export function parseCheckOverride<T extends object>({
   raw: unknown;
   filePath: string;
   section: string;
-  schema: z.ZodMiniType<T>;
+  schema: v.GenericSchema<unknown, T>;
   logger?: Logger;
 }): Partial<T> {
   if (raw === undefined) {
@@ -82,7 +81,7 @@ export function parseCheckOverride<T extends object>({
     logger?.warn(`Ignoring the \`${section}\` block in ${filePath}: expected a mapping.`);
     return {};
   }
-  const result = schema.safeParse(raw);
+  const result = v.safeParse(schema, raw);
   if (!result.success) {
     throw new Error(`Invalid \`${section}\` block in ${filePath}: ${result.error.message}`, {
       cause: result.error,

@@ -1,7 +1,5 @@
 import { join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import { QODER_DIR, QODER_RULE_FILE_NAME } from "../../constants/qoder-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
@@ -20,6 +18,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import {
   buildOutputStyleFrontmatter,
@@ -51,15 +50,15 @@ import {
  *
  * @see https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory
  */
-const QoderRuleFrontmatterSchema = z.looseObject({
-  trigger: z.optional(z.string()),
-  alwaysApply: z.optional(z.boolean()),
-  description: z.optional(z.string()),
-  glob: z.optional(z.union([z.string(), z.array(z.string())])),
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
+const QoderRuleFrontmatterSchema = v.looseObject({
+  trigger: v.optional(v.string()),
+  alwaysApply: v.optional(v.boolean()),
+  description: v.optional(v.string()),
+  glob: v.optional(v.union([v.string(), v.array(v.string())])),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-export type QoderRuleFrontmatter = z.infer<typeof QoderRuleFrontmatterSchema>;
+export type QoderRuleFrontmatter = v.InferOutput<typeof QoderRuleFrontmatterSchema>;
 
 export type QoderRuleParams = Omit<ToolRuleParams, "fileContent"> & {
   frontmatter: QoderRuleFrontmatter;
@@ -302,7 +301,7 @@ export class QoderRule extends ToolRule {
 
   constructor({ frontmatter, body, outputStyle = false, ...rest }: QoderRuleParams) {
     if (rest.validate) {
-      const result = QoderRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(QoderRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -500,7 +499,7 @@ export class QoderRule extends ToolRule {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = QoderRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(QoderRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

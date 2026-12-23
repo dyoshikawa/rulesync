@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import * as v from "../utils/valibot.js";
 
 /**
  * Permission action values.
@@ -6,11 +6,11 @@ import { z } from "zod/mini";
  * - ask: Requires user confirmation before execution
  * - deny: Blocked from execution
  */
-export const PermissionActionSchema = z.enum(["allow", "ask", "deny"]);
-export type PermissionAction = z.infer<typeof PermissionActionSchema>;
+export const PermissionActionSchema = v.picklist(["allow", "ask", "deny"]);
+export type PermissionAction = v.InferOutput<typeof PermissionActionSchema>;
 
 export function isPermissionAction(value: unknown): value is PermissionAction {
-  return PermissionActionSchema.safeParse(value).success;
+  return v.safeParse(PermissionActionSchema, value).success;
 }
 
 /**
@@ -33,10 +33,9 @@ export function isBlankPermissionKey(key: string): boolean {
  * silently ignores it. Rather than let each target decide, reject it here so
  * the mistake surfaces once, on the source file.
  */
-const PermissionPatternSchema = z.string().check(
-  z.refine((pattern) => !isBlankPermissionKey(pattern), {
-    message: "Permission pattern must not be blank",
-  }),
+const PermissionPatternSchema = v.pipe(
+  v.string(),
+  v.check((pattern) => !isBlankPermissionKey(pattern), "Permission pattern must not be blank"),
 );
 
 /**
@@ -49,10 +48,9 @@ const PermissionPatternSchema = z.string().check(
  * visible as an entry missing from a generated config. Rejecting it here
  * surfaces it on the source file instead.
  */
-const PermissionCategorySchema = z.string().check(
-  z.refine((category) => !isBlankPermissionKey(category), {
-    message: "Permission category must not be blank",
-  }),
+const PermissionCategorySchema = v.pipe(
+  v.string(),
+  v.check((category) => !isBlankPermissionKey(category), "Permission category must not be blank"),
 );
 
 /**
@@ -63,7 +61,7 @@ const PermissionCategorySchema = z.string().check(
  * @example
  * { "*": "ask", "git *": "allow", "rm *": "deny" }
  */
-const PermissionRulesSchema = z.record(PermissionPatternSchema, PermissionActionSchema);
+const PermissionRulesSchema = v.record(PermissionPatternSchema, PermissionActionSchema);
 
 /**
  * Tool-scoped canonical `permission` block: the same shape as the shared
@@ -76,7 +74,7 @@ const PermissionRulesSchema = z.record(PermissionPatternSchema, PermissionAction
  * @example
  * { "claudecode": { "permission": { "bash": { "git push *": "deny" } } } }
  */
-const ToolScopedPermissionSchema = z.record(PermissionCategorySchema, PermissionRulesSchema);
+const ToolScopedPermissionSchema = v.record(PermissionCategorySchema, PermissionRulesSchema);
 
 /**
  * Generic tool-scoped override block for tools that have no tool-specific
@@ -84,8 +82,8 @@ const ToolScopedPermissionSchema = z.record(PermissionCategorySchema, Permission
  * `permission` block. Kept `looseObject` so future tool-specific keys can be
  * added without a schema break.
  */
-const CanonicalPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const CanonicalPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
 });
 
 /**
@@ -98,31 +96,31 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
  * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
  * @see https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/docs/developer/sandbox-user-config.md
  */
-export const GitlabduoSandboxSchema = z.strictObject({
-  filesystem: z.optional(
-    z.strictObject({
-      allowRead: z.optional(z.array(z.string())),
-      denyRead: z.optional(z.array(z.string())),
-      allowWrite: z.optional(z.array(z.string())),
-      denyWrite: z.optional(z.array(z.string())),
+export const GitlabduoSandboxSchema = v.strictObject({
+  filesystem: v.optional(
+    v.strictObject({
+      allowRead: v.optional(v.array(v.string())),
+      denyRead: v.optional(v.array(v.string())),
+      allowWrite: v.optional(v.array(v.string())),
+      denyWrite: v.optional(v.array(v.string())),
     }),
   ),
-  network: z.optional(
-    z.strictObject({
-      allowedDomains: z.optional(z.array(z.string())),
-      deniedDomains: z.optional(z.array(z.string())),
+  network: v.optional(
+    v.strictObject({
+      allowedDomains: v.optional(v.array(v.string())),
+      deniedDomains: v.optional(v.array(v.string())),
       // Read by Duo CLI 10.3.0 and later (macOS only).
-      allowLocalBinding: z.optional(z.boolean()),
+      allowLocalBinding: v.optional(v.boolean()),
     }),
   ),
-  srt: z.optional(
-    z.strictObject({
-      enableWeakerNestedSandbox: z.optional(z.boolean()),
-      ignoreViolations: z.optional(z.record(z.string(), z.array(z.string()))),
+  srt: v.optional(
+    v.strictObject({
+      enableWeakerNestedSandbox: v.optional(v.boolean()),
+      ignoreViolations: v.optional(v.record(v.string(), v.array(v.string()))),
     }),
   ),
 });
-export type GitlabduoSandbox = z.infer<typeof GitlabduoSandboxSchema>;
+export type GitlabduoSandbox = v.InferOutput<typeof GitlabduoSandboxSchema>;
 
 /**
  * Tool-scoped override block for GitLab Duo CLI: the canonical tool-scoped
@@ -130,9 +128,9 @@ export type GitlabduoSandbox = z.infer<typeof GitlabduoSandboxSchema>;
  * `~/.gitlab/duo/sandbox.json` by `--global` generate (see
  * {@link GitlabduoSandboxSchema}).
  */
-const GitlabduoPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  sandbox: z.optional(GitlabduoSandboxSchema),
+const GitlabduoPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(GitlabduoSandboxSchema),
 });
 
 /** The most domains Grok accepts in `[toolset.web_search] allowed_domains`. */
@@ -153,20 +151,20 @@ export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
  *
  * @see https://docs.x.ai/build/settings/reference
  */
-const GrokbuildToolsetOverrideSchema = z.looseObject({
-  web_search: z.optional(
-    z.looseObject({
-      allowed_domains: z.optional(z.array(z.string())),
-      excluded_domains: z.optional(z.array(z.string())),
+const GrokbuildToolsetOverrideSchema = v.looseObject({
+  web_search: v.optional(
+    v.looseObject({
+      allowed_domains: v.optional(v.array(v.string())),
+      excluded_domains: v.optional(v.array(v.string())),
     }),
   ),
-  web_fetch: z.optional(
-    z.looseObject({
-      allowed_domains: z.optional(z.array(z.string())),
+  web_fetch: v.optional(
+    v.looseObject({
+      allowed_domains: v.optional(v.array(v.string())),
     }),
   ),
 });
-export type GrokbuildToolsetOverride = z.infer<typeof GrokbuildToolsetOverrideSchema>;
+export type GrokbuildToolsetOverride = v.InferOutput<typeof GrokbuildToolsetOverrideSchema>;
 
 /**
  * Tool-scoped override block for Grok Build (`grokbuild`): the canonical
@@ -176,9 +174,9 @@ export type GrokbuildToolsetOverride = z.infer<typeof GrokbuildToolsetOverrideSc
  * @example
  * { "toolset": { "web_search": { "excluded_domains": ["reddit.com"] } } }
  */
-const GrokbuildPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  toolset: z.optional(GrokbuildToolsetOverrideSchema),
+const GrokbuildPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  toolset: v.optional(GrokbuildToolsetOverrideSchema),
 });
 
 /**
@@ -189,15 +187,15 @@ const GrokbuildPermissionsOverrideSchema = z.looseObject({
  *
  * @see https://github.com/Hmbown/Codewhale/blob/main/docs/CONFIGURATION.md
  */
-export const CodewhalePermissionRuleSchema = z.strictObject({
-  tool: z.string(),
-  command: z.optional(z.string()),
-  command_exact: z.optional(z.boolean()),
-  path: z.optional(z.string()),
-  workspace: z.optional(z.string()),
-  action: z.optional(PermissionActionSchema),
+export const CodewhalePermissionRuleSchema = v.strictObject({
+  tool: v.string(),
+  command: v.optional(v.string()),
+  command_exact: v.optional(v.boolean()),
+  path: v.optional(v.string()),
+  workspace: v.optional(v.string()),
+  action: v.optional(PermissionActionSchema),
 });
-export type CodewhalePermissionRule = z.infer<typeof CodewhalePermissionRuleSchema>;
+export type CodewhalePermissionRule = v.InferOutput<typeof CodewhalePermissionRuleSchema>;
 
 /**
  * Tool-scoped override block for Codewhale. `rules` carries native records the
@@ -221,12 +219,12 @@ export type CodewhalePermissionRule = z.infer<typeof CodewhalePermissionRuleSche
  *
  * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/CONFIGURATION.md
  */
-const CodewhalePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  rules: z.optional(z.array(CodewhalePermissionRuleSchema)),
-  auto_review: z.optional(z.looseObject({})),
-  approval_policy: z.optional(z.string()),
-  sandbox_mode: z.optional(z.string()),
+const CodewhalePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  rules: v.optional(v.array(CodewhalePermissionRuleSchema)),
+  auto_review: v.optional(v.looseObject({})),
+  approval_policy: v.optional(v.string()),
+  sandbox_mode: v.optional(v.string()),
 });
 
 /**
@@ -254,13 +252,13 @@ const COPILOT_DEFAULT_PERMISSION_MODES = [...COPILOT_LOCAL_PERMISSION_LEVELS, "a
 export type CopilotDefaultPermissionMode = (typeof COPILOT_DEFAULT_PERMISSION_MODES)[number];
 
 /** `chat.agent.sandbox.enabled`: `"off"` or `"on"`. */
-export const CopilotSandboxEnabledSchema = z.enum(["off", "on"]);
+export const CopilotSandboxEnabledSchema = v.picklist(["off", "on"]);
 
 /** `chat.agent.sandbox.fileSystem.userConfiguredPaths`. */
-export const CopilotSandboxUserConfiguredPathsSchema = z.strictObject({
-  readwritePaths: z.optional(z.array(z.string())),
-  readonlyPaths: z.optional(z.array(z.string())),
-  deniedPaths: z.optional(z.array(z.string())),
+export const CopilotSandboxUserConfiguredPathsSchema = v.strictObject({
+  readwritePaths: v.optional(v.array(v.string())),
+  readonlyPaths: v.optional(v.array(v.string())),
+  deniedPaths: v.optional(v.array(v.string())),
 });
 
 /**
@@ -271,10 +269,10 @@ export const CopilotSandboxUserConfiguredPathsSchema = z.strictObject({
  *
  * @see https://code.visualstudio.com/docs/agents/run/agent-sandboxing
  */
-export const CopilotSandboxCredentialEnvVarsSchema = z.record(
-  z.string(),
-  z.strictObject({
-    injectHosts: z.array(z.string()),
+export const CopilotSandboxCredentialEnvVarsSchema = v.record(
+  v.string(),
+  v.strictObject({
+    injectHosts: v.array(v.string()),
   }),
 );
 
@@ -289,32 +287,32 @@ export const CopilotSandboxCredentialEnvVarsSchema = z.record(
  * @see https://code.visualstudio.com/docs/agents/run/agent-sandboxing
  * @see https://code.visualstudio.com/docs/agents/reference/ai-settings
  */
-const CopilotSandboxSchema = z.strictObject({
-  enabled: z.optional(CopilotSandboxEnabledSchema),
-  network: z.optional(
-    z.strictObject({
-      allowNetwork: z.optional(z.boolean()),
-      allowLocalNetwork: z.optional(z.boolean()),
+const CopilotSandboxSchema = v.strictObject({
+  enabled: v.optional(CopilotSandboxEnabledSchema),
+  network: v.optional(
+    v.strictObject({
+      allowNetwork: v.optional(v.boolean()),
+      allowLocalNetwork: v.optional(v.boolean()),
     }),
   ),
-  allowUnsandboxedCommands: z.optional(z.boolean()),
-  mcpServers: z.optional(z.boolean()),
-  lspServers: z.optional(z.boolean()),
-  credentials: z.optional(
-    z.strictObject({
-      authenticategit: z.optional(z.boolean()),
-      authenticategh: z.optional(z.boolean()),
-      envVars: z.optional(CopilotSandboxCredentialEnvVarsSchema),
+  allowUnsandboxedCommands: v.optional(v.boolean()),
+  mcpServers: v.optional(v.boolean()),
+  lspServers: v.optional(v.boolean()),
+  credentials: v.optional(
+    v.strictObject({
+      authenticategit: v.optional(v.boolean()),
+      authenticategh: v.optional(v.boolean()),
+      envVars: v.optional(CopilotSandboxCredentialEnvVarsSchema),
     }),
   ),
-  fileSystem: z.optional(
-    z.strictObject({
-      allowDevToolAccess: z.optional(z.boolean()),
-      userConfiguredPaths: z.optional(CopilotSandboxUserConfiguredPathsSchema),
+  fileSystem: v.optional(
+    v.strictObject({
+      allowDevToolAccess: v.optional(v.boolean()),
+      userConfiguredPaths: v.optional(CopilotSandboxUserConfiguredPathsSchema),
     }),
   ),
 });
-export type CopilotSandbox = z.infer<typeof CopilotSandboxSchema>;
+export type CopilotSandbox = v.InferOutput<typeof CopilotSandboxSchema>;
 
 /**
  * Tool-scoped override block for GitHub Copilot in VS Code.
@@ -322,10 +320,10 @@ export type CopilotSandbox = z.infer<typeof CopilotSandboxSchema>;
  * and `chat.defaultConfiguration` settings, and `sandbox` writes the `chat.agent.sandbox.*` settings; neither
  * has a canonical category.
  */
-const CopilotPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  defaultPermissionMode: z.optional(z.enum(COPILOT_DEFAULT_PERMISSION_MODES)),
-  sandbox: z.optional(CopilotSandboxSchema),
+const CopilotPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  defaultPermissionMode: v.optional(v.picklist(COPILOT_DEFAULT_PERMISSION_MODES)),
+  sandbox: v.optional(CopilotSandboxSchema),
 });
 
 /**
@@ -349,10 +347,10 @@ export type CopilotcliDefaultPermissionMode = (typeof COPILOTCLI_DEFAULT_PERMISS
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  */
-export const CopilotcliSandboxCredentialEnvVarsSchema = z.record(
-  z.string(),
-  z.strictObject({
-    injectHosts: z.array(z.string()).check(z.minLength(1)),
+export const CopilotcliSandboxCredentialEnvVarsSchema = v.record(
+  v.string(),
+  v.strictObject({
+    injectHosts: v.pipe(v.array(v.string()), v.minLength(1)),
   }),
 );
 
@@ -369,15 +367,16 @@ export const COPILOTCLI_ENV_VAR_REFERENCE_PATTERN =
  * sandboxed traffic reaches through the CLI's built-in local proxy. `password`
  * accepts only an environment variable reference, never a literal secret.
  */
-export const CopilotcliSandboxProxySchema = z.strictObject({
-  url: z.string(),
-  username: z.optional(z.string()),
-  password: z.optional(
-    z.string().check(
-      z.regex(COPILOTCLI_ENV_VAR_REFERENCE_PATTERN, {
-        message:
-          "must be a whole-field ${VAR} or $VAR environment variable reference; set a literal password through /sandbox",
-      }),
+export const CopilotcliSandboxProxySchema = v.strictObject({
+  url: v.string(),
+  username: v.optional(v.string()),
+  password: v.optional(
+    v.pipe(
+      v.string(),
+      v.regex(
+        COPILOTCLI_ENV_VAR_REFERENCE_PATTERN,
+        "must be a whole-field ${VAR} or $VAR environment variable reference; set a literal password through /sandbox",
+      ),
     ),
   ),
 });
@@ -393,50 +392,50 @@ export const CopilotcliSandboxProxySchema = z.strictObject({
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
  */
-const CopilotcliSandboxSchema = z.strictObject({
-  enabled: z.optional(z.boolean()),
-  allowBypass: z.optional(z.boolean()),
-  auth: z.optional(
-    z.strictObject({
-      git: z.optional(z.boolean()),
-      gh: z.optional(z.boolean()),
+const CopilotcliSandboxSchema = v.strictObject({
+  enabled: v.optional(v.boolean()),
+  allowBypass: v.optional(v.boolean()),
+  auth: v.optional(
+    v.strictObject({
+      git: v.optional(v.boolean()),
+      gh: v.optional(v.boolean()),
     }),
   ),
-  credentials: z.optional(
-    z.strictObject({
-      envVars: z.optional(CopilotcliSandboxCredentialEnvVarsSchema),
+  credentials: v.optional(
+    v.strictObject({
+      envVars: v.optional(CopilotcliSandboxCredentialEnvVarsSchema),
     }),
   ),
-  userPolicy: z.optional(
-    z.strictObject({
-      network: z.optional(
-        z.strictObject({
-          allowOutbound: z.optional(z.boolean()),
-          allowLocalNetwork: z.optional(z.boolean()),
-          proxy: z.optional(CopilotcliSandboxProxySchema),
-          allowedHosts: z.optional(z.array(z.string())),
-          blockedHosts: z.optional(z.array(z.string())),
-          extraCaCertificates: z.optional(z.array(z.string())),
+  userPolicy: v.optional(
+    v.strictObject({
+      network: v.optional(
+        v.strictObject({
+          allowOutbound: v.optional(v.boolean()),
+          allowLocalNetwork: v.optional(v.boolean()),
+          proxy: v.optional(CopilotcliSandboxProxySchema),
+          allowedHosts: v.optional(v.array(v.string())),
+          blockedHosts: v.optional(v.array(v.string())),
+          extraCaCertificates: v.optional(v.array(v.string())),
         }),
       ),
-      filesystem: z.optional(
-        z.strictObject({
-          readonlyPaths: z.optional(z.array(z.string())),
-          readwritePaths: z.optional(z.array(z.string())),
-          deniedPaths: z.optional(z.array(z.string())),
-          enumeratePaths: z.optional(z.array(z.string())),
+      filesystem: v.optional(
+        v.strictObject({
+          readonlyPaths: v.optional(v.array(v.string())),
+          readwritePaths: v.optional(v.array(v.string())),
+          deniedPaths: v.optional(v.array(v.string())),
+          enumeratePaths: v.optional(v.array(v.string())),
         }),
       ),
-      seatbelt: z.optional(
-        z.strictObject({
-          keychainAccess: z.optional(z.boolean()),
-          extraMachLookups: z.optional(z.array(z.string())),
+      seatbelt: v.optional(
+        v.strictObject({
+          keychainAccess: v.optional(v.boolean()),
+          extraMachLookups: v.optional(v.array(v.string())),
         }),
       ),
     }),
   ),
 });
-export type CopilotcliSandbox = z.infer<typeof CopilotcliSandboxSchema>;
+export type CopilotcliSandbox = v.InferOutput<typeof CopilotcliSandboxSchema>;
 
 /**
  * The keys the `copilotcli` override understands. Any other key is accepted by
@@ -463,12 +462,12 @@ export const COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS = [
  *   list is merged into the user list as a union).
  * - `disabledSubagents` writes the user-scope `subagents.disabledSubagents`.
  */
-const CopilotcliPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  defaultPermissionMode: z.optional(z.enum(COPILOTCLI_DEFAULT_PERMISSION_MODES)),
-  sandbox: z.optional(CopilotcliSandboxSchema),
-  disabledSkills: z.optional(z.array(z.string())),
-  disabledSubagents: z.optional(z.array(z.string())),
+const CopilotcliPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  defaultPermissionMode: v.optional(v.picklist(COPILOTCLI_DEFAULT_PERMISSION_MODES)),
+  sandbox: v.optional(CopilotcliSandboxSchema),
+  disabledSkills: v.optional(v.array(v.string())),
+  disabledSubagents: v.optional(v.array(v.string())),
 });
 
 /**
@@ -492,9 +491,9 @@ export type OmpApprovalMode = (typeof OMP_APPROVAL_MODES)[number];
  *
  * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/settings.md
  */
-export const OmpToolInterceptorSchema = z.looseObject({
-  enabled: z.optional(z.boolean()),
-  rules: z.optional(z.array(z.unknown())),
+export const OmpToolInterceptorSchema = v.looseObject({
+  enabled: v.optional(v.boolean()),
+  rules: v.optional(v.array(v.unknown())),
 });
 
 /**
@@ -505,13 +504,13 @@ export const OmpToolInterceptorSchema = z.looseObject({
  * `toolInterceptor` block (rules that redirect the agent with guidance rather
  * than allow or deny); none has a canonical category.
  */
-const OmpPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  approvalMode: z.optional(z.enum(OMP_APPROVAL_MODES)),
-  restrictedFolders: z.optional(z.array(z.string())),
-  toolInterceptor: z.optional(OmpToolInterceptorSchema),
+const OmpPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  approvalMode: v.optional(v.picklist(OMP_APPROVAL_MODES)),
+  restrictedFolders: v.optional(v.array(v.string())),
+  toolInterceptor: v.optional(OmpToolInterceptorSchema),
 });
-export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
+export type OmpPermissionsOverride = v.InferOutput<typeof OmpPermissionsOverrideSchema>;
 
 /**
  * One `[[skills.config]]` entry of Kimi's user `config.toml`. Kimi requires
@@ -520,21 +519,21 @@ export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema
  *
  * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.10.1/packages/agent-core-v2/src/features/skill/catalog/configSection.ts
  */
-export const KimiCodeSkillConfigEntrySchema = z
-  .looseObject({
-    name: z.optional(z.string().check(z.minLength(1))),
-    path: z.optional(z.string().check(z.minLength(1))),
-    enabled: z.boolean(),
-  })
-  .check(
-    z.refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
-      message: 'A Kimi Code skills.config entry needs exactly one of "name" or "path"',
-    }),
-  );
+export const KimiCodeSkillConfigEntrySchema = v.pipe(
+  v.looseObject({
+    name: v.optional(v.pipe(v.string(), v.minLength(1))),
+    path: v.optional(v.pipe(v.string(), v.minLength(1))),
+    enabled: v.boolean(),
+  }),
+  v.check(
+    (entry) => (entry.name === undefined) !== (entry.path === undefined),
+    'A Kimi Code skills.config entry needs exactly one of "name" or "path"',
+  ),
+);
 
-const KimiCodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  defaultPermissionMode: z.optional(z.enum(["manual", "yolo", "auto"])),
+const KimiCodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  defaultPermissionMode: v.optional(v.picklist(["manual", "yolo", "auto"])),
   /**
    * Kimi's `[permission] dangerous_command_guard` switch (Kimi Code 0.40.0,
    * default `true`). Since Kimi Code 2.3.0, `false` turns off every built-in
@@ -545,14 +544,14 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
    * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#permission
    * @see https://github.com/MoonshotAI/kimi-code/pull/4250
    */
-  dangerousCommandGuard: z.optional(z.boolean()),
-  rules: z.optional(
-    z.array(
-      z.looseObject({
+  dangerousCommandGuard: v.optional(v.boolean()),
+  rules: v.optional(
+    v.array(
+      v.looseObject({
         decision: PermissionActionSchema,
-        pattern: z.string(),
-        scope: z.optional(z.enum(["turn-override", "session-runtime", "project", "user"])),
-        reason: z.optional(z.string()),
+        pattern: v.string(),
+        scope: v.optional(v.picklist(["turn-override", "session-runtime", "project", "user"])),
+        reason: v.optional(v.string()),
       }),
     ),
   ),
@@ -566,10 +565,10 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
    *
    * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#tools
    */
-  tools: z.optional(
-    z.looseObject({
-      enabled: z.optional(z.array(z.string())),
-      disabled: z.optional(z.array(z.string())),
+  tools: v.optional(
+    v.looseObject({
+      enabled: v.optional(v.array(v.string())),
+      disabled: v.optional(v.array(v.string())),
     }),
   ),
   /**
@@ -581,9 +580,9 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
    * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#skills
    * @see https://github.com/MoonshotAI/kimi-code/pull/6135
    */
-  skills: z.optional(
-    z.looseObject({
-      config: z.optional(z.array(KimiCodeSkillConfigEntrySchema)),
+  skills: v.optional(
+    v.looseObject({
+      config: v.optional(v.array(KimiCodeSkillConfigEntrySchema)),
     }),
   ),
 });
@@ -594,7 +593,7 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
  * string that applies to the whole category (e.g. `"external_directory": "deny"`).
  * This mirrors OpenCode's own permission schema in `opencode-permissions.ts`.
  */
-const OpencodeOverridePermissionValueSchema = z.union([
+const OpencodeOverridePermissionValueSchema = v.union([
   PermissionActionSchema,
   PermissionRulesSchema,
 ]);
@@ -609,10 +608,10 @@ const OpencodeOverridePermissionValueSchema = z.union([
  * @example
  * { "permission": { "external_directory": "deny", "webfetch": "allow" } }
  */
-const OpencodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(z.record(PermissionCategorySchema, OpencodeOverridePermissionValueSchema)),
+const OpencodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(v.record(PermissionCategorySchema, OpencodeOverridePermissionValueSchema)),
 });
-export type OpencodePermissionsOverride = z.infer<typeof OpencodePermissionsOverrideSchema>;
+export type OpencodePermissionsOverride = v.InferOutput<typeof OpencodePermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for Hermes Agent. Keys placed here are deep-merged
@@ -626,8 +625,8 @@ export type OpencodePermissionsOverride = z.infer<typeof OpencodePermissionsOver
  * @example
  * { "approvals": { "mode": "smart" }, "security": { "allow_private_urls": false } }
  */
-const HermesPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const HermesPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
 });
 
 /**
@@ -641,9 +640,9 @@ const HermesPermissionsOverrideSchema = z.looseObject({
  * @example
  * { "allowRedirects": true }
  */
-const ClinePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  allowRedirects: z.optional(z.boolean()),
+const ClinePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  allowRedirects: v.optional(v.boolean()),
 });
 
 /**
@@ -676,11 +675,11 @@ const ClinePermissionsOverrideSchema = z.looseObject({
  * { "sandbox": { "enabled": true, "network": "deny" } }
  * @see https://kilo.ai/docs/getting-started/settings/sandboxing
  */
-const KiloPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(z.record(PermissionCategorySchema, OpencodeOverridePermissionValueSchema)),
-  sandbox: z.optional(z.looseObject({})),
+const KiloPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(v.record(PermissionCategorySchema, OpencodeOverridePermissionValueSchema)),
+  sandbox: v.optional(v.looseObject({})),
 });
-export type KiloPermissionsOverride = z.infer<typeof KiloPermissionsOverrideSchema>;
+export type KiloPermissionsOverride = v.InferOutput<typeof KiloPermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for Claude Code. Claude Code's `permissions` object
@@ -722,10 +721,10 @@ export type KiloPermissionsOverride = z.infer<typeof KiloPermissionsOverrideSche
  * @see https://code.claude.com/docs/en/sandboxing
  * @see https://code.claude.com/docs/en/settings-reference
  */
-const ClaudecodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  permissions: z.optional(z.looseObject({})),
-  sandbox: z.optional(z.looseObject({})),
+const ClaudecodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  permissions: v.optional(v.looseObject({})),
+  sandbox: v.optional(v.looseObject({})),
 });
 
 /**
@@ -744,15 +743,15 @@ const ClaudecodePermissionsOverrideSchema = z.looseObject({
  * { "permissions": { "defaultMode": "plan", "disableBypass": true } }
  * @see https://commandcode.ai/docs/permissions
  */
-const CommandcodePermissionsFieldsSchema = z.looseObject({
-  defaultMode: z.optional(z.string()),
-  additionalDirectories: z.optional(z.array(z.string())),
-  disableBypass: z.optional(z.union([z.literal("disable"), z.boolean()])),
+const CommandcodePermissionsFieldsSchema = v.looseObject({
+  defaultMode: v.optional(v.string()),
+  additionalDirectories: v.optional(v.array(v.string())),
+  disableBypass: v.optional(v.union([v.literal("disable"), v.boolean()])),
 });
 
-const CommandcodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  permissions: z.optional(CommandcodePermissionsFieldsSchema),
+const CommandcodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  permissions: v.optional(CommandcodePermissionsFieldsSchema),
 });
 
 /**
@@ -789,17 +788,17 @@ const CommandcodePermissionsOverrideSchema = z.looseObject({
  * { "allowlist_mode": "extend" }
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.0/vibe/core/config/builder.py
  */
-const VibePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(
-    z.record(
+const VibePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(
+    v.record(
       PermissionCategorySchema,
-      z.looseObject({ sensitive_patterns: z.optional(z.array(z.string())) }),
+      v.looseObject({ sensitive_patterns: v.optional(v.array(v.string())) }),
     ),
   ),
-  enabled_tools: z.optional(z.array(z.string())),
-  allowlist_mode: z.optional(z.enum(["replace", "extend"])),
+  enabled_tools: v.optional(v.array(v.string())),
+  allowlist_mode: v.optional(v.picklist(["replace", "extend"])),
 });
-export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSchema>;
+export type VibePermissionsOverride = v.InferOutput<typeof VibePermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for Cursor CLI. Cursor's `cli.json` carries scalar
@@ -830,17 +829,17 @@ export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSche
  * @example
  * { "approvalMode": "auto-review", "ideAllowlists": true }
  */
-const CursorPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const CursorPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://docs.grok.com/build/agents-window/reference/permissions
-  ideAllowlists: z.optional(z.boolean()),
+  ideAllowlists: v.optional(v.boolean()),
   // The legacy Cursor CLI (`cursor-agent`) config keys. The former reference
   // page (https://cursor.com/docs/cli/reference/configuration) now redirects
   // to the Grok Build Terminal UI docs.
-  approvalMode: z.optional(z.enum(["allowlist", "auto-review", "unrestricted"])),
+  approvalMode: v.optional(v.picklist(["allowlist", "auto-review", "unrestricted"])),
   // Deliberately NOT an enum: the CLI config reference documents `mode` and
   // `networkAccess` as plain strings without enumerating their accepted values.
-  sandbox: z.optional(z.looseObject({})),
+  sandbox: v.optional(v.looseObject({})),
 });
 
 /**
@@ -895,15 +894,15 @@ const CursorPermissionsOverrideSchema = z.looseObject({
  *   "autoMode": { "hints": { "allow": ["Running tests"] }, "classifyAllShell": true }
  * }
  */
-const QwencodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  tools: z.optional(z.looseObject({})),
-  security: z.optional(z.looseObject({})),
-  skills: z.optional(z.looseObject({})),
-  general: z.optional(z.looseObject({})),
-  autoMode: z.optional(z.looseObject({})),
+const QwencodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  tools: v.optional(v.looseObject({})),
+  security: v.optional(v.looseObject({})),
+  skills: v.optional(v.looseObject({})),
+  general: v.optional(v.looseObject({})),
+  autoMode: v.optional(v.looseObject({})),
 });
-export type QwencodePermissionsOverride = z.infer<typeof QwencodePermissionsOverrideSchema>;
+export type QwencodePermissionsOverride = v.InferOutput<typeof QwencodePermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for IBM Bob. The canonical `bash` category drives
@@ -931,24 +930,24 @@ export type QwencodePermissionsOverride = z.infer<typeof QwencodePermissionsOver
  * { "approval": { "allowed_permissions": ["read", "todo"] },
  *   "autoApprove": { "skills": true } }
  */
-const BobPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  approval: z.optional(
-    z.strictObject({
-      allowed_permissions: z.optional(z.array(z.string())),
-      permissionOptions: z.optional(
-        z.array(
-          z.strictObject({
-            groupId: z.string(),
-            enableOutsideWorkspace: z.optional(z.boolean()),
+const BobPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  approval: v.optional(
+    v.strictObject({
+      allowed_permissions: v.optional(v.array(v.string())),
+      permissionOptions: v.optional(
+        v.array(
+          v.strictObject({
+            groupId: v.string(),
+            enableOutsideWorkspace: v.optional(v.boolean()),
           }),
         ),
       ),
     }),
   ),
-  autoApprove: z.optional(z.record(z.string(), z.boolean())),
+  autoApprove: v.optional(v.record(v.string(), v.boolean())),
 });
-export type BobPermissionsOverride = z.infer<typeof BobPermissionsOverrideSchema>;
+export type BobPermissionsOverride = v.InferOutput<typeof BobPermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for Tabnine CLI. The canonical `permission` block
@@ -974,10 +973,10 @@ export type BobPermissionsOverride = z.infer<typeof BobPermissionsOverrideSchema
  * { "tools": { "core": ["read_file", "run_shell_command(git)"] },
  *   "general": { "defaultApprovalMode": "plan" } }
  */
-const TabninePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  tools: z.optional(z.looseObject({})),
-  general: z.optional(z.looseObject({})),
+const TabninePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  tools: v.optional(v.looseObject({})),
+  general: v.optional(v.looseObject({})),
 });
 
 /**
@@ -1006,10 +1005,10 @@ const TabninePermissionsOverrideSchema = z.looseObject({
  * @example
  * { "tools": { "disabled": ["web_fetch"] }, "askOnExternalOrigin": true }
  */
-const ReasonixPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  sandbox: z.optional(z.looseObject({})),
-  agent: z.optional(z.looseObject({})),
+const ReasonixPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(v.looseObject({})),
+  agent: v.optional(v.looseObject({})),
   // Verbatim `[permissions]` entries merged into allow/ask/deny on generate.
   // Exists for the first-class `Bash=<literal>` exact-command form (SPEC §3.7,
   // v1.18.0), which the canonical tool→pattern→action shape cannot express
@@ -1020,9 +1019,9 @@ const ReasonixPermissionsOverrideSchema = z.looseObject({
   // `reasonix run`. Entries are passed through untranslated, so any Reasonix
   // entry syntax is valid. The blanket alternative is `allowDynamicBash` below;
   // YOLO cannot be authored at all, being a run-time posture rather than config.
-  rawAllow: z.optional(z.array(z.string())),
-  rawAsk: z.optional(z.array(z.string())),
-  rawDeny: z.optional(z.array(z.string())),
+  rawAllow: v.optional(v.array(v.string())),
+  rawAsk: v.optional(v.array(v.string())),
+  rawDeny: v.optional(v.array(v.string())),
   // `[permissions] allow_dynamic_bash` (v1.19.0): the blanket opt-in that lets
   // an Allow fallback — Auto included — cover the nested and indirect Bash the
   // `rawAllow` entries above can only pre-authorize one exact literal at a
@@ -1032,33 +1031,33 @@ const ReasonixPermissionsOverrideSchema = z.looseObject({
   // object; enabling it is announced, as with the other keys that widen what a
   // shareable permissions file lets run without a human.
   // @see https://github.com/esengine/DeepSeek-Reasonix/blob/main-v2/docs/SPEC.md
-  allowDynamicBash: z.optional(z.boolean()),
+  allowDynamicBash: v.optional(v.boolean()),
   // `[permissions] mode`: the fallback for a writer call no rule matches
   // (`ask`, the default, `allow` or `deny`). Reasonix honors it only in the user
   // config: a project `reasonix.toml` value is ignored as user-scope only
   // (`narrowPermissions` in `internal/contract/config/project_scope.go`), so it
   // is written only by `--global` generate.
   // @see https://github.com/esengine/DeepSeek-Reasonix/blob/main-v2/docs/SPEC.md
-  mode: z.optional(z.enum(["ask", "allow", "deny"])),
+  mode: v.optional(v.picklist(["ask", "allow", "deny"])),
   // `[permissions] ask_on_external_origin` (v2.47.0): makes Auto and YOLO ask
   // before a call that repeats text a web page or tool result gave the task.
   // Off by default and user config only (`narrowPermissions` in
   // `project_scope.go`), so like `mode` it is written only by `--global`
   // generate.
   // @see https://github.com/esengine/DeepSeek-Reasonix/blob/studio-v2.47.1/docs/GUIDE.md
-  askOnExternalOrigin: z.optional(z.boolean()),
+  askOnExternalOrigin: v.optional(v.boolean()),
   // `[tools] disabled` (v2.45.0): built-in, framework and MCP tools removed
   // from every request by name. A project file can only add to the user's
   // list, so the key only ever narrows. Only `disabled` is written; the rest
   // of the `[tools]` table is left as the file has it.
   // @see https://github.com/esengine/DeepSeek-Reasonix/blob/studio-v2.47.1/internal/contract/config/config.go
-  tools: z.optional(
-    z.strictObject({
-      disabled: z.optional(z.array(z.string())),
+  tools: v.optional(
+    v.strictObject({
+      disabled: v.optional(v.array(v.string())),
     }),
   ),
 });
-export type ReasonixPermissionsOverride = z.infer<typeof ReasonixPermissionsOverrideSchema>;
+export type ReasonixPermissionsOverride = v.InferOutput<typeof ReasonixPermissionsOverrideSchema>;
 
 /**
  * Tool-scoped override block for Qoder. `outputStyle` is written to the
@@ -1094,49 +1093,49 @@ export type ReasonixPermissionsOverride = z.infer<typeof ReasonixPermissionsOver
  *   "tools": { "exclude": ["WebSearch"] },
  *   "autoMode": { "environment": ["This is a pnpm monorepo"] } }
  */
-const QoderPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  outputStyle: z.optional(z.string().check(z.trim(), z.minLength(1))),
-  general: z.optional(
-    z.looseObject({
+const QoderPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  outputStyle: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
+  general: v.optional(
+    v.looseObject({
       // `default`, `accept_edits`, `plan`, `auto`, `bypass_permissions`,
       // `dont_ask` (cspell:disable-line) or one of their aliases (case-insensitive), so left a string.
-      defaultPermissionMode: z.optional(z.string().check(z.trim(), z.minLength(1))),
+      defaultPermissionMode: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
     }),
   ),
-  tools: z.optional(
-    z.looseObject({
-      core: z.optional(z.array(z.string())),
-      exclude: z.optional(z.array(z.string())),
+  tools: v.optional(
+    v.looseObject({
+      core: v.optional(v.array(v.string())),
+      exclude: v.optional(v.array(v.string())),
     }),
   ),
-  mcp: z.optional(
-    z.looseObject({
-      allowed: z.optional(z.array(z.string())),
-      excluded: z.optional(z.array(z.string())),
-      enableAllProjectMcpServers: z.optional(z.boolean()),
-      enabledProjectMcpServers: z.optional(z.array(z.string())),
-      lazyLoad: z.optional(z.boolean()),
+  mcp: v.optional(
+    v.looseObject({
+      allowed: v.optional(v.array(v.string())),
+      excluded: v.optional(v.array(v.string())),
+      enableAllProjectMcpServers: v.optional(v.boolean()),
+      enabledProjectMcpServers: v.optional(v.array(v.string())),
+      lazyLoad: v.optional(v.boolean()),
     }),
   ),
-  agents: z.optional(
-    z.looseObject({
-      overrides: z.optional(z.record(z.string(), z.looseObject({}))),
+  agents: v.optional(
+    v.looseObject({
+      overrides: v.optional(v.record(v.string(), v.looseObject({}))),
     }),
   ),
-  security: z.optional(
-    z.looseObject({
-      disableYoloMode: z.optional(z.boolean()),
+  security: v.optional(
+    v.looseObject({
+      disableYoloMode: v.optional(v.boolean()),
     }),
   ),
-  autoMode: z.optional(
-    z.looseObject({
-      allow: z.optional(z.array(z.string())),
-      soft_deny: z.optional(z.array(z.string())),
-      environment: z.optional(z.array(z.string())),
+  autoMode: v.optional(
+    v.looseObject({
+      allow: v.optional(v.array(v.string())),
+      soft_deny: v.optional(v.array(v.string())),
+      environment: v.optional(v.array(v.string())),
     }),
   ),
-  agentsMdExcludes: z.optional(z.array(z.string())),
+  agentsMdExcludes: v.optional(v.array(v.string())),
 });
 
 /**
@@ -1167,25 +1166,25 @@ const QoderPermissionsOverrideSchema = z.looseObject({
  * { "autoReview": { "extraPolicy": "Allow dev namespace releases" },
  *   "memory": { "parentDiscovery": false } }
  */
-const CodebuddyPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  autoReview: z.optional(
-    z.looseObject({
-      policy: z.optional(z.string()),
-      extraPolicy: z.optional(z.string()),
+const CodebuddyPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  autoReview: v.optional(
+    v.looseObject({
+      policy: v.optional(v.string()),
+      extraPolicy: v.optional(v.string()),
     }),
   ),
-  autoMode: z.optional(
-    z.looseObject({
-      environment: z.optional(z.array(z.string())),
-      allow: z.optional(z.array(z.string())),
-      soft_deny: z.optional(z.array(z.string())),
-      hard_deny: z.optional(z.array(z.string())),
+  autoMode: v.optional(
+    v.looseObject({
+      environment: v.optional(v.array(v.string())),
+      allow: v.optional(v.array(v.string())),
+      soft_deny: v.optional(v.array(v.string())),
+      hard_deny: v.optional(v.array(v.string())),
     }),
   ),
-  memory: z.optional(
-    z.looseObject({
-      parentDiscovery: z.optional(z.boolean()),
+  memory: v.optional(
+    v.looseObject({
+      parentDiscovery: v.optional(v.boolean()),
     }),
   ),
 });
@@ -1196,30 +1195,31 @@ const CodebuddyPermissionsOverrideSchema = z.looseObject({
  *
  * @see https://docs.factory.com/autonomy-and-safety/permission-rules
  */
-const FactorydroidPermissionRuleSchema = z.looseObject({
-  id: z.string(),
-  decision: z.enum(["allow", "ask", "block"]),
+const FactorydroidPermissionRuleSchema = v.looseObject({
+  id: v.string(),
+  decision: v.picklist(["allow", "ask", "block"]),
   // e.g. `["git", ["status", "diff", "log"]]`
-  match: z.looseObject({
-    prefix: z.optional(
-      z
-        .array(z.union([z.string(), z.array(z.string()).check(z.minLength(1))]))
-        .check(z.minLength(1)),
+  match: v.looseObject({
+    prefix: v.optional(
+      v.pipe(
+        v.array(v.union([v.string(), v.pipe(v.array(v.string()), v.minLength(1))])),
+        v.minLength(1),
+      ),
     ),
   }),
-  tests: z.optional(
-    z.looseObject({
-      match: z.optional(z.array(z.string())),
-      noMatch: z.optional(z.array(z.string())),
+  tests: v.optional(
+    v.looseObject({
+      match: v.optional(v.array(v.string())),
+      noMatch: v.optional(v.array(v.string())),
     }),
   ),
-  reason: z.optional(z.string()),
-  enabled: z.optional(z.boolean()),
+  reason: v.optional(v.string()),
+  enabled: v.optional(v.boolean()),
 });
 
-const FactorydroidPermissionRulesSchema = z.looseObject({
-  version: z.number(),
-  rules: z.array(FactorydroidPermissionRuleSchema),
+const FactorydroidPermissionRulesSchema = v.looseObject({
+  version: v.number(),
+  rules: v.array(FactorydroidPermissionRuleSchema),
 });
 
 /**
@@ -1239,16 +1239,16 @@ const FactorydroidPermissionRulesSchema = z.looseObject({
  * @example
  * { "commandBlocklist": ["rm -rf /*"], "sandbox": { "enabled": true } }
  */
-const FactorydroidPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  commandBlocklist: z.optional(z.array(z.string())),
+const FactorydroidPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  commandBlocklist: v.optional(v.array(v.string())),
   // Skill names Droid must not load. https://docs.factory.com/droid-cli/settings
-  disabledSkills: z.optional(z.array(z.string())),
+  disabledSkills: v.optional(v.array(v.string())),
   // Native versioned allow/ask/block command rules, written verbatim. Loose so
   // upstream rule fields pass through; Droid itself rejects unknown fields and
   // validates each rule's `tests` (`droid rules check`).
   // https://docs.factory.com/autonomy-and-safety/permission-rules
-  permissionRules: z.optional(FactorydroidPermissionRulesSchema),
+  permissionRules: v.optional(FactorydroidPermissionRulesSchema),
 });
 
 /**
@@ -1280,7 +1280,7 @@ const FactorydroidPermissionsOverrideSchema = z.looseObject({
  * (`FileActionPermission` in the Warp repository's
  * `app/src/ai/execution_profiles/config.rs`, serialized snake_case).
  */
-const WarpFileActionPermissionSchema = z.enum(["agent_decides", "always_allow", "always_ask"]);
+const WarpFileActionPermissionSchema = v.picklist(["agent_decides", "always_allow", "always_ask"]);
 
 /**
  * Permission keys of the `default` record in Warp's
@@ -1292,18 +1292,18 @@ const WarpFileActionPermissionSchema = z.enum(["agent_decides", "always_allow", 
  *
  * @see https://github.com/warpdotdev/warp/blob/main/app/src/ai/execution_profiles/config.rs (`ExecutionProfileFile`)
  */
-const WarpExecutionProfileOverrideSchema = z.looseObject({
-  read_files: z.optional(WarpFileActionPermissionSchema),
-  apply_code_diffs: z.optional(WarpFileActionPermissionSchema),
-  execute_commands: z.optional(WarpFileActionPermissionSchema),
-  mcp_permissions: z.optional(WarpFileActionPermissionSchema),
-  write_to_pty: z.optional(z.enum(["always_allow", "always_ask", "ask_on_first_write"])),
-  ask_user_question: z.optional(z.enum(["never", "ask_except_in_auto_approve", "always_ask"])),
-  run_agents: z.optional(z.enum(["never_allow", "always_allow", "always_ask"])),
-  computer_use: z.optional(z.enum(["never", "always_ask", "always_allow"])),
-  directory_allowlist: z.optional(z.array(z.string())),
-  mcp_allowlist: z.optional(z.array(z.string())),
-  mcp_denylist: z.optional(z.array(z.string())),
+const WarpExecutionProfileOverrideSchema = v.looseObject({
+  read_files: v.optional(WarpFileActionPermissionSchema),
+  apply_code_diffs: v.optional(WarpFileActionPermissionSchema),
+  execute_commands: v.optional(WarpFileActionPermissionSchema),
+  mcp_permissions: v.optional(WarpFileActionPermissionSchema),
+  write_to_pty: v.optional(v.picklist(["always_allow", "always_ask", "ask_on_first_write"])),
+  ask_user_question: v.optional(v.picklist(["never", "ask_except_in_auto_approve", "always_ask"])),
+  run_agents: v.optional(v.picklist(["never_allow", "always_allow", "always_ask"])),
+  computer_use: v.optional(v.picklist(["never", "always_ask", "always_allow"])),
+  directory_allowlist: v.optional(v.array(v.string())),
+  mcp_allowlist: v.optional(v.array(v.string())),
+  mcp_denylist: v.optional(v.array(v.string())),
 });
 
 /**
@@ -1315,19 +1315,23 @@ const WarpExecutionProfileOverrideSchema = z.looseObject({
  * @see https://docs.warp.dev/agents/cli/permissions-and-profiles/
  * @see https://github.com/warpdotdev/warp/blob/main/app/src/settings/ai.rs (`AutoApproveBypassesCommandDenylist`)
  */
-const WarpAutoApproveBypassSchema = z.optional(z.boolean());
+const WarpAutoApproveBypassSchema = v.optional(v.boolean());
 
-const WarpPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const WarpPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://docs.warp.dev/terminal/settings/all-settings/
-  agent_mode_coding_permissions: z.optional(
-    z.enum(["always_ask_before_reading", "always_allow_reading", "allow_reading_specific_files"]),
+  agent_mode_coding_permissions: v.optional(
+    v.picklist([
+      "always_ask_before_reading",
+      "always_allow_reading",
+      "allow_reading_specific_files",
+    ]),
   ),
-  agent_mode_coding_file_read_allowlist: z.optional(z.array(z.string())),
-  agent_mode_execute_readonly_commands: z.optional(z.boolean()),
+  agent_mode_coding_file_read_allowlist: v.optional(v.array(v.string())),
+  agent_mode_execute_readonly_commands: v.optional(v.boolean()),
   // Merged into the `default` execution profile, not `[agents.profiles]` —
   // see the adapter for the collection-exists guard.
-  execution_profile: z.optional(WarpExecutionProfileOverrideSchema),
+  execution_profile: v.optional(WarpExecutionProfileOverrideSchema),
   auto_approve_bypasses_command_denylist: WarpAutoApproveBypassSchema,
 });
 
@@ -1349,9 +1353,9 @@ const WarpPermissionsOverrideSchema = z.looseObject({
  *
  * @see https://docs.warp.dev/agents/cli/permissions-and-profiles/
  */
-const WarpcliPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  execution_profile: z.optional(WarpExecutionProfileOverrideSchema),
+const WarpcliPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  execution_profile: v.optional(WarpExecutionProfileOverrideSchema),
   auto_approve_bypasses_command_denylist: WarpAutoApproveBypassSchema,
 });
 
@@ -1367,10 +1371,10 @@ const WarpcliPermissionsOverrideSchema = z.looseObject({
  *
  * @see https://docs.langchain.com/oss/deepagents/code/configuration
  */
-const DeepagentsStartupOverrideSchema = z.looseObject({
-  mode: z.optional(z.enum(["manual", "auto", "yolo"])),
-  yolo_switcher: z.optional(z.boolean()),
-  read_project_dotenv: z.optional(z.boolean()),
+const DeepagentsStartupOverrideSchema = v.looseObject({
+  mode: v.optional(v.picklist(["manual", "auto", "yolo"])),
+  yolo_switcher: v.optional(v.boolean()),
+  read_project_dotenv: v.optional(v.boolean()),
 });
 
 /**
@@ -1389,9 +1393,9 @@ const DeepagentsStartupOverrideSchema = z.looseObject({
  *
  * @see https://docs.langchain.com/oss/deepagents/code/configuration
  */
-const DeepagentsExtensionsOverrideSchema = z.looseObject({
-  enabled: z.optional(z.boolean()),
-  trust: z.optional(z.enum(["ask", "always", "never"])),
+const DeepagentsExtensionsOverrideSchema = v.looseObject({
+  enabled: v.optional(v.boolean()),
+  trust: v.optional(v.picklist(["ask", "always", "never"])),
 });
 
 /**
@@ -1409,21 +1413,23 @@ const DeepagentsExtensionsOverrideSchema = z.looseObject({
  *
  * @see https://docs.langchain.com/oss/deepagents/code/configuration
  */
-const DeepagentsMcpOverrideSchema = z.looseObject({
-  disabled_project_servers: z.optional(z.array(z.string())),
+const DeepagentsMcpOverrideSchema = v.looseObject({
+  disabled_project_servers: v.optional(v.array(v.string())),
 });
 
 /**
  * The `[shell].allow_list` array itself is rulesync-owned, driven by the
  * shared `permission.bash` block, so it has no key here.
  */
-const DeepagentsPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  startup: z.optional(DeepagentsStartupOverrideSchema),
-  extensions: z.optional(DeepagentsExtensionsOverrideSchema),
-  mcp: z.optional(DeepagentsMcpOverrideSchema),
+const DeepagentsPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  startup: v.optional(DeepagentsStartupOverrideSchema),
+  extensions: v.optional(DeepagentsExtensionsOverrideSchema),
+  mcp: v.optional(DeepagentsMcpOverrideSchema),
 });
-export type DeepagentsPermissionsOverride = z.infer<typeof DeepagentsPermissionsOverrideSchema>;
+export type DeepagentsPermissionsOverride = v.InferOutput<
+  typeof DeepagentsPermissionsOverrideSchema
+>;
 
 /**
  * The actions Junie's allowlist accepts. Verified against the shipped Junie
@@ -1432,15 +1438,15 @@ export type DeepagentsPermissionsOverride = z.infer<typeof DeepagentsPermissions
  * makes Junie discard and overwrite `allowlist.json` — so the schema rejects
  * it up front instead of emitting a file Junie destroys.
  */
-const JunieAllowlistActionSchema = z.enum(["allow", "ask"]);
+const JunieAllowlistActionSchema = v.picklist(["allow", "ask"]);
 
 /**
  * One Junie allowlist rule: a literal `prefix` or glob `pattern` plus the
  * action taken on match.
  */
-const JunieAllowlistRuleSchema = z.looseObject({
-  prefix: z.optional(z.string()),
-  pattern: z.optional(z.string()),
+const JunieAllowlistRuleSchema = v.looseObject({
+  prefix: v.optional(v.string()),
+  pattern: v.optional(v.string()),
   action: JunieAllowlistActionSchema,
 });
 
@@ -1448,9 +1454,9 @@ const JunieAllowlistRuleSchema = z.looseObject({
  * One Junie rule group (`AllowListRuleSet`): an optional per-group fallback
  * `default` plus its ordered `rules`.
  */
-const JunieAllowlistRuleSetSchema = z.looseObject({
-  default: z.optional(JunieAllowlistActionSchema),
-  rules: z.optional(z.array(JunieAllowlistRuleSchema)),
+const JunieAllowlistRuleSetSchema = v.looseObject({
+  default: v.optional(JunieAllowlistActionSchema),
+  rules: v.optional(v.array(JunieAllowlistRuleSchema)),
 });
 
 /**
@@ -1472,17 +1478,17 @@ const JunieAllowlistRuleSetSchema = z.looseObject({
  *   "ruleDefaults": { "executables": "ask" }
  * }
  */
-const JuniePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  allowReadonlyCommands: z.optional(z.boolean()),
-  defaultBehavior: z.optional(JunieAllowlistActionSchema),
-  readSecretFile: z.optional(JunieAllowlistRuleSetSchema),
-  ruleDefaults: z.optional(
-    z.looseObject({
-      executables: z.optional(JunieAllowlistActionSchema),
-      fileEditing: z.optional(JunieAllowlistActionSchema),
-      mcpTools: z.optional(JunieAllowlistActionSchema),
-      readOutsideProject: z.optional(JunieAllowlistActionSchema),
+const JuniePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  allowReadonlyCommands: v.optional(v.boolean()),
+  defaultBehavior: v.optional(JunieAllowlistActionSchema),
+  readSecretFile: v.optional(JunieAllowlistRuleSetSchema),
+  ruleDefaults: v.optional(
+    v.looseObject({
+      executables: v.optional(JunieAllowlistActionSchema),
+      fileEditing: v.optional(JunieAllowlistActionSchema),
+      mcpTools: v.optional(JunieAllowlistActionSchema),
+      readOutsideProject: v.optional(JunieAllowlistActionSchema),
     }),
   ),
 });
@@ -1510,29 +1516,31 @@ const JuniePermissionsOverrideSchema = z.looseObject({
  * @example
  * { "step_permission_overrides": { "ai_review": "readonly" }, "provider_options": { "codex": { "network_access": true } }, "allow_git_hooks": true }
  */
-const TaktPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const TaktPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://github.com/nrslib/takt/blob/main/docs/configuration.md
-  step_permission_overrides: z.optional(z.record(z.string(), z.enum(["readonly", "edit", "full"]))),
-  provider_options: z.optional(z.looseObject({})),
+  step_permission_overrides: v.optional(
+    v.record(v.string(), v.picklist(["readonly", "edit", "full"])),
+  ),
+  provider_options: v.optional(v.looseObject({})),
   // Takt's default-deny "workflow security policies". Each admits one class of
   // user-supplied code a workflow may otherwise not run, so they are modelled
   // key by key rather than left to passthrough: a typo in one of these silently
   // leaves the capability denied.
-  workflow_arpeggio: z.optional(
-    z.object({
-      custom_data_source_modules: z.optional(z.boolean()),
-      custom_merge_inline_js: z.optional(z.boolean()),
-      custom_merge_files: z.optional(z.boolean()),
+  workflow_arpeggio: v.optional(
+    v.object({
+      custom_data_source_modules: v.optional(v.boolean()),
+      custom_merge_inline_js: v.optional(v.boolean()),
+      custom_merge_files: v.optional(v.boolean()),
     }),
   ),
-  workflow_runtime_prepare: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
-  workflow_command_gates: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
-  workflow_system_commands: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
-  workflow_machine_checks: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
-  sync_conflict_resolver: z.optional(z.object({ auto_approve_tools: z.optional(z.boolean()) })),
-  allow_git_hooks: z.optional(z.boolean()),
-  allow_git_filters: z.optional(z.boolean()),
+  workflow_runtime_prepare: v.optional(v.object({ custom_scripts: v.optional(v.boolean()) })),
+  workflow_command_gates: v.optional(v.object({ custom_scripts: v.optional(v.boolean()) })),
+  workflow_system_commands: v.optional(v.object({ custom_scripts: v.optional(v.boolean()) })),
+  workflow_machine_checks: v.optional(v.object({ custom_scripts: v.optional(v.boolean()) })),
+  sync_conflict_resolver: v.optional(v.object({ auto_approve_tools: v.optional(v.boolean()) })),
+  allow_git_hooks: v.optional(v.boolean()),
+  allow_git_filters: v.optional(v.boolean()),
 });
 
 /**
@@ -1564,23 +1572,23 @@ const TaktPermissionsOverrideSchema = z.looseObject({
  * { "permissions": [{ "tool": "Read", "action": "reject", "matches": { "path": "*.env" } }],
  *   "mcpPermissions": [{ "matches": { "command": "npx" }, "action": "allow" }] }
  */
-const AmpPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const AmpPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // The legacy `amp.permissions` entry shape, enforced through the generated
   // plugin since Amp removed the setting (https://ampcode.com/docs/tools#permissions).
-  permissions: z.optional(
-    z.array(
-      z.looseObject({
-        tool: z.string(),
-        action: z.enum(["allow", "ask", "reject", "delegate"]),
-        context: z.optional(z.enum(["thread", "subagent"])),
+  permissions: v.optional(
+    v.array(
+      v.looseObject({
+        tool: v.string(),
+        action: v.picklist(["allow", "ask", "reject", "delegate"]),
+        context: v.optional(v.picklist(["thread", "subagent"])),
       }),
     ),
   ),
   // @see https://ampcode.com/docs/cli/settings (amp.mcpPermissions)
-  mcpPermissions: z.optional(z.array(z.looseObject({ action: z.enum(["allow", "reject"]) }))),
-  guardedFiles: z.optional(z.looseObject({ allowlist: z.optional(z.array(z.string())) })),
-  dangerouslyAllowAll: z.optional(z.boolean()),
+  mcpPermissions: v.optional(v.array(v.looseObject({ action: v.picklist(["allow", "reject"]) }))),
+  guardedFiles: v.optional(v.looseObject({ allowlist: v.optional(v.array(v.string())) })),
+  dangerouslyAllowAll: v.optional(v.boolean()),
 });
 
 /**
@@ -1601,9 +1609,9 @@ const AmpPermissionsOverrideSchema = z.looseObject({
  * { "defaultTools": ["bash", "edit", "write"] }
  * @see https://pi.dev/docs/latest/settings
  */
-const PiPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  defaultTools: z.optional(z.array(z.string())),
+const PiPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  defaultTools: v.optional(v.array(v.string())),
 });
 
 /**
@@ -1671,14 +1679,14 @@ export const ANTIGRAVITY_CLI_AGENT_MODES = ["default", "accept-edits", "plan", "
  * @example
  * { "toolPermission": "strict", "enableTerminalSandbox": true }
  */
-const AntigravityCliPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const AntigravityCliPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://antigravity.google/docs/cli/reference
-  toolPermission: z.optional(z.enum(ANTIGRAVITY_CLI_TOOL_PERMISSIONS)),
-  enableTerminalSandbox: z.optional(z.boolean()),
+  toolPermission: v.optional(v.picklist(ANTIGRAVITY_CLI_TOOL_PERMISSIONS)),
+  enableTerminalSandbox: v.optional(v.boolean()),
   // @see https://antigravity.google/docs/cli/settings
-  artifactReviewPolicy: z.optional(z.enum(ANTIGRAVITY_CLI_ARTIFACT_REVIEW_POLICIES)),
-  allowNonWorkspaceAccess: z.optional(z.boolean()),
+  artifactReviewPolicy: v.optional(v.picklist(ANTIGRAVITY_CLI_ARTIFACT_REVIEW_POLICIES)),
+  allowNonWorkspaceAccess: v.optional(v.boolean()),
   /**
    * The baseline execution mode the CLI starts a session in (Agent Mode), the
    * persisted form of the `/settings` panel's Agent Mode row. Only
@@ -1686,7 +1694,7 @@ const AntigravityCliPermissionsOverrideSchema = z.looseObject({
    * override stays global-only.
    * @see https://antigravity.google/docs/cli/modes
    */
-  agentMode: z.optional(z.enum(ANTIGRAVITY_CLI_AGENT_MODES)),
+  agentMode: v.optional(v.picklist(ANTIGRAVITY_CLI_AGENT_MODES)),
 });
 
 /**
@@ -1721,25 +1729,27 @@ const AntigravityCliPermissionsOverrideSchema = z.looseObject({
  *       "permission": { "type": "webhook-policy", "webhookUrl": "https://api.example.com/validate" } },
  *     { "toolName": "view", "eventType": "tool-response", "permission": { "type": "allow" } } ] }
  */
-const AugmentcodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const AugmentcodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://docs.augmentcode.com/cli/permissions
-  toolPermissions: z.optional(
-    z.array(
-      z.looseObject({
-        toolName: z.string(),
-        eventType: z.optional(z.enum(["tool-call", "tool-response"])),
-        permission: z.looseObject({
-          type: z.enum(["allow", "deny", "ask-user", "webhook-policy", "script-policy"]),
+  toolPermissions: v.optional(
+    v.array(
+      v.looseObject({
+        toolName: v.string(),
+        eventType: v.optional(v.picklist(["tool-call", "tool-response"])),
+        permission: v.looseObject({
+          type: v.picklist(["allow", "deny", "ask-user", "webhook-policy", "script-policy"]),
         }),
       }),
     ),
   ),
   // @see https://docs.augmentcode.com/cli/plugins
-  recommendedMarketplaces: z.optional(z.array(z.string())),
-  enabledPlugins: z.optional(z.record(z.string(), z.boolean())),
+  recommendedMarketplaces: v.optional(v.array(v.string())),
+  enabledPlugins: v.optional(v.record(v.string(), v.boolean())),
 });
-export type AugmentcodePermissionsOverride = z.infer<typeof AugmentcodePermissionsOverrideSchema>;
+export type AugmentcodePermissionsOverride = v.InferOutput<
+  typeof AugmentcodePermissionsOverrideSchema
+>;
 
 /**
  * Tool-scoped override block for Kiro. Kiro's agent config (`.kiro/agents/<name>.json`)
@@ -1766,27 +1776,27 @@ export type AugmentcodePermissionsOverride = z.infer<typeof AugmentcodePermissio
  *     "aws": { "allowedServices": ["s3"], "deniedServices": ["eks"] },
  *     "web_fetch": { "trusted": [".*github\\.com.*"] } } }
  */
-const KiroPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  toolsSettings: z.optional(
-    z.looseObject({
-      shell: z.optional(
-        z.looseObject({
-          autoAllowReadonly: z.optional(z.boolean()),
-          denyByDefault: z.optional(z.boolean()),
+const KiroPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  toolsSettings: v.optional(
+    v.looseObject({
+      shell: v.optional(
+        v.looseObject({
+          autoAllowReadonly: v.optional(v.boolean()),
+          denyByDefault: v.optional(v.boolean()),
         }),
       ),
-      aws: z.optional(
-        z.looseObject({
-          allowedServices: z.optional(z.array(z.string())),
-          deniedServices: z.optional(z.array(z.string())),
-          autoAllowReadonly: z.optional(z.boolean()),
+      aws: v.optional(
+        v.looseObject({
+          allowedServices: v.optional(v.array(v.string())),
+          deniedServices: v.optional(v.array(v.string())),
+          autoAllowReadonly: v.optional(v.boolean()),
         }),
       ),
-      web_fetch: z.optional(
-        z.looseObject({
-          trusted: z.optional(z.array(z.string())),
-          blocked: z.optional(z.array(z.string())),
+      web_fetch: v.optional(
+        v.looseObject({
+          trusted: v.optional(v.array(v.string())),
+          blocked: v.optional(v.array(v.string())),
         }),
       ),
     }),
@@ -1805,7 +1815,7 @@ const KiroPermissionsOverrideSchema = z.looseObject({
  * @see https://learn.chatgpt.com/docs/config-file/config-reference
  * @see https://github.com/openai/codex/pull/39630
  */
-const CodexApprovalPolicySchema = z.enum(["untrusted", "on-request", "on-failure", "never"]);
+const CodexApprovalPolicySchema = v.picklist(["untrusted", "on-request", "on-failure", "never"]);
 
 /**
  * Codex CLI's classic sandbox mode. Serialized as a kebab-case string in
@@ -1816,7 +1826,7 @@ const CodexApprovalPolicySchema = z.enum(["untrusted", "on-request", "on-failure
  * round-trip.
  * @see https://learn.chatgpt.com/docs/config-file/config-reference
  */
-const CodexSandboxModeSchema = z.enum(["read-only", "workspace-write", "danger-full-access"]);
+const CodexSandboxModeSchema = v.picklist(["read-only", "workspace-write", "danger-full-access"]);
 
 // Largest value of Codex's `u32` config fields.
 const CODEX_U32_MAX = 4_294_967_295;
@@ -1830,7 +1840,7 @@ const CODEX_U16_MAX = 65_535;
  * existing configs round-trip through the rulesync model.
  * @see https://learn.chatgpt.com/docs/config-file/config-reference
  */
-const CodexApprovalsReviewerSchema = z.enum(["user", "auto_review", "guardian_subagent"]);
+const CodexApprovalsReviewerSchema = v.picklist(["user", "auto_review", "guardian_subagent"]);
 
 /**
  * Codex CLI's built-in permission profiles that the managed
@@ -1855,7 +1865,7 @@ const CODEX_BASE_PERMISSION_PROFILES = [
   ...CODEX_EXTENDABLE_BASELINE_PROFILES,
   ":danger-full-access",
 ] as const;
-const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
+const CodexBasePermissionProfileSchema = v.picklist(CODEX_BASE_PERMISSION_PROFILES);
 
 /**
  * Codex CLI-scoped permission override.
@@ -1953,16 +1963,16 @@ const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
  * { "approval_policy": "on-request", "sandbox_mode": "workspace-write",
  *   "sandbox_workspace_write": { "network_access": true } }
  */
-const CodexcliPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  base_permission_profile: z.optional(CodexBasePermissionProfileSchema),
-  approval_policy: z.optional(z.union([CodexApprovalPolicySchema, z.looseObject({})])),
+const CodexcliPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  base_permission_profile: v.optional(CodexBasePermissionProfileSchema),
+  approval_policy: v.optional(v.union([CodexApprovalPolicySchema, v.looseObject({})])),
   /** @deprecated Superseded by `base_permission_profile` (permission profiles). */
-  sandbox_mode: z.optional(CodexSandboxModeSchema),
+  sandbox_mode: v.optional(CodexSandboxModeSchema),
   /** @deprecated Superseded by `base_permission_profile` (permission profiles). */
-  sandbox_workspace_write: z.optional(z.looseObject({})),
-  apps: z.optional(z.looseObject({})),
-  approvals_reviewer: z.optional(z.union([CodexApprovalsReviewerSchema, z.looseObject({})])),
+  sandbox_workspace_write: v.optional(v.looseObject({})),
+  apps: v.optional(v.looseObject({})),
+  approvals_reviewer: v.optional(v.union([CodexApprovalsReviewerSchema, v.looseObject({})])),
   /**
    * The `[auto_review]` table of `config.toml`, which configures the reviewer
    * that `approvals_reviewer = "auto_review"` (Rulesync's default) selects:
@@ -1981,13 +1991,17 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    *
    * @see https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/config/src/config_toml.rs (`AutoReviewToml`)
    */
-  auto_review: z.optional(
-    z.looseObject({
-      policy: z.optional(z.string()),
-      extra_policy: z.optional(z.string()),
-      timeout_ms: z.optional(z.int().check(z.nonnegative(), z.lte(CODEX_U32_MAX))),
-      circuit_break_action: z.optional(z.enum(["default", "strict"])),
-      conversation_history_max_output_tokens: z.optional(z.int().check(z.positive())),
+  auto_review: v.optional(
+    v.looseObject({
+      policy: v.optional(v.string()),
+      extra_policy: v.optional(v.string()),
+      timeout_ms: v.optional(
+        v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(CODEX_U32_MAX)),
+      ),
+      circuit_break_action: v.optional(v.picklist(["default", "strict"])),
+      conversation_history_max_output_tokens: v.optional(
+        v.pipe(v.number(), v.safeInteger(), v.gtValue(0)),
+      ),
     }),
   ),
   /**
@@ -1998,7 +2012,7 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    *
    * @see https://developers.openai.com/codex/config-reference
    */
-  tui: z.optional(z.looseObject({})),
+  tui: v.optional(v.looseObject({})),
   /**
    * The `[tools]` table of `config.toml` (e.g. `update_plan.enabled`, which
    * Codex 0.152.0+ needs to register the `update_plan` tool). Values are
@@ -2007,7 +2021,7 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    *
    * @see https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs (`ToolsToml`)
    */
-  tools: z.optional(z.looseObject({})),
+  tools: v.optional(v.looseObject({})),
   /**
    * The `[agents]` table of `config.toml`: the multi-agent settings (`enabled`,
    * `max_concurrent_threads_per_session` and its legacy alias `max_threads`,
@@ -2021,40 +2035,36 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    *
    * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_toml.rs (`AgentsToml`)
    */
-  agents: z.optional(
-    z
-      .catchall(
-        z.object({
-          enabled: z.optional(z.boolean()),
-          max_concurrent_threads_per_session: z.optional(z.int().check(z.positive())),
-          max_threads: z.optional(z.int().check(z.positive())),
-          max_depth: z.optional(z.int()),
-          default_subagent_model: z.optional(z.string()),
-          default_subagent_reasoning_effort: z.optional(z.string()),
-          interrupt_message: z.optional(z.boolean()),
+  agents: v.optional(
+    v.pipe(
+      v.objectWithRest(
+        {
+          enabled: v.optional(v.boolean()),
+          max_concurrent_threads_per_session: v.optional(
+            v.pipe(v.number(), v.safeInteger(), v.gtValue(0)),
+          ),
+          max_threads: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+          max_depth: v.optional(v.pipe(v.number(), v.safeInteger())),
+          default_subagent_model: v.optional(v.string()),
+          default_subagent_reasoning_effort: v.optional(v.string()),
+          interrupt_message: v.optional(v.boolean()),
           // A removed setting Codex still accepts as a no-op, so older configs import.
-          job_max_runtime_seconds: z.optional(z.int().check(z.nonnegative())),
-        }),
+          job_max_runtime_seconds: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+        },
         // Codex reads every other key as a custom role table (`AgentRoleToml`).
-        z.looseObject({
-          description: z.optional(z.string()),
-          config_file: z.optional(z.string()),
-          nickname_candidates: z.optional(z.array(z.string())),
+        v.looseObject({
+          description: v.optional(v.string()),
+          config_file: v.optional(v.string()),
+          nickname_candidates: v.optional(v.array(v.string())),
         }),
-      )
-      .check(
-        // `max_threads` is a serde alias of `max_concurrent_threads_per_session`,
-        // so Codex fails on a duplicate field when both are set.
-        z.refine(
-          (agents) =>
-            agents.max_threads === undefined ||
-            agents.max_concurrent_threads_per_session === undefined,
-          {
-            message:
-              "Set only one of agents.max_concurrent_threads_per_session and its legacy alias agents.max_threads",
-          },
-        ),
       ),
+      v.check(
+        (agents) =>
+          agents.max_threads === undefined ||
+          agents.max_concurrent_threads_per_session === undefined,
+        "Set only one of agents.max_concurrent_threads_per_session and its legacy alias agents.max_threads",
+      ),
+    ),
   ),
   /**
    * The `[skills]` table of `config.toml`: `bundled.enabled`,
@@ -2066,17 +2076,17 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    *
    * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/skills_config.rs (`SkillsConfig`)
    */
-  skills: z.optional(
-    z.looseObject({
-      bundled: z.optional(z.looseObject({ enabled: z.optional(z.boolean()) })),
-      include_instructions: z.optional(z.boolean()),
-      max_context_tokens: z.optional(z.int().check(z.positive())),
-      config: z.optional(
-        z.array(
-          z.looseObject({
-            path: z.optional(z.string()),
-            name: z.optional(z.string()),
-            enabled: z.boolean(),
+  skills: v.optional(
+    v.looseObject({
+      bundled: v.optional(v.looseObject({ enabled: v.optional(v.boolean()) })),
+      include_instructions: v.optional(v.boolean()),
+      max_context_tokens: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+      config: v.optional(
+        v.array(
+          v.looseObject({
+            path: v.optional(v.string()),
+            name: v.optional(v.string()),
+            enabled: v.boolean(),
           }),
         ),
       ),
@@ -2086,21 +2096,25 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    * The byte budget Codex reads from `AGENTS.md` files when it builds project
    * instructions (32 KiB by default; `0` disables project docs).
    */
-  project_doc_max_bytes: z.optional(z.int().check(z.nonnegative())),
+  project_doc_max_bytes: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
   /** Extra file names Codex tries in a directory that has no `AGENTS.md`. */
-  project_doc_fallback_filenames: z.optional(z.array(z.string())),
+  project_doc_fallback_filenames: v.optional(v.array(v.string())),
   /** A fixed port for the local MCP OAuth callback listener (a `u16`). */
-  mcp_oauth_callback_port: z.optional(z.int().check(z.nonnegative(), z.lte(CODEX_U16_MAX))),
+  mcp_oauth_callback_port: v.optional(
+    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(CODEX_U16_MAX)),
+  ),
   /** A base callback URL for MCP OAuth login, such as the ingress URL of a remote development machine. */
-  mcp_oauth_callback_url: z.optional(
-    z.string().check(
-      z.refine((value) => /^https?:\/\//i.test(value), {
-        message: "mcp_oauth_callback_url must be an http(s) URL",
-      }),
+  mcp_oauth_callback_url: v.optional(
+    v.pipe(
+      v.string(),
+      v.check(
+        (value) => /^https?:\/\//i.test(value),
+        "mcp_oauth_callback_url must be an http(s) URL",
+      ),
     ),
   ),
-  git_write_rules: z.optional(z.boolean()),
-  bash_canonical_matching: z.optional(z.boolean()),
+  git_write_rules: v.optional(v.boolean()),
+  bash_canonical_matching: v.optional(v.boolean()),
 });
 
 /**
@@ -2143,25 +2157,25 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
  *   "profiles": { "review": { "name": "Review", "tools": { "terminal": false } } },
  *   "default_profile": "review" }
  */
-const ZedPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
+const ZedPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
   // @see https://zed.dev/docs/ai/sandboxing
-  sandbox_permissions: z.optional(z.looseObject({})),
+  sandbox_permissions: v.optional(v.looseObject({})),
   // @see https://zed.dev/docs/ai/agent-profiles
-  profiles: z.optional(
-    z.record(
-      z.string(),
-      z.looseObject({
-        name: z.optional(z.string()),
-        tools: z.optional(z.record(z.string(), z.boolean())),
-        enable_all_context_servers: z.optional(z.boolean()),
-        context_servers: z.optional(z.looseObject({})),
-        default_model: z.optional(z.looseObject({})),
+  profiles: v.optional(
+    v.record(
+      v.string(),
+      v.looseObject({
+        name: v.optional(v.string()),
+        tools: v.optional(v.record(v.string(), v.boolean())),
+        enable_all_context_servers: v.optional(v.boolean()),
+        context_servers: v.optional(v.looseObject({})),
+        default_model: v.optional(v.looseObject({})),
       }),
     ),
   ),
   // `AgentSettingsContent.default_profile` in Zed's `crates/settings_content/src/agent.rs`
-  default_profile: z.optional(z.string()),
+  default_profile: v.optional(v.string()),
 });
 
 /**
@@ -2206,7 +2220,7 @@ const ZedPermissionsOverrideSchema = z.looseObject({
  * @see https://docs.devin.ai/cli/reference/configuration/config-file
  * @see https://docs.devin.ai/cli/extensibility/plugins/overview
  */
-const DevinPluginSourceListSchema = z.array(z.union([z.string(), z.looseObject({})]));
+const DevinPluginSourceListSchema = v.array(v.union([v.string(), v.looseObject({})]));
 /**
  * Shapes of the Devin repo-level plugin governance lists, keyed by their
  * `.devin/config.json` name. Shared by the override schema and the import,
@@ -2215,7 +2229,7 @@ const DevinPluginSourceListSchema = z.array(z.union([z.string(), z.looseObject({
 export const DEVIN_PLUGIN_GOVERNANCE_SCHEMAS = {
   requiredPlugins: DevinPluginSourceListSchema,
   optionalPlugins: DevinPluginSourceListSchema,
-  forbiddenPlugins: z.array(z.string()),
+  forbiddenPlugins: v.array(v.string()),
 } as const;
 /**
  * Values Devin accepts for the user-config `permission_mode` key. Shared by the
@@ -2223,14 +2237,19 @@ export const DEVIN_PLUGIN_GOVERNANCE_SCHEMAS = {
  *
  * @see https://docs.devin.ai/cli/reference/configuration/config-file
  */
-export const DevinPermissionModeSchema = z.enum(["normal", "accept-edits", "smart", "dangerous"]);
-const DevinPermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  sandbox: z.optional(z.looseObject({})),
-  requiredPlugins: z.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.requiredPlugins),
-  optionalPlugins: z.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.optionalPlugins),
-  forbiddenPlugins: z.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.forbiddenPlugins),
-  permission_mode: z.optional(DevinPermissionModeSchema),
+export const DevinPermissionModeSchema = v.picklist([
+  "normal",
+  "accept-edits",
+  "smart",
+  "dangerous",
+]);
+const DevinPermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(v.looseObject({})),
+  requiredPlugins: v.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.requiredPlugins),
+  optionalPlugins: v.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.optionalPlugins),
+  forbiddenPlugins: v.optional(DEVIN_PLUGIN_GOVERNANCE_SCHEMAS.forbiddenPlugins),
+  permission_mode: v.optional(DevinPermissionModeSchema),
 });
 
 /**
@@ -2255,13 +2274,13 @@ export type ZcodePermissionMode = (typeof ZCODE_PERMISSION_MODES)[number];
  * @example
  * { "mode": "edit", "autoApproveHighRisk": false }
  */
-const ZcodePermissionsOverrideSchema = z.looseObject({
-  permission: z.optional(ToolScopedPermissionSchema),
-  mode: z.optional(z.string()),
-  autoApproveHighRisk: z.optional(z.boolean()),
-  allowMediumRiskInAuto: z.optional(z.boolean()),
+const ZcodePermissionsOverrideSchema = v.looseObject({
+  permission: v.optional(ToolScopedPermissionSchema),
+  mode: v.optional(v.string()),
+  autoApproveHighRisk: v.optional(v.boolean()),
+  allowMediumRiskInAuto: v.optional(v.boolean()),
 });
-export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSchema>;
+export type ZcodePermissionsOverride = v.InferOutput<typeof ZcodePermissionsOverrideSchema>;
 
 /**
  * Permissions configuration.
@@ -2280,8 +2299,8 @@ export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSc
  * shape as the shared `permission` record). Its categories apply only to that
  * tool, merged over the shared block per category — see
  * `RulesyncPermissions.forTarget`. `kiro-cli`/`kiro-ide` alias to the `kiro`
- * key and `hermesagent` to `hermes` (matching the shared output file each
- * writes). OpenCode/Kilo/Vibe keep their existing tool-native `permission`
+ * key, `hermesagent` to `hermes`, `qodercn` to `qoder` and `rovo` to `rovodev`
+ * (matching the shared output file or format each writes). OpenCode/Kilo/Vibe keep their existing tool-native `permission`
  * override semantics (handled by their translators, not the central merge).
  *
  * @example
@@ -2290,69 +2309,69 @@ export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSc
  *   "edit": { "*": "deny", "src/**": "allow" }
  * }
  */
-export const PermissionsConfigSchema = z.looseObject({
-  permission: z.record(PermissionCategorySchema, PermissionRulesSchema),
-  opencode: z.optional(OpencodePermissionsOverrideSchema),
-  opencodev1: z.optional(OpencodePermissionsOverrideSchema),
-  hermes: z.optional(HermesPermissionsOverrideSchema),
-  cline: z.optional(ClinePermissionsOverrideSchema),
-  kilo: z.optional(KiloPermissionsOverrideSchema),
+export const PermissionsConfigSchema = v.looseObject({
+  permission: v.record(PermissionCategorySchema, PermissionRulesSchema),
+  opencode: v.optional(OpencodePermissionsOverrideSchema),
+  opencodev1: v.optional(OpencodePermissionsOverrideSchema),
+  hermes: v.optional(HermesPermissionsOverrideSchema),
+  cline: v.optional(ClinePermissionsOverrideSchema),
+  kilo: v.optional(KiloPermissionsOverrideSchema),
   // MiMo Code keeps OpenCode's `permission` schema, so it shares its override shape.
-  mimocode: z.optional(OpencodePermissionsOverrideSchema),
-  claudecode: z.optional(ClaudecodePermissionsOverrideSchema),
-  vibe: z.optional(VibePermissionsOverrideSchema),
-  cursor: z.optional(CursorPermissionsOverrideSchema),
-  deepagents: z.optional(DeepagentsPermissionsOverrideSchema),
-  qwencode: z.optional(QwencodePermissionsOverrideSchema),
-  reasonix: z.optional(ReasonixPermissionsOverrideSchema),
-  factorydroid: z.optional(FactorydroidPermissionsOverrideSchema),
-  warp: z.optional(WarpPermissionsOverrideSchema),
-  warpcli: z.optional(WarpcliPermissionsOverrideSchema),
-  junie: z.optional(JuniePermissionsOverrideSchema),
-  tabnine: z.optional(TabninePermissionsOverrideSchema),
-  bob: z.optional(BobPermissionsOverrideSchema),
-  takt: z.optional(TaktPermissionsOverrideSchema),
-  amp: z.optional(AmpPermissionsOverrideSchema),
-  "antigravity-cli": z.optional(AntigravityCliPermissionsOverrideSchema),
-  pi: z.optional(PiPermissionsOverrideSchema),
-  augmentcode: z.optional(AugmentcodePermissionsOverrideSchema),
-  kiro: z.optional(KiroPermissionsOverrideSchema),
-  codexcli: z.optional(CodexcliPermissionsOverrideSchema),
-  codewhale: z.optional(CodewhalePermissionsOverrideSchema),
-  zed: z.optional(ZedPermissionsOverrideSchema),
-  devin: z.optional(DevinPermissionsOverrideSchema),
-  qoder: z.optional(QoderPermissionsOverrideSchema),
-  copilotcli: z.optional(CopilotcliPermissionsOverrideSchema),
-  grokbuild: z.optional(GrokbuildPermissionsOverrideSchema),
+  mimocode: v.optional(OpencodePermissionsOverrideSchema),
+  claudecode: v.optional(ClaudecodePermissionsOverrideSchema),
+  vibe: v.optional(VibePermissionsOverrideSchema),
+  cursor: v.optional(CursorPermissionsOverrideSchema),
+  deepagents: v.optional(DeepagentsPermissionsOverrideSchema),
+  qwencode: v.optional(QwencodePermissionsOverrideSchema),
+  reasonix: v.optional(ReasonixPermissionsOverrideSchema),
+  factorydroid: v.optional(FactorydroidPermissionsOverrideSchema),
+  warp: v.optional(WarpPermissionsOverrideSchema),
+  warpcli: v.optional(WarpcliPermissionsOverrideSchema),
+  junie: v.optional(JuniePermissionsOverrideSchema),
+  tabnine: v.optional(TabninePermissionsOverrideSchema),
+  bob: v.optional(BobPermissionsOverrideSchema),
+  takt: v.optional(TaktPermissionsOverrideSchema),
+  amp: v.optional(AmpPermissionsOverrideSchema),
+  "antigravity-cli": v.optional(AntigravityCliPermissionsOverrideSchema),
+  pi: v.optional(PiPermissionsOverrideSchema),
+  augmentcode: v.optional(AugmentcodePermissionsOverrideSchema),
+  kiro: v.optional(KiroPermissionsOverrideSchema),
+  codexcli: v.optional(CodexcliPermissionsOverrideSchema),
+  codewhale: v.optional(CodewhalePermissionsOverrideSchema),
+  zed: v.optional(ZedPermissionsOverrideSchema),
+  devin: v.optional(DevinPermissionsOverrideSchema),
+  qoder: v.optional(QoderPermissionsOverrideSchema),
+  copilotcli: v.optional(CopilotcliPermissionsOverrideSchema),
+  grokbuild: v.optional(GrokbuildPermissionsOverrideSchema),
   // Tools without tool-specific override keys still accept the canonical
   // tool-scoped `permission` block (see ToolScopedPermissionSchema).
-  "antigravity-ide": z.optional(CanonicalPermissionsOverrideSchema),
-  continue: z.optional(CanonicalPermissionsOverrideSchema),
-  fx: z.optional(CanonicalPermissionsOverrideSchema),
-  copilot: z.optional(CopilotPermissionsOverrideSchema),
-  codebuddy: z.optional(CodebuddyPermissionsOverrideSchema),
-  commandcode: z.optional(CommandcodePermissionsOverrideSchema),
-  lettacode: z.optional(CanonicalPermissionsOverrideSchema),
-  crush: z.optional(CanonicalPermissionsOverrideSchema),
-  gitlabduo: z.optional(GitlabduoPermissionsOverrideSchema),
-  goose: z.optional(CanonicalPermissionsOverrideSchema),
-  omp: z.optional(OmpPermissionsOverrideSchema),
-  pool: z.optional(CanonicalPermissionsOverrideSchema),
-  "kimi-code": z.optional(KimiCodePermissionsOverrideSchema),
-  roo: z.optional(CanonicalPermissionsOverrideSchema),
-  rovodev: z.optional(CanonicalPermissionsOverrideSchema),
-  trae: z.optional(CanonicalPermissionsOverrideSchema),
-  zoocode: z.optional(CanonicalPermissionsOverrideSchema),
-  deepcode: z.optional(CanonicalPermissionsOverrideSchema),
-  maki: z.optional(CanonicalPermissionsOverrideSchema),
-  zcode: z.optional(ZcodePermissionsOverrideSchema),
+  "antigravity-ide": v.optional(CanonicalPermissionsOverrideSchema),
+  continue: v.optional(CanonicalPermissionsOverrideSchema),
+  fx: v.optional(CanonicalPermissionsOverrideSchema),
+  copilot: v.optional(CopilotPermissionsOverrideSchema),
+  codebuddy: v.optional(CodebuddyPermissionsOverrideSchema),
+  commandcode: v.optional(CommandcodePermissionsOverrideSchema),
+  lettacode: v.optional(CanonicalPermissionsOverrideSchema),
+  crush: v.optional(CanonicalPermissionsOverrideSchema),
+  gitlabduo: v.optional(GitlabduoPermissionsOverrideSchema),
+  goose: v.optional(CanonicalPermissionsOverrideSchema),
+  omp: v.optional(OmpPermissionsOverrideSchema),
+  pool: v.optional(CanonicalPermissionsOverrideSchema),
+  "kimi-code": v.optional(KimiCodePermissionsOverrideSchema),
+  roo: v.optional(CanonicalPermissionsOverrideSchema),
+  rovodev: v.optional(CanonicalPermissionsOverrideSchema),
+  trae: v.optional(CanonicalPermissionsOverrideSchema),
+  zoocode: v.optional(CanonicalPermissionsOverrideSchema),
+  deepcode: v.optional(CanonicalPermissionsOverrideSchema),
+  maki: v.optional(CanonicalPermissionsOverrideSchema),
+  zcode: v.optional(ZcodePermissionsOverrideSchema),
 });
-export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;
+export type PermissionsConfig = v.InferOutput<typeof PermissionsConfigSchema>;
 
 /**
  * Full permissions file schema including optional $schema field.
  */
-export const RulesyncPermissionsFileSchema = z.looseObject({
-  $schema: z.optional(z.string()),
-  ...PermissionsConfigSchema.shape,
+export const RulesyncPermissionsFileSchema = v.looseObject({
+  $schema: v.optional(v.string()),
+  ...PermissionsConfigSchema.entries,
 });

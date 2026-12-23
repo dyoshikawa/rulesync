@@ -1,7 +1,5 @@
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { minLength, optional, refine, z } from "zod/mini";
-
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
@@ -36,6 +34,7 @@ import {
   ToolTarget,
   ToolTargets,
 } from "../types/tool-targets.js";
+import * as v from "../utils/valibot.js";
 import { hasControlCharacters } from "../utils/validation.js";
 
 /**
@@ -56,25 +55,29 @@ export const GITIGNORE_DESTINATION_KEY = "gitignoreDestination";
  * only warns about it, and the third-party skills this list protects need not
  * follow it.
  */
-const PreservedSkillNameSchema = z.string().check(
-  minLength(1, "preserveUnownedSkills entries must be non-empty skill names"),
-  refine((v) => v !== "." && v !== "..", 'preserveUnownedSkills entries must not be "." or ".."'),
-  refine(
-    (v) => !v.includes("/") && !v.includes("\\"),
+const PreservedSkillNameSchema = v.pipe(
+  v.string(),
+  v.minLength(1, "preserveUnownedSkills entries must be non-empty skill names"),
+  v.check(
+    (value) => value !== "." && value !== "..",
+    'preserveUnownedSkills entries must not be "." or ".."',
+  ),
+  v.check(
+    (value) => !value.includes("/") && !value.includes("\\"),
     "preserveUnownedSkills entries must be skill names, not paths",
   ),
   // Entries are matched literally, so a glob would silently protect nothing;
   // rejecting the metacharacters also keeps them free to mean globs later.
-  refine(
-    (v) => !/[*?[\]{}]/.test(v),
+  v.check(
+    (value) => !/[*?[\]{}]/.test(value),
     "preserveUnownedSkills entries must be exact skill names; glob patterns (*, ?, [], {}) are not supported",
   ),
-  refine(
-    (v) => v.trim() === v,
+  v.check(
+    (value) => value.trim() === value,
     "preserveUnownedSkills entries must not have leading or trailing whitespace",
   ),
-  refine(
-    (v) => !hasControlCharacters(v),
+  v.check(
+    (value) => !hasControlCharacters(value),
     "preserveUnownedSkills entries must not contain control characters",
   ),
 );
@@ -93,10 +96,14 @@ function toPreservedSkillNames(value: boolean | string[] | undefined): string[] 
  * inside the fetched repository or package.
  */
 function sourceDirPathSchema(fieldName: string) {
-  return z.string().check(
-    refine((v) => !v.includes(".."), `${fieldName} must not contain ".."`),
-    refine((v) => !isAbsolute(v), `${fieldName} must not be absolute`),
-    refine((v) => !hasControlCharacters(v), `${fieldName} must not contain control characters`),
+  return v.pipe(
+    v.string(),
+    v.check((value) => !value.includes(".."), `${fieldName} must not contain ".."`),
+    v.check((value) => !isAbsolute(value), `${fieldName} must not be absolute`),
+    v.check(
+      (value) => !hasControlCharacters(value),
+      `${fieldName} must not contain control characters`,
+    ),
   );
 }
 
@@ -105,67 +112,74 @@ function sourceDirPathSchema(fieldName: string) {
  * Declares an external repository from which rules, skills, commands and
  * subagents can be fetched.
  */
-export const SourceEntrySchema = z
-  .object({
-    source: z.string().check(minLength(1, "source must be a non-empty string")),
-    skills: optional(z.array(z.string())),
-    rules: optional(z.array(z.string())),
-    commands: optional(z.array(z.string())),
-    subagents: optional(z.array(z.string())),
-    transport: optional(z.enum(["github", "git", "npm"])),
-    ref: optional(
-      z.string().check(
-        refine((v) => !v.startsWith("-"), 'ref must not start with "-"'),
-        refine((v) => !hasControlCharacters(v), "ref must not contain control characters"),
+export const SourceEntrySchema = v.pipe(
+  v.object({
+    source: v.pipe(v.string(), v.minLength(1, "source must be a non-empty string")),
+    skills: v.optional(v.array(v.string())),
+    rules: v.optional(v.array(v.string())),
+    commands: v.optional(v.array(v.string())),
+    subagents: v.optional(v.array(v.string())),
+    transport: v.optional(v.picklist(["github", "git", "npm"])),
+    ref: v.optional(
+      v.pipe(
+        v.string(),
+        v.check((value) => !value.startsWith("-"), 'ref must not start with "-"'),
+        v.check((value) => !hasControlCharacters(value), "ref must not contain control characters"),
       ),
     ),
-    path: optional(
-      z.string().check(
-        refine((v) => !v.includes(".."), 'path must not contain ".."'),
-        refine((v) => !isAbsolute(v), "path must not be absolute"),
-        refine((v) => !hasControlCharacters(v), "path must not contain control characters"),
+    path: v.optional(
+      v.pipe(
+        v.string(),
+        v.check((value) => !value.includes(".."), 'path must not contain ".."'),
+        v.check((value) => !isAbsolute(value), "path must not be absolute"),
+        v.check(
+          (value) => !hasControlCharacters(value),
+          "path must not contain control characters",
+        ),
       ),
     ),
-    rulesPath: optional(sourceDirPathSchema("rulesPath")),
-    commandsPath: optional(sourceDirPathSchema("commandsPath")),
-    subagentsPath: optional(sourceDirPathSchema("subagentsPath")),
+    rulesPath: v.optional(sourceDirPathSchema("rulesPath")),
+    commandsPath: v.optional(sourceDirPathSchema("commandsPath")),
+    subagentsPath: v.optional(sourceDirPathSchema("subagentsPath")),
     // npm-transport-only fields (EXPERIMENTAL). `registry` points at an
     // npm-compatible registry (npmjs.org, Artifactory, Nexus, Verdaccio, ...);
     // `tokenEnv` names the environment variable holding the registry token.
-    registry: optional(
-      z.string().check(
-        refine(
-          (v) => v.startsWith("https://") || v.startsWith("http://"),
+    registry: v.optional(
+      v.pipe(
+        v.string(),
+        v.check(
+          (value) => value.startsWith("https://") || value.startsWith("http://"),
           "registry must be an http(s) URL",
         ),
-        refine((v) => !hasControlCharacters(v), "registry must not contain control characters"),
+        v.check(
+          (value) => !hasControlCharacters(value),
+          "registry must not contain control characters",
+        ),
       ),
     ),
-    tokenEnv: optional(
-      z
-        .string()
-        .check(
-          refine(
-            (v) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(v),
-            "tokenEnv must be a valid environment variable name",
-          ),
+    tokenEnv: v.optional(
+      v.pipe(
+        v.string(),
+        v.check(
+          (value) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value),
+          "tokenEnv must be a valid environment variable name",
         ),
+      ),
     ),
     // gh-mode-only fields. Ignored by --mode rulesync. Defaults applied at the
     // gh install site (`agent` defaults to "github-copilot", `scope` to "project").
-    agent: optional(
-      z.enum(["github-copilot", "claude-code", "cursor", "codex", "gemini", "antigravity"]),
+    agent: v.optional(
+      v.picklist(["github-copilot", "claude-code", "cursor", "codex", "gemini", "antigravity"]),
     ),
-    scope: optional(z.enum(["project", "user"])),
-  })
-  .check(
-    refine(
-      (entry) =>
-        (entry.registry === undefined && entry.tokenEnv === undefined) || entry.transport === "npm",
-      '"registry" and "tokenEnv" are only valid with transport "npm"',
-    ),
-  );
-export type SourceEntry = z.infer<typeof SourceEntrySchema>;
+    scope: v.optional(v.picklist(["project", "user"])),
+  }),
+  v.check(
+    (entry) =>
+      (entry.registry === undefined && entry.tokenEnv === undefined) || entry.transport === "npm",
+    '"registry" and "tokenEnv" are only valid with transport "npm"',
+  ),
+);
+export type SourceEntry = v.InferOutput<typeof SourceEntrySchema>;
 
 /** The transport a source entry is fetched with; an entry that names none uses `github`. */
 export function getSourceTransport(
@@ -174,32 +188,32 @@ export function getSourceTransport(
   return entry.transport ?? "github";
 }
 
-const ConfigParamsSchema = z.object({
-  outputRoots: z.union([
-    z.array(z.string()),
-    z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+const ConfigParamsSchema = v.object({
+  outputRoots: v.union([
+    v.array(v.string()),
+    v.record(v.string(), v.union([v.string(), v.array(v.string())])),
   ]),
   targets: RulesyncConfigTargetsSchema,
   features: RulesyncFeaturesSchema,
-  verbose: z.boolean(),
-  delete: z.boolean(),
+  verbose: v.boolean(),
+  delete: v.boolean(),
   // New non-experimental options
-  global: optional(z.boolean()),
-  silent: optional(z.boolean()),
-  simulateCommands: optional(z.boolean()),
-  simulateSubagents: optional(z.boolean()),
-  simulateSkills: optional(z.boolean()),
+  global: v.optional(v.boolean()),
+  silent: v.optional(v.boolean()),
+  simulateCommands: v.optional(v.boolean()),
+  simulateSubagents: v.optional(v.boolean()),
+  simulateSkills: v.optional(v.boolean()),
   // Keep hook entries a third party wrote into a destination rulesync also
   // writes (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
   // `.openbitfun/config/hooks.json`, `.openhands/hooks.json` (project and user level), `.qwen/settings.json`) instead of replacing the list. Off by default: with it on, rulesync records
   // what it generated in a `.rulesync-hooks-lock.json` beside the destination so
   // it can still retract its own hooks, and everything else is left alone.
-  preserveUnownedHooks: optional(z.boolean()),
+  preserveUnownedHooks: v.optional(v.boolean()),
   // Fence the generated body of every root rule file (`AGENTS.md`,
   // `CLAUDE.md`, `~/.codex/AGENTS.md`, ...) between `<!-- Generated by
   // Rulesync -->` / `<!-- End of Rulesync -->` and keep whatever the file holds
   // outside the fence. Off by default, which keeps the whole file rulesync's.
-  preserveUnmanagedRuleContent: optional(z.boolean()),
+  preserveUnmanagedRuleContent: v.optional(v.boolean()),
   // Keep skill directories rulesync did not generate this run when `delete` is
   // on, so an output root shared with other skill installers (`~/.claude/skills/`
   // in global mode) is not wiped. The `--delete` sweep still removes stale files
@@ -209,10 +223,11 @@ const ConfigParamsSchema = z.object({
   // names keeps only those (compared case-insensitively) and lets the sweep
   // remove every other skill this run did not generate, so a skill removed
   // from `.rulesync/skills/` is still cleaned up.
-  preserveUnownedSkills: optional(
-    z.union([z.boolean(), z.array(PreservedSkillNameSchema)], {
-      error: "preserveUnownedSkills must be true, false, or an array of skill names",
-    }),
+  preserveUnownedSkills: v.optional(
+    v.union(
+      [v.boolean(), v.array(PreservedSkillNameSchema)],
+      "preserveUnownedSkills must be true, false, or an array of skill names",
+    ),
   ),
   // Keep MCP servers a host app wrote into the shared Codex CLI
   // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
@@ -222,7 +237,7 @@ const ConfigParamsSchema = z.object({
   // win on a name clash. Off by default: rulesync keeps no record of the
   // servers it generated earlier, so with it on a server removed from
   // `.rulesync/mcp.jsonc` is left behind as well.
-  preserveUnownedMcpServers: optional(z.boolean()),
+  preserveUnownedMcpServers: v.optional(v.boolean()),
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`
   // (`["packages/api/**/*"]` → `packages/api`) so the rule is written as
   // `packages/api/AGENTS.md` by the targets that nest. Off by default: turning
@@ -230,24 +245,24 @@ const ConfigParamsSchema = z.object({
   // `agentsmd.subprojectPath` always wins; `"auto"` on a rule opts that rule in
   // regardless of this option and `""` opts it out. A rule this option cannot
   // derive a directory for keeps its default placement without a warning.
-  deriveSubprojectPathFromGlobs: optional(z.boolean()),
-  flattenedCommandNaming: optional(FlattenedCommandNamingSchema),
+  deriveSubprojectPathFromGlobs: v.optional(v.boolean()),
+  flattenedCommandNaming: v.optional(FlattenedCommandNamingSchema),
   /**
    * Response language the generated rules steer the AI toward. Config-file
    * only (no CLI flag): it is a property of the project, not of one run.
    * Absent means "say nothing about language", which is why `en` is a real
    * value rather than the default.
    */
-  language: optional(LanguageSchema),
-  gitignoreTargetsOnly: optional(z.boolean()),
-  gitignoreDestination: optional(GitignoreDestinationSchema),
-  dryRun: optional(z.boolean()),
-  check: optional(z.boolean()),
+  language: v.optional(LanguageSchema),
+  gitignoreTargetsOnly: v.optional(v.boolean()),
+  gitignoreDestination: v.optional(GitignoreDestinationSchema),
+  dryRun: v.optional(v.boolean()),
+  check: v.optional(v.boolean()),
   // Deprecated: parent-of-`.rulesync/` shorthand kept for backward
   // compatibility. Expanded to `inputRoots: [join(inputRoot, ".rulesync")]`
   // (see `normalizeInputRoots`). Prefer the plural `inputRoots` field and
   // point it directly at your source tree(s).
-  inputRoot: optional(z.string()),
+  inputRoot: v.optional(v.string()),
   // Ordered list of rulesync source-tree directories (e.g. `.rulesync`,
   // `.rulesync.local`). Each entry is a source tree itself — the directory
   // that directly contains `rules/`, `skills/`, `mcp.jsonc`, etc. No
@@ -261,14 +276,16 @@ const ConfigParamsSchema = z.object({
   // base file with `inputRoot` and a local file with `inputRoots` (or vice
   // versa) merge into a state where `inputRoots` wins, so no cross-file
   // error is raised.
-  inputRoots: optional(z.array(z.string()).check(minLength(1, "inputRoots must be non-empty"))),
+  inputRoots: v.optional(
+    v.pipe(v.array(v.string()), v.minLength(1, "inputRoots must be non-empty")),
+  ),
   // Declarative rule, skill, command and subagent sources
-  sources: optional(z.array(SourceEntrySchema)),
+  sources: v.optional(v.array(SourceEntrySchema)),
 });
 // We override the inferred `targets` / `features` types with the hand-written
 // unions so that callers can supply a partial per-target / per-feature object
-// literal without TS demanding every key be present. At runtime the zod
-// schema still accepts the same shapes — `z.record` allows missing keys —
+// literal without TS demanding every key be present. At runtime the
+// schema still accepts the same shapes — `v.record` allows missing keys —
 // but the inferred TS type is non-partial.
 //
 // `targets` and `features` are made optional here because the two fields are
@@ -285,7 +302,7 @@ const ConfigParamsSchema = z.object({
 // invariant at runtime via `assertTargetsFeaturesExclusive` +
 // `assertTargetsOrFeaturesProvided`. Programmatic callers constructing
 // `Config` directly must respect these invariants.
-type InferredConfigParams = z.infer<typeof ConfigParamsSchema>;
+type InferredConfigParams = v.InferOutput<typeof ConfigParamsSchema>;
 export type OutputRoots = string[] | Partial<Record<ToolTarget, string | string[]>>;
 /**
  * Rewrite deprecated target aliases (`grokcli` → `grokbuild`) wherever a
@@ -347,8 +364,8 @@ export type ConfigParams = Omit<InferredConfigParams, "targets" | "features"> & 
   configFilePath?: string;
 };
 
-const PartialConfigParamsSchema = z.partial(ConfigParamsSchema);
-type InferredPartialConfigParams = z.infer<typeof PartialConfigParamsSchema>;
+const PartialConfigParamsSchema = v.partial(ConfigParamsSchema);
+type InferredPartialConfigParams = v.InferOutput<typeof PartialConfigParamsSchema>;
 export type PartialConfigParams = Omit<InferredPartialConfigParams, "targets" | "features"> & {
   outputRoots?: OutputRoots;
   targets?: RulesyncConfigTargets;
@@ -356,19 +373,19 @@ export type PartialConfigParams = Omit<InferredPartialConfigParams, "targets" | 
 };
 
 // Schema for config file that includes $schema property for editor support.
-export const ConfigFileSchema = z.object({
-  $schema: optional(z.string()),
-  ...z.partial(ConfigParamsSchema).shape,
+export const ConfigFileSchema = v.object({
+  $schema: v.optional(v.string()),
+  ...v.partial(ConfigParamsSchema).entries,
 });
-type InferredConfigFile = z.infer<typeof ConfigFileSchema>;
+type InferredConfigFile = v.InferOutput<typeof ConfigFileSchema>;
 export type ConfigFile = Omit<InferredConfigFile, "targets" | "features"> & {
   outputRoots?: OutputRoots;
   targets?: RulesyncConfigTargets;
   features?: RulesyncFeatures;
 };
 
-const RequiredConfigParamsSchema = z.required(ConfigParamsSchema);
-type InferredRequiredConfigParams = z.infer<typeof RequiredConfigParamsSchema>;
+const RequiredConfigParamsSchema = v.required(ConfigParamsSchema);
+type InferredRequiredConfigParams = v.InferOutput<typeof RequiredConfigParamsSchema>;
 export type RequiredConfigParams = Omit<InferredRequiredConfigParams, "targets" | "features"> & {
   outputRoots: OutputRoots;
   targets?: RulesyncConfigTargets;
@@ -711,7 +728,7 @@ export class Config {
     const resolvedFeatures: RulesyncFeatures = features ?? [];
 
     // Reject unknown keys in the object form of `targets`. Array-form values
-    // are already validated at the Zod schema level.
+    // are already validated at the schema level.
     this.validateObjectFormTargetKeys(resolvedTargets);
     this.validateObjectFormOutputRootKeys(outputRoots);
 
@@ -783,11 +800,10 @@ export class Config {
 
   /**
    * Rejects unknown keys (and the special `*` key) in the object form of
-   * `targets`. For the array form this is already enforced at the Zod schema
-   * level via `z.enum(ALL_TOOL_TARGETS_WITH_WILDCARD)`; for the object form
-   * `z.record(z.string(), ...)` intentionally accepts any string key (to work
-   * around zod's `z.record(z.enum(...))` requiring ALL enum members), so
-   * runtime validation lives here instead.
+   * `targets`. For the array form this is already enforced at the schema
+   * level via `v.picklist(ALL_TOOL_TARGETS_WITH_WILDCARD)`; for the object form
+   * `v.record(v.string(), ...)` intentionally accepts any string key, so the
+   * validation lives here instead, with a message that lists the valid names.
    */
   private validateObjectFormTargetKeys(targets: RulesyncConfigTargets): void {
     if (Array.isArray(targets)) return;
@@ -944,6 +960,20 @@ export class Config {
     }
 
     return arrayTargets.filter((target): target is ToolTarget => target !== "*");
+  }
+
+  /**
+   * Whether the user named both `target` and `feature`, as opposed to getting
+   * either from a `*` wildcard. `generate --strict` fails only on a skipped
+   * pair that is named, so `targets: ["*"]` never fails it.
+   */
+  public isNamedRequest({ target, feature }: { target: ToolTarget; feature: Feature }): boolean {
+    if (isRulesyncConfigTargetsObject(this.targets)) {
+      const value = this.targets[target];
+      if (!value) return false;
+      return Array.isArray(value) ? value.includes(feature) : isFeatureValueEnabled(value[feature]);
+    }
+    return this.targets.includes(target) && this.features.includes(feature);
   }
 
   public getConfigFileTargets(): ToolTarget[] {
@@ -1135,7 +1165,7 @@ export class Config {
   }
 
   private static parseGitignoreDestination(value: unknown): GitignoreDestination | undefined {
-    const result = GitignoreDestinationSchema.safeParse(value);
+    const result = v.safeParse(GitignoreDestinationSchema, value);
     return result.success ? result.data : undefined;
   }
 

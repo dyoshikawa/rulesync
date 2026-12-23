@@ -25,6 +25,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import { parseJsonc } from "../utils/jsonc.js";
+import * as v from "../utils/valibot.js";
 import { createFeatureScaffold } from "./feature-scaffold.js";
 
 type InitFileResult = {
@@ -104,7 +105,7 @@ async function loadUserConfigTemplate(): Promise<UserConfigTemplate | undefined>
 
   let parsed: ConfigFile;
   try {
-    parsed = ConfigFileSchema.parse(parseJsonc(await readFileContent(path)));
+    parsed = v.parse(ConfigFileSchema, parseJsonc(await readFileContent(path)));
     assertTargetsFeaturesExclusive({ targets: parsed.targets, features: parsed.features });
   } catch (error) {
     throw new Error(

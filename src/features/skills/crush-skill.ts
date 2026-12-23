@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { CRUSH_SKILLS_GLOBAL_DIR, CRUSH_SKILLS_PROJECT_DIR } from "../../constants/crush-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { toCompatibilityString, toStringMetadata } from "./agentsskills-skill.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -21,9 +20,9 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const CrushSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const CrushSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Crush's `Skill` struct (internal/skills/skills.go) fields beyond
   // name/description: both invocation gates, plus the Agent Skills packaging
   // trio. Crush's Go struct types `compatibility` as a bare string and
@@ -38,14 +37,14 @@ const CrushSkillFrontmatterSchema = z.looseObject({
   // `HermesagentSkill`) rather than a second, divergent implementation —
   // before a `CrushSkill` is ever constructed.
   // https://github.com/charmbracelet/crush/blob/main/internal/skills/skills.go
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type CrushSkillFrontmatter = z.infer<typeof CrushSkillFrontmatterSchema>;
+export type CrushSkillFrontmatter = v.InferOutput<typeof CrushSkillFrontmatterSchema>;
 
 export type CrushSkillParams = {
   outputRoot?: string;
@@ -115,7 +114,7 @@ export class CrushSkill extends ToolSkill {
   }
 
   getFrontmatter(): CrushSkillFrontmatter {
-    return CrushSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(CrushSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

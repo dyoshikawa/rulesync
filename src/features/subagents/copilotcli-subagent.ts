@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_AGENTS_DIR_PATH,
   COPILOTCLI_AGENTS_DIR_PATH,
@@ -15,6 +13,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -55,21 +54,21 @@ import {
  * `looseObject` is used so that future additional fields are passed through
  * unchanged (consistent with the rest of rulesync's frontmatter schemas).
  */
-const CopilotCliSubagentFrontmatterSchema = z.looseObject({
-  description: z.string(),
-  name: z.optional(z.string()),
-  target: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  model: z.optional(z.union([z.string(), z.array(z.string())])),
-  models: z.optional(z.array(z.string())),
-  modelPolicy: z.optional(z.enum(["preferred", "required"])),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
-  "mcp-servers": z.optional(z.record(z.string(), z.unknown())),
-  metadata: z.optional(z.record(z.string(), z.unknown())),
+const CopilotCliSubagentFrontmatterSchema = v.looseObject({
+  description: v.string(),
+  name: v.optional(v.string()),
+  target: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  model: v.optional(v.union([v.string(), v.array(v.string())])),
+  models: v.optional(v.array(v.string())),
+  modelPolicy: v.optional(v.picklist(["preferred", "required"])),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
+  "mcp-servers": v.optional(v.record(v.string(), v.unknown())),
+  metadata: v.optional(v.record(v.string(), v.unknown())),
 });
 
-type CopilotCliSubagentFrontmatter = z.infer<typeof CopilotCliSubagentFrontmatterSchema>;
+type CopilotCliSubagentFrontmatter = v.InferOutput<typeof CopilotCliSubagentFrontmatterSchema>;
 
 type CopilotCliSubagentParams = {
   frontmatter: CopilotCliSubagentFrontmatter;
@@ -118,7 +117,7 @@ export class CopilotcliSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: CopilotCliSubagentParams) {
     if (rest.validate !== false) {
-      const result = CopilotCliSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CopilotCliSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -259,7 +258,7 @@ export class CopilotcliSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = CopilotCliSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CopilotCliSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

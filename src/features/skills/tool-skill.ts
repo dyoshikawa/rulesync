@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { AMP_SKILLS_GLOBAL_DIR, AMP_SKILLS_NATIVE_GLOBAL_DIR } from "../../constants/amp-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
@@ -13,6 +11,7 @@ import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatterWithYamlRepair } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 
 export type ToolSkillFromRulesyncSkillParams = {
@@ -367,7 +366,7 @@ export abstract class ToolSkill extends AiDir {
     onEmptyDescription,
   }: ToolSkillFromDirParams & {
     getSettablePaths: (options: { global: boolean }) => ToolSkillSettablePaths;
-    frontmatterSchema?: z.ZodMiniType<Record<string, unknown>>;
+    frontmatterSchema?: v.GenericSchema<unknown, Record<string, unknown>>;
   }): Promise<LoadedSkillDirContent> {
     const settablePaths = getSettablePaths({ global });
     const actualRelativeDirPath = relativeDirPath ?? settablePaths.relativeDirPath;
@@ -386,7 +385,7 @@ export abstract class ToolSkill extends AiDir {
 
     let frontmatter = rawFrontmatter;
     if (frontmatterSchema) {
-      const result = frontmatterSchema.safeParse(rawFrontmatter);
+      const result = v.safeParse(frontmatterSchema, rawFrontmatter);
       if (!result.success) {
         throw new Error(`Invalid frontmatter in ${skillFilePath}: ${formatError(result.error)}`);
       }
@@ -426,7 +425,7 @@ export abstract class ToolSkill extends AiDir {
    * The common `validate()` body: the SKILL.md main file must exist and its
    * frontmatter must satisfy the tool's schema.
    */
-  protected validateMainFileFrontmatter(schema: z.ZodMiniType): ValidationResult {
+  protected validateMainFileFrontmatter(schema: v.GenericSchema): ValidationResult {
     const result = this.safeParseMainFileFrontmatter(schema);
     return result.success ? { success: true, error: null } : result;
   }
@@ -436,7 +435,7 @@ export abstract class ToolSkill extends AiDir {
    * frontmatter `name` to match the skill directory name.
    */
   protected validateMainFileFrontmatterAndDirName(
-    schema: z.ZodMiniType<{ name: string }>,
+    schema: v.GenericSchema<unknown, { name: string }>,
   ): ValidationResult {
     const result = this.safeParseMainFileFrontmatter(schema);
     if (!result.success) {
@@ -456,7 +455,7 @@ export abstract class ToolSkill extends AiDir {
   }
 
   private safeParseMainFileFrontmatter<T>(
-    schema: z.ZodMiniType<T>,
+    schema: v.GenericSchema<unknown, T>,
   ): { success: true; data: T } | { success: false; error: Error } {
     if (!this.mainFile) {
       return {
@@ -465,7 +464,7 @@ export abstract class ToolSkill extends AiDir {
       };
     }
 
-    const result = schema.safeParse(this.mainFile.frontmatter);
+    const result = v.safeParse(schema, this.mainFile.frontmatter);
     if (!result.success) {
       return {
         success: false,
@@ -486,10 +485,10 @@ export abstract class ToolSkill extends AiDir {
     schema,
     loaded,
   }: {
-    schema: z.ZodMiniType<T>;
+    schema: v.GenericSchema<unknown, T>;
     loaded: LoadedSkillDirContent;
   }): T {
-    const result = schema.safeParse(loaded.frontmatter);
+    const result = v.safeParse(schema, loaded.frontmatter);
     if (!result.success) {
       const skillDirPath = join(loaded.outputRoot, loaded.relativeDirPath, loaded.dirName);
       throw new Error(
@@ -507,7 +506,7 @@ export abstract class ToolSkill extends AiDir {
     schema,
     loaded,
   }: {
-    schema: z.ZodMiniType<T>;
+    schema: v.GenericSchema<unknown, T>;
     loaded: LoadedSkillDirContent;
   }): T {
     const frontmatter = this.parseLoadedFrontmatter({ schema, loaded });
@@ -535,7 +534,7 @@ export abstract class ToolSkill extends AiDir {
     schema,
   }: {
     params: ToolSkillFromDirParams;
-    schema: z.ZodMiniType<T>;
+    schema: v.GenericSchema<unknown, T>;
   }): Promise<StandardSkillParams<T>> {
     return this.loadSkillParamsWith({
       params,
@@ -552,7 +551,7 @@ export abstract class ToolSkill extends AiDir {
     schema,
   }: {
     params: ToolSkillFromDirParams;
-    schema: z.ZodMiniType<T>;
+    schema: v.GenericSchema<unknown, T>;
   }): Promise<StandardSkillParams<T>> {
     return this.loadSkillParamsWith({
       params,

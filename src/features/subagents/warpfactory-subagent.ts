@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import {
   WARPFACTORY_LEGACY_WORKER_FILE_NAME,
@@ -17,6 +15,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -27,7 +26,7 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3).
+// looseObject preserves unknown keys during parsing.
 // A Warp Factories worker file is `workers/<name>/worker.md`: YAML frontmatter
 // configuring the worker and the worker's prompt as the Markdown body. Every
 // frontmatter field is optional; `description` is free-form prose (null means
@@ -36,11 +35,13 @@ import {
 // `spawnableBy`, `extends`, ...) come from the `warpfactory` section of a
 // rulesync subagent and are passed through verbatim.
 // https://app.warp.dev/api/v1/factory-files/schemas/v1alpha1 (agent.schema.json)
-const WarpfactorySubagentFrontmatterSchema = z.looseObject({
-  description: z.optional(z.nullable(z.string())),
+const WarpfactorySubagentFrontmatterSchema = v.looseObject({
+  description: v.optional(v.nullable(v.string())),
 });
 
-export type WarpfactorySubagentFrontmatter = z.infer<typeof WarpfactorySubagentFrontmatterSchema>;
+export type WarpfactorySubagentFrontmatter = v.InferOutput<
+  typeof WarpfactorySubagentFrontmatterSchema
+>;
 
 export type WarpfactorySubagentParams = {
   frontmatter: WarpfactorySubagentFrontmatter;
@@ -65,7 +66,7 @@ export class WarpfactorySubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: WarpfactorySubagentParams) {
     if (rest.validate !== false) {
-      const result = WarpfactorySubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(WarpfactorySubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -245,7 +246,7 @@ export class WarpfactorySubagent extends ToolSubagent {
     // a worker with only a prompt.
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = WarpfactorySubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(WarpfactorySubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

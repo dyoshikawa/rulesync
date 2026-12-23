@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   FactorydroidSubagent,
   FactorydroidSubagentFrontmatterSchema,
@@ -315,7 +316,7 @@ Body content`;
 
   describe("FactorydroidSubagentFrontmatterSchema", () => {
     it("should accept rich frontmatter fields", () => {
-      const result = FactorydroidSubagentFrontmatterSchema.safeParse({
+      const result = v.safeParse(FactorydroidSubagentFrontmatterSchema, {
         name: "planner",
         description: "Plans tasks",
         model: "gpt-5",
@@ -327,7 +328,7 @@ Body content`;
     });
 
     it("should reject frontmatter without name", () => {
-      const result = FactorydroidSubagentFrontmatterSchema.safeParse({ description: "x" });
+      const result = v.safeParse(FactorydroidSubagentFrontmatterSchema, { description: "x" });
       expect(result.success).toBe(false);
     });
   });

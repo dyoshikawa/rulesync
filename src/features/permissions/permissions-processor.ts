@@ -1,7 +1,5 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
@@ -14,6 +12,7 @@ import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from ".
 import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { AmpPermissions } from "./amp-permissions.js";
 import { AntigravityCliPermissions } from "./antigravity-cli-permissions.js";
 import { AntigravityIdePermissions } from "./antigravity-ide-permissions.js";
@@ -57,6 +56,7 @@ import { QodercnPermissions } from "./qodercn-permissions.js";
 import { QwencodePermissions } from "./qwencode-permissions.js";
 import { ReasonixPermissions } from "./reasonix-permissions.js";
 import { RooPermissions } from "./roo-permissions.js";
+import { RovoPermissions } from "./rovo-permissions.js";
 import { RovodevPermissions } from "./rovodev-permissions.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { TabninePermissions } from "./tabnine-permissions.js";
@@ -78,7 +78,7 @@ import { ZoocodePermissions } from "./zoocode-permissions.js";
 
 type PermissionsProcessorToolTarget = (typeof permissionsProcessorToolTargetTuple)[number];
 
-export const PermissionsProcessorToolTargetSchema = z.enum(permissionsProcessorToolTargetTuple);
+export const PermissionsProcessorToolTargetSchema = v.picklist(permissionsProcessorToolTargetTuple);
 
 type ToolPermissionsFactory = {
   class: {
@@ -646,6 +646,19 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "rovo",
+    {
+      // Rovo CLI, the successor to Rovo Dev CLI, reads the same
+      // `toolPermissions` block from `~/.rovo/config.yml`, not
+      // `~/.rovodev/config.yml`. Global-only, like the rest of the `rovo` target.
+      class: RovoPermissions,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "rovodev",
     {
       class: RovodevPermissions,
@@ -829,7 +842,7 @@ export class PermissionsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for PermissionsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -1008,7 +1021,7 @@ export class PermissionsProcessor extends FeatureProcessor {
   static getImportedCategoryScope(
     toolTarget: ToolTarget,
   ): ((category: string) => PermissionCategoryScope) | undefined {
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     const factory = result.success ? toolPermissionsFactories.get(result.data) : undefined;
     return factory ? (category) => factory.class.importedCategoryScope(category) : undefined;
   }

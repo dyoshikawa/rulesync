@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { THEIA_AGENT_FILE_NAME, THEIA_AGENTS_DIR_PATH } from "../../constants/theia-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -30,14 +29,14 @@ import {
  *
  * @see https://github.com/eclipse-theia/theia/blob/master/packages/ai-core/src/browser/frontend-prompt-customization-service.ts
  */
-const TheiaSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  defaultLLM: z.string(),
-  showInChat: z.optional(z.boolean()),
+const TheiaSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  defaultLLM: v.string(),
+  showInChat: v.optional(v.boolean()),
 });
 
-export type TheiaSubagentFrontmatter = z.infer<typeof TheiaSubagentFrontmatterSchema>;
+export type TheiaSubagentFrontmatter = v.InferOutput<typeof TheiaSubagentFrontmatterSchema>;
 
 export type TheiaSubagentParams = {
   frontmatter: TheiaSubagentFrontmatter;
@@ -76,7 +75,7 @@ export class TheiaSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: TheiaSubagentParams) {
     if (rest.validate !== false) {
-      const result = TheiaSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(TheiaSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -228,7 +227,7 @@ export class TheiaSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = TheiaSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(TheiaSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

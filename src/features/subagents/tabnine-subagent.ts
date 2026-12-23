@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { TABNINE_AGENTS_DIR_PATH } from "../../constants/tabnine-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagentFromRulesyncSubagentParams,
@@ -12,23 +11,23 @@ import type {
 // the tool; the remaining keys are the documented optional fields. Unknown keys
 // pass through so newer Tabnine releases keep round-tripping.
 // @see https://docs.tabnine.com/main/getting-started/tabnine-cli/features/subagents
-const TabnineSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const TabnineSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   /** "local" (default) runs inside the CLI; "remote" delegates to a Tabnine cloud agent. */
-  kind: z.optional(z.string()),
+  kind: v.optional(v.string()),
   /** Built-in tool names the subagent may use; omitted = every tool. */
-  tools: z.optional(z.array(z.string())),
-  model: z.optional(z.string()),
+  tools: v.optional(v.array(v.string())),
+  model: v.optional(v.string()),
   /** Sampling temperature, 0.0-2.0. */
-  temperature: z.optional(z.number()),
+  temperature: v.optional(v.number()),
   /** Maximum agent turns (Tabnine default: 15). */
-  max_turns: z.optional(z.number()),
+  max_turns: v.optional(v.number()),
   /** Wall-clock budget in minutes (Tabnine default: 5). */
-  timeout_mins: z.optional(z.number()),
+  timeout_mins: v.optional(v.number()),
 });
 
-type TabnineSubagentFrontmatter = z.infer<typeof TabnineSubagentFrontmatterSchema>;
+type TabnineSubagentFrontmatter = v.InferOutput<typeof TabnineSubagentFrontmatterSchema>;
 
 /**
  * Tabnine CLI subagent: a Markdown file with YAML frontmatter under

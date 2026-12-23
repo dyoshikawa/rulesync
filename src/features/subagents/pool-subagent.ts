@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   POOL_DIR,
   POOL_GENERAL_AGENT_NAME,
@@ -19,6 +17,7 @@ import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
@@ -47,20 +46,20 @@ const DEFAULT_POOL_AGENT_TYPE = "in_process";
  * @see https://docs.poolside.ai/subagents
  * @see https://docs.poolside.ai/settings-file-reference
  */
-const PoolAgentSchema = z.looseObject({
-  type: z.optional(z.enum(POOL_AGENT_TYPES)),
-  description: z.optional(z.string()),
-  instructions: z.optional(z.string()),
-  command: z.optional(z.string()),
-  args: z.optional(z.array(z.string())),
-  env: z.optional(z.record(z.string(), z.string())),
-  agent_server: z.optional(z.string()),
-  session_config_options: z.optional(z.record(z.string(), z.unknown())),
-  inherit_agent_config: z.optional(z.boolean()),
-  disabled: z.optional(z.boolean()),
+const PoolAgentSchema = v.looseObject({
+  type: v.optional(v.picklist(POOL_AGENT_TYPES)),
+  description: v.optional(v.string()),
+  instructions: v.optional(v.string()),
+  command: v.optional(v.string()),
+  args: v.optional(v.array(v.string())),
+  env: v.optional(v.record(v.string(), v.string())),
+  agent_server: v.optional(v.string()),
+  session_config_options: v.optional(v.record(v.string(), v.unknown())),
+  inherit_agent_config: v.optional(v.boolean()),
+  disabled: v.optional(v.boolean()),
 });
 
-export type PoolAgent = z.infer<typeof PoolAgentSchema>;
+export type PoolAgent = v.InferOutput<typeof PoolAgentSchema>;
 
 export type PoolSubagentParams = {
   /** The `subagents.agents` entries rulesync generates, keyed by agent name. */
@@ -103,7 +102,7 @@ function agentsOfSettings({
     if (isPrototypePollutionKey(name) || name === POOL_GENERAL_AGENT_NAME) {
       continue;
     }
-    const result = PoolAgentSchema.safeParse(raw);
+    const result = v.safeParse(PoolAgentSchema, raw);
     if (!result.success) {
       logger?.warn(
         `Skipped Pool subagent ${quoteValueForWarning(name)} in ${filePath}: ${formatError(result.error)}`,
@@ -286,7 +285,7 @@ export class PoolSubagent extends ToolSubagent {
     }
 
     const rawSection = isRecord(frontmatter.pool) ? frontmatter.pool : {};
-    const result = PoolAgentSchema.safeParse(rawSection);
+    const result = v.safeParse(PoolAgentSchema, rawSection);
     if (!result.success) {
       throw new Error(
         `Invalid "pool" section of subagent ${quoteValueForWarning(name)}: ${formatError(result.error)}`,

@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { CODEWHALE_SKILLS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -16,12 +15,12 @@ import {
 // spec. Codewhale-specific routing keys (`invocation`, `aliases-for`,
 // `description_<tag>`) pass through the `codewhale` section.
 // @see https://github.com/Hmbown/Codewhale/blob/main/docs/SKILLS.md
-const CodewhaleSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const CodewhaleSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-export type CodewhaleSkillFrontmatter = z.infer<typeof CodewhaleSkillFrontmatterSchema>;
+export type CodewhaleSkillFrontmatter = v.InferOutput<typeof CodewhaleSkillFrontmatterSchema>;
 
 export type CodewhaleSkillParams = {
   outputRoot?: string;
@@ -88,7 +87,7 @@ export class CodewhaleSkill extends ToolSkill {
   }
 
   getFrontmatter(): CodewhaleSkillFrontmatter {
-    const result = CodewhaleSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CodewhaleSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 
@@ -126,7 +125,7 @@ export class CodewhaleSkill extends ToolSkill {
       name: _sectionName,
       description: _sectionDescription,
       ...codewhaleSection
-    } = rulesyncFrontmatter.codewhale ?? {};
+    }: Record<string, unknown> = rulesyncFrontmatter.codewhale ?? {};
     const codewhaleFrontmatter: CodewhaleSkillFrontmatter = {
       ...codewhaleSection,
       name: rulesyncFrontmatter.name,

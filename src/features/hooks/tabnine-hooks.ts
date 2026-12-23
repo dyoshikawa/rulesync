@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   TABNINE_AGENT_DIR_PATH,
   TABNINE_SETTINGS_FILE_NAME,
@@ -16,6 +14,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -163,25 +162,25 @@ function canonicalToTabnineHooks({
 
 /**
  * Tabnine hook configuration as stored in each matcher group's `hooks` array.
- * `z.looseObject` keeps fields added by future Tabnine releases.
+ * `v.looseObject` keeps fields added by future Tabnine releases.
  */
-const TabnineHookEntrySchema = z.looseObject({
-  type: z.optional(z.string()),
-  command: z.optional(z.string()),
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  timeout: z.optional(z.number()),
-  env: z.optional(z.record(z.string(), z.string())),
+const TabnineHookEntrySchema = v.looseObject({
+  type: v.optional(v.string()),
+  command: v.optional(v.string()),
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  timeout: v.optional(v.number()),
+  env: v.optional(v.record(v.string(), v.string())),
 });
 
-const TabnineMatcherEntrySchema = z.looseObject({
-  matcher: z.optional(z.string()),
-  sequential: z.optional(z.boolean()),
-  hooks: z.optional(z.array(TabnineHookEntrySchema)),
+const TabnineMatcherEntrySchema = v.looseObject({
+  matcher: v.optional(v.string()),
+  sequential: v.optional(v.boolean()),
+  hooks: v.optional(v.array(TabnineHookEntrySchema)),
 });
 
 function tabnineMatcherEntryToCanonical(
-  entry: z.infer<typeof TabnineMatcherEntrySchema>,
+  entry: v.InferOutput<typeof TabnineMatcherEntrySchema>,
 ): HookDefinition[] {
   const sequential = entry.sequential === true;
   // Tabnine compiles the matcher as a regex, so `.*` means what an absent
@@ -235,7 +234,7 @@ function tabnineHooksToCanonical(tabnineHooks: unknown): HooksConfig["hooks"] {
     if (!Array.isArray(matcherEntries)) continue;
     const defs: HookDefinition[] = [];
     for (const rawEntry of matcherEntries) {
-      const parseResult = TabnineMatcherEntrySchema.safeParse(rawEntry);
+      const parseResult = v.safeParse(TabnineMatcherEntrySchema, rawEntry);
       if (!parseResult.success) continue;
       defs.push(...tabnineMatcherEntryToCanonical(parseResult.data));
     }

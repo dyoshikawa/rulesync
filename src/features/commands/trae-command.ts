@@ -1,12 +1,11 @@
 import { basename } from "node:path";
 
-import { z } from "zod/mini";
-
 import { TRAE_COMMANDS_DIR_PATH } from "../../constants/trae-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
@@ -14,14 +13,14 @@ import type {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const TraeCommandFrontmatterSchema = z.looseObject({
+// looseObject preserves unknown keys during parsing
+const TraeCommandFrontmatterSchema = v.looseObject({
   // The command's purpose, shown next to it in the `/` menu.
-  description: z.optional(z.string()),
+  description: v.optional(v.string()),
   // The command's identifier. Trae's editor fills it with the file name stem
   // when it creates a command, so rulesync writes the stem unless the `trae`
   // section sets its own `name`.
-  name: z.optional(z.string()),
+  name: v.optional(v.string()),
 });
 
 /**
@@ -30,7 +29,7 @@ const TraeCommandFrontmatterSchema = z.looseObject({
  */
 const TRAE_MAX_PROJECT_COMMAND_DIR_DEPTH = 3;
 
-export type TraeCommandFrontmatter = z.infer<typeof TraeCommandFrontmatterSchema>;
+export type TraeCommandFrontmatter = v.InferOutput<typeof TraeCommandFrontmatterSchema>;
 
 /**
  * Custom command for Trae.

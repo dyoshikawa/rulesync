@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_DIR, AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
 import { CLINE_RULES_GLOBAL_DIR_PATH, CLINERULES_DIR } from "../../constants/cline-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -10,6 +8,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -34,7 +33,7 @@ import {
  *   Cline v4.1.26 (cline/cline#14605) the rule toggle writes this flag into the
  *   rule file itself instead of keeping it only in extension state.
  *
- * Rules without frontmatter are always active. Uses `z.looseObject()` so
+ * Rules without frontmatter are always active. Uses `v.looseObject()` so
  * forward-compatible fields added upstream are preserved on round-trip: every
  * key other than `paths` / `alwaysApply` / `description` is carried in the
  * rulesync `cline:` section.
@@ -42,13 +41,13 @@ import {
  * @see https://docs.cline.bot/customization/cline-rules
  * @see https://github.com/cline/cline/blob/main/sdk/packages/core/src/extensions/config/user-instruction-config-loader.ts
  */
-export const ClineRuleFrontmatterSchema = z.looseObject({
-  paths: z.optional(z.union([z.array(z.string()), z.string()])),
-  alwaysApply: z.optional(z.boolean()),
-  description: z.optional(z.string()),
+export const ClineRuleFrontmatterSchema = v.looseObject({
+  paths: v.optional(v.union([v.array(v.string()), v.string()])),
+  alwaysApply: v.optional(v.boolean()),
+  description: v.optional(v.string()),
 });
 
-export type ClineRuleFrontmatter = z.infer<typeof ClineRuleFrontmatterSchema>;
+export type ClineRuleFrontmatter = v.InferOutput<typeof ClineRuleFrontmatterSchema>;
 
 // The rule frontmatter fields Cline type-checks besides the canonical ones. A
 // value of the wrong type makes Cline reject the whole rule file ("Frontmatter
@@ -173,7 +172,7 @@ export class ClineRule extends ToolRule {
     if (isNonRootParams(params)) {
       const { frontmatter, body, ...rest } = params;
       if (rest.validate !== false) {
-        const result = ClineRuleFrontmatterSchema.safeParse(frontmatter);
+        const result = v.safeParse(ClineRuleFrontmatterSchema, frontmatter);
         if (!result.success) {
           throw new Error(
             `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -389,7 +388,7 @@ export class ClineRule extends ToolRule {
       return { success: true, error: null };
     }
 
-    const result = ClineRuleFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(ClineRuleFrontmatterSchema, this.frontmatter);
     if (!result.success) {
       return { success: false, error: new Error(formatError(result.error)) };
     }
@@ -470,7 +469,7 @@ export class ClineRule extends ToolRule {
 
     let parsedFrontmatter: ClineRuleFrontmatter;
     if (validate) {
-      const result = ClineRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ClineRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
       }

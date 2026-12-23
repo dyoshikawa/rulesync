@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { ZCODE_COMMANDS_DIR_PATH } from "../../constants/zcode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
@@ -17,13 +16,13 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  *
  * @see https://zcode.z.ai/en/docs/commands
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const ZcodeCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const ZcodeCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type ZcodeCommandFrontmatter = z.infer<typeof ZcodeCommandFrontmatterSchema>;
+export type ZcodeCommandFrontmatter = v.InferOutput<typeof ZcodeCommandFrontmatterSchema>;
 
 export class ZcodeCommand extends FrontmatterMarkdownToolCommand<ZcodeCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {

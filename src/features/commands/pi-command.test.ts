@@ -6,6 +6,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { PiCommand, PiCommandFrontmatterSchema } from "./pi-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -398,12 +399,12 @@ Body`,
 
   describe("PiCommandFrontmatterSchema", () => {
     it("should accept empty frontmatter", () => {
-      const result = PiCommandFrontmatterSchema.safeParse({});
+      const result = v.safeParse(PiCommandFrontmatterSchema, {});
       expect(result.success).toBe(true);
     });
 
     it("should accept description and argument-hint", () => {
-      const result = PiCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(PiCommandFrontmatterSchema, {
         description: "Desc",
         "argument-hint": "[a]",
       });
@@ -411,7 +412,7 @@ Body`,
     });
 
     it("should accept unknown keys via looseObject", () => {
-      const result = PiCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(PiCommandFrontmatterSchema, {
         description: "Desc",
         customField: "value",
       });
@@ -419,7 +420,7 @@ Body`,
     });
 
     it("should reject non-string description", () => {
-      const result = PiCommandFrontmatterSchema.safeParse({ description: 42 });
+      const result = v.safeParse(PiCommandFrontmatterSchema, { description: 42 });
       expect(result.success).toBe(false);
     });
   });

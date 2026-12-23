@@ -1,10 +1,9 @@
 import { basename, extname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CLAUDECODE_COMMANDS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeArgumentHintSchema } from "../shared/claudecode-argument-hint.js";
 import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { warnOnClaudecodeReservedName } from "../shared/claudecode-reserved-names.js";
@@ -15,20 +14,20 @@ import type {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const ClaudecodeCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+// looseObject preserves unknown keys during parsing
+export const ClaudecodeCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // Removes the listed tools from the model while the command is active.
   // Accepts the space/comma-separated string form or a YAML list, mirroring `allowed-tools`.
-  "disallowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "disallowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // A YAML list (the unquoted `[issue-number]` form) is joined back into the string form.
-  "argument-hint": z.optional(ClaudecodeArgumentHintSchema),
-  model: z.optional(z.string()),
-  "disable-model-invocation": z.optional(z.boolean()),
+  "argument-hint": v.optional(ClaudecodeArgumentHintSchema),
+  model: v.optional(v.string()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type ClaudecodeCommandFrontmatter = z.infer<typeof ClaudecodeCommandFrontmatterSchema>;
+export type ClaudecodeCommandFrontmatter = v.InferOutput<typeof ClaudecodeCommandFrontmatterSchema>;
 
 export class ClaudecodeCommand extends FrontmatterMarkdownToolCommand<ClaudecodeCommandFrontmatter> {
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolCommandSettablePaths {

@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import * as v from "../utils/valibot.js";
 
 /**
  * Response languages the root `language` key of `rulesync.jsonc` accepts.
@@ -21,8 +21,8 @@ export const LANGUAGE_CODES = [
   "ru",
 ] as const;
 
-export const LanguageSchema = z.enum(LANGUAGE_CODES);
-export type Language = z.infer<typeof LanguageSchema>;
+export const LanguageSchema = v.picklist(LANGUAGE_CODES);
+export type Language = v.InferOutput<typeof LanguageSchema>;
 
 type LanguageDisplay = {
   /** English name used in the prompt appended to generated rule files. */

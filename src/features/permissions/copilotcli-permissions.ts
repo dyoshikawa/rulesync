@@ -1,8 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_DIR,
   COPILOTCLI_PROJECT_SETTINGS_DIR_PATH,
@@ -24,6 +22,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -98,7 +97,7 @@ const DISABLED_SKILLS_KEY = "disabledSkills";
 const SUBAGENTS_KEY = "subagents";
 const DISABLED_SUBAGENTS_KEY = "disabledSubagents";
 
-const StringListSchema = z.array(z.string());
+const StringListSchema = v.array(v.string());
 
 const PROXY_KEY = "proxy";
 const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
@@ -110,14 +109,14 @@ const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
  * failing the whole import. A leaf is written only when authored, so a value
  * set through `/sandbox` survives unless the override states that same leaf.
  */
-const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: z.ZodMiniType }[] = [
-  { path: ["enabled"], schema: z.boolean() },
-  { path: ["allowBypass"], schema: z.boolean() },
-  { path: ["auth", "git"], schema: z.boolean() },
-  { path: ["auth", "gh"], schema: z.boolean() },
+const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: v.GenericSchema }[] = [
+  { path: ["enabled"], schema: v.boolean() },
+  { path: ["allowBypass"], schema: v.boolean() },
+  { path: ["auth", "git"], schema: v.boolean() },
+  { path: ["auth", "gh"], schema: v.boolean() },
   { path: ["credentials", "envVars"], schema: CopilotcliSandboxCredentialEnvVarsSchema },
-  { path: ["userPolicy", "network", "allowOutbound"], schema: z.boolean() },
-  { path: ["userPolicy", "network", "allowLocalNetwork"], schema: z.boolean() },
+  { path: ["userPolicy", "network", "allowOutbound"], schema: v.boolean() },
+  { path: ["userPolicy", "network", "allowLocalNetwork"], schema: v.boolean() },
   { path: ["userPolicy", "network", "proxy"], schema: CopilotcliSandboxProxySchema },
   { path: ["userPolicy", "network", "allowedHosts"], schema: StringListSchema },
   { path: ["userPolicy", "network", "blockedHosts"], schema: StringListSchema },
@@ -126,7 +125,7 @@ const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: z.ZodMiniType 
   { path: ["userPolicy", "filesystem", "readwritePaths"], schema: StringListSchema },
   { path: ["userPolicy", "filesystem", "deniedPaths"], schema: StringListSchema },
   { path: ["userPolicy", "filesystem", "enumeratePaths"], schema: StringListSchema },
-  { path: ["userPolicy", "seatbelt", "keychainAccess"], schema: z.boolean() },
+  { path: ["userPolicy", "seatbelt", "keychainAccess"], schema: v.boolean() },
   { path: ["userPolicy", "seatbelt", "extraMachLookups"], schema: StringListSchema },
 ];
 
@@ -408,7 +407,7 @@ function readSandboxFromSettings(value: unknown): CopilotcliSandbox | undefined 
     if (leaf === undefined || leaf === UNREADABLE_SANDBOX_PATH) {
       continue;
     }
-    const parsed = schema.safeParse(withoutLiteralProxyPassword({ path, leaf }));
+    const parsed = v.safeParse(schema, withoutLiteralProxyPassword({ path, leaf }));
     if (!parsed.success) {
       continue;
     }
@@ -440,7 +439,7 @@ function warnOnUnknownOverrideKeys({
 }
 
 function toStringListOrUndefined(value: unknown): string[] | undefined {
-  const parsed = StringListSchema.safeParse(value);
+  const parsed = v.safeParse(StringListSchema, value);
   return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
 }
 

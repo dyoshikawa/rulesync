@@ -48,7 +48,7 @@ import {
  * extension server's `settings`) written in the tool-scoped `zed.mcpServers`
  * block survive.
  */
-const CANONICAL_MCP_SERVER_KEYS = new Set(Object.keys(McpServerSchema.def.shape));
+const CANONICAL_MCP_SERVER_KEYS = new Set(Object.keys(McpServerSchema.entries));
 
 function passthroughNonCanonicalFields(serverConfig: McpServerConfig): Record<string, unknown> {
   return Object.fromEntries(

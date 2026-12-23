@@ -1,7 +1,6 @@
 import { basename, join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import {
   GOOSE_GLOBAL_DIR,
@@ -21,6 +20,7 @@ import {
   writeFileContent,
 } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import {
   applySharedConfigPatch,
@@ -190,15 +190,15 @@ class GooseCommandConfigFile extends ToolFile {
  *
  * @see https://goose-docs.ai/docs/guides/recipes/recipe-reference/
  */
-const GooseCommandRecipeSchema = z.looseObject({
-  version: z.optional(z.string()),
-  title: z.optional(z.string()),
-  description: z.optional(z.string()),
-  instructions: z.optional(z.string()),
-  prompt: z.optional(z.string()),
+const GooseCommandRecipeSchema = v.looseObject({
+  version: v.optional(v.string()),
+  title: v.optional(v.string()),
+  description: v.optional(v.string()),
+  instructions: v.optional(v.string()),
+  prompt: v.optional(v.string()),
 });
 
-export type GooseCommandRecipe = z.infer<typeof GooseCommandRecipeSchema>;
+export type GooseCommandRecipe = v.InferOutput<typeof GooseCommandRecipeSchema>;
 
 export class GooseCommand extends ToolCommand {
   private readonly recipe: GooseCommandRecipe;
@@ -289,7 +289,7 @@ export class GooseCommand extends ToolCommand {
     }
     // An empty file parses to undefined/null; treat it as an empty recipe.
     const candidate = parsed === undefined || parsed === null ? {} : parsed;
-    const result = GooseCommandRecipeSchema.safeParse(candidate);
+    const result = v.safeParse(GooseCommandRecipeSchema, candidate);
     if (!result.success) {
       throw new Error(`Invalid Goose recipe in ${where}: ${formatError(result.error)}`);
     }

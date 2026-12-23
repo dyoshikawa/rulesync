@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AUGMENTCODE_DIR } from "../../constants/augmentcode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -33,12 +32,12 @@ const DEFAULT_AUGMENTCODE_TYPE = "always_apply";
  *
  * A loose object is used so unknown Augment fields pass through untouched.
  */
-export const AugmentcodeRuleFrontmatterSchema = z.looseObject({
-  type: z.optional(z.string()),
-  description: z.optional(z.string()),
+export const AugmentcodeRuleFrontmatterSchema = v.looseObject({
+  type: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
 
-export type AugmentcodeRuleFrontmatter = z.infer<typeof AugmentcodeRuleFrontmatterSchema>;
+export type AugmentcodeRuleFrontmatter = v.InferOutput<typeof AugmentcodeRuleFrontmatterSchema>;
 
 /**
  * Parameters for creating an AugmentcodeRule instance.
@@ -72,7 +71,7 @@ export class AugmentcodeRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: AugmentcodeRuleParams) {
     if (rest.validate !== false) {
-      const result = AugmentcodeRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -118,7 +117,7 @@ export class AugmentcodeRule extends ToolRule {
 
     let parsedFrontmatter: AugmentcodeRuleFrontmatter;
     if (validate) {
-      const result = AugmentcodeRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, frontmatter);
       if (result.success) {
         parsedFrontmatter = result.data;
       } else {
@@ -221,7 +220,7 @@ export class AugmentcodeRule extends ToolRule {
   }
 
   validate(): ValidationResult {
-    const result = AugmentcodeRuleFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(AugmentcodeRuleFrontmatterSchema, this.frontmatter);
     if (!result.success) {
       return { success: false, error: new Error(formatError(result.error)) };
     }

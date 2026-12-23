@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { CODEBUDDY_COMMANDS_DIR_PATH } from "../../constants/codebuddy-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
@@ -17,13 +16,13 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  *
  * @see https://www.codebuddy.ai/docs/cli/slash-commands
  */
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const CodebuddyCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const CodebuddyCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type CodebuddyCommandFrontmatter = z.infer<typeof CodebuddyCommandFrontmatterSchema>;
+export type CodebuddyCommandFrontmatter = v.InferOutput<typeof CodebuddyCommandFrontmatterSchema>;
 
 export class CodebuddyCommand extends FrontmatterMarkdownToolCommand<CodebuddyCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { ClineRule, ClineRuleFrontmatterSchema } from "./cline-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -830,7 +831,7 @@ alwaysApply: true
         alwaysApply: true,
       };
 
-      const result = ClineRuleFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(ClineRuleFrontmatterSchema, validFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -841,25 +842,25 @@ alwaysApply: true
     });
 
     it("should accept empty frontmatter (all fields optional)", () => {
-      const result = ClineRuleFrontmatterSchema.safeParse({});
+      const result = v.safeParse(ClineRuleFrontmatterSchema, {});
 
       expect(result.success).toBe(true);
     });
 
     it("should accept paths as a single string", () => {
-      const result = ClineRuleFrontmatterSchema.safeParse({ paths: "src/**/*.ts" });
+      const result = v.safeParse(ClineRuleFrontmatterSchema, { paths: "src/**/*.ts" });
 
       expect(result.success).toBe(true);
     });
 
     it("should reject frontmatter with non-string description", () => {
-      const result = ClineRuleFrontmatterSchema.safeParse({ description: 123 });
+      const result = v.safeParse(ClineRuleFrontmatterSchema, { description: 123 });
 
       expect(result.success).toBe(false);
     });
 
     it("should reject frontmatter with non-boolean alwaysApply", () => {
-      const result = ClineRuleFrontmatterSchema.safeParse({ alwaysApply: "yes" });
+      const result = v.safeParse(ClineRuleFrontmatterSchema, { alwaysApply: "yes" });
 
       expect(result.success).toBe(false);
     });
@@ -870,7 +871,7 @@ alwaysApply: true
         category: "test",
       };
 
-      const result = ClineRuleFrontmatterSchema.safeParse(frontmatterWithExtra);
+      const result = v.safeParse(ClineRuleFrontmatterSchema, frontmatterWithExtra);
 
       expect(result.success).toBe(true);
       if (result.success) {

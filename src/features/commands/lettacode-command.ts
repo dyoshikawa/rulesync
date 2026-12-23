@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   LETTACODE_GLOBAL_COMMANDS_DIR_PATH,
   LETTACODE_PROJECT_COMMANDS_DIR_PATH,
@@ -17,6 +15,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -34,14 +33,14 @@ import {
  */
 const LETTACODE_COMMAND_FRONTMATTER_KEYS = ["description", "argument-hint"] as const;
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3),
+// looseObject preserves unknown keys during parsing,
 // so an imported command keeps fields Letta Code ignores.
-const LettacodeCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+const LettacodeCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type LettacodeCommandFrontmatter = z.infer<typeof LettacodeCommandFrontmatterSchema>;
+export type LettacodeCommandFrontmatter = v.InferOutput<typeof LettacodeCommandFrontmatterSchema>;
 
 export type LettacodeCommandParams = {
   frontmatter: LettacodeCommandFrontmatter;
@@ -97,7 +96,7 @@ export class LettacodeCommand extends ToolCommand {
 
   constructor({ frontmatter, body, ...rest }: LettacodeCommandParams) {
     if (rest.validate) {
-      const result = LettacodeCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(LettacodeCommandFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -245,7 +244,7 @@ export class LettacodeCommand extends ToolCommand {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = LettacodeCommandFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(LettacodeCommandFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { CopilotcliSkill, CopilotcliSkillFrontmatterSchema } from "./copilotcli-skill.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 
@@ -95,7 +96,7 @@ describe("CopilotcliSkill", () => {
 
   describe("schema", () => {
     it("should accept frontmatter with license", () => {
-      const result = CopilotcliSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(CopilotcliSkillFrontmatterSchema, {
         name: "skill-name",
         description: "Skill description",
         license: "Apache-2.0",
@@ -105,7 +106,10 @@ describe("CopilotcliSkill", () => {
     });
 
     it("should reject invalid frontmatter", () => {
-      const result = CopilotcliSkillFrontmatterSchema.safeParse({ name: 123, description: true });
+      const result = v.safeParse(CopilotcliSkillFrontmatterSchema, {
+        name: 123,
+        description: true,
+      });
 
       expect(result.success).toBe(false);
     });

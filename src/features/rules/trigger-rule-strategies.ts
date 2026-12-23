@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import * as v from "../../utils/valibot.js";
 
 /**
  * Frontmatter schema shared by the rule formats that activate a rule through a
@@ -6,21 +6,21 @@ import { z } from "zod/mini";
  * the four documented activation modes, but the schema stays loose (and accepts
  * any string) for forward compatibility.
  */
-export const TriggerRuleFrontmatterSchema = z.looseObject({
-  trigger: z.optional(
-    z.union([
-      z.literal("always_on"),
-      z.literal("glob"),
-      z.literal("manual"),
-      z.literal("model_decision"),
-      z.string(), // accepts any string for forward compatibility
+export const TriggerRuleFrontmatterSchema = v.looseObject({
+  trigger: v.optional(
+    v.union([
+      v.literal("always_on"),
+      v.literal("glob"),
+      v.literal("manual"),
+      v.literal("model_decision"),
+      v.string(), // accepts any string for forward compatibility
     ]),
   ),
-  globs: z.optional(z.string()),
-  description: z.optional(z.string()),
+  globs: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
 
-export type TriggerRuleFrontmatter = z.infer<typeof TriggerRuleFrontmatterSchema>;
+export type TriggerRuleFrontmatter = v.InferOutput<typeof TriggerRuleFrontmatterSchema>;
 
 // --- Helper Functions for Globs Conversion ---
 

@@ -976,7 +976,7 @@ describe("AntigravityCliPermissions", () => {
       const json = loaded.toRulesyncPermissions().getJson() as {
         "antigravity-cli"?: Record<string, unknown>;
       };
-      // Both keys are `z.enum` in the override schema, so an unrecognized value
+      // Both keys are `v.picklist` in the override schema, so an unrecognized value
       // carried through would fail validation of the whole permissions file.
       expect(json["antigravity-cli"]).toEqual({ enableTerminalSandbox: true });
       // A preset rulesync does not know about yet must be visible, not silently

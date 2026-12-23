@@ -34,6 +34,7 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { isStricterAction } from "./single-action-collapse.js";
 
 export type RulesyncPermissionsParams = RulesyncFileParams;
@@ -292,7 +293,7 @@ export class RulesyncPermissions extends RulesyncFile {
         }),
       };
     }
-    const result = RulesyncPermissionsFileSchema.safeParse(this.json);
+    const result = v.safeParse(RulesyncPermissionsFileSchema, this.json);
     if (!result.success) {
       return { success: false, error: result.error };
     }
@@ -420,11 +421,7 @@ export class RulesyncPermissions extends RulesyncFile {
     logger?: Logger;
   }): Record<string, unknown> {
     const blockKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
-    if (
-      IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS.has(toolTarget) ||
-      !isRecord(imported) ||
-      !isRecord(imported.permission)
-    ) {
+    if (!isRecord(imported) || !isRecord(imported.permission)) {
       return document;
     }
     const importedBlockPermission = blockPermissionOf({ json: imported, blockKey });
@@ -440,6 +437,8 @@ export class RulesyncPermissions extends RulesyncFile {
       const key = categoryScope(category).overrideKey;
       if (rules === undefined || Object.hasOwn(importedBlockPermission, key)) continue;
       const inBlock = asPatternRules(blockPermission[key]) !== undefined;
+      // An alias keeps restrictions on unscoped categories but never writes the shared block.
+      if (inBlock && IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS.has(toolTarget)) continue;
       const targetKey = inBlock ? key : category;
       const label = inBlock ? `${blockKey}.permission.${key}` : category;
       const patterns = putBackRestrictions({
@@ -612,6 +611,8 @@ export class RulesyncPermissions extends RulesyncFile {
  */
 const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new Set<ToolTarget>([
   "qodercn",
+  // Same for `rovo`: it shares the `rovodev` block but imports `~/.rovo/`.
+  "rovo",
 ]);
 
 /** Report the override keys a shared-block import did not bring in. */
@@ -1751,4 +1752,7 @@ export const PERMISSION_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>
   // Qoder CN writes Qoder's settings shape (and the same project file), so it
   // reads the `qoder` block.
   qodercn: "qoder",
+  // Rovo CLI writes Rovo Dev's `toolPermissions` block, so it reads the
+  // `rovodev` block.
+  rovo: "rovodev",
 };

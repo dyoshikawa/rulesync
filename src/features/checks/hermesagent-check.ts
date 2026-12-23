@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   HERMESAGENT_CHECKS_PLUGIN_DIR_PATH,
   HERMESAGENT_CHECKS_PLUGIN_INIT_PATH,
@@ -15,6 +13,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { hasWindowsFoldableName } from "../../utils/remote-name.js";
+import * as v from "../../utils/valibot.js";
 import { slugifyCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 import {
@@ -25,15 +24,15 @@ import {
   ToolCheckSettablePaths,
 } from "./tool-check.js";
 
-const HermesCheckSpecSchema = z.object({
-  slug: z.string(),
-  description: z.optional(z.string()),
-  severity: z.optional(z.enum(["low", "medium", "high", "critical"])),
-  tools: z.optional(z.array(z.string())),
-  body: z.string(),
+const HermesCheckSpecSchema = v.object({
+  slug: v.string(),
+  description: v.optional(v.string()),
+  severity: v.optional(v.picklist(["low", "medium", "high", "critical"])),
+  tools: v.optional(v.array(v.string())),
+  body: v.string(),
 });
 
-type HermesCheckSpec = z.infer<typeof HermesCheckSpecSchema>;
+type HermesCheckSpec = v.InferOutput<typeof HermesCheckSpecSchema>;
 
 function getPluginManifestContent(): string {
   return [
@@ -135,7 +134,7 @@ export class HermesagentCheck extends ToolCheck {
     const frontmatter = rulesyncCheck.getFrontmatter();
     const slug = basename(rulesyncCheck.getRelativeFilePath(), ".md");
     const hermesSection = this.filterToolSpecificSection(frontmatter.hermesagent ?? {}, ["slug"]);
-    const specResult = HermesCheckSpecSchema.safeParse({
+    const specResult = v.safeParse(HermesCheckSpecSchema, {
       slug,
       description: frontmatter.description,
       severity: frontmatter.severity,
@@ -221,7 +220,7 @@ export class HermesagentCheck extends ToolCheck {
 
   validate(): ValidationResult {
     try {
-      const result = HermesCheckSpecSchema.safeParse(JSON.parse(this.fileContent));
+      const result = v.safeParse(HermesCheckSpecSchema, JSON.parse(this.fileContent));
       return result.success
         ? { success: true, error: null }
         : { success: false, error: result.error };
@@ -265,7 +264,7 @@ export class HermesagentCheck extends ToolCheck {
   }
 
   toRulesyncCheck(): RulesyncCheck {
-    const spec: HermesCheckSpec = HermesCheckSpecSchema.parse(JSON.parse(this.fileContent));
+    const spec: HermesCheckSpec = v.parse(HermesCheckSpecSchema, JSON.parse(this.fileContent));
     return new RulesyncCheck({
       outputRoot: ".",
       relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,

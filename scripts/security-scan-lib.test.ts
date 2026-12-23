@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { setupTestDirectory } from "../src/test-utils/test-directories.js";
+import * as v from "../src/utils/valibot.js";
 import type { OpenRouterClient, SecurityScanResult } from "./security-scan-lib.js";
 import {
   SecurityScanResultSchema,
@@ -131,7 +132,7 @@ describe("SecurityScanResultSchema", () => {
       ],
       summary: "Found 1 vulnerability",
     };
-    const result = SecurityScanResultSchema.parse(input);
+    const result = v.parse(SecurityScanResultSchema, input);
     expect(result).toEqual(input);
   });
 
@@ -140,7 +141,7 @@ describe("SecurityScanResultSchema", () => {
       vulnerabilities: [],
       summary: "No vulnerabilities found",
     };
-    const result = SecurityScanResultSchema.parse(input);
+    const result = v.parse(SecurityScanResultSchema, input);
     expect(result).toEqual(input);
   });
 
@@ -156,7 +157,7 @@ describe("SecurityScanResultSchema", () => {
       ],
       summary: "Found 1 vulnerability",
     };
-    const result = SecurityScanResultSchema.parse(input);
+    const result = v.parse(SecurityScanResultSchema, input);
     expect(result).toEqual(input);
   });
 
@@ -172,7 +173,7 @@ describe("SecurityScanResultSchema", () => {
       ],
       summary: "Test",
     };
-    expect(() => SecurityScanResultSchema.parse(input)).toThrow();
+    expect(() => v.parse(SecurityScanResultSchema, input)).toThrow();
   });
 });
 
@@ -526,7 +527,7 @@ describe("runSecurityScan", () => {
     ).rejects.toThrow();
   });
 
-  it("should throw when response fails Zod validation", async () => {
+  it("should throw when response fails validation", async () => {
     const mockClient: OpenRouterClient = {
       chat: {
         send: vi.fn().mockResolvedValue({

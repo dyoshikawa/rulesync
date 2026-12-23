@@ -1,6 +1,5 @@
-import { nonnegative, positive, z } from "zod/mini";
-
 import { invertRecord } from "../utils/own-lookup.js";
+import * as v from "../utils/valibot.js";
 
 /**
  * Control characters that must be stripped from command and matcher fields
@@ -31,10 +30,10 @@ function eventsOf(map: Readonly<Record<string, string>>): readonly HookEvent[] {
  * Used for command and matcher fields that are embedded in generated code.
  */
 const hasControlChars = (val: string): boolean => CONTROL_CHARS.some((char) => val.includes(char));
-export const safeString = z.pipe(
-  z.string(),
-  z.custom<string>(
-    (val) => typeof val === "string" && !hasControlChars(val),
+export const safeString = v.pipe(
+  v.string(),
+  v.check(
+    (value) => !hasControlChars(value),
     "must not contain newline, carriage return, or NUL characters",
   ),
 );
@@ -68,10 +67,10 @@ export type HookType = (typeof HOOK_TYPES)[number];
  * it executes the hook command. The prompt text is written back into JSON,
  * never embedded in generated code, so it is a plain string.
  */
-const HookConfirmOptionSchema = z.looseObject({
-  id: z.string(),
-  label: z.string(),
-  run: z.boolean(),
+const HookConfirmOptionSchema = v.looseObject({
+  id: v.string(),
+  label: v.string(),
+  run: v.boolean(),
 });
 
 /**
@@ -83,30 +82,30 @@ const HookConfirmOptionSchema = z.looseObject({
  * the only consumer, and it owns the shape.
  * https://kiro.dev/docs/hooks/
  */
-export const HookConfirmSchema = z.looseObject({
-  question: z.string(),
-  options: z.array(HookConfirmOptionSchema),
-  confirmCommand: z.optional(safeString),
+export const HookConfirmSchema = v.looseObject({
+  question: v.string(),
+  options: v.array(HookConfirmOptionSchema),
+  confirmCommand: v.optional(safeString),
 });
 
-export type HookConfirm = z.infer<typeof HookConfirmSchema>;
+export type HookConfirm = v.InferOutput<typeof HookConfirmSchema>;
 
 /**
  * Canonical hook definition.
  * Used in .rulesync/hooks.jsonc and mapped to tool-specific formats.
  */
-export const HookDefinitionSchema = z.looseObject({
-  command: z.optional(safeString),
-  type: z.optional(z.enum(HOOK_TYPES)),
+export const HookDefinitionSchema = v.looseObject({
+  command: v.optional(safeString),
+  type: v.optional(v.picklist(HOOK_TYPES)),
   // Qwen Code: target URL for `http` hooks (the hook POSTs JSON to this URL).
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
-  url: z.optional(safeString),
-  timeout: z.optional(z.number()),
+  url: v.optional(safeString),
+  timeout: v.optional(v.number()),
   // Kiro CLI caches successful hook results for this many seconds. Zero
   // disables caching; AgentSpawn hooks ignore the setting upstream.
   // https://kiro.dev/docs/cli/hooks/
-  cacheTtl: z.optional(z.number().check(nonnegative())),
-  matcher: z.optional(safeString),
+  cacheTtl: v.optional(v.pipe(v.number(), v.minValue(0))),
+  matcher: v.optional(safeString),
   // Kiro IDE: whether the hook is active. Kiro writes `enabled` on every hook
   // entry and defaults it to `true`; without a canonical home, importing a
   // deliberately disabled hook and regenerating would silently switch it back
@@ -114,27 +113,27 @@ export const HookDefinitionSchema = z.looseObject({
   // Cortex Code, Zero and Qwen Code read and write it; other targets warn and
   // emit the hook as active.
   // https://kiro.dev/docs/hooks/
-  enabled: z.optional(z.boolean()),
+  enabled: v.optional(v.boolean()),
   // Kiro: a confirmation prompt (`question` + `options[{ id, label, run }]`,
   // optionally driven at run time by a nested `confirmCommand`) shown before a
   // `Stop`-trigger command hook runs. Forwarded verbatim by the standalone
   // Kiro hooks emitter and round-tripped on import; no other target has an
   // equivalent.
   // https://kiro.dev/docs/hooks/
-  confirm: z.optional(HookConfirmSchema),
-  prompt: z.optional(safeString),
-  loop_limit: z.optional(z.nullable(z.number())),
-  name: z.optional(safeString),
-  description: z.optional(safeString),
+  confirm: v.optional(HookConfirmSchema),
+  prompt: v.optional(safeString),
+  loop_limit: v.optional(v.nullable(v.number())),
+  name: v.optional(safeString),
+  description: v.optional(safeString),
   // Cursor: when true, a hook failure (crash, timeout, invalid JSON) blocks the
   // action instead of allowing it through. https://cursor.com/docs/hooks
-  failClosed: z.optional(z.boolean()),
+  failClosed: v.optional(v.boolean()),
   // Factory Droid: an extra regex filter applied to the shell command string of
   // an `Execute` matcher group, e.g. `"^git "`. It belongs to the matcher group
   // rather than to a single hook, but is stored per definition so it survives
   // the canonical, flat list of definitions.
   // https://docs.factory.com/harness/hooks
-  commandRegex: z.optional(safeString),
+  commandRegex: v.optional(safeString),
   // Qwen Code, Tabnine and Qoder: when true, the hooks within this matcher
   // group run sequentially instead of in parallel (the default). Stored
   // per-definition so it can be round-tripped through the canonical, flat list
@@ -142,67 +141,67 @@ export const HookDefinitionSchema = z.looseObject({
   // asks for it.
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
   // https://docs.qoder.com/cli/hooks-reference
-  sequential: z.optional(z.boolean()),
+  sequential: v.optional(v.boolean()),
   // Qwen Code per-hook fields (PR https://github.com/QwenLM/qwen-code/pull/2827).
   // Command hooks: `async` runs the command in the background without blocking
   // (Qoder also has a matcher-group `async`, which carries it for its other
   // hook types and which a command hook's own `async` overrides);
   // `env` supplies extra environment variables to the subprocess; `shell`
   // selects the interpreter (`"bash"` | `"powershell"`).
-  async: z.optional(z.boolean()),
+  async: v.optional(v.boolean()),
   // Map/string values use `safeString` so control characters (newline/CR/NUL)
   // can't ride into a generated shell env var or HTTP header (header-splitting
   // shape), consistent with how `command`/`url` are guarded.
-  env: z.optional(z.record(z.string(), safeString)),
+  env: v.optional(v.record(v.string(), safeString)),
   // Only Claude Code and Qwen Code expose an interpreter selector, and both
   // restrict it to the same two values, so the field is a closed enum.
   // https://code.claude.com/docs/en/hooks
-  shell: z.optional(z.enum(["bash", "powershell"])),
+  shell: v.optional(v.picklist(["bash", "powershell"])),
   // `statusMessage` is the progress text shown while the hook runs; Qwen Code
   // accepts it on both command and http hooks.
-  statusMessage: z.optional(safeString),
+  statusMessage: v.optional(safeString),
   // HTTP hooks: `headers` sets request headers (with `${VAR}` interpolation);
   // `allowedEnvVars` whitelists the env vars usable in URL/headers; `once`
   // limits execution to a single invocation per event per session.
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
-  headers: z.optional(z.record(z.string(), safeString)),
-  allowedEnvVars: z.optional(z.array(z.string())),
-  once: z.optional(z.boolean()),
+  headers: v.optional(v.record(v.string(), safeString)),
+  allowedEnvVars: v.optional(v.array(v.string())),
+  once: v.optional(v.boolean()),
   // Claude Code `mcp_tool` hooks: `server` names a configured MCP server,
   // `tool` the tool to call on it, and `input` the (arbitrary JSON) arguments
   // passed to the tool, whose string values support `${path}` substitution.
   // https://code.claude.com/docs/en/hooks
-  server: z.optional(safeString),
-  tool: z.optional(safeString),
-  input: z.optional(z.looseObject({})),
+  server: v.optional(safeString),
+  tool: v.optional(safeString),
+  input: v.optional(v.looseObject({})),
   // Claude Code `prompt` and `agent` hooks: the model used for evaluation
   // (defaults to a fast model when omitted). Also forwarded to Qwen Code
   // prompt hooks. On JetBrains Junie `model` hooks (`ModelResolve` only) it is
   // the model ID the hook selects for the workflow phase.
-  model: z.optional(safeString),
+  model: v.optional(safeString),
   // JetBrains Junie `model` hooks: the reasoning effort wire ID selected
   // alongside `model` (e.g. `low`, `medium`, `high`, `xhigh`, `max`). Junie
   // documents the values only by example, so any string is accepted.
   // https://junie.jetbrains.com/docs/junie-cli-hooks.html
-  effort: z.optional(safeString),
+  effort: v.optional(safeString),
   // Qoder `agent` hooks: the tool allow-list of the verifier sub-agent (all
   // hook-safe tools when omitted) and its turn limit (50 upstream). A turn
   // count is a positive integer, so anything else is refused at parse time
   // rather than written into a config Qoder would reject.
   // https://docs.qoder.com/cli/hooks
-  tools: z.optional(z.array(safeString)),
-  maxTurns: z.optional(z.int().check(positive())),
+  tools: v.optional(v.array(safeString)),
+  maxTurns: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
   // AugmentCode command hooks: extra argv appended to `command` by the runner,
   // so a hook can pass arguments without quoting them into the command string.
   // Accepted by the shipped CLI's validator (`@augmentcode/auggie` 0.33.0),
   // though the docs page does not list it.
-  args: z.optional(z.array(safeString)),
+  args: v.optional(v.array(safeString)),
   // AugmentCode matcher-group options selecting what the runner puts in the
   // JSON payload the hook script receives (`includeConversationData`,
   // `includeMCPMetadata`, `includeUserContext`). Group-level upstream; stored
   // per definition here, like `sequential`, since the canonical model is a flat
   // list. https://docs.augmentcode.com/cli/hooks
-  metadata: z.optional(z.looseObject({})),
+  metadata: v.optional(v.looseObject({})),
   // Snowflake Cortex Code command hooks: a "remote hook" fetches the script
   // from a Git repository instead of the local tree — `source.source` is the
   // `github:<org>/<repo>/<path>` locator and `source.ref` the branch or commit.
@@ -210,10 +209,10 @@ export const HookDefinitionSchema = z.looseObject({
   // under, so dropping this object would leave a bare interpreter with nothing
   // to execute. Only Cortex Code documents the field.
   // https://docs.snowflake.com/en/user-guide/cortex-code/extensibility#remote-hooks
-  source: z.optional(
-    z.looseObject({
+  source: v.optional(
+    v.looseObject({
       source: safeString,
-      ref: z.optional(safeString),
+      ref: v.optional(safeString),
     }),
   ),
   // Claude Code tool events (PreToolUse/PostToolUse/PostToolUseFailure/
@@ -222,41 +221,41 @@ export const HookDefinitionSchema = z.looseObject({
   // permission rules (e.g. `"Bash(rm *)"`). Claude Code has no combining
   // (`&&`/`||`/list) syntax, so it round-trips as an opaque string.
   // https://code.claude.com/docs/en/hooks
-  if: z.optional(safeString),
+  if: v.optional(safeString),
   // Codex CLI command hooks: a Windows-only override for `command`, so one hook
   // set can be cross-platform. Added in Codex CLI 0.131.0 (PR #22159); spelled
   // `command_windows` in the inline TOML `[hooks]` form and `commandWindows` in
   // `.codex/hooks.json`, which is the file rulesync writes.
   // https://learn.chatgpt.com/docs/hooks
-  commandWindows: z.optional(safeString),
+  commandWindows: v.optional(safeString),
   // Codex CLI command hooks: the token threshold above which Codex writes the
   // hook's additional context to a file and passes the path instead of the
   // text itself. Defaults to 2500 upstream. Constrained to a non-negative
   // integer because a token count is one: a fractional or negative value would
   // be emitted verbatim and could make Codex reject the whole hooks file.
   // https://learn.chatgpt.com/docs/hooks
-  additionalContextLimit: z.optional(z.int().check(nonnegative())),
+  additionalContextLimit: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
   // Claude Code command hooks: `asyncRewake` runs the hook in the background
   // and wakes Claude on exit code 2 (it implies `async`).
   // https://code.claude.com/docs/en/hooks
-  asyncRewake: z.optional(z.boolean()),
+  asyncRewake: v.optional(v.boolean()),
   // Qoder command hooks paired with `asyncRewake`: `rewakeMessage` overrides
   // the prefix of the system message injected when the hook exits with code 2,
   // and `rewakeSummary` overrides the one-line summary shown to the user and
   // the model (Qoder caps it at 300 characters).
   // https://docs.qoder.com/en/cli/hooks
-  rewakeMessage: z.optional(safeString),
-  rewakeSummary: z.optional(safeString),
+  rewakeMessage: v.optional(safeString),
+  rewakeSummary: v.optional(safeString),
   // Claude Code: feed a blocking hook's rejection reason back to the model and
   // continue the turn instead of ending it. Added for `PostToolUse` in 2.1.139.
   // https://code.claude.com/docs/en/hooks
-  continueOnBlock: z.optional(z.boolean()),
+  continueOnBlock: v.optional(v.boolean()),
   // JetBrains Junie: when true, a hook's non-empty stdout must be a JSON
   // object; anything else counts as a hook failure (which `blockOnError` /
   // `failClosed` then turns into a block on synchronous PreToolUse and Stop
   // hooks). Defaults to false upstream.
   // https://junie.jetbrains.com/docs/junie-cli-hooks.html
-  strictJsonOutput: z.optional(z.boolean()),
+  strictJsonOutput: v.optional(v.boolean()),
   // JetBrains Junie matcher-entry fields: `id` is an optional identifier of
   // the entry, and `when` an object of conditions (`phase`, `scope`, `agent`,
   // `subagent`, `provider`, `sessionMode`, `hasPlan`, `interactive`) that must
@@ -265,16 +264,16 @@ export const HookDefinitionSchema = z.looseObject({
   // canonical, flat list of definitions. `when` is kept opaque: Junie owns its
   // shape and validates it.
   // https://junie.jetbrains.com/docs/junie-cli-hooks.html
-  id: z.optional(safeString),
-  when: z.optional(z.looseObject({})),
+  id: v.optional(safeString),
+  when: v.optional(v.looseObject({})),
   // Factory Droid PreToolUse hooks: when the hook rewrites an `Execute` command
   // through `updatedInput`, keep the model's `riskLevel` instead of
   // re-assessing it. Defaults to false upstream.
   // https://docs.factory.com/harness/hooks
-  preserveRiskLevel: z.optional(z.boolean()),
+  preserveRiskLevel: v.optional(v.boolean()),
 });
 
-export type HookDefinition = z.infer<typeof HookDefinitionSchema>;
+export type HookDefinition = v.InferOutput<typeof HookDefinitionSchema>;
 
 /**
  * All canonical hook event names.
@@ -1428,7 +1427,7 @@ export const JCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertReco
  */
 export const JCODE_NATIVE_ONLY_HOOK_EVENTS = ["pre_tool_transform", "post_tool_feedback"] as const;
 
-const hooksRecordSchema = z.record(z.string(), z.array(HookDefinitionSchema));
+const hooksRecordSchema = v.record(v.string(), v.array(HookDefinitionSchema));
 
 const HOOK_EVENT_SET: ReadonlySet<string> = new Set(HOOK_EVENTS);
 
@@ -1445,101 +1444,103 @@ export const isHookEvent = (value: string): value is HookEvent => HOOK_EVENT_SET
  * through verbatim (e.g. kiro-ide's IDE-only `PostFileSave`/`PreTaskExec`
  * triggers), which the canonical enum would reject.
  */
-const canonicalHooksRecordSchema = z.record(z.string(), z.array(HookDefinitionSchema)).check(
-  z.refine((record) => Object.keys(record).every((key) => HOOK_EVENT_SET.has(key)), {
-    error: (issue) => {
-      const keys = Object.keys((issue.input as Record<string, unknown>) ?? {});
+const canonicalHooksRecordSchema = v.pipe(
+  v.record(v.string(), v.array(HookDefinitionSchema)),
+  v.check(
+    (record) => Object.keys(record).every((key) => HOOK_EVENT_SET.has(key)),
+    (issue) => {
+      const keys = Object.keys(issue.input);
       const unknown = keys.filter((key) => !HOOK_EVENT_SET.has(key));
       return `unknown hook event name(s): ${unknown.join(", ")}`;
     },
-  }),
+  ),
 );
 
 /**
  * Canonical hooks config (canonical event names in camelCase).
  */
-export const HooksConfigSchema = z.looseObject({
-  version: z.optional(z.number()),
+export const HooksConfigSchema = v.looseObject({
+  version: v.optional(v.number()),
   hooks: canonicalHooksRecordSchema,
-  cursor: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  claudecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  copilot: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  copilotcli: z.optional(
-    z.looseObject({
-      hooks: z.optional(hooksRecordSchema),
+  cursor: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  claudecode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  copilot: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  copilotcli: v.optional(
+    v.looseObject({
+      hooks: v.optional(hooksRecordSchema),
       // Copilot CLI settings switch that disables every hook when true. It
       // lives in `settings.json`, not in the hooks file.
-      disableAllHooks: z.optional(z.boolean()),
+      disableAllHooks: v.optional(v.boolean()),
     }),
   ),
-  opencode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  opencodev1: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  kilo: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  mimocode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  pi: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  omp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  freehand: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  fx: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  openbitfun: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  openhands: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  goose: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  deepagents: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  deepcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  kiro: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  "kiro-cli": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  "kiro-ide": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  devin: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  augmentcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  "antigravity-ide": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  "antigravity-cli": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  hermesagent: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  jcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  junie: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  gitlabduo: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  vibe: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  codewhale: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  reasonix: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  grokbuild: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  "kimi-code": z.optional(
-    z.looseObject({
-      hooks: z.optional(hooksRecordSchema),
+  opencode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  opencodev1: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  kilo: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  mimocode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  pi: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  omp: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  gajaecode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  amp: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  factorydroid: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  freehand: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  fx: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  codexcli: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  openbitfun: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  openhands: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  goose: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  deepagents: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  deepcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  kiro: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  "kiro-cli": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  "kiro-ide": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  devin: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  augmentcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  "antigravity-ide": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  "antigravity-cli": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  hermesagent: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  jcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  junie: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  gitlabduo: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  vibe: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  codewhale: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  reasonix: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  grokbuild: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  "kimi-code": v.optional(
+    v.looseObject({
+      hooks: v.optional(hooksRecordSchema),
       // When false, commands are emitted verbatim instead of being wrapped to
       // `cd` into the directory holding the source `.rulesync/hooks.jsonc`.
-      runFromSourceDirectory: z.optional(z.boolean()),
+      runFromSourceDirectory: v.optional(v.boolean()),
     }),
   ),
-  zcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  zero: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  crush: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  pool: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  bob: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  codebuddy: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  cortexcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  trae: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  commandcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  lettacode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  continue: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  tabnine: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  qwencode: z.optional(
-    z.looseObject({
-      hooks: z.optional(hooksRecordSchema),
+  zcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  zero: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  crush: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  pool: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  bob: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  codebuddy: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  cortexcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  trae: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  commandcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  lettacode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  continue: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  tabnine: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  qwencode: v.optional(
+    v.looseObject({
+      hooks: v.optional(hooksRecordSchema),
       // Qwen Code top-level switch that disables every hook when true.
-      disableAllHooks: z.optional(z.boolean()),
+      disableAllHooks: v.optional(v.boolean()),
       // Qwen Code's persistent per-hook disable list (`hooks.disabled` in
       // settings.json, v0.30.0+): hook names or stable hook keys
       // (`v1:<Event>:<matcher-or-*>:<hash>`). When absent, generate keeps the
       // list already in the file.
       // https://github.com/QwenLM/qwen-code/blob/v0.30.6/docs/users/features/hooks.md#disabling-individual-hooks
-      hooksDisabled: z.optional(z.array(safeString)),
+      hooksDisabled: v.optional(v.array(safeString)),
     }),
   ),
 });
 
-export type HooksConfig = z.infer<typeof HooksConfigSchema>;
+export type HooksConfig = v.InferOutput<typeof HooksConfigSchema>;
 
 /**
  * Map canonical camelCase event names to Claude PascalCase.

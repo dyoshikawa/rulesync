@@ -12,10 +12,7 @@ import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
-import {
-  ROVODEV_CONFIG_SHARED_FILE_KEY,
-  applySharedConfigPatch,
-} from "../shared/shared-config-gateway.js";
+import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { CATCH_ALL_PATTERN, honorAllToolsOnBash } from "./shell-command-categories.js";
 import { failSafeCatchAllAction } from "./single-action-collapse.js";
@@ -205,6 +202,11 @@ type RovodevToolPermissions = {
  * key is preserved, and the file is never deleted.
  */
 export class RovodevPermissions extends ToolPermissions {
+  /** The config directory, in both scopes; Rovo CLI reads `~/.rovo/`. */
+  protected static readonly configDir: string = ROVODEV_DIR;
+  /** The product named in messages. */
+  protected static readonly productName: string = "Rovo Dev";
+
   constructor(params: AiFileParams) {
     super({
       ...params,
@@ -213,8 +215,9 @@ export class RovodevPermissions extends ToolPermissions {
   }
 
   static getSettablePaths(_options?: { global?: boolean }): ToolPermissionsSettablePaths {
+    // The processor roots the path at the home directory in global mode.
     return {
-      relativeDirPath: ROVODEV_DIR,
+      relativeDirPath: this.configDir,
       relativeFilePath: ROVODEV_CONFIG_FILE_NAME,
     };
   }
@@ -224,10 +227,10 @@ export class RovodevPermissions extends ToolPermissions {
     validate = true,
     global = false,
   }: ToolPermissionsFromFileParams): Promise<RovodevPermissions> {
-    const paths = RovodevPermissions.getSettablePaths({ global });
+    const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "";
-    return new RovodevPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -243,7 +246,7 @@ export class RovodevPermissions extends ToolPermissions {
     logger,
     global = false,
   }: ToolPermissionsFromRulesyncPermissionsParams): Promise<RovodevPermissions> {
-    const paths = RovodevPermissions.getSettablePaths({ global });
+    const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     // Read without initializing so a dry-run/check does not create the user's
     // global config.yml as a side effect (mirrors the Warp/Zed adapters).
@@ -254,7 +257,7 @@ export class RovodevPermissions extends ToolPermissions {
       parsed = existingContent.trim() === "" ? {} : loadYaml(existingContent);
     } catch (error) {
       throw new Error(
-        `Failed to parse existing Rovodev config at ${filePath}: ${formatError(error)}`,
+        `Failed to parse existing ${this.productName} config at ${filePath}: ${formatError(error)}`,
         { cause: error },
       );
     }
@@ -264,6 +267,7 @@ export class RovodevPermissions extends ToolPermissions {
     const toolPermissions = convertRulesyncToRovodevToolPermissions({
       config: rulesyncConfig,
       logger,
+      productName: this.productName,
     });
     const resolvedToolPermissions = resolveToolPermissionsBlock({
       existing: config.toolPermissions,
@@ -275,6 +279,7 @@ export class RovodevPermissions extends ToolPermissions {
       ),
       filePath,
       logger,
+      productName: this.productName,
     });
     // `undefined` means the block is not this run's to touch, so a `config.yml`
     // without one does not gain an empty `toolPermissions:`. The write goes
@@ -284,7 +289,7 @@ export class RovodevPermissions extends ToolPermissions {
     const fileContent =
       resolvedToolPermissions !== undefined
         ? applySharedConfigPatch({
-            fileKey: ROVODEV_CONFIG_SHARED_FILE_KEY,
+            fileKey: sharedConfigFileKey(paths),
             feature: "permissions",
             existingContent,
             patch: { toolPermissions: resolvedToolPermissions },
@@ -292,7 +297,7 @@ export class RovodevPermissions extends ToolPermissions {
           })
         : dump(config);
 
-    return new RovodevPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -308,8 +313,9 @@ export class RovodevPermissions extends ToolPermissions {
       const content = this.getFileContent();
       parsed = content.trim() === "" ? {} : loadYaml(content);
     } catch (error) {
+      const { productName } = this.constructor as typeof RovodevPermissions;
       throw new Error(
-        `Failed to parse Rovodev permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
+        `Failed to parse ${productName} permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
         { cause: error },
       );
     }
@@ -339,10 +345,12 @@ function warnAboutPreservedSandboxOptOut({
   existingToolPermissions,
   filePath,
   logger,
+  productName,
 }: {
   existingToolPermissions: Record<string, unknown>;
   filePath: string;
   logger?: Logger;
+  productName: string;
 }): void {
   const existingBash = existingToolPermissions.bash;
   if (!isRecord(existingBash) || existingBash.runInSandbox !== false) {
@@ -350,7 +358,7 @@ function warnAboutPreservedSandboxOptOut({
   }
   logger?.warn(
     `${filePath}: keeping toolPermissions.bash.runInSandbox: false — rulesync does not manage ` +
-      `that key, so regenerating does not restore Rovo Dev's sandbox for bash commands.`,
+      `that key, so regenerating does not restore ${productName}'s sandbox for bash commands.`,
   );
 }
 
@@ -366,17 +374,19 @@ function resolveToolPermissionsBlock({
   sourceStatesRules,
   filePath,
   logger,
+  productName,
 }: {
   existing: unknown;
   generated: RovodevToolPermissions;
   sourceStatesRules: boolean;
   filePath: string;
   logger?: Logger;
+  productName: string;
 }): Record<string, unknown> | undefined {
   const existingToolPermissions = isRecord(existing) ? { ...existing } : {};
 
   // Before any of the return paths below, all of which carry the key through.
-  warnAboutPreservedSandboxOptOut({ existingToolPermissions, filePath, logger });
+  warnAboutPreservedSandboxOptOut({ existingToolPermissions, filePath, logger, productName });
 
   if (Object.keys(generated).length === 0 && sourceStatesRules) {
     if (!isRecord(existing)) {
@@ -390,7 +400,7 @@ function resolveToolPermissionsBlock({
     // of the ownership is safe to apply with nothing to replace it with.
     const strippedKeys = stripPermissiveOwnedValues(existingToolPermissions);
     logger?.warn(
-      `Rovo Dev permissions: the rulesync source produced no rule Rovo Dev can express, so the ` +
+      `${productName} permissions: the rulesync source produced no rule ${productName} can express, so the ` +
         `toolPermissions block in ${filePath} keeps its current levels` +
         (strippedKeys.length > 0
           ? `, minus the grants ${strippedKeys.map((key) => `"${key}"`).join(", ")}.`
@@ -418,6 +428,7 @@ function resolveToolPermissionsBlock({
     generated,
     filePath,
     logger,
+    productName,
   });
 
   // Every key rulesync manages is owned, so drop whatever a previous run left
@@ -473,6 +484,7 @@ function warnAboutDroppedOwnedKeys({
   generated,
   filePath,
   logger,
+  productName,
 }: {
   existingToolPermissions: Record<string, unknown>;
   existingTools: Record<string, unknown>;
@@ -480,6 +492,7 @@ function warnAboutDroppedOwnedKeys({
   generated: RovodevToolPermissions;
   filePath: string;
   logger?: Logger;
+  productName: string;
 }): void {
   const newTools = generated.tools ?? {};
   const newBash = generated.bash ?? {};
@@ -502,7 +515,7 @@ function warnAboutDroppedOwnedKeys({
   ];
   if (droppedKeys.length > 0) {
     logger?.warn(
-      `Rovo Dev permissions: removing ${droppedKeys.map((key) => `"${key}"`).join(", ")} from ` +
+      `${productName} permissions: removing ${droppedKeys.map((key) => `"${key}"`).join(", ")} from ` +
         `${filePath} because the rulesync source no longer produces them.`,
     );
   }
@@ -591,9 +604,11 @@ function stripPermissiveOwnedValues(toolPermissions: Record<string, unknown>): s
 function convertRulesyncToRovodevToolPermissions({
   config,
   logger,
+  productName,
 }: {
   config: PermissionsConfig;
   logger?: Logger;
+  productName: string;
 }): RovodevToolPermissions {
   const toolPermissions: RovodevToolPermissions = {};
   const allowedExternalPaths: string[] = [];
@@ -603,11 +618,11 @@ function convertRulesyncToRovodevToolPermissions({
   const restrictedToolKeys = new Set<RovodevToolPermissionKey>();
   const deniedToolKeys = new Set<RovodevToolPermissionKey>();
 
-  warnOnEditWriteConflict({ config, logger });
+  warnOnEditWriteConflict({ config, logger, productName });
 
   for (const [category, rules] of Object.entries(honorAllToolsOnBash(config.permission))) {
     if (category === CATCH_ALL_PATTERN) {
-      const toolWideDefault = convertAllToolsRules({ rules, logger });
+      const toolWideDefault = convertAllToolsRules({ rules, logger, productName });
       if (toolWideDefault) {
         toolPermissions.default = toolWideDefault;
       }
@@ -625,7 +640,7 @@ function convertRulesyncToRovodevToolPermissions({
     const toolKeys = lookupOwn({ record: CATEGORY_TO_TOOL_KEYS, key: category });
     if (!toolKeys) {
       logger?.warn(
-        `Rovo Dev permissions have no target for the "${category}" category. Skipping it.`,
+        `${productName} permissions have no target for the "${category}" category. Skipping it.`,
       );
       markSharedToolKeyRestriction({ category, rules, restrictedToolKeys, deniedToolKeys });
       continue;
@@ -644,7 +659,7 @@ function convertRulesyncToRovodevToolPermissions({
     });
     if (catchAll.downgraded) {
       logger?.warn(
-        `Rovo Dev: "${category}" allows "*", but a narrower deny or ask (in it or in the "*" ` +
+        `${productName}: "${category}" allows "*", but a narrower deny or ask (in it or in the "*" ` +
           `category) cannot be expressed by its per-tool levels, so ${toolKeys.join(", ")} are set to "ask" instead of ` +
           `"allow" and will not be auto-approved.`,
       );
@@ -674,7 +689,7 @@ function convertRulesyncToRovodevToolPermissions({
         continue;
       }
       logger?.warn(
-        `Rovo Dev cannot express per-path "${action}" for the "${category}" category (pattern "${pattern}"). Skipping it.`,
+        `${productName} cannot express per-path "${action}" for the "${category}" category (pattern "${pattern}"). Skipping it.`,
       );
       for (const toolKey of toolKeys) {
         restrictedToolKeys.add(toolKey);
@@ -682,7 +697,13 @@ function convertRulesyncToRovodevToolPermissions({
     }
   }
 
-  downgradeRestrictedToolKeys({ toolPermissions, restrictedToolKeys, deniedToolKeys, logger });
+  downgradeRestrictedToolKeys({
+    toolPermissions,
+    restrictedToolKeys,
+    deniedToolKeys,
+    logger,
+    productName,
+  });
 
   if (allowedExternalPaths.length > 0) {
     toolPermissions.allowedExternalPaths = [...new Set(allowedExternalPaths)].toSorted();
@@ -742,11 +763,13 @@ function downgradeRestrictedToolKeys({
   restrictedToolKeys,
   deniedToolKeys,
   logger,
+  productName,
 }: {
   toolPermissions: RovodevToolPermissions;
   restrictedToolKeys: ReadonlySet<RovodevToolPermissionKey>;
   deniedToolKeys: ReadonlySet<RovodevToolPermissionKey>;
   logger?: Logger | undefined;
+  productName: string;
 }): void {
   const downgraded: string[] = [];
   for (const toolKey of restrictedToolKeys) {
@@ -766,7 +789,7 @@ function downgradeRestrictedToolKeys({
   }
   if (downgraded.length > 0) {
     logger?.warn(
-      `Rovo Dev: ${downgraded.join(", ")} ${downgraded.length === 1 ? "is" : "are"} made stricter ` +
+      `${productName}: ${downgraded.join(", ")} ${downgraded.length === 1 ? "is" : "are"} made stricter ` +
         `than "allow" because a category mapping onto ${downgraded.length === 1 ? "it" : "them"} ` +
         `restricts a path the per-tool level cannot express.`,
     );
@@ -783,15 +806,17 @@ function downgradeRestrictedToolKeys({
 function warnOnEditWriteConflict({
   config,
   logger,
+  productName,
 }: {
   config: PermissionsConfig;
   logger?: Logger | undefined;
+  productName: string;
 }): void {
   const editCatchAll = config.permission.edit?.[CATCH_ALL_PATTERN];
   const writeCatchAll = config.permission.write?.[CATCH_ALL_PATTERN];
   if (editCatchAll && writeCatchAll && editCatchAll !== writeCatchAll) {
     logger?.warn(
-      `Rovo Dev maps both "edit" and "write" onto the same file-mutation tools, but they have ` +
+      `${productName} maps both "edit" and "write" onto the same file-mutation tools, but they have ` +
         `conflicting catch-all permissions ("edit": "${editCatchAll}", "write": "${writeCatchAll}"). ` +
         `The stricter of the two ("${strictestAction(editCatchAll, writeCatchAll)}") is used.`,
     );
@@ -808,16 +833,18 @@ function warnOnEditWriteConflict({
 function convertAllToolsRules({
   rules,
   logger,
+  productName,
 }: {
   rules: Record<string, PermissionAction>;
   logger?: Logger | undefined;
+  productName: string;
 }): PermissionAction | undefined {
   for (const pattern of Object.keys(rules)) {
     if (pattern === CATCH_ALL_PATTERN) {
       continue;
     }
     logger?.warn(
-      `Rovo Dev's tool-wide default is a single level, so it cannot express the ` +
+      `${productName}'s tool-wide default is a single level, so it cannot express the ` +
         `pattern "${pattern}" in the "*" category. Skipping it.`,
     );
   }
@@ -826,7 +853,7 @@ function convertAllToolsRules({
   const { action, downgraded } = failSafeCatchAllAction({ rules });
   if (downgraded) {
     logger?.warn(
-      `Rovo Dev: the "*" category allows "*" but restricts narrower patterns the tool-wide ` +
+      `${productName}: the "*" category allows "*" but restricts narrower patterns the tool-wide ` +
         `default cannot express, so toolPermissions.default is set to "ask" instead of "allow".`,
     );
   }

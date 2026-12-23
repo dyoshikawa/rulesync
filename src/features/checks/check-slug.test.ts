@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { z } from "zod/mini";
 
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
+import * as v from "../../utils/valibot.js";
 import { checkStem, parseCheckOverride, slugifyCheckName, uniqueCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 
@@ -55,7 +55,7 @@ describe("uniqueCheckName", () => {
 });
 
 describe("parseCheckOverride", () => {
-  const schema = z.looseObject({ name: z.optional(z.string()) });
+  const schema = v.looseObject({ name: v.optional(v.string()) });
 
   it("returns an empty override for a missing block", () => {
     expect(parseCheckOverride({ raw: undefined, filePath: "a.md", section: "x", schema })).toEqual(
@@ -71,7 +71,7 @@ describe("parseCheckOverride", () => {
     expect(logger.warn).toHaveBeenCalledWith("Ignoring the `x` block in a.md: expected a mapping.");
   });
 
-  it("throws on an invalid block, keeping the zod error as the cause", () => {
+  it("throws on an invalid block, keeping the schema error as the cause", () => {
     let caught: unknown;
     try {
       parseCheckOverride({ raw: { name: 1 }, filePath: "a.md", section: "x", schema });

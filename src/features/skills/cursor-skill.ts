@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CURSOR_SKILLS_DIR_PATH } from "../../constants/cursor-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { fileExists } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -20,29 +19,29 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const CursorSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const CursorSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Optional Cursor SKILL.md frontmatter. https://cursor.com/docs/skills
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
   // "The legacy `globs` field is still accepted as a fallback for older
   // skills, but new skills should use `paths`." Read on import only and
   // normalized into `paths`; never written on generate.
-  globs: z.optional(z.union([z.string(), z.array(z.string())])),
-  "disable-model-invocation": z.optional(z.boolean()),
+  globs: v.optional(v.union([v.string(), v.array(v.string())])),
+  "disable-model-invocation": v.optional(v.boolean()),
   // Documented only in the CLI changelog (July 6, 2026 release), not yet in the
   // skills frontmatter reference table.
   // https://cursor.com/docs/cli/changelog
-  "user-invocable": z.optional(z.boolean()),
+  "user-invocable": v.optional(v.boolean()),
   // Custom Modes badge (Cursor 2026-08). Kept as plain strings rather than
   // enums: Cursor documents a fallback to the default lightning badge for
   // unrecognized values, so an enum would reject frontmatter Cursor accepts.
-  icon: z.optional(z.string()),
-  color: z.optional(z.string()),
-  metadata: z.optional(z.looseObject({})),
+  icon: v.optional(v.string()),
+  color: v.optional(v.string()),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type CursorSkillFrontmatter = z.infer<typeof CursorSkillFrontmatterSchema>;
+export type CursorSkillFrontmatter = v.InferOutput<typeof CursorSkillFrontmatterSchema>;
 
 export type CursorSkillParams = {
   outputRoot?: string;
@@ -102,7 +101,7 @@ export class CursorSkill extends ToolSkill {
   }
 
   getFrontmatter(): CursorSkillFrontmatter {
-    const result = CursorSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CursorSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

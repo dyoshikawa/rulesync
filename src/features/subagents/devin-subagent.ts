@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   DEVIN_AGENTS_DIR_PATH,
   DEVIN_GLOBAL_AGENTS_DIR_PATH,
@@ -15,6 +13,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -25,7 +24,7 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3).
+// looseObject preserves unknown keys during parsing.
 // Devin Local custom subagent profiles are native AGENT.md files with YAML
 // frontmatter, stored in a directory-per-agent layout where the directory name
 // is the profile id. See https://docs.devin.ai/cli/subagents
@@ -33,22 +32,22 @@ import {
 //     defaults it to the file or directory name of the profile.
 //   - `model`, `allowed-tools`, `permissions`, `max-nesting`: optional
 //     configuration fields, passed through verbatim when present.
-const DevinSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  "allowed-tools": z.optional(z.array(z.string())),
-  permissions: z.optional(
-    z.looseObject({
-      allow: z.optional(z.array(z.string())),
-      deny: z.optional(z.array(z.string())),
-      ask: z.optional(z.array(z.string())),
+const DevinSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  "allowed-tools": v.optional(v.array(v.string())),
+  permissions: v.optional(
+    v.looseObject({
+      allow: v.optional(v.array(v.string())),
+      deny: v.optional(v.array(v.string())),
+      ask: v.optional(v.array(v.string())),
     }),
   ),
-  "max-nesting": z.optional(z.number()),
+  "max-nesting": v.optional(v.number()),
 });
 
-export type DevinSubagentFrontmatter = z.infer<typeof DevinSubagentFrontmatterSchema>;
+export type DevinSubagentFrontmatter = v.InferOutput<typeof DevinSubagentFrontmatterSchema>;
 
 export type DevinSubagentParams = {
   frontmatter: DevinSubagentFrontmatter;
@@ -73,7 +72,7 @@ export class DevinSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: DevinSubagentParams) {
     if (rest.validate !== false) {
-      const result = DevinSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(DevinSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -243,7 +242,7 @@ export class DevinSubagent extends ToolSubagent {
       throw new Error(`Missing frontmatter in ${filePath}`);
     }
 
-    const result = DevinSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(DevinSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

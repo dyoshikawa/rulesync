@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { COPILOT_DIR, COPILOT_RULE_FILE_NAME, GITHUB_DIR } from "../../constants/copilot-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -27,21 +26,21 @@ import {
 // looseObject preserves unknown keys during parsing, so a hand-written
 // `*.instructions.md` carrying a field rulesync does not model imports with it
 // intact instead of losing it on the next generate.
-export const CopilotRuleFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  applyTo: z.optional(z.string()),
+export const CopilotRuleFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  applyTo: v.optional(v.string()),
   // Display name shown in the UI; defaults to the file name when absent.
   // https://code.visualstudio.com/docs/agent-customization/custom-instructions
-  name: z.optional(z.string()),
+  name: v.optional(v.string()),
   // Documented values are `code-review` and `cloud-agent`; `coding-agent` is kept
   // as a deprecated alias so existing configs still import.
   // https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions
-  excludeAgent: z.optional(
-    z.union([z.literal("code-review"), z.literal("cloud-agent"), z.literal("coding-agent")]),
+  excludeAgent: v.optional(
+    v.union([v.literal("code-review"), v.literal("cloud-agent"), v.literal("coding-agent")]),
   ),
 });
 
-export type CopilotRuleFrontmatter = z.infer<typeof CopilotRuleFrontmatterSchema>;
+export type CopilotRuleFrontmatter = v.InferOutput<typeof CopilotRuleFrontmatterSchema>;
 
 export type CopilotRuleParams = Omit<ToolRuleParams, "fileContent"> & {
   frontmatter: CopilotRuleFrontmatter;
@@ -125,7 +124,7 @@ export class CopilotRule extends ToolRule {
   constructor({ frontmatter, body, ...rest }: CopilotRuleParams) {
     // Set properties before calling super to ensure they're available for validation
     if (rest.validate) {
-      const result = CopilotRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CopilotRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -284,7 +283,7 @@ export class CopilotRule extends ToolRule {
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
     // Validate frontmatter using CopilotRuleFrontmatterSchema
-    const result = CopilotRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CopilotRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

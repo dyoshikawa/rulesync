@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { DSH_SKILLS_DIR_PATH } from "../../constants/dsh-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -28,18 +27,18 @@ import {
 // ignored upstream, so the schema stays loose and an imported file carrying
 // extra keys still parses.
 // @see https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md
-const DshSkillFrontmatterSchema = z.looseObject({
+const DshSkillFrontmatterSchema = v.looseObject({
   // Upstream requires a kebab-case `name`; not enforced here, because the
   // canonical skill name is shared with every other target.
-  name: z.string(),
-  description: z.string(),
-  whenToUse: z.optional(z.string()),
-  metadata: z.optional(z.looseObject({})),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
+  name: v.string(),
+  description: v.string(),
+  whenToUse: v.optional(v.string()),
+  metadata: v.optional(v.looseObject({})),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
 });
 
-export type DshSkillFrontmatter = z.infer<typeof DshSkillFrontmatterSchema>;
+export type DshSkillFrontmatter = v.InferOutput<typeof DshSkillFrontmatterSchema>;
 
 export type DshSkillParams = {
   outputRoot?: string;
@@ -110,7 +109,7 @@ export class DshSkill extends ToolSkill {
   }
 
   getFrontmatter(): DshSkillFrontmatter {
-    return DshSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(DshSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

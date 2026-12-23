@@ -1,7 +1,5 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_AIIGNORE_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { FeatureProcessor, pickLastRootWithFile } from "../../types/feature-processor.js";
 import type { FeatureOptions } from "../../types/features.js";
@@ -13,6 +11,7 @@ import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
+import * as v from "../../utils/valibot.js";
 import { AiassistantIgnore } from "./aiassistant-ignore.js";
 import { AndroidstudioIgnore } from "./androidstudio-ignore.js";
 import { AntigravityCliIgnore } from "./antigravity-cli-ignore.js";
@@ -54,7 +53,7 @@ import { ZedIgnore } from "./zed-ignore.js";
 
 export type IgnoreProcessorToolTarget = (typeof ignoreProcessorToolTargetTuple)[number];
 
-export const IgnoreProcessorToolTargetSchema = z.enum(ignoreProcessorToolTargetTuple);
+export const IgnoreProcessorToolTargetSchema = v.picklist(ignoreProcessorToolTargetTuple);
 
 type ToolIgnoreFactory = {
   class: {
@@ -177,7 +176,7 @@ export class IgnoreProcessor extends FeatureProcessor {
     featureOptions?: FeatureOptions;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = IgnoreProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(IgnoreProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for IgnoreProcessor: ${toolTarget}. ${formatError(result.error)}`,

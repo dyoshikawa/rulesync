@@ -1,8 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   AUGMENTCODE_DIR,
   AUGMENTCODE_SETTINGS_FILE_NAME,
@@ -24,6 +22,7 @@ import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
@@ -56,8 +55,8 @@ const moduleLogger: Logger = fallbackLogger;
  */
 
 // Basic permission types map 1:1 onto rulesync's allow / deny / ask actions.
-const AugmentBasicPermissionTypeSchema = z.enum(["allow", "deny", "ask-user"]);
-type AugmentBasicPermissionType = z.infer<typeof AugmentBasicPermissionTypeSchema>;
+const AugmentBasicPermissionTypeSchema = v.picklist(["allow", "deny", "ask-user"]);
+type AugmentBasicPermissionType = v.InferOutput<typeof AugmentBasicPermissionTypeSchema>;
 
 const AUGMENT_BASIC_PERMISSION_TYPES = new Set<string>(["allow", "deny", "ask-user"]);
 
@@ -70,27 +69,27 @@ function isBasicAugmentType(type: string): type is AugmentBasicPermissionType {
 // fields. Rulesync's canonical permission model only represents allow/deny/ask, so these advanced
 // entries are not converted; instead they are recognized (so parsing does not fail) and preserved
 // verbatim through the generate/import round-trip. See https://docs.augmentcode.com/cli/permissions.
-const AugmentToolPermissionSchema = z.looseObject({
-  toolName: z.string(),
-  shellInputRegex: z.optional(z.string()),
+const AugmentToolPermissionSchema = v.looseObject({
+  toolName: v.string(),
+  shellInputRegex: v.optional(v.string()),
   // `tool-call` (default) checks before execution; `tool-response` checks after.
-  eventType: z.optional(z.string()),
-  permission: z.looseObject({
+  eventType: v.optional(v.string()),
+  permission: v.looseObject({
     // Broadened to a string so `webhook-policy` / `script-policy` (and any future type) parse
     // instead of throwing; basic-vs-special handling is done in code via `isBasicAugmentType`.
-    type: z.string(),
-    webhookUrl: z.optional(z.string()),
-    script: z.optional(z.string()),
+    type: v.string(),
+    webhookUrl: v.optional(v.string()),
+    script: v.optional(v.string()),
   }),
 });
 
-type AugmentToolPermission = z.infer<typeof AugmentToolPermissionSchema>;
+type AugmentToolPermission = v.InferOutput<typeof AugmentToolPermissionSchema>;
 
-const AugmentSettingsSchema = z.looseObject({
-  toolPermissions: z.optional(z.array(AugmentToolPermissionSchema)),
+const AugmentSettingsSchema = v.looseObject({
+  toolPermissions: v.optional(v.array(AugmentToolPermissionSchema)),
 });
 
-type AugmentSettings = z.infer<typeof AugmentSettingsSchema>;
+type AugmentSettings = v.InferOutput<typeof AugmentSettingsSchema>;
 
 const CANONICAL_TO_AUGMENT_TOOL_NAMES: Record<string, string> = {
   bash: "launch-process",
@@ -242,7 +241,7 @@ function coerceAuthoredEntries(
 ): AugmentToolPermission[] {
   const out: AugmentToolPermission[] = [];
   for (const item of entries) {
-    const parsed = AugmentToolPermissionSchema.safeParse(item);
+    const parsed = v.safeParse(AugmentToolPermissionSchema, item);
     if (parsed.success) {
       out.push(parsed.data);
     } else {
@@ -459,7 +458,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: existingContent,
         configPath: join(paths.relativeDirPath, paths.relativeFilePath),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -585,7 +584,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: this.getFileContent(),
         configPath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -636,7 +635,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: this.fileContent || "{}",
         configPath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };
       }
@@ -764,8 +763,8 @@ function warnAboutRemovedPluginIds({
   );
 }
 
-const RecommendedMarketplacesSchema = z.array(z.string());
-const EnabledPluginsSchema = z.record(z.string(), z.boolean());
+const RecommendedMarketplacesSchema = v.array(v.string());
+const EnabledPluginsSchema = v.record(v.string(), v.boolean());
 
 /**
  * Lift the plugin-consumption keys back into the `augmentcode` override on
@@ -785,14 +784,15 @@ function extractPluginConsumptionKeys({
   const result: { recommendedMarketplaces?: string[]; enabledPlugins?: Record<string, boolean> } =
     {};
   if (!global) {
-    const recommendedMarketplaces = RecommendedMarketplacesSchema.safeParse(
+    const recommendedMarketplaces = v.safeParse(
+      RecommendedMarketplacesSchema,
       settings.recommendedMarketplaces,
     );
     if (recommendedMarketplaces.success) {
       result.recommendedMarketplaces = recommendedMarketplaces.data;
     }
   }
-  const enabledPlugins = EnabledPluginsSchema.safeParse(settings.enabledPlugins);
+  const enabledPlugins = v.safeParse(EnabledPluginsSchema, settings.enabledPlugins);
   if (enabledPlugins.success) {
     result.enabledPlugins = enabledPlugins.data;
   }

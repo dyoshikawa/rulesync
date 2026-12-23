@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import type { RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatterSchema } from "./rulesync-subagent.js";
 
@@ -16,7 +17,7 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
       description: "A test subagent",
     };
 
-    expect(() => RulesyncSubagentFrontmatterSchema.parse(validFrontmatter)).not.toThrow();
+    expect(() => v.parse(RulesyncSubagentFrontmatterSchema, validFrontmatter)).not.toThrow();
   });
 
   it("should accept valid frontmatter with claudecode configuration", () => {
@@ -29,7 +30,9 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
       },
     };
 
-    expect(() => RulesyncSubagentFrontmatterSchema.parse(frontmatterWithClaudeCode)).not.toThrow();
+    expect(() =>
+      v.parse(RulesyncSubagentFrontmatterSchema, frontmatterWithClaudeCode),
+    ).not.toThrow();
   });
 
   it("should accept frontmatter without optional claudecode field", () => {
@@ -40,7 +43,7 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
     };
 
     expect(() =>
-      RulesyncSubagentFrontmatterSchema.parse(frontmatterWithoutClaudeCode),
+      v.parse(RulesyncSubagentFrontmatterSchema, frontmatterWithoutClaudeCode),
     ).not.toThrow();
   });
 
@@ -50,7 +53,7 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
       description: "A test subagent",
     };
 
-    expect(() => RulesyncSubagentFrontmatterSchema.parse(missingName)).toThrow();
+    expect(() => v.parse(RulesyncSubagentFrontmatterSchema, missingName)).toThrow();
   });
 
   it("should accept frontmatter without description (description is optional)", () => {
@@ -59,7 +62,7 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
       name: "test-subagent",
     };
 
-    const result = RulesyncSubagentFrontmatterSchema.safeParse(missingDescription);
+    const result = v.safeParse(RulesyncSubagentFrontmatterSchema, missingDescription);
     expect(result.success).toBe(true);
     expect(result.data?.description).toBeUndefined();
   });
@@ -70,7 +73,7 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
       description: "A test subagent",
     };
 
-    const result = RulesyncSubagentFrontmatterSchema.safeParse(dataWithoutTargets);
+    const result = v.safeParse(RulesyncSubagentFrontmatterSchema, dataWithoutTargets);
 
     expect(result.success).toBe(true);
     if (result.success) {
@@ -90,7 +93,10 @@ describe("RulesyncSubagentFrontmatterSchema", () => {
     };
 
     // RulesyncSubagent doesn't validate model - that's ClaudecodeSubagent's responsibility
-    const result = RulesyncSubagentFrontmatterSchema.safeParse(frontmatterWithAnyClaudecodeFields);
+    const result = v.safeParse(
+      RulesyncSubagentFrontmatterSchema,
+      frontmatterWithAnyClaudecodeFields,
+    );
     expect(result.success).toBe(true);
     if (result.success) {
       const claudecode = result.data.claudecode as Record<string, unknown>;

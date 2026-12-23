@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { type DoctorPathGuard, doctorCommand } from "../lib/doctor.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import {
   assertConfigRootsWithinCwd,
@@ -15,12 +14,12 @@ import {
  * Excluded parameters:
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const doctorOptionsSchema = z.object({
-  configPath: z.optional(z.string()),
-  strict: z.optional(z.boolean()),
+export const doctorOptionsSchema = v.object({
+  configPath: v.optional(v.string()),
+  strict: v.optional(v.boolean()),
 });
 
-export type DoctorOptions = z.infer<typeof doctorOptionsSchema>;
+export type DoctorOptions = v.InferOutput<typeof doctorOptionsSchema>;
 
 /**
  * Execute the rulesync doctor command via MCP. `success` says the diagnosis

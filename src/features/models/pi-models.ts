@@ -11,8 +11,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   PI_AGENT_DIR_PATH,
   PI_MODELS_FILE_NAME,
@@ -25,6 +23,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import {
   defaultUnlessSkipped,
@@ -47,44 +46,44 @@ import {
   type ToolModelsSettablePaths,
 } from "./tool-models.js";
 
-const PiCostSchema = z.looseObject({
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
-  cacheRead: z.optional(z.number()),
-  cacheWrite: z.optional(z.number()),
+const PiCostSchema = v.looseObject({
+  input: v.optional(v.number()),
+  output: v.optional(v.number()),
+  cacheRead: v.optional(v.number()),
+  cacheWrite: v.optional(v.number()),
 });
 
-const PiModelSchema = z.looseObject({
-  id: z.optional(z.string()),
-  name: z.optional(z.string()),
-  reasoning: z.optional(z.boolean()),
-  input: z.optional(z.array(z.string())),
-  contextWindow: z.optional(z.number()),
-  maxTokens: z.optional(z.number()),
-  cost: z.optional(PiCostSchema),
+const PiModelSchema = v.looseObject({
+  id: v.optional(v.string()),
+  name: v.optional(v.string()),
+  reasoning: v.optional(v.boolean()),
+  input: v.optional(v.array(v.string())),
+  contextWindow: v.optional(v.number()),
+  maxTokens: v.optional(v.number()),
+  cost: v.optional(PiCostSchema),
 });
 
-const PiProviderSchema = z.looseObject({
-  name: z.optional(z.string()),
-  baseUrl: z.optional(z.string()),
-  apiKey: z.optional(z.string()),
-  api: z.optional(z.string()),
-  models: z.optional(z.array(PiModelSchema)),
+const PiProviderSchema = v.looseObject({
+  name: v.optional(v.string()),
+  baseUrl: v.optional(v.string()),
+  apiKey: v.optional(v.string()),
+  api: v.optional(v.string()),
+  models: v.optional(v.array(PiModelSchema)),
 });
 
 // Loose so `$schema` and any other key survive untouched.
-const PiModelsConfigSchema = z.looseObject({
-  providers: z.optional(z.record(z.string(), PiProviderSchema)),
+const PiModelsConfigSchema = v.looseObject({
+  providers: v.optional(v.record(v.string(), PiProviderSchema)),
 });
 
-const PiSettingsSchema = z.looseObject({
-  defaultProvider: z.optional(z.unknown()),
-  defaultModel: z.optional(z.unknown()),
+const PiSettingsSchema = v.looseObject({
+  defaultProvider: v.optional(v.unknown()),
+  defaultModel: v.optional(v.unknown()),
 });
 
-type PiModel = z.infer<typeof PiModelSchema>;
-type PiProvider = z.infer<typeof PiProviderSchema>;
-type PiModelsConfig = z.infer<typeof PiModelsConfigSchema>;
+type PiModel = v.InferOutput<typeof PiModelSchema>;
+type PiProvider = v.InferOutput<typeof PiProviderSchema>;
+type PiModelsConfig = v.InferOutput<typeof PiModelsConfigSchema>;
 
 /**
  * The AI SDK provider package (models.dev `npm`) for each Pi `api`. Pi needs an
@@ -144,7 +143,7 @@ function fromPiApiKey(apiKey: string | undefined): string[] | undefined {
 }
 
 /** Pi requires all four prices in a model's `cost`. */
-function toPiCost(cost: RulesyncModel["cost"]): z.infer<typeof PiCostSchema> | undefined {
+function toPiCost(cost: RulesyncModel["cost"]): v.InferOutput<typeof PiCostSchema> | undefined {
   if (
     cost?.input === undefined ||
     cost.output === undefined ||
@@ -409,9 +408,10 @@ function warnReplacedPiProviders({
   try {
     // Loose on purpose: an entry that fails the mapping schema is replaced
     // too, so it must still be reported.
-    const parsed = z
-      .looseObject({ providers: z.optional(z.record(z.string(), z.unknown())) })
-      .safeParse(parseJsonc(existingContent));
+    const parsed = v.safeParse(
+      v.looseObject({ providers: v.optional(v.record(v.string(), v.unknown())) }),
+      parseJsonc(existingContent),
+    );
     existing = parsed.success ? (parsed.data.providers ?? {}) : {};
   } catch {
     // The gateway reports an unparseable file itself.
@@ -455,11 +455,13 @@ export function toPiDefault({
   return { defaultProvider: defaultValue.provider, defaultModel: model?.id || defaultValue.model };
 }
 
-function fromPiDefault(settings: z.infer<typeof PiSettingsSchema>): ModelsDefault | undefined {
+function fromPiDefault(
+  settings: v.InferOutput<typeof PiSettingsSchema>,
+): ModelsDefault | undefined {
   const { defaultProvider, defaultModel } = settings;
   if (typeof defaultProvider !== "string" || typeof defaultModel !== "string") return undefined;
   const candidate = { provider: defaultProvider, model: defaultModel };
-  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  return v.safeParse(ModelsDefaultSchema, candidate).success ? candidate : undefined;
 }
 
 const piSettingsPaths = (): SharedWritePath => ({
@@ -505,7 +507,7 @@ export class PiModels extends ToolModels {
     }
     // Without validation (e.g. the deletion stub) a shape this feature does
     // not recognize reads as "no models content" instead of failing.
-    const parsed = PiModelsConfigSchema.safeParse(parseJsonc(this.fileContent || "{}"));
+    const parsed = v.safeParse(PiModelsConfigSchema, parseJsonc(this.fileContent || "{}"));
     this.json = parsed.success ? parsed.data : {};
     this.defaultValue = params.defaultValue;
     this.logger = params.logger;
@@ -532,7 +534,7 @@ export class PiModels extends ToolModels {
     );
     if (!content) return undefined;
     try {
-      const parsed = PiSettingsSchema.safeParse(parseJsonc(content));
+      const parsed = v.safeParse(PiSettingsSchema, parseJsonc(content));
       return parsed.success ? fromPiDefault(parsed.data) : undefined;
     } catch {
       return undefined;
@@ -658,7 +660,7 @@ export class PiModels extends ToolModels {
   }
 
   validate(): ValidationResult {
-    const result = PiModelsConfigSchema.safeParse(parseJsonc(this.fileContent || "{}"));
+    const result = v.safeParse(PiModelsConfigSchema, parseJsonc(this.fileContent || "{}"));
     if (!result.success) {
       return { success: false, error: result.error };
     }

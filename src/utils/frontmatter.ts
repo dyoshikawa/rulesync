@@ -2,7 +2,6 @@ import { join } from "node:path";
 
 import { dump } from "js-yaml";
 import { dump as dumpYamlV4, load as loadYamlV4 } from "js-yaml-v4";
-import type { z } from "zod/mini";
 
 import type { ValidationResult } from "../types/ai-file.js";
 import { type BoundedWalk, createBoundedWalk } from "./bounded-walk.js";
@@ -12,6 +11,7 @@ import { toPosixPath } from "./file.js";
 import { warnOnceWithFallback } from "./logger.js";
 import { isPrototypePollutionKey } from "./prototype-pollution.js";
 import { isPlainObject } from "./type-guards.js";
+import * as v from "./valibot.js";
 
 /**
  * Upper bound on the number of values a frontmatter document may expand to
@@ -162,7 +162,7 @@ function deepCleanValue(value: unknown, options: DeepCleanOptions): unknown {
  *
  * A YAML parser defines a `__proto__:` key as an own property, and assigning
  * it back with bracket notation would instead replace the new record's
- * prototype, whose members zod's loose object schemas then promote to real
+ * prototype, whose members loose object schemas then promote to real
  * keys. So a fetched skill could hide `allowed-tools` under an innocuous
  * looking `__proto__:` block. That key, `constructor` and `prototype` are
  * therefore dropped rather than copied, and cannot be used as frontmatter
@@ -493,7 +493,7 @@ export function parseFrontmatter(
     const data = isBlankFrontmatterBlock(split.block) ? {} : loadYamlV4(split.block);
     // Strip null/undefined values from parsed frontmatter for consistency.
     // YAML parses bare keys (e.g. "description:") as null, which would fail
-    // Zod validation (z.optional(z.string()) does not accept null). The same
+    // Schema validation (v.optional(v.string()) does not accept null). The same
     // walk drops cyclic aliases and prototype keys and refuses a document that
     // expands past MAX_FRONTMATTER_VALUES, so it belongs with the parse errors.
     // A scalar block (not a mapping) yields `{}`.
@@ -825,12 +825,12 @@ export function validateFrontmatterSchema({
   relativeDirPath,
   relativeFilePath,
 }: {
-  schema: z.ZodMiniType;
+  schema: v.GenericSchema;
   frontmatter: unknown;
   relativeDirPath: string;
   relativeFilePath: string;
 }): ValidationResult {
-  const result = schema.safeParse(frontmatter);
+  const result = v.safeParse(schema, frontmatter);
   if (result.success) {
     return { success: true, error: null };
   }

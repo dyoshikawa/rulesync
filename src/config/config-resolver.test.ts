@@ -865,7 +865,7 @@ describe("config-resolver", () => {
 
       await expect(
         ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
-      ).rejects.toThrow(/preserveUnownedSkills/);
+      ).rejects.toThrow(/preserveUnownedSkills\[0\]: (?!.*array of skill names)/);
     });
 
     it("should name the accepted forms when preserveUnownedSkills has the wrong type", async () => {

@@ -1,24 +1,23 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { validateFrontmatterSchema } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import { ToolSubagent } from "./tool-subagent.js";
 
-const OpenCodeStyleSubagentFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  mode: z._default(z.string(), "subagent"),
-  name: z.optional(z.string()),
+const OpenCodeStyleSubagentFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  mode: v.optional(v.string(), "subagent"),
+  name: v.optional(v.string()),
 });
 
-export type OpenCodeStyleSubagentFrontmatter = z.infer<
+export type OpenCodeStyleSubagentFrontmatter = v.InferOutput<
   typeof OpenCodeStyleSubagentFrontmatterSchema
 >;
 
@@ -33,7 +32,7 @@ export abstract class OpenCodeStyleSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: OpenCodeStyleSubagentParams) {
     if (rest.validate !== false) {
-      const result = OpenCodeStyleSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(OpenCodeStyleSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,

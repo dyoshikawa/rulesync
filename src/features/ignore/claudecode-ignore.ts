@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CLAUDECODE_DIR,
   CLAUDECODE_SETTINGS_FILE_NAME,
@@ -12,6 +10,7 @@ import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import { FeatureOptions } from "../../types/features.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
@@ -53,18 +52,18 @@ const DEFAULT_FILE_MODE: ClaudecodeIgnoreFileMode = "shared";
 /**
  * Schema for the per-feature options object that may be passed via
  * `features.claudecode.ignore = { fileMode: "local" }`. Unknown keys are
- * preserved (`z.looseObject`) so future tools can add their own keys without
+ * preserved (`v.looseObject`) so future tools can add their own keys without
  * a coordinated migration, but `fileMode`, when present, must be one of the
  * known literals — typos like `"LOCAL"` or `"private"` are rejected loudly
  * rather than silently falling back to `"shared"`.
  */
-const ClaudecodeIgnoreOptionsSchema = z.looseObject({
-  fileMode: z.optional(z.enum(["shared", "local"])),
+const ClaudecodeIgnoreOptionsSchema = v.looseObject({
+  fileMode: v.optional(v.picklist(["shared", "local"])),
 });
 
 const resolveFileMode = (options?: FeatureOptions | undefined): ClaudecodeIgnoreFileMode => {
   if (!options) return DEFAULT_FILE_MODE;
-  const parsed = ClaudecodeIgnoreOptionsSchema.safeParse(options);
+  const parsed = v.safeParse(ClaudecodeIgnoreOptionsSchema, options);
   if (!parsed.success) {
     throw new Error(
       `Invalid options for claudecode ignore feature: ${parsed.error.message}. ` +

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { ALL_FEATURES } from "../types/features.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
+import * as v from "../utils/valibot.js";
 import {
   assertTargetsFeaturesExclusive,
   Config,
@@ -14,7 +15,7 @@ import {
 } from "./config.js";
 
 const parseSources = (sources: unknown[]) =>
-  ConfigFileSchema.safeParse({ targets: ["cursor"], sources });
+  v.safeParse(ConfigFileSchema, { targets: ["cursor"], sources });
 
 describe("Config", () => {
   const defaultConfig: ConfigParams = {
@@ -43,6 +44,34 @@ describe("Config", () => {
       ...overrides,
     } as ConfigParams);
   };
+
+  describe("isNamedRequest", () => {
+    it("should be true for a named target and a named feature", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["commands"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+    });
+
+    it("should be false for a target that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["*"], features: ["commands"] });
+
+      expect(config.getTargets()).toContain("agentsmd");
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be false for a feature that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["*"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be true for a named target when only the feature is named in the object form", () => {
+      const config = createConfig({ targets: { agentsmd: ["rules", "commands"] } });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "hooks" })).toBe(false);
+    });
+  });
 
   describe("conflicting targets validation", () => {
     it("should throw error when claudecode and claudecode-legacy are both specified", () => {
@@ -250,12 +279,16 @@ describe("Config", () => {
 
     it("should be accepted by the config file schema", () => {
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: true })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: true,
+        }).success,
       ).toBe(true);
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: "yes" })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: "yes",
+        }).success,
       ).toBe(false);
     });
   });
@@ -321,8 +354,12 @@ describe("Config", () => {
     });
 
     it("accepts gitexclude in the config file schema and rejects unknown values", () => {
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "gitexclude" }).success).toBe(true);
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "exclude" }).success).toBe(false);
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "gitexclude" }).success).toBe(
+        true,
+      );
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "exclude" }).success).toBe(
+        false,
+      );
     });
 
     it("supports root-level destination", () => {

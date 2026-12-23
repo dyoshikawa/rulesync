@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join, resolve } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   AIDERDESK_AGENT_CONFIG_FILE_NAME,
   AIDERDESK_AGENTS_DIR_PATH,
@@ -13,6 +11,7 @@ import { readFileContent } from "../../utils/file.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -28,19 +27,19 @@ import {
  * carried through the `aiderdesk:` section as is.
  * @see https://github.com/magiksoft/aider-desk/blob/main/resources/skills/create-agent/references/agent-profile-schema.md
  */
-const AiderdeskSubagentConfigSchema = z.looseObject({
-  id: z.optional(z.string()),
-  name: z.optional(z.string()),
-  subagent: z.optional(
-    z.looseObject({
-      enabled: z.optional(z.boolean()),
-      description: z.optional(z.string()),
-      systemPrompt: z.optional(z.string()),
+const AiderdeskSubagentConfigSchema = v.looseObject({
+  id: v.optional(v.string()),
+  name: v.optional(v.string()),
+  subagent: v.optional(
+    v.looseObject({
+      enabled: v.optional(v.boolean()),
+      description: v.optional(v.string()),
+      systemPrompt: v.optional(v.string()),
     }),
   ),
 });
 
-type AiderdeskSubagentConfig = z.infer<typeof AiderdeskSubagentConfigSchema>;
+type AiderdeskSubagentConfig = v.InferOutput<typeof AiderdeskSubagentConfigSchema>;
 
 export type AiderdeskSubagentParams = {
   config: AiderdeskSubagentConfig;
@@ -99,7 +98,7 @@ function parseConfig(fileContent: string, path: string): AiderdeskSubagentConfig
   } catch (error) {
     throw new Error(`Invalid JSON in ${path}: ${formatError(error)}`, { cause: error });
   }
-  const result = AiderdeskSubagentConfigSchema.safeParse(json);
+  const result = v.safeParse(AiderdeskSubagentConfigSchema, json);
   if (!result.success) {
     throw new Error(`Invalid AiderDesk agent profile in ${path}: ${formatError(result.error)}`);
   }
@@ -151,7 +150,7 @@ export class AiderdeskSubagent extends ToolSubagent {
 
   constructor({ config, ...rest }: AiderdeskSubagentParams) {
     if (rest.validate !== false) {
-      const result = AiderdeskSubagentConfigSchema.safeParse(config);
+      const result = v.safeParse(AiderdeskSubagentConfigSchema, config);
       if (!result.success) {
         throw new Error(
           `Invalid AiderDesk agent profile in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -261,7 +260,7 @@ export class AiderdeskSubagent extends ToolSubagent {
   }
 
   validate(): ValidationResult {
-    const result = AiderdeskSubagentConfigSchema.safeParse(this.config);
+    const result = v.safeParse(AiderdeskSubagentConfigSchema, this.config);
     return result.success
       ? { success: true, error: null }
       : { success: false, error: new Error(formatError(result.error)) };

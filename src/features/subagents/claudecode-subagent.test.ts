@@ -6,6 +6,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import {
   ClaudecodeSubagent,
   type ClaudecodeSubagentFrontmatter,
@@ -20,7 +21,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       description: "A test agent",
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(validFrontmatter)).not.toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, validFrontmatter)).not.toThrow();
   });
 
   it("should accept valid frontmatter with optional model field", () => {
@@ -30,7 +31,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       model: "claude-3-5-sonnet-latest",
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(frontmatterWithModel)).not.toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, frontmatterWithModel)).not.toThrow();
   });
 
   it("should accept optional Claude Code specific fields", () => {
@@ -43,7 +44,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       skills: "skill-creator",
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(frontmatter)).not.toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, frontmatter)).not.toThrow();
   });
 
   it("should accept the full set of Claude Code subagent frontmatter fields", () => {
@@ -66,7 +67,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       hooks: { PreToolUse: [] },
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(frontmatter)).not.toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, frontmatter)).not.toThrow();
   });
 
   it("should reject non-number maxTurns", () => {
@@ -76,7 +77,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       maxTurns: "x",
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
   });
 
   it("should reject non-boolean background", () => {
@@ -86,7 +87,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       background: "yes",
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
   });
 
   it("should reject frontmatter missing required fields", () => {
@@ -94,19 +95,19 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
     const missingName = {
       description: "A test agent",
     };
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(missingName)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, missingName)).toThrow();
 
     // Missing name (description is optional, so only name is required)
     const missingBoth = {};
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(missingBoth)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, missingBoth)).toThrow();
   });
 
   it("should accept frontmatter without description (description is optional)", () => {
     const frontmatter = {
       name: "test-agent",
     };
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(frontmatter)).not.toThrow();
-    const result = ClaudecodeSubagentFrontmatterSchema.parse(frontmatter);
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, frontmatter)).not.toThrow();
+    const result = v.parse(ClaudecodeSubagentFrontmatterSchema, frontmatter);
     expect(result.description).toBeUndefined();
   });
 
@@ -117,7 +118,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       model: 123,
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
   });
 
   it("should reject invalid tool definitions", () => {
@@ -127,7 +128,7 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       tools: 123,
     };
 
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
   });
 
   it("should reject non-string values for required fields", () => {
@@ -135,13 +136,13 @@ describe("ClaudecodeSubagentFrontmatterSchema", () => {
       name: 123,
       description: "A test agent",
     };
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidName)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidName)).toThrow();
 
     const invalidDescription = {
       name: "test-agent",
       description: null,
     };
-    expect(() => ClaudecodeSubagentFrontmatterSchema.parse(invalidDescription)).toThrow();
+    expect(() => v.parse(ClaudecodeSubagentFrontmatterSchema, invalidDescription)).toThrow();
   });
 });
 

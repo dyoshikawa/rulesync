@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { z } from "zod/mini";
 
+import * as v from "../utils/valibot.js";
 import {
   parseYamlLockfile,
   ResolvedCommitShaSchema,
   serializeYamlLockfile,
 } from "./yaml-lockfile.js";
 
-const schema = z.looseObject({ version: z.literal("1"), resolved_commit: ResolvedCommitShaSchema });
+const schema = v.looseObject({ version: v.literal("1"), resolved_commit: ResolvedCommitShaSchema });
 
 describe("parseYamlLockfile", () => {
   it("returns null for empty, non-YAML or non-object content", () => {

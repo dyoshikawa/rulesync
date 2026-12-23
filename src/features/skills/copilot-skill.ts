@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   COPILOT_SKILLS_DIR_PATH,
   COPILOT_SKILLS_GLOBAL_DIR_PATH,
@@ -7,6 +5,7 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { isCopilotCommandSkillDir } from "../commands/copilot-command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -22,29 +21,29 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const CopilotSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  license: z.optional(z.string()),
+export const CopilotSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  license: v.optional(v.string()),
   // Pre-approved tools the agent may run without per-use confirmation.
   // https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/add-skills
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // Hint shown for the skill's expected arguments.
   // https://code.visualstudio.com/docs/agent-customization/agent-skills
-  "argument-hint": z.optional(z.string()),
+  "argument-hint": v.optional(v.string()),
   // The two invocation gates: `user-invocable` (default true) controls
   // `/SKILL-NAME`, `disable-model-invocation` (default false) stops the agent
   // from picking the skill up on its own.
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
   // Experimental execution context, `fork` to run the skill in a forked
   // session. Added in VS Code 1.118. Typed as a free string rather than the one
   // documented literal so a value added later still round-trips.
   // https://code.visualstudio.com/updates/v1_118
-  context: z.optional(z.string()),
+  context: v.optional(v.string()),
 });
 
-export type CopilotSkillFrontmatter = z.infer<typeof CopilotSkillFrontmatterSchema>;
+export type CopilotSkillFrontmatter = v.InferOutput<typeof CopilotSkillFrontmatterSchema>;
 
 export type CopilotSkillParams = {
   outputRoot?: string;
@@ -109,7 +108,7 @@ export class CopilotSkill extends ToolSkill {
   }
 
   getFrontmatter(): CopilotSkillFrontmatter {
-    const result = CopilotSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CopilotSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

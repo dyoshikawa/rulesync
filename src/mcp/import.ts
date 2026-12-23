@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
 import { importFromTool, type ImportResult } from "../lib/import.js";
@@ -7,6 +5,7 @@ import { type RulesyncFeatures } from "../types/features.js";
 import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
+import * as v from "../utils/valibot.js";
 import { runMcpOperation } from "./command-runner.js";
 import {
   assertOptionalPathOptionWithinCwd,
@@ -25,19 +24,19 @@ import { type McpResultCounts, type McpWarnings, warningsField } from "./types.j
  * - verbose: Meaningless in MCP (no console output)
  * - silent: Meaningless in MCP
  */
-export const importOptionsSchema = z.object({
-  target: z.optional(z.string()),
-  targets: z.optional(z.array(z.string())),
-  features: z.optional(z.array(z.string())),
-  global: z.optional(z.boolean()),
+export const importOptionsSchema = v.object({
+  target: v.optional(v.string()),
+  targets: v.optional(v.array(v.string())),
+  features: v.optional(v.array(v.string())),
+  global: v.optional(v.boolean()),
   /**
    * Root directory containing the tool configuration to import, inside the
    * project (CLI: `--output-root`). Defaults to the project directory.
    */
-  outputRoot: z.optional(z.string()),
+  outputRoot: v.optional(v.string()),
 });
 
-export type ImportOptions = z.infer<typeof importOptionsSchema>;
+export type ImportOptions = v.InferOutput<typeof importOptionsSchema>;
 
 export type McpImportResult = {
   success: boolean;

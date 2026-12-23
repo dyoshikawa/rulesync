@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   DEVIN_GLOBAL_SKILLS_DIR_PATH,
   DEVIN_SKILLS_DIR_PATH,
@@ -7,6 +5,7 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -24,16 +23,16 @@ import {
  * Desktop v3.4.22), and `triggers` (`user` / `model` invocation gating).
  * @see https://docs.devin.ai/cli/extensibility/skills/creating-skills
  */
-const DevinSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  "argument-hint": z.optional(z.string()),
-  model: z.optional(z.string()),
-  subagent: z.optional(z.union([z.string(), z.boolean()])),
-  agent: z.optional(z.string()),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  permissions: z.optional(z.record(z.string(), z.unknown())),
-  triggers: z.optional(z.array(z.enum(["user", "model"]))),
+const DevinSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  "argument-hint": v.optional(v.string()),
+  model: v.optional(v.string()),
+  subagent: v.optional(v.union([v.string(), v.boolean()])),
+  agent: v.optional(v.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  permissions: v.optional(v.record(v.string(), v.unknown())),
+  triggers: v.optional(v.array(v.picklist(["user", "model"]))),
 });
 
 /** The `devin` tool section of the canonical skill frontmatter. */
@@ -87,7 +86,7 @@ function resolveDevinTriggers({
   return undefined;
 }
 
-export type DevinSkillFrontmatter = z.infer<typeof DevinSkillFrontmatterSchema>;
+export type DevinSkillFrontmatter = v.InferOutput<typeof DevinSkillFrontmatterSchema>;
 
 export type DevinSkillParams = {
   outputRoot?: string;
@@ -156,7 +155,7 @@ export class DevinSkill extends ToolSkill {
   }
 
   getFrontmatter(): DevinSkillFrontmatter {
-    const result = DevinSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(DevinSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

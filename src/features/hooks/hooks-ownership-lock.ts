@@ -1,10 +1,9 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import type { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 
 /**
  * Current lock format version. Bump when {@link HooksOwnershipLockSchema}
@@ -31,15 +30,15 @@ export type OwnedHookRef = {
   identity: string;
 };
 
-const OwnedHookRefSchema = z.object({
-  event: z.string(),
-  matcher: z.optional(z.string()),
-  identity: z.string(),
+const OwnedHookRefSchema = v.object({
+  event: v.string(),
+  matcher: v.optional(v.string()),
+  identity: v.string(),
 });
 
-const HooksOwnershipLockSchema = z.object({
-  lockfileVersion: z.number(),
-  owned: z.array(OwnedHookRefSchema),
+const HooksOwnershipLockSchema = v.object({
+  lockfileVersion: v.number(),
+  owned: v.array(OwnedHookRefSchema),
 });
 
 /**
@@ -66,7 +65,7 @@ export function parseHooksOwnershipLock(content: string | null): ReadonlySet<str
   } catch {
     return new Set();
   }
-  const result = HooksOwnershipLockSchema.safeParse(parsed);
+  const result = v.safeParse(HooksOwnershipLockSchema, parsed);
   if (!result.success || result.data.lockfileVersion !== HOOKS_OWNERSHIP_LOCK_VERSION) {
     return new Set();
   }

@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { POOL_GLOBAL_SKILLS_DIR_PATH, POOL_SKILLS_DIR_PATH } from "../../constants/pool-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { toPosixPath } from "../../utils/file.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -22,12 +21,12 @@ import {
 // nothing beyond the pair is modeled. The schema stays loose so an imported
 // `SKILL.md` carrying other Agent Skills keys still parses.
 // https://docs.poolside.ai/skills
-const PoolSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const PoolSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-export type PoolSkillFrontmatter = z.infer<typeof PoolSkillFrontmatterSchema>;
+export type PoolSkillFrontmatter = v.InferOutput<typeof PoolSkillFrontmatterSchema>;
 
 export type PoolSkillParams = {
   outputRoot?: string;
@@ -96,7 +95,7 @@ export class PoolSkill extends ToolSkill {
   }
 
   getFrontmatter(): PoolSkillFrontmatter {
-    return PoolSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(PoolSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

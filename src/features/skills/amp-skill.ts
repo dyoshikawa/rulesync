@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import {
   AMP_GLOBAL_DIR,
@@ -13,6 +11,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { parseAmpSettings, resolveAmpSettingsFile } from "../shared/amp-settings.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -23,9 +22,9 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const AmpSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const AmpSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
 /**
@@ -34,7 +33,7 @@ const AmpSkillFrontmatterSchema = z.looseObject({
  */
 const AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY = "amp.skills.disableGlobalAgentsSkills";
 
-export type AmpSkillFrontmatter = z.infer<typeof AmpSkillFrontmatterSchema>;
+export type AmpSkillFrontmatter = v.InferOutput<typeof AmpSkillFrontmatterSchema>;
 
 export type AmpSkillParams = {
   outputRoot?: string;
@@ -175,7 +174,7 @@ export class AmpSkill extends ToolSkill {
   }
 
   getFrontmatter(): AmpSkillFrontmatter {
-    return AmpSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(AmpSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

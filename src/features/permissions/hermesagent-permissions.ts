@@ -22,6 +22,7 @@ import {
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   mergeSharedConfigDeep,
@@ -412,7 +413,7 @@ function hermesProvenanceOf(permissions: PermissionsConfig): Record<string, unkn
 
 /** The validated canonical `permission` block of a config's `permissions.rulesync` blob. */
 function canonicalPermissionOf(config: Record<string, unknown>): PermissionsConfig["permission"] {
-  const parsed = RulesyncPermissionsFileSchema.safeParse({
+  const parsed = v.safeParse(RulesyncPermissionsFileSchema, {
     permission: provenancePermissionOf(config),
   });
   return parsed.success ? parsed.data.permission : {};
@@ -634,7 +635,8 @@ export class HermesagentPermissions extends ToolPermissions {
     // that a user may have hand-edited, and one blank pattern or category would
     // fail the schema and discard every rule recorded here without a word.
     const rawProvenance = permissionsRoot.rulesync;
-    const parsedProvenance = RulesyncPermissionsFileSchema.safeParse(
+    const parsedProvenance = v.safeParse(
+      RulesyncPermissionsFileSchema,
       isRecord(rawProvenance)
         ? withoutBlankPermissionKeysIn({
             config: rawProvenance,

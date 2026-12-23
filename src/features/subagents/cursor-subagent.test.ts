@@ -6,6 +6,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { CursorSubagent } from "./cursor-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
@@ -596,7 +597,7 @@ Body content`;
         description: "Test description",
       };
 
-      const result = SimulatedSubagentFrontmatterSchema.parse(validFrontmatter);
+      const result = v.parse(SimulatedSubagentFrontmatterSchema, validFrontmatter);
       expect(result).toEqual(validFrontmatter);
     });
 
@@ -605,7 +606,7 @@ Body content`;
         description: "Test description",
       };
 
-      expect(() => SimulatedSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+      expect(() => v.parse(SimulatedSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
     });
 
     it("should accept frontmatter without description (description is optional)", () => {
@@ -613,7 +614,7 @@ Body content`;
         name: "Test Agent",
       };
 
-      const result = SimulatedSubagentFrontmatterSchema.parse(frontmatter);
+      const result = v.parse(SimulatedSubagentFrontmatterSchema, frontmatter);
       expect(result.name).toBe("Test Agent");
       expect(result.description).toBeUndefined();
     });
@@ -624,7 +625,7 @@ Body content`;
         description: "Test",
       };
 
-      expect(() => SimulatedSubagentFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+      expect(() => v.parse(SimulatedSubagentFrontmatterSchema, invalidFrontmatter)).toThrow();
     });
   });
 

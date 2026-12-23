@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
@@ -10,6 +8,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -23,12 +22,12 @@ import {
  * native target that has a richer frontmatter model: parsing a file read from
  * such a path must not drop the keys that target owns.
  */
-export const SimulatedSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+export const SimulatedSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
 });
 
-export type SimulatedSubagentFrontmatter = z.infer<typeof SimulatedSubagentFrontmatterSchema>;
+export type SimulatedSubagentFrontmatter = v.InferOutput<typeof SimulatedSubagentFrontmatterSchema>;
 
 export type SimulatedSubagentParams = {
   frontmatter: SimulatedSubagentFrontmatter;
@@ -47,7 +46,7 @@ export abstract class SimulatedSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: SimulatedSubagentParams) {
     if (rest.validate) {
-      const result = SimulatedSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(SimulatedSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -122,7 +121,7 @@ export abstract class SimulatedSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = SimulatedSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(SimulatedSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

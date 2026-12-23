@@ -1,10 +1,9 @@
-import { z } from "zod/mini";
-
 import {
   CORTEXCODE_AGENTS_DIR_PATH,
   CORTEXCODE_GLOBAL_AGENTS_DIR_PATH,
 } from "../../constants/cortexcode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
 
@@ -12,15 +11,15 @@ import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
 // remaining keys are the documented optional fields. Unknown keys pass through
 // so newer Cortex Code releases keep round-tripping.
 // @see https://docs.snowflake.com/en/user-guide/cortex-code/extensibility
-const CortexcodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
+const CortexcodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
   /** Tool names the subagent may use; omitted = every tool. */
-  tools: z.optional(z.array(z.string())),
-  model: z.optional(z.string()),
+  tools: v.optional(v.array(v.string())),
+  model: v.optional(v.string()),
 });
 
-type CortexcodeSubagentFrontmatter = z.infer<typeof CortexcodeSubagentFrontmatterSchema>;
+type CortexcodeSubagentFrontmatter = v.InferOutput<typeof CortexcodeSubagentFrontmatterSchema>;
 
 /**
  * Snowflake Cortex Code subagent: a Markdown file with YAML frontmatter under

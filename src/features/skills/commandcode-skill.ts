@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { COMMANDCODE_SKILLS_DIR_PATH } from "../../constants/commandcode-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -25,17 +24,17 @@ import {
 // `argument-hint`, `when_to_use`, `arguments`, `model`, `effort`) and any
 // newer key pass through untouched.
 // @see https://commandcode.ai/docs/skills
-const CommandcodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
+const CommandcodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
 });
 
-export type CommandcodeSkillFrontmatter = z.infer<typeof CommandcodeSkillFrontmatterSchema>;
+export type CommandcodeSkillFrontmatter = v.InferOutput<typeof CommandcodeSkillFrontmatterSchema>;
 
 export type CommandcodeSkillParams = {
   outputRoot?: string;
@@ -101,7 +100,7 @@ export class CommandcodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): CommandcodeSkillFrontmatter {
-    const result = CommandcodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CommandcodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

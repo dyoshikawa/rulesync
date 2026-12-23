@@ -1,11 +1,10 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   GOOSE_GLOBAL_SKILLS_DIR_PATH,
   GOOSE_SKILLS_DIR_PATH,
 } from "../../constants/goose-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -15,15 +14,15 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const GooseSkillFrontmatterSchema = z.looseObject({
+const GooseSkillFrontmatterSchema = v.looseObject({
   // Goose SKILL.md documents only `name` and `description` as required fields.
   // https://goose-docs.ai/docs/guides/context-engineering/using-skills/
-  // Any additional fields (e.g. `metadata`) pass through via z.looseObject.
-  name: z.string(),
-  description: z.string(),
+  // Any additional fields (e.g. `metadata`) pass through via v.looseObject.
+  name: v.string(),
+  description: v.string(),
 });
 
-export type GooseSkillFrontmatter = z.infer<typeof GooseSkillFrontmatterSchema>;
+export type GooseSkillFrontmatter = v.InferOutput<typeof GooseSkillFrontmatterSchema>;
 
 export type GooseSkillParams = {
   outputRoot?: string;
@@ -82,7 +81,7 @@ export class GooseSkill extends ToolSkill {
   }
 
   getFrontmatter(): GooseSkillFrontmatter {
-    const result = GooseSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(GooseSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

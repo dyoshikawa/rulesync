@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_PROMPTS_DIR_PATH,
   COPILOT_SKILLS_DIR_PATH,
@@ -10,6 +8,7 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
+import * as v from "../../utils/valibot.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
 import {
   COPILOT_COMMAND_SKILL_KEYS,
@@ -26,19 +25,19 @@ import type {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const CopilotCommandFrontmatterSchema = z.looseObject({
+// looseObject preserves unknown keys during parsing
+export const CopilotCommandFrontmatterSchema = v.looseObject({
   // `agent` is the VS Code prompt-file field (values `ask` | `agent` | `plan`
   // | a custom agent name), read when importing a legacy prompt file. See
   // https://code.visualstudio.com/docs/agent-customization/prompt-files
-  agent: z.optional(z.string()),
+  agent: v.optional(v.string()),
   // `mode` is the deprecated predecessor of `agent`; still accepted for
   // backward compatibility and migrated to `agent` on import.
-  mode: z.optional(z.string()),
-  description: z.optional(z.string()),
+  mode: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
 
-export type CopilotCommandFrontmatter = z.infer<typeof CopilotCommandFrontmatterSchema>;
+export type CopilotCommandFrontmatter = v.InferOutput<typeof CopilotCommandFrontmatterSchema>;
 
 /**
  * Prompt-file-only keys that have no skill equivalent. VS Code's own

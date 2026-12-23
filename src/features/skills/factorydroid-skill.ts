@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   FACTORYDROID_REVIEW_GUIDELINES_DIR_NAME,
   FACTORYDROID_REVIEW_GUIDELINES_DIR_PATH,
@@ -9,6 +7,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { toPosixPath } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -23,7 +22,7 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3).
+// looseObject preserves unknown keys during parsing.
 // Factory Droid skills are native SKILL.md files with frontmatter.
 // See https://docs.factory.com/harness/skills
 //   - `name`, `description`: identity fields.
@@ -41,20 +40,20 @@ import {
 //     rejecting a value Droid accepts (a YAML list `compatibility`, an unquoted
 //     `version: 2026-01-01` that js-yaml parses as a Date) would break the
 //     import of a working SKILL.md.
-export const FactorydroidSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
-  enabled: z.optional(z.boolean()),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  license: z.optional(z.unknown()),
-  compatibility: z.optional(z.unknown()),
-  metadata: z.optional(z.unknown()),
-  version: z.optional(z.unknown()),
+export const FactorydroidSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
+  enabled: v.optional(v.boolean()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  license: v.optional(v.unknown()),
+  compatibility: v.optional(v.unknown()),
+  metadata: v.optional(v.unknown()),
+  version: v.optional(v.unknown()),
 });
 
-export type FactorydroidSkillFrontmatter = z.infer<typeof FactorydroidSkillFrontmatterSchema>;
+export type FactorydroidSkillFrontmatter = v.InferOutput<typeof FactorydroidSkillFrontmatterSchema>;
 
 export type FactorydroidSkillParams = {
   outputRoot?: string;
@@ -121,7 +120,7 @@ export class FactorydroidSkill extends ToolSkill {
   }
 
   getFrontmatter(): FactorydroidSkillFrontmatter {
-    const result = FactorydroidSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(FactorydroidSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

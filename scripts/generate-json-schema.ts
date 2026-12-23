@@ -1,9 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import * as z from "zod";
-
-// Import schemas directly from source - zod and zod/mini schemas are compatible in Zod v4
 import { ConfigFileSchema } from "../src/config/config.js";
 import {
   RULESYNC_CONFIG_SCHEMA_URL,
@@ -12,6 +9,8 @@ import {
 } from "../src/constants/rulesync-paths.js";
 import { RulesyncMcpFileSchema } from "../src/features/mcp/rulesync-mcp.js";
 import { RulesyncPermissionsFileSchema } from "../src/types/permissions.js";
+import type * as v from "../src/utils/valibot.js";
+import { toJsonSchema } from "./json-schema.js";
 
 type SchemaMeta = {
   $id: string;
@@ -19,10 +18,8 @@ type SchemaMeta = {
   description: string;
 };
 
-// zod/mini schemas are compatible with toJSONSchema at runtime but not at the type level
-// oxlint-disable-next-line no-explicit-any
-function generateSchema(zodSchema: any, meta: SchemaMeta, outputPath: string): void {
-  const generated = z.toJSONSchema(zodSchema, { reused: "ref" });
+function generateSchema(schema: v.GenericSchema, meta: SchemaMeta, outputPath: string): void {
+  const generated = toJsonSchema(schema, { closeObjects: true, shareRepeated: true });
   const jsonSchema = {
     ...generated,
     $schema: "http://json-schema.org/draft-07/schema#",
@@ -34,7 +31,6 @@ function generateSchema(zodSchema: any, meta: SchemaMeta, outputPath: string): v
 }
 
 // Generate JSON Schema from the source schemas
-// Note: zod/mini schemas work with zod's toJSONSchema in Zod v4
 const outputPath = join(process.cwd(), "config-schema.json");
 generateSchema(
   ConfigFileSchema,

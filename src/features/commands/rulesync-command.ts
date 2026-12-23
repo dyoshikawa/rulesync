@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import {
@@ -18,27 +16,28 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
+// looseObject preserves unknown keys during parsing
 // Tool-specific sections (e.g., claudecode:, copilot:) are preserved as additional keys
-export const RulesyncCommandFrontmatterSchema = z.looseObject({
-  targets: z._default(RulesyncTargetsSchema, ["*"]),
-  description: z.optional(z.string()),
-  takt: z.optional(
-    z.looseObject({
-      name: z.optional(z.string()),
+export const RulesyncCommandFrontmatterSchema = v.looseObject({
+  targets: v.optional(RulesyncTargetsSchema, ["*"]),
+  description: v.optional(v.string()),
+  takt: v.optional(
+    v.looseObject({
+      name: v.optional(v.string()),
       // Facet inheritance: emit a leading `{extends:<parent>}` directive (Takt 0.39.0+).
       // Commands map to the `instructions` facet, which supports inheritance.
-      extends: z.optional(z.string()),
+      extends: v.optional(v.string()),
     }),
   ),
 });
 
 // Input type allows targets to be omitted (will use default value)
-type RulesyncCommandFrontmatterInput = z.input<typeof RulesyncCommandFrontmatterSchema> &
+type RulesyncCommandFrontmatterInput = v.InferInput<typeof RulesyncCommandFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 // Output type has targets always present after parsing
-export type RulesyncCommandFrontmatter = z.infer<typeof RulesyncCommandFrontmatterSchema> &
+export type RulesyncCommandFrontmatter = v.InferOutput<typeof RulesyncCommandFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 
 export type RulesyncCommandParams = {
@@ -62,7 +61,7 @@ export class RulesyncCommand extends RulesyncFile {
       label: join(rest.relativeDirPath, rest.relativeFilePath),
     }) as RulesyncCommandParams["frontmatter"];
     // Parse frontmatter to apply defaults and validate
-    const parseResult = RulesyncCommandFrontmatterSchema.safeParse(frontmatter);
+    const parseResult = v.safeParse(RulesyncCommandFrontmatterSchema, frontmatter);
     if (!parseResult.success && rest.validate) {
       throw new Error(
         `Invalid frontmatter in ${join(rest.outputRoot ?? process.cwd(), rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(parseResult.error)}`,
@@ -143,7 +142,7 @@ export class RulesyncCommand extends RulesyncFile {
     }
 
     // Validate frontmatter using CommandFrontmatterSchema
-    const result = RulesyncCommandFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(RulesyncCommandFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${relativeFilePath}: ${formatError(result.error)}`);
     }

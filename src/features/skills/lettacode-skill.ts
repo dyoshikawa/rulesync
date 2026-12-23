@@ -1,11 +1,10 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   LETTACODE_GLOBAL_SKILLS_DIR_PATH,
   LETTACODE_PROJECT_SKILLS_DIR_PATH,
 } from "../../constants/lettacode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
 import {
@@ -22,14 +21,14 @@ import {
 // upstream, so the schema stays loose and an imported file carrying extra keys
 // still parses.
 // @see https://docs.letta.com/configuration/skills/index.md
-const LettacodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
+const LettacodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
 });
 
-export type LettacodeSkillFrontmatter = z.infer<typeof LettacodeSkillFrontmatterSchema>;
+export type LettacodeSkillFrontmatter = v.InferOutput<typeof LettacodeSkillFrontmatterSchema>;
 
 export type LettacodeSkillParams = {
   outputRoot?: string;
@@ -91,7 +90,7 @@ export class LettacodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): LettacodeSkillFrontmatter {
-    return LettacodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(LettacodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

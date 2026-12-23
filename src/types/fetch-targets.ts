@@ -1,5 +1,4 @@
-import { z } from "zod/mini";
-
+import * as v from "../utils/valibot.js";
 import {
   DEPRECATED_TOOL_TARGET_ALIAS_NAMES,
   resolveToolTargetAlias,
@@ -13,14 +12,13 @@ import { ALL_TOOL_TARGETS } from "./tool-targets.js";
  */
 const ALL_FETCH_TARGETS = ["rulesync", ...ALL_TOOL_TARGETS] as const;
 
-const CanonicalFetchTargetSchema = z.enum(ALL_FETCH_TARGETS);
+const CanonicalFetchTargetSchema = v.picklist(ALL_FETCH_TARGETS);
 
 // A deprecated target alias (`grokcli`) is accepted and rewritten to its
 // replacement; the cast keeps the parsed type free of aliases.
-export const FetchTargetSchema = z
-  .enum([...ALL_FETCH_TARGETS, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES])
-  .check(
-    z.overwrite((name) => resolveToolTargetAlias({ name })),
-  ) as unknown as typeof CanonicalFetchTargetSchema;
+export const FetchTargetSchema = v.pipe(
+  v.picklist([...ALL_FETCH_TARGETS, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES]),
+  v.transform((name) => resolveToolTargetAlias({ name })),
+) as unknown as typeof CanonicalFetchTargetSchema;
 
-export type FetchTarget = z.infer<typeof FetchTargetSchema>;
+export type FetchTarget = v.InferOutput<typeof FetchTargetSchema>;

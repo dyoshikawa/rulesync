@@ -35,6 +35,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import * as v from "../utils/valibot.js";
 import { createFeatureScaffold, parseScaffoldFeatureKeyword } from "./feature-scaffold.js";
 import { ALLOWED_NPM_TOKEN_ENV_NAMES_HINT, isAllowedNpmTokenEnvName } from "./npm-client.js";
 import { normalizeNpmSourceKey } from "./npm-sources-lock.js";
@@ -261,7 +262,7 @@ function buildSourceEntry(options: AddCommandOptions): SourceEntry {
       `--token-env "${options.tokenEnv}" is not allowed. ${ALLOWED_NPM_TOKEN_ENV_NAMES_HINT}`,
     );
   }
-  return SourceEntrySchema.parse({
+  return v.parse(SourceEntrySchema, {
     source: options.source,
     skills: options.skills,
     rules: options.rules,
@@ -406,7 +407,7 @@ async function handleFeatureScaffoldRequest({
 }
 
 function parseConfigContent(content: string, configPath: string) {
-  return ConfigFileSchema.parse(parseConfigFileContent({ content, filePath: configPath }));
+  return v.parse(ConfigFileSchema, parseConfigFileContent({ content, filePath: configPath }));
 }
 
 export async function addCommand(logger: Logger, options: AddCommandOptions): Promise<void> {

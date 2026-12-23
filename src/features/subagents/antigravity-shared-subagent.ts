@@ -1,8 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   ANTIGRAVITY_AGENTS_DIR_PATH,
   ANTIGRAVITY_GLOBAL_AGENTS_DIR_PATH,
@@ -19,6 +17,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -44,22 +43,24 @@ import {
  *
  * @see https://antigravity.google/docs/subagents
  */
-const AntigravitySubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string().check(z.minLength(1)),
-  tools: z.optional(z.array(z.string())),
-  mainAgent: z.optional(z.boolean()),
-  subagent: z.optional(z.boolean()),
-  model: z.optional(z.string()),
-  commandExecutionPolicy: z.optional(z.string()),
-  mcpServers: z.optional(z.array(z.unknown())),
-  skills: z.optional(z.array(z.string())),
-  plugins: z.optional(z.array(z.string())),
-  hidden: z.optional(z.boolean()),
-  inheritMcp: z.optional(z.boolean()),
+const AntigravitySubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.pipe(v.string(), v.minLength(1)),
+  tools: v.optional(v.array(v.string())),
+  mainAgent: v.optional(v.boolean()),
+  subagent: v.optional(v.boolean()),
+  model: v.optional(v.string()),
+  commandExecutionPolicy: v.optional(v.string()),
+  mcpServers: v.optional(v.array(v.unknown())),
+  skills: v.optional(v.array(v.string())),
+  plugins: v.optional(v.array(v.string())),
+  hidden: v.optional(v.boolean()),
+  inheritMcp: v.optional(v.boolean()),
 });
 
-export type AntigravitySubagentFrontmatter = z.infer<typeof AntigravitySubagentFrontmatterSchema>;
+export type AntigravitySubagentFrontmatter = v.InferOutput<
+  typeof AntigravitySubagentFrontmatterSchema
+>;
 
 /**
  * Tool-specific rulesync sections every writer of the shared
@@ -262,7 +263,7 @@ export class AntigravitySharedSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: AntigravitySharedSubagentParams) {
     if (rest.validate !== false) {
-      const result = AntigravitySubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AntigravitySubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -453,7 +454,7 @@ export class AntigravitySharedSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = AntigravitySubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(AntigravitySubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

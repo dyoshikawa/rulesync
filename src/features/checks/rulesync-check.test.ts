@@ -5,16 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncCheck, RulesyncCheckFrontmatterSchema } from "./rulesync-check.js";
 
 describe("RulesyncCheckFrontmatterSchema", () => {
   it("should default targets to ['*'] when omitted", () => {
-    const parsed = RulesyncCheckFrontmatterSchema.parse({});
+    const parsed = v.parse(RulesyncCheckFrontmatterSchema, {});
     expect(parsed.targets).toEqual(["*"]);
   });
 
   it("should accept optional description, severity and tools", () => {
-    const parsed = RulesyncCheckFrontmatterSchema.parse({
+    const parsed = v.parse(RulesyncCheckFrontmatterSchema, {
       description: "Flags security issues",
       severity: "high",
       tools: ["Read", "Grep"],
@@ -24,11 +25,11 @@ describe("RulesyncCheckFrontmatterSchema", () => {
   });
 
   it("should reject an invalid severity value", () => {
-    expect(() => RulesyncCheckFrontmatterSchema.parse({ severity: "blocker" })).toThrow();
+    expect(() => v.parse(RulesyncCheckFrontmatterSchema, { severity: "blocker" })).toThrow();
   });
 
   it("should preserve unknown keys (looseObject passthrough)", () => {
-    const parsed = RulesyncCheckFrontmatterSchema.parse({ custom: "value" }) as Record<
+    const parsed = v.parse(RulesyncCheckFrontmatterSchema, { custom: "value" }) as Record<
       string,
       unknown
     >;

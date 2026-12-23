@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   ANTIGRAVITY_GEMINI_DIR,
   ANTIGRAVITY_SKILLS_DIR_PATH,
@@ -10,6 +8,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveMetadata } from "./skills-utils.js";
@@ -21,12 +20,12 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const AntigravitySkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const AntigravitySkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-type AntigravitySkillFrontmatter = z.infer<typeof AntigravitySkillFrontmatterSchema>;
+type AntigravitySkillFrontmatter = v.InferOutput<typeof AntigravitySkillFrontmatterSchema>;
 
 export type AntigravitySharedSkillParams = {
   outputRoot?: string;
@@ -117,7 +116,7 @@ export class AntigravitySharedSkill extends ToolSkill {
   }
 
   getFrontmatter(): AntigravitySkillFrontmatter {
-    const result = AntigravitySkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(AntigravitySkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

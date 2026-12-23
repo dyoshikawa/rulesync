@@ -9,6 +9,7 @@ import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../constants/claudecode-paths.js
 import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
+  RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_LEGACY_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_SCHEMA_URL,
@@ -125,6 +126,7 @@ const permissionsGlobalTargets = [
   "zed",
   "amp",
   "vibe",
+  "rovo",
   "rovodev",
   "goose",
   "grokbuild",
@@ -5553,6 +5555,89 @@ describe("E2E: permissions (global mode)", () => {
     // Unrelated user settings preserved by the non-destructive merge.
     expect(toTable(root.agent).model).toBe("claude");
     expect(toTable(root.sessions).retention).toBe(30);
+  });
+
+  it("should generate and import rovo permissions in ~/.rovo/config.yml next to the mcp block", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    // `rovo` reads the `rovodev` block.
+    const rovodevBlock = { permission: { read: { "*": "allow" } } };
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        { permission: { bash: { "*": "ask", "git status": "allow" } }, rovodev: rovodevBlock },
+        null,
+        2,
+      ),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { "test-server": { command: "echo", args: ["hi"] } } }),
+    );
+    // Rovo CLI's own settings, including a user key inside the `mcp` block.
+    await writeFileContent(
+      join(homeDir, ".rovo", "config.yml"),
+      [
+        "version: 1",
+        "agent:",
+        "  modelId: claude",
+        "mcp:",
+        "  allowedMcpServers:",
+        "    - keep-me",
+        "",
+      ].join("\n"),
+    );
+
+    await runGenerate({
+      target: "rovo",
+      features: "mcp,permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const root = toTable(load(await readFileContent(join(homeDir, ".rovo", "config.yml"))));
+    const toolPermissions = toTable(root.toolPermissions);
+    expect(toTable(toolPermissions.bash)).toEqual({
+      default: "ask",
+      commands: [{ command: "git status", permission: "allow" }],
+    });
+    expect(toTable(toolPermissions.tools).open_files).toBe("allow");
+    expect(root.version).toBe(1);
+    expect(toTable(root.agent).modelId).toBe("claude");
+    // Both features wrote the shared file: the MCP pointer sits next to the
+    // user's own `mcp` key.
+    expect(toTable(root.mcp)).toEqual({
+      allowedMcpServers: ["keep-me"],
+      mcpConfigPath: "~/.rovo/mcp.json",
+    });
+    expect(await readFileContent(join(homeDir, ".rovo", "mcp.json"))).toContain("test-server");
+    // Rovo CLI does not read ~/.rovodev, so nothing is written there.
+    expect(await fileExists(join(homeDir, ".rovodev", "config.yml"))).toBe(false);
+
+    // A global import merges into the user-level canonical file, whose
+    // `rovodev` block Rovo Dev CLI's own import owns.
+    await writeFileContent(
+      join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { webfetch: { "*": "ask" } }, rovodev: rovodevBlock }, null, 2),
+    );
+    await runImport({
+      target: "rovo",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    // The shared block scopes read. While it exists the import also holds
+    // back the looser git status allow.
+    expect(imported.permission).toEqual({
+      bash: { "*": "ask" },
+      webfetch: { "*": "ask" },
+    });
+    expect(imported.rovodev).toEqual(rovodevBlock);
   });
 
   it("should generate goose permissions in home directory with --global", async () => {

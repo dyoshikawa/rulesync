@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_DIR,
   COPILOT_HOOKS_DIR_PATH,
@@ -26,6 +24,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
@@ -108,39 +107,39 @@ const COPILOTCLI_MATCHER_EVENTS: ReadonlySet<string> = new Set(COPILOTCLI_MATCHE
 /** Human-readable list of the matcher-aware events, for the drop warning. */
 const COPILOTCLI_MATCHER_EVENTS_LABEL = [...COPILOTCLI_MATCHER_EVENTS].join("/");
 
-const CopilotCliHookEntrySchema = z.looseObject({
+const CopilotCliHookEntrySchema = v.looseObject({
   // `type` defaults to "command" so hand-edited entries omitting the field
   // import successfully — this matches the most common case and avoids
   // silently dropping otherwise-valid entries.
-  type: z._default(z.string(), "command"),
+  type: v.optional(v.string(), "command"),
   // Optional matcher honored on the events in COPILOTCLI_MATCHER_EVENTS.
-  matcher: z.optional(z.string()),
-  bash: z.optional(z.string()),
-  powershell: z.optional(z.string()),
+  matcher: v.optional(v.string()),
+  bash: v.optional(v.string()),
+  powershell: v.optional(v.string()),
   // Cross-platform fallback: upstream copies it to both `bash` and
   // `powershell` when those fields are absent. Generate writes it whenever the
   // canonical `shell` selector is unset (see `resolveExportCommandPart`), and
   // writes the shell-specific field otherwise.
-  command: z.optional(z.string()),
+  command: v.optional(v.string()),
   // CLI-only shell-free form: `exec` names an executable that is spawned
   // directly, `args` its argv. The docs say not to combine `exec` with
   // `bash`/`powershell`/`command`, and the same canonical definition uses
   // `command` + `args` (the exec form AugmentCode and Claude Code share).
   // https://docs.github.com/en/copilot/reference/hooks-reference
-  exec: z.optional(z.string()),
-  args: z.optional(z.array(z.string())),
-  prompt: z.optional(z.string()),
-  url: z.optional(z.string()),
-  headers: z.optional(z.record(z.string(), z.string())),
-  allowedEnvVars: z.optional(z.array(z.string())),
-  cwd: z.optional(z.string()),
-  env: z.optional(z.record(z.string(), z.string())),
-  timeoutSec: z.optional(z.number()),
+  exec: v.optional(v.string()),
+  args: v.optional(v.array(v.string())),
+  prompt: v.optional(v.string()),
+  url: v.optional(v.string()),
+  headers: v.optional(v.record(v.string(), v.string())),
+  allowedEnvVars: v.optional(v.array(v.string())),
+  cwd: v.optional(v.string()),
+  env: v.optional(v.record(v.string(), v.string())),
+  timeoutSec: v.optional(v.number()),
   // Alias for `timeoutSec`, used only when `timeoutSec` is absent.
-  timeout: z.optional(z.number()),
+  timeout: v.optional(v.number()),
 });
 
-type CopilotCliHookEntry = z.infer<typeof CopilotCliHookEntrySchema>;
+type CopilotCliHookEntry = v.InferOutput<typeof CopilotCliHookEntrySchema>;
 
 /** Filter the shared config hooks down to events the Copilot CLI supports. */
 function filterSupportedCopilotCliHooks(hooks: HooksConfig["hooks"]): HooksConfig["hooks"] {
@@ -302,7 +301,7 @@ function canonicalToCopilotCliHooks(
   // Copilot has no field for are dropped. That includes JetBrains Junie's
   // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
   // gets here (HooksProcessor), and `id` / `effort` mean nothing to Copilot.
-  const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.shape);
+  const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.entries);
   // `copilotcli` falls back to the shared `copilot.hooks` override key when no
   // `copilotcli.hooks` block is present, then lets `copilotcli.hooks` win on
   // conflicts.
@@ -402,7 +401,7 @@ function copilotCliHooksToCanonical(rawHooks: unknown, logger?: Logger): HooksCo
     if (!Array.isArray(hookEntries)) continue;
     const defs: HooksConfig["hooks"][string] = [];
     for (const rawEntry of hookEntries) {
-      const parseResult = CopilotCliHookEntrySchema.safeParse(rawEntry);
+      const parseResult = v.safeParse(CopilotCliHookEntrySchema, rawEntry);
       if (!parseResult.success) continue;
       const entry = parseResult.data;
       const timeout = entry.timeoutSec ?? entry.timeout;

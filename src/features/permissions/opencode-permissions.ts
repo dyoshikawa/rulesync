@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { parse as parseJsonc } from "jsonc-parser";
-import { z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
@@ -19,6 +18,7 @@ import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   lowerOpencodeV2Mcp,
   mergeOpencodeConfigValues,
@@ -57,11 +57,11 @@ import {
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
 
-const OpencodePermissionSchema = z.union([
-  z.enum(["allow", "ask", "deny"]),
-  z.record(z.string(), z.enum(["allow", "ask", "deny"])),
+const OpencodePermissionSchema = v.union([
+  v.picklist(["allow", "ask", "deny"]),
+  v.record(v.string(), v.picklist(["allow", "ask", "deny"])),
 ]);
-type OpencodePermission = z.infer<typeof OpencodePermissionSchema>;
+type OpencodePermission = v.InferOutput<typeof OpencodePermissionSchema>;
 
 /**
  * OpenCode V2 matches `webfetch` / `websearch` against the URL / query, so
@@ -298,12 +298,12 @@ function isSharedPermissionCategory(category: string): boolean {
  *
  * @see https://opencode.ai/v2/docs/permissions/
  */
-const OpencodeV2PermissionRuleSchema = z.looseObject({
-  action: z.string(),
-  resource: z.string(),
-  effect: z.enum(["allow", "ask", "deny"]),
+const OpencodeV2PermissionRuleSchema = v.looseObject({
+  action: v.string(),
+  resource: v.string(),
+  effect: v.picklist(["allow", "ask", "deny"]),
 });
-type OpencodeV2PermissionRule = z.infer<typeof OpencodeV2PermissionRuleSchema>;
+type OpencodeV2PermissionRule = v.InferOutput<typeof OpencodeV2PermissionRuleSchema>;
 
 /**
  * OpenCode V2 actions mapped back to the V1 permission keys the import path
@@ -421,19 +421,19 @@ function toOpencodeSharedPermission({
   return sharedPermission;
 }
 
-const OpencodePermissionsConfigSchema = z.looseObject({
+const OpencodePermissionsConfigSchema = v.looseObject({
   // OpenCode accepts either a per-tool object OR a bare top-level string that
   // applies uniformly to every tool (e.g. `"permission": "allow"`).
   // See https://opencode.ai/docs/permissions/ ("You can also set all
   // permissions at once").
-  permission: z.optional(
-    z.union([z.enum(["allow", "ask", "deny"]), z.record(z.string(), OpencodePermissionSchema)]),
+  permission: v.optional(
+    v.union([v.picklist(["allow", "ask", "deny"]), v.record(v.string(), OpencodePermissionSchema)]),
   ),
   // OpenCode V2's ordered rule list (read and written for a V2 layout only).
-  permissions: z.optional(z.array(OpencodeV2PermissionRuleSchema)),
+  permissions: v.optional(v.array(OpencodeV2PermissionRuleSchema)),
 });
 
-type OpencodePermissionsConfig = z.infer<typeof OpencodePermissionsConfigSchema>;
+type OpencodePermissionsConfig = v.InferOutput<typeof OpencodePermissionsConfigSchema>;
 
 export class OpencodePermissions extends ToolPermissions {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
@@ -464,7 +464,7 @@ export class OpencodePermissions extends ToolPermissions {
 
   constructor(params: AiFileParams) {
     super(params);
-    this.json = OpencodePermissionsConfigSchema.parse(parseJsonc(this.fileContent || "{}"));
+    this.json = v.parse(OpencodePermissionsConfigSchema, parseJsonc(this.fileContent || "{}"));
   }
 
   getJson(): OpencodePermissionsConfig {
@@ -575,7 +575,7 @@ export class OpencodePermissions extends ToolPermissions {
     if (this.layout.configVersion !== "v2") {
       return v1Permission;
     }
-    const parsedRules = z.array(OpencodeV2PermissionRuleSchema).safeParse(v2Rules);
+    const parsedRules = v.safeParse(v.array(OpencodeV2PermissionRuleSchema), v2Rules);
     if (!parsedRules.success || parsedRules.data.length === 0) {
       return v1Permission;
     }
@@ -767,7 +767,7 @@ export class OpencodePermissions extends ToolPermissions {
       // Strict JSONC rather than JSON: the config may carry the user's
       // comments, which the gateway preserves on write-back.
       const json = parseJsoncStrict(this.fileContent || "{}");
-      const result = OpencodePermissionsConfigSchema.safeParse(json);
+      const result = v.safeParse(OpencodePermissionsConfigSchema, json);
       if (!result.success) {
         return { success: false, error: result.error };
       }

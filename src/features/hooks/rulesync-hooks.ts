@@ -19,6 +19,7 @@ import {
   getRulesyncSourceCandidates,
   type RulesyncSourceSettablePaths,
 } from "../../utils/rulesync-source-path.js";
+import * as v from "../../utils/valibot.js";
 
 type RulesyncHooksParams = RulesyncFileParams;
 
@@ -84,7 +85,7 @@ export class RulesyncHooks extends RulesyncFile {
         }),
       };
     }
-    const result = HooksConfigSchema.safeParse(this.json);
+    const result = v.safeParse(HooksConfigSchema, this.json);
     if (!result.success) {
       return { success: false, error: result.error };
     }

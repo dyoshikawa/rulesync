@@ -1,7 +1,5 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_HOOKS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
@@ -62,6 +60,7 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { AmpHooks } from "./amp-hooks.js";
 import {
   ANTIGRAVITY_CONVERTER_CONFIG,
@@ -145,7 +144,7 @@ import { ZeroHooks } from "./zero-hooks.js";
 
 export type HooksProcessorToolTarget = (typeof hooksProcessorToolTargetTuple)[number];
 
-export const HooksProcessorToolTargetSchema = z.enum(hooksProcessorToolTargetTuple);
+export const HooksProcessorToolTargetSchema = v.picklist(hooksProcessorToolTargetTuple);
 
 type ToolHooksFactory = {
   class: {
@@ -523,7 +522,10 @@ function emittedEventsWithHook(params: {
  * boolean. Converted hooks have not met the schema, so every level is checked.
  */
 function eventWithNonBooleanFailClosed(config: HooksConfig): string | undefined {
-  const blocks = [config.hooks, ...Object.values(config).map((v) => isPlainObject(v) && v.hooks)];
+  const blocks = [
+    config.hooks,
+    ...Object.values(config).map((block) => isPlainObject(block) && block.hooks),
+  ];
   for (const block of blocks) {
     if (!isPlainObject(block)) continue;
     for (const [eventName, defs] of Object.entries(block)) {
@@ -1882,7 +1884,7 @@ export class HooksProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = HooksProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(HooksProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for HooksProcessor: ${toolTarget}. ${formatError(result.error)}`,

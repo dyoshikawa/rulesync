@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
-import { refine, z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +11,7 @@ import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   findOpencodeV2McpContainers,
   getOpencodeMcpServerEntry,
@@ -65,29 +65,29 @@ import {
 // V2's `disabled` is lowered to `enabled` before parsing (see
 // `lowerOpencodeV2Mcp`), which leaves a non-boolean one as it is so that it is
 // rejected here rather than passed through as an unknown field.
-const OpencodeMcpV2DisabledSchema = z.optional(z.boolean());
+const OpencodeMcpV2DisabledSchema = v.optional(v.boolean());
 
 // OpenCode native format for local servers.
 // looseObject preserves documented-but-unmodeled per-server fields (e.g. `timeout`)
 // and future additions on round-trip, matching the project's frequently-changing
 // tool-config convention. https://opencode.ai/docs/mcp-servers
-const OpencodeMcpLocalServerSchema = z.looseObject({
-  type: z.literal("local"),
-  command: z.array(z.string()),
-  environment: z.optional(z.record(z.string(), z.string())),
-  enabled: z._default(z.boolean(), true),
+const OpencodeMcpLocalServerSchema = v.looseObject({
+  type: v.literal("local"),
+  command: v.array(v.string()),
+  environment: v.optional(v.record(v.string(), v.string())),
+  enabled: v.optional(v.boolean(), true),
   disabled: OpencodeMcpV2DisabledSchema,
-  cwd: z.optional(z.string()),
+  cwd: v.optional(v.string()),
 });
 
 // OpenCode native format for remote servers.
 // looseObject preserves documented-but-unmodeled per-server fields (e.g. `timeout`,
 // `oauth`, `protocol`, `codemode`, `pool`) and future additions on round-trip. https://opencode.ai/docs/mcp-servers
-const OpencodeMcpRemoteServerSchema = z.looseObject({
-  type: z.literal("remote"),
-  url: z.string(),
-  headers: z.optional(z.record(z.string(), z.string())),
-  enabled: z._default(z.boolean(), true),
+const OpencodeMcpRemoteServerSchema = v.looseObject({
+  type: v.literal("remote"),
+  url: v.string(),
+  headers: v.optional(v.record(v.string(), v.string())),
+  enabled: v.optional(v.boolean(), true),
   disabled: OpencodeMcpV2DisabledSchema,
 });
 
@@ -125,8 +125,8 @@ const OPENCODE_PASSTHROUGH_SERVER_FIELDS = [
 // `{"enabled": true, "oauth": {...}}` would be read as a toggle and its OAuth
 // credentials dropped without a word.
 const OPENCODE_MCP_TRANSPORT_KEYS = [
-  ...Object.keys(OpencodeMcpLocalServerSchema.def.shape),
-  ...Object.keys(OpencodeMcpRemoteServerSchema.def.shape),
+  ...Object.keys(OpencodeMcpLocalServerSchema.entries),
+  ...Object.keys(OpencodeMcpRemoteServerSchema.entries),
   ...OPENCODE_PASSTHROUGH_SERVER_FIELDS,
 ].filter((key) => key !== "enabled" && key !== "disabled");
 
@@ -147,21 +147,20 @@ const OPENCODE_MCP_TRANSPORT_KEYS = [
  *
  * @see https://opencode.ai/config.json
  */
-const OpencodeMcpToggleSchema = z
-  .looseObject({
-    enabled: z.boolean(),
-  })
-  .check(
-    refine(
-      (entry) => OPENCODE_MCP_TRANSPORT_KEYS.every((key) => !(key in entry)),
-      'not a valid OpenCode MCP server: expected a local server ({type: "local", command: [...]}), ' +
-        'a remote server ({type: "remote", url: "..."}), or a bare toggle ({enabled: <bool>}) ' +
-        "carrying no field of either",
-    ),
-  );
+const OpencodeMcpToggleSchema = v.pipe(
+  v.looseObject({
+    enabled: v.boolean(),
+  }),
+  v.check(
+    (entry) => OPENCODE_MCP_TRANSPORT_KEYS.every((key) => !(key in entry)),
+    'not a valid OpenCode MCP server: expected a local server ({type: "local", command: [...]}), ' +
+      'a remote server ({type: "remote", url: "..."}), or a bare toggle ({enabled: <bool>}) ' +
+      "carrying no field of either",
+  ),
+);
 
 // OpenCode MCP server schema (local, remote, or a toggle for a server defined elsewhere)
-const OpencodeMcpServerSchema = z.union([
+const OpencodeMcpServerSchema = v.union([
   OpencodeMcpLocalServerSchema,
   OpencodeMcpRemoteServerSchema,
   OpencodeMcpToggleSchema,
@@ -169,17 +168,17 @@ const OpencodeMcpServerSchema = z.union([
 
 // Use looseObject to allow additional properties like model, provider, agent,
 // etc.
-const OpencodeConfigSchema = z.looseObject({
-  $schema: z.optional(z.string()),
-  mcp: z.optional(z.record(z.string(), OpencodeMcpServerSchema)),
-  tools: z.optional(z.record(z.string(), z.boolean())),
+const OpencodeConfigSchema = v.looseObject({
+  $schema: v.optional(v.string()),
+  mcp: v.optional(v.record(v.string(), OpencodeMcpServerSchema)),
+  tools: v.optional(v.record(v.string(), v.boolean())),
 });
 
-type OpencodeConfig = z.infer<typeof OpencodeConfigSchema>;
-type OpencodeMcpServer = z.infer<typeof OpencodeMcpServerSchema>;
+type OpencodeConfig = v.InferOutput<typeof OpencodeConfigSchema>;
+type OpencodeMcpServer = v.InferOutput<typeof OpencodeMcpServerSchema>;
 type OpencodeMcpTransportServer =
-  | z.infer<typeof OpencodeMcpLocalServerSchema>
-  | z.infer<typeof OpencodeMcpRemoteServerSchema>;
+  | v.InferOutput<typeof OpencodeMcpLocalServerSchema>
+  | v.InferOutput<typeof OpencodeMcpRemoteServerSchema>;
 
 /**
  * Tell the two transport arms from a toggle entry. Both carry a `type` literal
@@ -650,8 +649,8 @@ function warnAboutUnreadableBareOpencodeMcpServerPrefixKeys({
  */
 type OpencodeMcpConfigShape = "v1" | "v2";
 
-const OpencodeMcpFeatureOptionsSchema = z.looseObject({
-  configShape: z.optional(z.enum(["v1", "v2"])),
+const OpencodeMcpFeatureOptionsSchema = v.looseObject({
+  configShape: v.optional(v.picklist(["v1", "v2"])),
 });
 
 export class OpencodeMcp extends ToolMcp {
@@ -685,7 +684,8 @@ export class OpencodeMcp extends ToolMcp {
    */
   constructor({ logger, ...params }: ToolMcpParams & { logger?: Logger }) {
     super(params);
-    this.json = OpencodeConfigSchema.parse(
+    this.json = v.parse(
+      OpencodeConfigSchema,
       (this.constructor as typeof OpencodeMcp).lowerConfig(
         parseJsonc(this.fileContent || "{}"),
         logger,
@@ -737,7 +737,7 @@ export class OpencodeMcp extends ToolMcp {
     if (!options) {
       return defaultShape;
     }
-    const parsed = OpencodeMcpFeatureOptionsSchema.safeParse(options);
+    const parsed = v.safeParse(OpencodeMcpFeatureOptionsSchema, options);
     if (!parsed.success) {
       throw new Error(
         `Invalid options for the ${this.layout.toolTarget} mcp feature: \`configShape\` must be either "v1" or "v2".`,
@@ -857,7 +857,7 @@ export class OpencodeMcp extends ToolMcp {
     // back on by rewriting the whole `mcp` key without it.
     // A toggle under the V2 `mcp.servers` envelope counts too.
     const existingJson: unknown = parseJsonc(fileContent || "{}");
-    const existingMcp = OpencodeConfigSchema.safeParse(this.lowerConfig(existingJson));
+    const existingMcp = v.safeParse(OpencodeConfigSchema, this.lowerConfig(existingJson));
     const existingRawMcp = isRecord(existingJson) ? existingJson.mcp : undefined;
     if (configShape === "v1" && this.layout.readsV2ConfigSpellings) {
       const containers = findOpencodeV2McpContainers(existingRawMcp);
@@ -1155,7 +1155,8 @@ export class OpencodeMcp extends ToolMcp {
     // Strict JSONC rather than JSON: `opencode.json`/`opencode.jsonc` may
     // carry the user's comments, which the gateway preserves on write-back.
     const json = parseJsoncStrict(this.fileContent || "{}");
-    const result = OpencodeConfigSchema.safeParse(
+    const result = v.safeParse(
+      OpencodeConfigSchema,
       (this.constructor as typeof OpencodeMcp).lowerConfig(json),
     );
     if (!result.success) {

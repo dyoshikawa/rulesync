@@ -1,7 +1,6 @@
-import { z } from "zod/mini";
-
 import { TRAE_AGENTS_DIR_PATH } from "../../constants/trae-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagentFromRulesyncSubagentParams,
@@ -16,17 +15,17 @@ import type {
  *
  * @see https://docs.trae.ai/ide/subagents?_lang=en
  */
-const TraeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  model: z.optional(z.string()),
+const TraeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  model: v.optional(v.string()),
   // A comma-separated string or a string array.
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
-  mcpServers: z.optional(z.unknown()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
+  mcpServers: v.optional(v.unknown()),
 });
 
-type TraeSubagentFrontmatter = z.infer<typeof TraeSubagentFrontmatterSchema>;
+type TraeSubagentFrontmatter = v.InferOutput<typeof TraeSubagentFrontmatterSchema>;
 
 /**
  * Trae's rule for a subagent `name`: it starts with a letter, holds only

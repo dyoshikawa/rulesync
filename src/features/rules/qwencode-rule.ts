@@ -1,7 +1,5 @@
 import { basename, extname, join, posix } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   QWENCODE_DIR,
   QWENCODE_MAX_OUTPUT_STYLE_FILE_BYTES,
@@ -17,6 +15,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   buildOutputStyleFrontmatter,
   getOutputStyleRuleOptionWarnings,
@@ -47,15 +46,15 @@ import {
  * - `description`: human-readable summary surfaced to the model.
  * Rules without `paths` are *baseline* rules loaded at session start.
  *
- * Uses `z.looseObject()` so forward-compatible fields added upstream are
+ * Uses `v.looseObject()` so forward-compatible fields added upstream are
  * preserved on round-trip.
  */
-const QwencodeRuleFrontmatterSchema = z.looseObject({
-  paths: z.optional(z.union([z.array(z.string()), z.string()])),
-  description: z.optional(z.string()),
+const QwencodeRuleFrontmatterSchema = v.looseObject({
+  paths: v.optional(v.union([v.array(v.string()), v.string()])),
+  description: v.optional(v.string()),
 });
 
-export type QwencodeRuleFrontmatter = z.infer<typeof QwencodeRuleFrontmatterSchema>;
+export type QwencodeRuleFrontmatter = v.InferOutput<typeof QwencodeRuleFrontmatterSchema>;
 
 /**
  * Parameters for creating a non-root QwencodeRule (`.qwen/rules/*.md`).
@@ -384,7 +383,7 @@ export class QwencodeRule extends ToolRule {
     if (isNonRootParams(params)) {
       const { frontmatter, body, ...rest } = params;
       if (rest.validate !== false) {
-        const result = QwencodeRuleFrontmatterSchema.safeParse(frontmatter);
+        const result = v.safeParse(QwencodeRuleFrontmatterSchema, frontmatter);
         if (!result.success) {
           throw new Error(
             `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -561,7 +560,7 @@ export class QwencodeRule extends ToolRule {
 
     let parsedFrontmatter: QwencodeRuleFrontmatter;
     if (validate) {
-      const result = QwencodeRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(QwencodeRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
       }
@@ -792,7 +791,7 @@ export class QwencodeRule extends ToolRule {
       return { success: true, error: null };
     }
 
-    const result = QwencodeRuleFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(QwencodeRuleFrontmatterSchema, this.frontmatter);
     if (!result.success) {
       return { success: false, error: new Error(formatError(result.error)) };
     }

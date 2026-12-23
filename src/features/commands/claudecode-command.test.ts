@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeCommand, ClaudecodeCommandFrontmatterSchema } from "./claudecode-command.js";
 import { ClaudecodePluginCommand } from "./claudecode-plugin-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
@@ -713,7 +714,7 @@ Roundtrip body`;
   describe("ClaudecodeCommandFrontmatterSchema", () => {
     it("should validate correct frontmatter", () => {
       const validFrontmatter = { description: "Valid description" };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, validFrontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -723,7 +724,7 @@ Roundtrip body`;
 
     it("should accept frontmatter without description (description is optional)", () => {
       const frontmatter = {};
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, frontmatter);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -733,7 +734,7 @@ Roundtrip body`;
 
     it("should reject frontmatter with non-string description", () => {
       const invalidFrontmatter = { description: 123 };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
@@ -747,7 +748,7 @@ Roundtrip body`;
         "disable-model-invocation": true,
       };
 
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(frontmatterWithExtras);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, frontmatterWithExtras);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -760,13 +761,13 @@ Roundtrip body`;
 
     it("should reject invalid allowed-tools definitions", () => {
       const invalidFrontmatter = { description: "Valid description", "allowed-tools": 123 };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
 
     it("should accept disallowed-tools in both string and list forms", () => {
-      const listForm = ClaudecodeCommandFrontmatterSchema.safeParse({
+      const listForm = v.safeParse(ClaudecodeCommandFrontmatterSchema, {
         description: "Valid description",
         "disallowed-tools": ["Bash", "Edit"],
       });
@@ -775,7 +776,7 @@ Roundtrip body`;
         expect(listForm.data["disallowed-tools"]).toEqual(["Bash", "Edit"]);
       }
 
-      const stringForm = ClaudecodeCommandFrontmatterSchema.safeParse({
+      const stringForm = v.safeParse(ClaudecodeCommandFrontmatterSchema, {
         description: "Valid description",
         "disallowed-tools": "Bash, Edit",
       });
@@ -787,7 +788,7 @@ Roundtrip body`;
 
     it("should reject invalid disallowed-tools definitions", () => {
       const invalidFrontmatter = { description: "Valid description", "disallowed-tools": 123 };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
@@ -797,7 +798,7 @@ Roundtrip body`;
         description: "Valid description",
         "disable-model-invocation": "yes",
       };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, invalidFrontmatter);
 
       expect(result.success).toBe(false);
     });
@@ -807,7 +808,7 @@ Roundtrip body`;
         description: "Valid description",
         extra: "property",
       };
-      const result = ClaudecodeCommandFrontmatterSchema.safeParse(frontmatterWithExtra);
+      const result = v.safeParse(ClaudecodeCommandFrontmatterSchema, frontmatterWithExtra);
 
       expect(result.success).toBe(true);
       if (result.success) {

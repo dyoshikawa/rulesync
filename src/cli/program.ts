@@ -1,6 +1,4 @@
 import { Command } from "commander";
-import { en } from "zod/locales";
-import { z } from "zod/mini";
 
 import { addCommand, type AddCommandOptions } from "../lib/add.js";
 import { doctorCommand, type DoctorOptions } from "../lib/doctor.js";
@@ -27,7 +25,7 @@ import { mcpCommand } from "./commands/mcp.js";
 import { updateCommand, UpdateCommandOptions } from "./commands/update.js";
 import { wrapCommand as _wrapCommand } from "./wrap-command.js";
 
-const getVersion = () => "52.0.0";
+const getVersion = () => "53.1.0";
 const FEATURES_HELP = `${ALL_FEATURES.join(",")}; ignore is deprecated, use permissions`;
 
 function wrapCommand(
@@ -55,13 +53,6 @@ function withConfigPath<T extends { config?: string }>(
 }
 
 export function createProgram(): Command {
-  // `zod/mini` registers no locale and would report every issue as "Invalid
-  // input". Messages are resolved when a value is parsed, so setting it here
-  // covers every command. The library entry leaves the global setting alone.
-  // Imported by name because `z.locales.en` would bundle every locale into the
-  // release binaries.
-  z.config(en());
-
   const program = new Command();
 
   const version = getVersion();
@@ -401,6 +392,10 @@ export function createProgram(): Command {
     )
     .option("--dry-run", "Dry run: show changes without writing files")
     .option("--check", "Check if files are up to date (exits with code 1 if changes needed)")
+    .option(
+      "--strict",
+      "Exit with code 1 when a target you named skips a feature you named (targets or features that came only from '*' do not count); other warnings do not change the exit code",
+    )
     .option(
       "-w, --watch",
       "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run or --json)",

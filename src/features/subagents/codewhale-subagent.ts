@@ -1,7 +1,6 @@
 import { basename, join } from "node:path";
 
 import * as smolToml from "smol-toml";
-import { z } from "zod/mini";
 
 import { CODEWHALE_AGENTS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -15,6 +14,7 @@ import {
   readFileContentOrNull,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   CodewhaleMarkdownProfile,
   hasClosedMarkdownProfileFrontmatter,
@@ -118,16 +118,16 @@ function filterNarrowingTable(
   return { kept: Object.keys(kept).length > 0 ? kept : undefined, dropped };
 }
 
-const CodewhaleSubagentTomlSchema = z.looseObject({
-  id: z.optional(z.string()),
-  name: z.optional(z.string()),
-  display_name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  persona: z.optional(z.string()),
-  instructions: z.optional(z.looseObject({ text: z.optional(z.string()) })),
+const CodewhaleSubagentTomlSchema = v.looseObject({
+  id: v.optional(v.string()),
+  name: v.optional(v.string()),
+  display_name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  persona: v.optional(v.string()),
+  instructions: v.optional(v.looseObject({ text: v.optional(v.string()) })),
 });
 
-type CodewhaleSubagentToml = z.infer<typeof CodewhaleSubagentTomlSchema>;
+type CodewhaleSubagentToml = v.InferOutput<typeof CodewhaleSubagentTomlSchema>;
 
 /**
  * Codewhale validates a profile id as a simple token of ASCII letters, digits,
@@ -218,7 +218,7 @@ export class CodewhaleSubagent extends ToolSubagent {
     | { format: "toml"; toml: CodewhaleSubagentToml }
     | { format: "markdown"; profile: CodewhaleMarkdownProfile } {
     if (!isMarkdownProfilePath(relativeFilePath)) {
-      return { format: "toml", toml: CodewhaleSubagentTomlSchema.parse(smolToml.parse(body)) };
+      return { format: "toml", toml: v.parse(CodewhaleSubagentTomlSchema, smolToml.parse(body)) };
     }
     const profile = parseCodewhaleMarkdownProfile(body);
     if (profile === undefined) {

@@ -483,8 +483,8 @@ const CANONICALLY_INVALID_IMPORTS = [
     canonical: "source",
     invalid: { ref: "main" },
     valid: { source: "github:org/hooks-repo/scripts/validate.sh" },
-    // The warning names the offending key, since zod's own message for a
-    // missing key is the generic "Invalid input".
+    // The warning names the offending key, since the
+    // message itself ("is required") does not.
     at: "source",
   },
   {
@@ -512,7 +512,7 @@ describe.each(CANONICALLY_INVALID_IMPORTS)(
 
       expect(definition).not.toHaveProperty(canonical);
       // Only the sentence Rulesync writes is asserted; the tail comes from
-      // zod's own message for the violated rule, which is locale-dependent.
+      // the schema's message for the violated rule.
       // A scalar has no key to name, so its sentence ends right at the colon.
       const at = "at" in entry ? ` at "${entry.at}"` : "";
       expect(logger.warn).toHaveBeenCalledWith(
