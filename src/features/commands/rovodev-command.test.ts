@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { CommandsProcessor } from "./commands-processor.js";
 import { RovodevCommand } from "./rovodev-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import { ToolCommand } from "./tool-command.js";
@@ -23,6 +24,66 @@ describe("RovodevCommand", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  describe("removeOrphanAiFiles", () => {
+    async function sweep(toolTarget: "rovo" | "rovodev", global: boolean, dryRun = false) {
+      const processor = new CommandsProcessor({
+        outputRoot: testDir,
+        toolTarget,
+        global,
+        dryRun,
+        logger: createMockLogger(),
+      });
+      const existingFiles = await processor.loadToolFiles({ forDeletion: true });
+      await processor.removeOrphanAiFiles(existingFiles, []);
+      return processor.getSweepWrites().paths;
+    }
+
+    it.each([
+      { toolTarget: "rovo", global: true },
+      { toolTarget: "rovodev", global: true },
+      { toolTarget: "rovodev", global: false },
+    ] as const)(
+      "prunes the last $toolTarget prompt after deletion (global: $global)",
+      async ({ toolTarget, global }) => {
+        const dir = join(testDir, `.${toolTarget}`);
+        const path = join(dir, "prompts.yml");
+        const body = join(dir, "prompts", "review.md");
+        const keep = [
+          { name: "external", content_file: "prompts/../custom/mine.md" },
+          { name: "inline", content: "custom" },
+          { name: "other", content_file: "prompts/extra.txt" },
+        ];
+        const original = dump({
+          setting: true,
+          prompts: [{ name: "review", content_file: "./prompts/review.md" }, ...keep],
+        });
+        await writeFileContent(path, original);
+        await writeFileContent(body, "body");
+
+        const writes = [`.${toolTarget}/prompts.yml`];
+        expect(await sweep(toolTarget, global, true)).toEqual(writes);
+        expect(await readFileContent(path)).toBe(original);
+        expect(await readFileContent(body)).toBe("body");
+
+        expect(await sweep(toolTarget, global)).toEqual(writes);
+        expect(await fileExists(body)).toBe(false);
+        expect(load(await readFileContent(path))).toEqual({ setting: true, prompts: keep });
+        expect(await sweep(toolTarget, global, true)).toEqual([]);
+      },
+    );
+
+    it.each(["invalid: [", "prompts: {}\n", "# mine\nprompts: []\n"])(
+      "leaves unrelated or malformed YAML unchanged: %s",
+      async (content) => {
+        const path = join(testDir, ".rovo", "prompts.yml");
+        await writeFileContent(path, content);
+        await writeFileContent(join(testDir, ".rovo", "prompts", "removed.md"), "body");
+        expect(await sweep("rovo", true)).toEqual([]);
+        expect(await readFileContent(path)).toBe(content);
+      },
+    );
   });
 
   describe("constructor", () => {

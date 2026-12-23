@@ -8,9 +8,15 @@ import {
   ROVODEV_PROMPTS_FILE_NAME,
 } from "../../constants/rovodev-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import {
+  readFileContent,
+  readFileContentOrNull,
+  toPosixPath,
+  writeFileContent,
+} from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { formatParseErrorSafely } from "../../utils/parse-error.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -18,7 +24,10 @@ import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
+  describeAfterOrphanSweepWrite,
   ToolCommand,
+  ToolCommandAfterOrphanSweepParams,
+  ToolCommandAfterOrphanSweepResult,
   ToolCommandForDeletionParams,
   ToolCommandFromFileParams,
   ToolCommandFromRulesyncCommandParams,
@@ -201,6 +210,55 @@ export class RovodevCommand extends ToolCommand {
       validate: false,
       global,
     });
+  }
+
+  // With no commands left, generation emits no manifest. Reconcile it only
+  // after deletion so a retained or unsuccessfully removed file stays indexed.
+  static override async afterOrphanSweep({
+    outputRoot,
+    global,
+    dryRun,
+    logger,
+    generatedFiles,
+    removedPaths,
+  }: ToolCommandAfterOrphanSweepParams): Promise<ToolCommandAfterOrphanSweepResult> {
+    const unchanged: ToolCommandAfterOrphanSweepResult = { paths: [], keyOperations: [] };
+    if (generatedFiles.length > 0 || removedPaths.length === 0) return unchanged;
+
+    const dir = this.getManifestDirPath({ global });
+    const relativePath = join(dir, ROVODEV_PROMPTS_FILE_NAME);
+    const targetPath = join(outputRoot, relativePath);
+    const write = { logger, rootPath: outputRoot, targetPath };
+    if (await refusesWriteOutsideRoot(write)) return unchanged;
+
+    const existingContent = await readFileContentOrNull(targetPath);
+    if (existingContent === null) return unchanged;
+    const existing = parseExistingPromptsManifest({
+      existingContent,
+      displayName: this.displayName,
+      manifestLabel: global
+        ? posix.join("~", toPosixPath(relativePath))
+        : toPosixPath(relativePath),
+      logger,
+    });
+    if (!Array.isArray(existing?.prompts)) return unchanged;
+
+    const removed = new Set(removedPaths.map(({ path }) => path));
+    const prompts = existing.prompts.filter((entry: unknown) => {
+      if (!isRecord(entry) || typeof entry.content_file !== "string") return true;
+      const file = posix.normalize(toPosixPath(entry.content_file));
+      return !file.startsWith("prompts/") || !removed.has(posix.join(toPosixPath(dir), file));
+    });
+    if (prompts.length === existing.prompts.length) return unchanged;
+
+    const newContent = dump({ ...existing, prompts });
+    await warnIfWriteFollowsLink(write);
+    if (dryRun) {
+      logger.info(`[DRY RUN] Would write: ${targetPath}`);
+    } else {
+      await writeFileContent(targetPath, newContent);
+    }
+    return describeAfterOrphanSweepWrite({ relativePath, existingContent, newContent });
   }
 
   /**
