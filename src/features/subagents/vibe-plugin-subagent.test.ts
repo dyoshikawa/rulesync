@@ -100,6 +100,10 @@ describe("VibePluginSubagent", () => {
     expect(toml.active_model).toBe("devstral");
     expect(toml.thinking).toBe("high");
     expect(logger.warn).not.toHaveBeenCalled();
+    expect(subagent.toRulesyncSubagent().getFrontmatter().vibe).toMatchObject({
+      active_model: "devstral",
+      thinking: "high",
+    });
   });
 
   it("keeps thinking without active_model but warns that Vibe ignores it", () => {

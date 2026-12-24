@@ -85,6 +85,11 @@ const URL_SCHEMES = ["http://", "https://"];
 const HOST_SHAPED_PATTERN =
   /^(?:\/\/)?(?:[\w*?-]+(?:\.[\w*?-]+)+|localhost|\[[\da-f:.*?]+\])(?::[\d*?]+)?(?:\/\S*)?$/;
 
+/** Whether `pattern` names a host rather than a URL; see {@link HOST_SHAPED_PATTERN}. */
+export function isHostShapedPattern(pattern: string): boolean {
+  return HOST_SHAPED_PATTERN.test(pattern.toLowerCase());
+}
+
 /**
  * Whether an all-tools `*` restriction `pattern` can match an input that the
  * single-action key `key` is checked against, so restating it there can
@@ -132,7 +137,7 @@ export function canRestrictActionOnlyKey({
       return (
         URL_SCHEMES.some(
           (scheme) => scheme.startsWith(literalPrefix) || literalPrefix.startsWith(scheme),
-        ) || HOST_SHAPED_PATTERN.test(normalized)
+        ) || isHostShapedPattern(normalized)
       );
     }
     default:

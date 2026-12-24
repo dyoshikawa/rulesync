@@ -16,7 +16,8 @@ export const URL_AUTHORITY_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
 
 // Query parameters a provider documents as plain settings, never as a key.
 // Azure OpenAI versions its REST API with `api-version` and takes the key in
-// the `api-key` header.
+// the `api-key` header. The name is compared in lower case: some profiles spell
+// it `API-VERSION`, and the value alone decides whether it may hold a key.
 // @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference#rest-api-versioning
 const NON_SECRET_QUERY_PARAMETERS: ReadonlySet<string> = new Set(["api-version"]);
 
@@ -43,8 +44,9 @@ const ENV_REFERENCE_VALUE_PATTERN = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 export type ToolEnvReference = { pattern: RegExp; form: string };
 
 // The characters that end a path and start a query string, a fragment or
-// path parameters (`;api_key=…`, which some servers split off).
-const PATH_DELIMITER_PATTERN = /[?#;]/;
+// path parameters (`;api_key=…`, which some servers split off), and a
+// parameter added with `&` to a URL that has no `?` (`…/v1&api_key=…`).
+const PATH_DELIMITER_PATTERN = /[?#;]|&[^/&=]*=/;
 
 // How a URL's authority starts: a scheme followed by `//`, or by `\\` (which
 // URL parsers read as `//` for http and https), or `//` alone (a
@@ -60,11 +62,17 @@ const AUTHORITY_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]{2}([^/?#]*)/;
 // information and a host.
 const LEADING_SEGMENT_PATTERN = /^[^/?#]*/;
 
-// What follows the first `//` or `\\` before the query string or fragment, up
-// to the next `/`, `?` or `#`: the authority of a URL whose scheme is written
-// as a variable (`${SCHEME}://`, `{env:SCHEME}://`, `http${S}://`), which
-// `AUTHORITY_PATTERN` does not take for a scheme.
-const UNANCHORED_AUTHORITY_PATTERN = /^[^?#]*?[/\\]{2}([^/?#]*)/;
+// What follows the first `//` or `\\`, and the first `:/` or `:\`, before the
+// query string or fragment, up to the next `/`, `?` or `#`: the authority of a
+// URL whose scheme is written as a variable (`${SCHEME}://`, `{env:SCHEME}://`,
+// `http${S}://`) or has something in front of it (a no-break space, which some
+// tools trim), which `AUTHORITY_PATTERN` does not take for a scheme. URL parsers
+// read one slash after an http scheme, or three, as two. Each is looked for on
+// its own, since the variable can hold the other (`{file:/run/scheme}://…`).
+const UNANCHORED_AUTHORITY_PATTERNS = [
+  /^[^?#]*?[/\\]{2}[/\\]*([^/?#]*)/,
+  /^[^?#]*?:[/\\]+([^/?#]*)/,
+];
 
 const URL_TAB_OR_NEWLINE_PATTERN = /[\t\n\r]/g;
 
@@ -122,7 +130,7 @@ export const describeUrlRest = (rest: string): string =>
  * Whether a URL holds user information: an `@` (or its fullwidth or small
  * form), as written or percent-encoded once or more, in what may be read as
  * its authority (see `AUTHORITY_PATTERN`, `LEADING_SEGMENT_PATTERN` and
- * `UNANCHORED_AUTHORITY_PATTERN`), or a user name or password as parsed. The
+ * `UNANCHORED_AUTHORITY_PATTERNS`), or a user name or password as parsed. The
  * URL is screened as a URL parser reads it, without the characters it strips
  * (`https:/<TAB>/DOMAIN\user:pass@host` is `https://DOMAIN\user:pass@host`).
  */
@@ -130,7 +138,7 @@ function hasUserInfo(url: string): boolean {
   const stripped = stripUrlParserIgnoredCharacters(url);
   const authorities = [
     AUTHORITY_PATTERN.exec(stripped)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(stripped)?.[0] ?? "",
-    UNANCHORED_AUTHORITY_PATTERN.exec(stripped)?.[1] ?? "",
+    ...UNANCHORED_AUTHORITY_PATTERNS.map((pattern) => pattern.exec(stripped)?.[1] ?? ""),
   ];
   for (const authority of authorities) {
     const decoded = decodeRepeatedly(authority);
@@ -146,7 +154,7 @@ export function isAzureApiVersionParameter(parameter: string): boolean {
   const separator = parameter.indexOf("=");
   return (
     separator > 0 &&
-    NON_SECRET_QUERY_PARAMETERS.has(parameter.slice(0, separator)) &&
+    NON_SECRET_QUERY_PARAMETERS.has(parameter.slice(0, separator).toLowerCase()) &&
     API_VERSION_VALUE_PATTERN.test(parameter.slice(separator + 1))
   );
 }
@@ -192,7 +200,8 @@ function isImportableUrlRest({
   rest: string;
   toolEnvReference?: ToolEnvReference;
 }): boolean {
-  if (rest === "") return true;
+  // A `?` with nothing after it is no query string.
+  if (rest === "" || rest === "?") return true;
   if (!rest.startsWith("?") || rest.includes("#") || rest.includes(";")) return false;
   if (AT_SIGN_PATTERN.test(path)) return false;
   return rest
@@ -223,11 +232,12 @@ export function urlRestImportRefusal({
   toolEnvReference?: ToolEnvReference;
 }): UrlImportRefusal | undefined {
   const split = splitAtQuery(url);
-  const path = decodeRepeatedly(split.path);
+  // The path as a URL parser reads it: `%3<TAB>F` is `%3F`.
+  const path = decodeRepeatedly(stripUrlParserIgnoredCharacters(split.path));
   if (path === undefined || PATH_DELIMITER_PATTERN.test(path)) {
     return {
       reason:
-        'with a ";", or a "?", "#" or ";" percent-encoded once or more (such as "%3F", "%253F" or "%25%33F"), in its path, where what follows may be read as parameters, a query string or a fragment, which may hold a key',
+        'with a ";", an "&name=value", or a "?", "#" or ";" percent-encoded once or more (such as "%3F", "%253F" or "%25%33F"), in its path, where what follows may be read as parameters, a query string or a fragment, which may hold a key',
       queryString: false,
     };
   }

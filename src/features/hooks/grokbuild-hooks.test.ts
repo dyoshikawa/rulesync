@@ -790,6 +790,40 @@ describe("GrokbuildHooks failClosed (issue #2498)", () => {
     ]);
   });
 
+  it("imports the other spellings Grok reads failClosed in", () => {
+    const guard = (fields: Record<string, unknown>) => ({
+      hooks: [{ type: "command", command: "./guard.sh", ...fields }],
+    });
+    const imported = fromToolFile({
+      hooks: {
+        PreToolUse: [
+          guard({ fail_closed: true }),
+          guard({ fail_closed: false }),
+          guard({ onFailure: "block" }),
+          guard({ onFailure: "continue" }),
+          guard({ onFailure: "typo" }),
+          // The one that blocks wins, and a malformed value stays to be refused.
+          guard({ failClosed: false, fail_closed: true }),
+          guard({ fail_closed: "yes", onFailure: "block" }),
+        ],
+        PostToolUse: [guard({ fail_closed: true })],
+      },
+    })
+      .toRulesyncHooks()
+      .getJson().hooks;
+
+    expect(imported.preToolUse?.map(({ failClosed }) => failClosed)).toEqual([
+      true,
+      false,
+      true,
+      false,
+      undefined,
+      true,
+      "yes",
+    ]);
+    expect(imported.postToolUse).toEqual([{ type: "command", command: "./guard.sh" }]);
+  });
+
   it("drops an off-event failClosed: false on import without a warning", () => {
     const logger = createMockLogger();
     const imported = fromToolFile({
@@ -973,7 +1007,7 @@ describe("GrokbuildHooks prompt hooks", () => {
       expect.stringContaining('Skipping a "notification" prompt hook'),
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Skipping a "PreCompact" prompt hook'),
+      expect.stringContaining('Skipping a "preCompact" prompt hook'),
     );
     // Nothing prompt-typed was written, so there is no version warning.
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("2.0.25"));
@@ -1041,10 +1075,10 @@ describe("GrokbuildHooks prompt hooks", () => {
       Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }],
     });
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Skipping a Grok Build "Stop" prompt hook with no prompt'),
+      expect.stringContaining('Skipping a "stop" prompt hook with no "prompt"'),
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Skipping a Grok Build "SubagentStop" prompt hook with no prompt'),
+      expect.stringContaining('Skipping a "subagentStop" prompt hook with no "prompt"'),
     );
     // No prompt hook is left, so there is no version warning.
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("2.0.25"));

@@ -1,3 +1,22 @@
+/** The calls, chained onto a string, that strip what must not reach a terminal or the model. */
+const STRIP_TEXT_LINES = [
+  '    .replace(/\\r\\n?/g, "\\n")',
+  '    .replace(/\\u001b\\[[0-9;?]*[\\u0020-\\u002f]*[\\u0040-\\u007e]/g, "")',
+  '    .replace(/\\u001b\\][^\\u0007\\u001b]{0,256}(?:\\u0007|\\u001b\\\\)/g, "")',
+  '    .replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]/g, "")',
+  '    .replace(/[\\p{Cf}\\p{Zl}\\p{Zp}]/gu, "")',
+  "    .trim();",
+];
+
+/**
+ * Source lines of a `stripText(text)` helper in plain JavaScript: the same
+ * stripping as `sanitizeBlockReason`, without its length cap, for hook output
+ * that is added to the model's context.
+ */
+export function buildStripTextLines(): string[] {
+  return ["function stripText(text) {", "  return text", ...STRIP_TEXT_LINES, "}"];
+}
+
 /**
  * Source lines of a `sanitizeBlockReason(raw)` helper, emitted into generated
  * hook plugins that hand a hook command's output to the agent as the reason a
@@ -47,12 +66,7 @@ export function buildBlockReasonSanitizerLines({ typed }: { typed: boolean }): s
     "    ? dropTrailingLoneSurrogate(raw.slice(0, MAX_SCANNED_REASON_LENGTH))",
     "    : raw;",
     "  const sanitized = scanned",
-    '    .replace(/\\r\\n?/g, "\\n")',
-    '    .replace(/\\u001b\\[[0-9;?]*[\\u0020-\\u002f]*[\\u0040-\\u007e]/g, "")',
-    '    .replace(/\\u001b\\][^\\u0007\\u001b]{0,256}(?:\\u0007|\\u001b\\\\)/g, "")',
-    '    .replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]/g, "")',
-    '    .replace(/[\\p{Cf}\\p{Zl}\\p{Zp}]/gu, "")',
-    "    .trim();",
+    ...STRIP_TEXT_LINES,
     '  if (!sanitized) return "";',
     "  if (sanitized.length <= MAX_BLOCK_REASON_LENGTH && !scannedTruncated) return sanitized;",
     "  return `${dropTrailingLoneSurrogate(sanitized.slice(0, MAX_BLOCK_REASON_LENGTH))}...`;",

@@ -80,6 +80,7 @@ const mockGenerateResult: GenerateResult = {
   sourceLoadFailed: false,
   sourceLoadFailedFeatures: [],
   skippedTargets: [],
+  unknownFeatures: [],
   hasFailedRemoval: false,
   deletedPathsByFeature: {},
   keyOperationsByFeature: {},
@@ -112,6 +113,7 @@ const mockConvertResult: ConvertResult = {
   permissionsCount: 0,
   checksCount: 0,
   workflowsCount: 0,
+  refusedPathsByFeature: {},
 };
 
 beforeEach(() => {

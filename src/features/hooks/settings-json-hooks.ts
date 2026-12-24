@@ -216,7 +216,8 @@ export abstract class SettingsJsonHooks extends ToolHooks {
 /**
  * The override hooks the tool can take: all of them, unless the spec lists
  * {@link SettingsJsonHooksSpec.knownOverrideEvents}, in which case only those
- * native names and the canonical supported events are kept.
+ * native names and the supported events, by their canonical or native name, are
+ * kept. (The converter reads such a native name as its canonical event.)
  */
 function knownOverrideHooks({
   hooks,
@@ -232,7 +233,14 @@ function knownOverrideHooks({
     ...spec.converterConfig.supportedEvents,
     ...spec.knownOverrideEvents,
   ]);
-  return Object.fromEntries(Object.entries(hooks).filter(([event]) => known.has(event)));
+  const { toolToCanonicalEventNames } = spec.converterConfig;
+  return Object.fromEntries(
+    Object.entries(hooks).filter(
+      ([event]) =>
+        known.has(event) ||
+        known.has(lookupOwn({ record: toolToCanonicalEventNames, key: event }) ?? event),
+    ),
+  );
 }
 
 /**

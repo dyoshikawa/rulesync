@@ -53,6 +53,14 @@ const CODEXCLI_ON_FAILURE_IGNORED_EVENTS: ReadonlySet<string> = new Set([
   "postModelInvocation",
 ]);
 
+/** Canonical events whose Codex hook input can carry `workspace_roots`. */
+const CODEXCLI_WORKSPACE_ROOTS_EVENTS: ReadonlySet<string> = new Set([
+  "preToolUse",
+  "postToolUse",
+  "stop",
+  "subagentStop",
+]);
+
 export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: CODEXCLI_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_CODEXCLI_EVENT_NAMES,
@@ -92,7 +100,20 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // the same input, matcher, trust review and timeout handling as a
   // synchronous one (up to eight concurrent per session). Command hooks only.
   // https://learn.chatgpt.com/docs/hooks
-  booleanPassthroughFields: [{ canonical: "async", tool: "async", commandOnly: true }],
+  //
+  // `includeWorkspaceRoots` (shipped in rust-v0.178.0, openai/codex#66725) adds
+  // a `workspace_roots` array to the input of a command or `mcp_tool` hook on
+  // four events. Older Codex ignores the unknown key.
+  // https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/protocol/src/hooks.rs
+  booleanPassthroughFields: [
+    { canonical: "async", tool: "async", commandOnly: true },
+    {
+      canonical: "includeWorkspaceRoots",
+      tool: "includeWorkspaceRoots",
+      hookTypes: new Set(["command", "mcp_tool"]),
+      events: CODEXCLI_WORKSPACE_ROOTS_EVENTS,
+    },
+  ],
   // `onFailure: "block"` (shipped in rust-v0.173.0, PR #62831) makes a command
   // or `mcp_tool` handler that fails to run or returns unusable output apply
   // the event's blocking behavior; `"continue"` is the default. Codex runs

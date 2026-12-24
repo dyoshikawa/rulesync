@@ -88,7 +88,7 @@ dependencies:
               name: "sql-injection.instructions.md",
               path: ".apm/instructions/sql-injection.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -108,7 +108,7 @@ dependencies:
               name: "SKILL.md",
               path: ".apm/skills/security-audit/SKILL.md",
               type: "file",
-              size: 50,
+              size: 1,
             },
           ];
         }

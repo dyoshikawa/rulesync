@@ -5,8 +5,9 @@ import { dump } from "js-yaml";
 
 import { KIRO_PERMISSIONS_FILE_NAME, KIRO_SETTINGS_DIR_PATH } from "../../constants/kiro-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
-import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import type { KiroSandbox, PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { isPermissionAction } from "../../types/permissions.js";
+import type { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
@@ -15,13 +16,20 @@ import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
-import { type KiroAgent, KiroPermissions, kiroImportedCategoryScope } from "./kiro-permissions.js";
+import {
+  keptKiroOverrideValues,
+  type KiroAgent,
+  KiroPermissions,
+  kiroImportedCategoryScope,
+} from "./kiro-permissions.js";
+import { createKiroSandboxFile, readKiroSandboxForImport } from "./kiro-sandbox.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
 import { CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
 import {
   ToolPermissions,
+  type ToolPermissionsAuxiliaryFilesParams,
   type ToolPermissionsFromFileParams,
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
@@ -235,6 +243,24 @@ const LOCATION_INDEPENDENT_FS_PATTERN = /^(?:\/|~|\*\*|[A-Za-z]:[\\/])/;
  * @see https://kiro.dev/docs/permissions/
  */
 export class KiroCapabilityPermissions extends ToolPermissions {
+  /** The `sandbox.json` read beside this file on import. */
+  importedSandbox: KiroSandbox | undefined;
+
+  /**
+   * `kiro.toolsSettings` belongs to the project agent config, so a global
+   * import never reads it; `kiro.sandbox` is kept when there was no file.
+   */
+  override getOverrideValuesNotRead({
+    existingBlock,
+  }: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    return keptKiroOverrideValues({
+      existingBlock,
+      keys: ["toolsSettings", ...(this.importedSandbox === undefined ? ["sandbox"] : [])],
+    });
+  }
+
   constructor(params: AiFileParams) {
     super({ ...params, fileContent: params.fileContent ?? "" });
   }
@@ -355,7 +381,14 @@ export class KiroCapabilityPermissions extends ToolPermissions {
     foldKiroCapabilityRules({ rules, permission });
 
     return this.toRulesyncPermissionsDefault({
-      fileContent: JSON.stringify({ permission }, null, 2),
+      fileContent: JSON.stringify(
+        {
+          permission,
+          ...(this.importedSandbox !== undefined && { kiro: { sandbox: this.importedSandbox } }),
+        },
+        null,
+        2,
+      ),
       outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
     });
   }
@@ -738,20 +771,39 @@ function keepExistingAgentRules({
  * writes the universal agent config `.kiro/agents/default.json`
  * ({@link KiroUniversalPermissions}), global scope writes
  * `~/.kiro/settings/permissions.yaml` ({@link KiroCapabilityPermissions}, or
- * {@link KiroCliCapabilityPermissions}, which follows `KIRO_HOME`). The
+ * {@link KiroCliCapabilityPermissions}, which follows `KIRO_HOME`). In both
+ * scopes the `kiro.sandbox` override goes to `sandbox.json` (see
+ * `kiro-sandbox.ts`), which is read back beside the main file on import. The
  * deprecated `kiro` alias stays on the V2-only {@link KiroPermissions}.
  */
-function createKiroScopedPermissions(capability: typeof KiroCapabilityPermissions) {
+function createKiroScopedPermissions({
+  capability,
+  toolTarget,
+}: {
+  capability: typeof KiroCapabilityPermissions;
+  toolTarget: ToolTarget;
+}) {
   return {
     getSettablePaths(options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
       return options.global
         ? capability.getSettablePaths(options)
         : KiroUniversalPermissions.getSettablePaths(options);
     },
-    fromFile(params: ToolPermissionsFromFileParams): Promise<ToolPermissions> {
-      return params.global
-        ? capability.fromFile(params)
-        : KiroUniversalPermissions.fromFile(params);
+    async fromFile(params: ToolPermissionsFromFileParams): Promise<ToolPermissions> {
+      const permissions = params.global
+        ? await capability.fromFile(params)
+        : await KiroUniversalPermissions.fromFile(params);
+      permissions.importedSandbox = await readKiroSandboxForImport({
+        outputRoot: params.outputRoot ?? process.cwd(),
+        global: params.global ?? false,
+        toolTarget,
+        logger: params.logger,
+      });
+      return permissions;
+    },
+    async getAuxiliaryFiles(params: ToolPermissionsAuxiliaryFilesParams): Promise<ToolFile[]> {
+      const sandboxFile = await createKiroSandboxFile({ ...params, toolTarget });
+      return sandboxFile === null ? [] : [sandboxFile];
     },
     fromRulesyncPermissions(
       params: ToolPermissionsFromRulesyncPermissionsParams,
@@ -766,7 +818,13 @@ function createKiroScopedPermissions(capability: typeof KiroCapabilityPermission
 }
 
 /** {@link createKiroScopedPermissions} for the `kiro-ide` target. */
-export const KiroScopedPermissions = createKiroScopedPermissions(KiroCapabilityPermissions);
+export const KiroScopedPermissions = createKiroScopedPermissions({
+  capability: KiroCapabilityPermissions,
+  toolTarget: "kiro-ide",
+});
 
 /** {@link createKiroScopedPermissions} for the `kiro-cli` target. */
-export const KiroCliScopedPermissions = createKiroScopedPermissions(KiroCliCapabilityPermissions);
+export const KiroCliScopedPermissions = createKiroScopedPermissions({
+  capability: KiroCliCapabilityPermissions,
+  toolTarget: "kiro-cli",
+});

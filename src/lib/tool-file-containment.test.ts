@@ -15,6 +15,7 @@ import {
   readFileContent,
   writeFileContent,
 } from "../utils/file.js";
+import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { convertFromTool } from "./convert.js";
 import { importFromTool } from "./import.js";
 
@@ -750,18 +751,26 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       await writeFileContent(join(projectDir, "AGENTS.md"), "# Agents\n");
 
       // A tool that cannot import or convert at project scope must not have
-      // reported a source on the way either, so its failure is not the point.
-      const ignoringFailure = async (run: () => Promise<unknown>): Promise<void> => {
+      // reported a source on the way either. Which ones fail is checked below:
+      // a loader that breaks on this fixture would otherwise pass unseen.
+      const failures: Record<string, string[]> = { import: [], convert: [] };
+      const recordingFailure = async (
+        operation: string,
+        tool: string,
+        run: () => Promise<unknown>,
+      ): Promise<void> => {
         try {
           await run();
-        } catch {
-          // Only what was reported before it matters.
+        } catch (error) {
+          failures[operation]?.push(`${tool}: ${String(error)}`);
         }
       };
       for (const tool of ALL_TOOL_TARGETS) {
         // Cursor conflicts with no other target.
         const toTool = tool === "cursor" ? "agentsmd" : "cursor";
-        await ignoringFailure(
+        await recordingFailure(
+          "import",
+          tool,
           async () =>
             await importFromTool({
               config: createConfig({ targets: [tool], features: ["*"] }),
@@ -769,7 +778,9 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
               logger: createMockLogger(),
             }),
         );
-        await ignoringFailure(
+        await recordingFailure(
+          "convert",
+          tool,
           async () =>
             await convertFromTool({
               config: createConfig({ targets: [tool, toTool], features: ["*"], dryRun: true }),
@@ -780,6 +791,12 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
         );
       }
 
+      expect(failures).toEqual({
+        import: [],
+        convert: ALL_TOOL_TARGETS.filter(isPackagingToolTarget).map((tool) =>
+          expect.stringMatching(new RegExp(`^${tool}: .* '${tool}' is not supported by convert`)),
+        ),
+      });
       expect(loadedPaths).toEqual(
         expect.arrayContaining([join(projectDir, ".claude", "rules", "k.md")]),
       );

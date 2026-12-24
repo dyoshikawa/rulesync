@@ -1938,6 +1938,77 @@ describe("QwencodeHooks", () => {
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
+    it("should warn about a kept entry that may switch off a hook whose key cannot be checked", async () => {
+      await writeSettings({ hooks: { disabled: ["guard-prod"] } });
+      const hook = { command: "node guard.js", name: "guard-$STAGE" };
+
+      const { parsed, logger } = await generate({ source: { hooks: { preToolUse: [hook] } } });
+
+      expect(parsed.hooks.disabled).toEqual(["guard-prod"]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/"guard-prod" matches no hook name or key .* 1 hook\(s\) could not/),
+      );
+
+      // A hook that is off anyway cannot be switched off unnoticed.
+      const off = await generate({
+        source: { hooks: { preToolUse: [{ ...hook, enabled: false }] } },
+      });
+      expect(off.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should not write a stray command on a prompt or http hook", async () => {
+      const { parsed } = await generate({
+        source: {
+          hooks: {
+            stop: [
+              { type: "prompt", prompt: "Done?", command: "stray.sh" },
+              { type: "http", url: "https://example.com/hook", command: "stray.sh" },
+            ],
+          },
+        },
+      });
+
+      expect(parsed.hooks.Stop[0].hooks).toEqual([
+        { type: "prompt", prompt: "Done?" },
+        { type: "http", url: "https://example.com/hook" },
+      ]);
+    });
+
+    it.each([false, true])(
+      "should keep hooks.enabled and hooks.notifications as found (preserveUnowned: %s)",
+      async (preserveUnowned) => {
+        await writeSettings({
+          hooks: { enabled: false, notifications: { sound: true }, disabled: ["audit"] },
+        });
+
+        const { parsed, logger } = await generate({
+          source: { hooks: { stop: [{ command: "echo stop" }] } },
+          preserveUnowned,
+        });
+
+        expect(parsed.hooks).toEqual({
+          enabled: false,
+          notifications: { sound: true },
+          disabled: ["audit"],
+          Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Kept "hooks.enabled": false'),
+        );
+      },
+    );
+
+    it("should not warn about a kept hooks.enabled that switches nothing off", async () => {
+      const source = { hooks: { stop: [{ command: "echo stop" }] } };
+
+      await writeSettings({ hooks: { enabled: true } });
+      expect((await generate({ source })).logger.warn).not.toHaveBeenCalled();
+      await writeSettings({ hooks: { enabled: false } });
+      expect((await generate({ source: { hooks: {} } })).logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should keep a malformed existing hooks.disabled value as found", async () => {
       await writeSettings({ hooks: { disabled: "audit" } });
 

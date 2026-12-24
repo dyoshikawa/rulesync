@@ -65,6 +65,47 @@ const KIRO_AGENT_CONFIG_EVENT_KEYS: ReadonlySet<string> = new Set([
   ...KIRO_AGENT_CONFIG_NATIVE_EVENT_NAMES,
 ]);
 
+/** The canonical session events, and the native name of `sessionStart`. */
+const KIRO_SESSION_EVENT_KEYS: ReadonlySet<string> = new Set([
+  "sessionStart",
+  "sessionEnd",
+  "agentSpawn",
+]);
+
+/**
+ * Handle `sessionTypes`, which this format cannot express, on the session
+ * events: a hook that does not run in main sessions is skipped, since it would
+ * otherwise start running in them, and the others are written without the
+ * field. Both are warned about.
+ */
+function dropSessionTypes({
+  eventName,
+  definitions,
+  logger,
+}: {
+  eventName: string;
+  definitions: HooksConfig["hooks"][string];
+  logger?: Logger;
+}): HooksConfig["hooks"][string] {
+  if (!KIRO_SESSION_EVENT_KEYS.has(eventName)) return definitions;
+  const kept = definitions.filter(
+    ({ sessionTypes }) => sessionTypes === undefined || sessionTypes.includes("main"),
+  );
+  const skipped = definitions.length - kept.length;
+  const widened = kept.filter(({ sessionTypes }) => sessionTypes !== undefined).length;
+  if (skipped > 0) {
+    logger?.warn(
+      `Skipped ${skipped} "${eventName}" hook(s) for the deprecated kiro agent config: their "sessionTypes" leave out main sessions, which this format cannot express. They are written for the kiro-cli / kiro-ide targets.`,
+    );
+  }
+  if (widened > 0) {
+    logger?.warn(
+      `Writing ${widened} "${eventName}" hook(s) without their "sessionTypes" to the deprecated kiro agent config, which cannot select session types.`,
+    );
+  }
+  return kept;
+}
+
 function canonicalToKiroHooks({
   config,
   logger,
@@ -109,7 +150,7 @@ function canonicalToKiroHooks({
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     const kiroEventName =
       lookupOwn({ record: CANONICAL_TO_KIRO_EVENT_NAMES, key: eventName }) ?? eventName;
-    const entries = buildKiroEntriesForEvent(definitions);
+    const entries = buildKiroEntriesForEvent(dropSessionTypes({ eventName, definitions, logger }));
     if (entries.length > 0) {
       if (kiro[kiroEventName]) {
         kiro[kiroEventName].push(...entries);
