@@ -131,6 +131,35 @@ describe("VibeSubagent", () => {
     },
   );
 
+  it("should give subagents with non-ASCII file names their own prompt files", () => {
+    const files = VibeSubagent.fromRulesyncSubagents({
+      outputRoot: testDir,
+      rulesyncSubagents: ["検証", "設計"].map(
+        (name) =>
+          new RulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+            relativeFilePath: `${name}.md`,
+            frontmatter: { targets: ["vibe"], name },
+            body: `Prompt of ${name}.`,
+          }),
+      ),
+    });
+
+    const promptIds = files
+      .filter((file) => file.getRelativeFilePath().endsWith(".toml"))
+      .map((file) => smolToml.parse(file.getFileContent()).system_prompt_id);
+    const prompts = files
+      .filter((file) => file.getRelativeFilePath().endsWith(".md"))
+      .map((file) => [file.getRelativeFilePath(), file.getFileContent()]);
+
+    expect(promptIds).toEqual(["検証", "設計"]);
+    expect(prompts).toEqual([
+      ["検証.md", "Prompt of 検証."],
+      ["設計.md", "Prompt of 設計."],
+    ]);
+  });
+
   it("should emit no prompt file for a subagent with an empty body", () => {
     const rulesyncSubagent = new RulesyncSubagent({
       outputRoot: testDir,
