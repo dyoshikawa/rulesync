@@ -39,6 +39,7 @@ import { AiFile } from "../types/ai-file.js";
 import { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import { FeatureProcessor, resetRootShadowingWarnings } from "../types/feature-processor.js";
 import { ALL_FEATURES, type Feature, type FeatureOptions } from "../types/features.js";
+import { CLIError, ErrorCodes } from "../types/json-output.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
@@ -74,6 +75,7 @@ import {
   type KeyOperation,
   type OrphanSweepPlan,
 } from "./orphan-sweep.js";
+import { buildPreviewDiffs, type FileDiff } from "./preview-diff.js";
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
@@ -193,6 +195,11 @@ export type GenerateResult = {
    * same file under two output roots is listed for each.
    */
   refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
+  /**
+   * Set only when `diff` was asked for: what this preview would change in each
+   * file, sorted by path. The text is file content, secrets included.
+   */
+  diffs?: FileDiff[];
 };
 
 /**
@@ -1210,10 +1217,24 @@ export function mergeSweepWrittenPaths({
  * Generate configuration files for AI tools.
  * @throws Error if generation fails
  */
-export async function generate(params: {
+export async function generate({
+  diff,
+  ...params
+}: {
   config: Config;
   logger: Logger;
+  /**
+   * Also return {@link GenerateResult.diffs}. Takes the options the caller named
+   * itself, which decide whether files outside the working directory are shown.
+   */
+  diff?: { global?: boolean; outputRoots?: unknown };
 }): Promise<GenerateResult> {
+  if (diff !== undefined && !params.config.isPreviewMode()) {
+    throw new CLIError(
+      "A diff shows a preview, so it needs a check or a dry run (CLI: --check or --dry-run).",
+      ErrorCodes.VALIDATION_FAILED,
+    );
+  }
   // Every write is checked against links on its way, and those checks look up
   // the same ancestor directories over and over; one run shares what it found.
   // Every target loads the same source skills too, so the run loads each once.
@@ -1221,7 +1242,18 @@ export async function generate(params: {
   // the same file decides the way it would after the real write.
   return await withWriteLandingCache(() =>
     withRulesyncSkillCache(() =>
-      withPreviewWriteOverlay(() => generateInWriteLandingScope(params)),
+      withPreviewWriteOverlay(async () => {
+        const result = await generateInWriteLandingScope(params);
+        if (diff === undefined) return result;
+        const { config } = params;
+        // In the global scope the output root is the home directory, whatever
+        // output roots the caller named.
+        const shownRoots = diff.outputRoots && !config.getGlobal() ? config.getOutputRoots() : [];
+        return {
+          ...result,
+          diffs: await buildPreviewDiffs({ shownRoots: diff.global ? "all" : shownRoots }),
+        };
+      }),
     ),
   );
 }

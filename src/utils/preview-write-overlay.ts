@@ -21,14 +21,18 @@ import { resolve } from "node:path";
  * This lives in its own module, importing nothing of rulesync's, so tests that
  * mock `file.js` wholesale still run their operation inside the scope.
  */
-const previewWrites = new AsyncLocalStorage<Map<string, string | null>>();
+const previewWrites = new AsyncLocalStorage<{
+  writes: Map<string, string | null>;
+  /** Everything the run would change: for `--diff`, and for sweeps of one file. */
+  changes: Map<string, string | Buffer | null>;
+}>();
 
 /**
  * Run `operation` with preview writes remembered for the rest of the scope.
  * Outside a scope nothing is remembered and every read goes to disk.
  */
 export async function withPreviewWriteOverlay<T>(operation: () => Promise<T>): Promise<T> {
-  return await previewWrites.run(new Map(), operation);
+  return await previewWrites.run({ writes: new Map(), changes: new Map() }, operation);
 }
 
 /**
@@ -37,7 +41,7 @@ export async function withPreviewWriteOverlay<T>(operation: () => Promise<T>): P
  * the disk then).
  */
 export function getPreviewWrite(filePath: string): string | null | undefined {
-  return previewWrites.getStore()?.get(resolve(filePath));
+  return previewWrites.getStore()?.writes.get(resolve(filePath));
 }
 
 /** Remember that a preview would have written `content` to `filePath` (`null`: removed it). */
@@ -48,5 +52,26 @@ export function recordPreviewWrite({
   filePath: string;
   content: string | null;
 }): void {
-  previewWrites.getStore()?.set(resolve(filePath), content);
+  previewWrites.getStore()?.writes.set(resolve(filePath), content);
+  recordPreviewChange({ filePath, content });
+}
+
+/**
+ * Remember that a preview would have left `content` at `filePath` (`null`:
+ * removed it, or the whole directory there). Unlike {@link recordPreviewWrite},
+ * later reads of the run still see the disk.
+ */
+export function recordPreviewChange({
+  filePath,
+  content,
+}: {
+  filePath: string;
+  content: string | Buffer | null;
+}): void {
+  previewWrites.getStore()?.changes.set(resolve(filePath), content);
+}
+
+/** The last content recorded for each path in this scope, by resolved path. */
+export function getPreviewChanges(): ReadonlyMap<string, string | Buffer | null> {
+  return previewWrites.getStore()?.changes ?? new Map();
 }

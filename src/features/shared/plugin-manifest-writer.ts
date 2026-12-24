@@ -3,6 +3,7 @@ import { quoteForLog, stripControlCharacters } from "../../utils/control-charact
 import { writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import { recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
 
 /**
@@ -66,6 +67,7 @@ export async function writePluginManifest({
   await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: filePath });
   if (dryRun) {
     logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
+    recordPreviewWrite({ filePath, content });
     return;
   }
   await writeFileContent(filePath, content);

@@ -14,6 +14,7 @@ import {
 } from "../../utils/file.js";
 import { getHermesagentHome, getHermesagentRelativeFilePath } from "../../utils/hermesagent.js";
 import type { Logger } from "../../utils/logger.js";
+import { recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { parseSharedConfig, stringifySharedConfig } from "./shared-config-gateway.js";
@@ -99,6 +100,7 @@ async function writeActivationFile({
   await warnIfWriteFollowsLink({ logger, rootPath, targetPath: filePath });
   if (dryRun) {
     logger.info(`[DRY RUN] Would write: ${filePath}`);
+    recordPreviewWrite({ filePath, content: normalizedExpected });
   } else {
     await writeFileContent(filePath, normalizedExpected);
   }

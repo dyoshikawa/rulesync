@@ -16,6 +16,7 @@ import {
   inspectInputRoots,
   type GenerateResult,
 } from "../lib/generate.js";
+import type { FileDiff } from "../lib/preview-diff.js";
 import { type RulesyncFeatures } from "../types/features.js";
 import { ErrorCodes } from "../types/json-output.js";
 import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js";
@@ -137,6 +138,11 @@ export const generateOptionsSchema = v.object({
    */
   check: v.optional(v.boolean()),
   /**
+   * With `check` or `dryRun`, also return what would change in each file (CLI:
+   * `--diff`).
+   */
+  diff: v.optional(v.boolean()),
+  /**
    * Fail when a target you named skips a feature you named, naming both, or
    * when a feature you named does not exist (CLI: `--strict`). Targets or
    * features that came only from `*` or a default do not count. The other
@@ -206,6 +212,12 @@ export type McpGenerateResult = {
    */
   plan?: GeneratePlan;
   /**
+   * Present only with `diff`: what a real run would change in each file. The
+   * content of a file outside the working directory (a global configuration) is
+   * never shown, since this caller may have no other way to read it.
+   */
+  diffs?: FileDiff[];
+  /**
    * Present only when some write was refused: the files left as they are,
    * with a warning, although they are not what this run would make them (so a
    * `check` run reports them as not up to date). Not in `plan`, since nothing
@@ -264,7 +276,11 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
         throw new Error(inputRootInspection.message);
       }
 
-      const generateResult = await generate({ config, logger });
+      const generateResult = await generate({
+        config,
+        logger,
+        diff: options.diff ? {} : undefined,
+      });
 
       // A source that could not be read writes nothing, and every count in
       // the result reads zero for it — the same shape as a run that had
@@ -477,6 +493,7 @@ function buildSuccessResponse(params: {
           plan: buildGeneratePlanFromResult(generateResult),
         }
       : {}),
+    ...(generateResult.diffs !== undefined && { diffs: generateResult.diffs }),
     ...(refused.length > 0 && { refused }),
     ...warningsField(logger),
   };

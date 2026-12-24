@@ -73,6 +73,18 @@ export function stripControlCharactersKeepingLineFeedsAndTabs(text: string): str
 }
 
 /**
+ * Spells out every control character in one line of `text` except the tab
+ * (`\r`, `\u001b`), for text whose reader needs to see that one is there.
+ */
+export function escapeControlCharacters(text: string): string {
+  return text.replace(CONTROL_CHARACTERS_PATTERN, (character) => {
+    if (character === "\t") return character;
+    if (character === "\r") return "\\r";
+    return `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  });
+}
+
+/**
  * Matches the characters that take no width of their own.
  *
  * `Default_Ignorable_Code_Point` is the Unicode property for exactly this — the
