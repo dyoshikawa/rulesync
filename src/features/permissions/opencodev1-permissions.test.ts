@@ -1153,7 +1153,7 @@ describe("Opencodev1Permissions", () => {
       expect(named.length).toBe(testCase.warned ? 1 : 0);
       if (testCase.warned) {
         expect(named[0]).toContain(
-          'rules were also written under external_directory, which the "*_*" default',
+          "rules were also written under external_directory, which the defaults for MCP tools",
         );
         expect(named[0]).toContain("state that rule under opencodev1.permission as well");
       }

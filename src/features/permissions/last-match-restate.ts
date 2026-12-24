@@ -109,7 +109,6 @@ export function orderLastMatchPermission({
   matchedName = (key) => key,
   restatedPatterns = ({ pattern }) => [pattern],
   areUnrelated = () => false,
-  yields,
   patternLabel = ({ pattern }) => pattern,
   isWithoutNotice,
   logger,
@@ -146,11 +145,6 @@ export function orderLastMatchPermission({
    * so that neither restricts the other.
    */
   areUnrelated?: (left: string, right: string) => boolean;
-  /**
-   * Whether the author did not write the key, so that where it and another key
-   * each restrict the other, the authored one decides the tools both match.
-   */
-  yields?: (key: string) => boolean;
   /** How a warning names a written pattern, where the author wrote another one. */
   patternLabel?: (params: { key: string; pattern: string }) => string;
   /**
@@ -183,7 +177,6 @@ export function orderLastMatchPermission({
     permission,
     keepsOrder: (earlier, later) => writtenInOrder(overridePermission, earlier, later),
     areUnrelated,
-    yields,
     matchedName,
     globsOverlap,
   });

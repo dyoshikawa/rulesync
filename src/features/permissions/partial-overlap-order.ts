@@ -40,7 +40,7 @@ export function restrictsMore({
  * The order of the shared block says nothing about which of the two should
  * win, and this way the stricter rule decides exactly the tools both match.
  * Two such keys keep their order where each restricts the other, so that no
- * order suits both (a key that `yields` comes first then), and where `keepsOrder` says the author chose it. Their
+ * order suits both, and where `keepsOrder` says the author chose it. Their
  * rules are compared as authored: what a key only takes from the `*` key is a
  * default, and no reason to override another key's rules.
  *
@@ -52,14 +52,11 @@ export function orderLastMatchKeys({
   permission,
   keepsOrder,
   areUnrelated,
-  yields = () => false,
   matchedName,
   globsOverlap,
 }: {
   permission: Record<string, PermissionValue>;
   keepsOrder: (earlier: string, later: string) => boolean;
-  /** Whether a key gives way to an authored one; see `orderLastMatchPermission`. */
-  yields?: ((key: string) => boolean) | undefined;
   /** Whether two keys have nothing to do with each other; see `orderLastMatchPermission`. */
   areUnrelated: (left: string, right: string) => boolean;
   matchedName: (key: string) => string;
@@ -111,8 +108,6 @@ export function orderLastMatchKeys({
       const firstRestricts = restrictsMore({ value: first, other: second, globsOverlap });
       if (firstRestricts && !secondRestricts && !keepsOrder(earlier, later)) {
         if (write(later, earlier)) swapped.push([later, earlier]);
-      } else if (firstRestricts && yields(later) && !yields(earlier)) {
-        write(later, earlier);
       } else if (firstRestricts || secondRestricts) {
         write(earlier, later);
       }

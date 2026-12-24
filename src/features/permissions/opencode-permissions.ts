@@ -62,10 +62,9 @@ import {
 import {
   createIsWildcardServerCopy,
   isWildcardServerCategory,
-  toServerPrefixKey,
   warnAboutBuiltinKeys,
   warnAboutWildcardServerCategories,
-  withAllServersRules,
+  withServerDefaults,
 } from "./opencode-wildcard-server-mcp.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -445,7 +444,6 @@ function toOpencodeSharedPermission({
   permission,
   override,
   subagentKeys,
-  builtinKeys,
   toolTarget,
   logger,
 }: {
@@ -454,18 +452,10 @@ function toOpencodeSharedPermission({
   override: Record<string, OpencodePermission>;
   /** The keys a canonical `agent` rule is written under; see `OpencodePermissions.subagentKeys`. */
   subagentKeys: SubagentKeys;
-  /** The tool's built-in keys with a `_`; see `OpencodePermissions.underscoredBuiltinKeys`. */
-  builtinKeys: readonly string[];
   toolTarget: string;
   logger?: Logger;
-}): {
-  sharedPermission: Record<string, Record<string, PermissionAction>>;
-  /** The keys written for categories that name servers by a prefix. */
-  serverPrefixKeys: ReadonlySet<string>;
-} {
+}): Record<string, Record<string, PermissionAction>> {
   const allToolsOverride = lookupOwn({ record: override, key: ALL_TOOLS_PERMISSION_CATEGORY });
-  const serverPrefixKeys = new Set<string>();
-  const authoredKeys = Object.keys({ ...permission, ...override });
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
   for (const [category, value] of Object.entries(
     honorAllToolsOnBash(permission, { allToolsOverride }),
@@ -480,11 +470,7 @@ function toOpencodeSharedPermission({
       category === AGENT_CATEGORY
         ? toWrittenSubagentKeys({ subagentKeys, override, toolTarget, logger })
         : [toOpencodeMcpPermissionKey(category) ?? toOpencodePermissionKey(category)];
-    const prefixKey = toServerPrefixKey({ category, keys: authoredKeys, builtinKeys });
-    // A key of the same name the config states itself stays as it is.
-    const isPrefixKeyWritten = prefixKey !== undefined && !authoredKeys.includes(prefixKey);
-    if (isPrefixKeyWritten) serverPrefixKeys.add(prefixKey);
-    for (const key of isPrefixKeyWritten ? [...keys, prefixKey] : keys) {
+    for (const key of keys) {
       const existing = Object.hasOwn(sharedPermission, key) ? sharedPermission[key] : undefined;
       if (existing) {
         const merged = mergePatternRules(existing, value);
@@ -506,7 +492,7 @@ function toOpencodeSharedPermission({
       }
     }
   }
-  return { sharedPermission, serverPrefixKeys };
+  return sharedPermission;
 }
 
 const OpencodePermissionsConfigSchema = v.looseObject({
@@ -804,11 +790,10 @@ export class OpencodePermissions extends ToolPermissions {
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
-    const { sharedPermission, serverPrefixKeys } = toOpencodeSharedPermission({
+    const sharedPermission = toOpencodeSharedPermission({
       permission: sharedCategories,
       override: overridePermission,
       subagentKeys: this.subagentKeys,
-      builtinKeys: this.underscoredBuiltinKeys,
       toolTarget: this.layout.toolTarget,
       logger,
     });
@@ -842,14 +827,14 @@ export class OpencodePermissions extends ToolPermissions {
       areUnrelated: (left, right) =>
         ![left, right].includes(ALL_TOOLS_PERMISSION_CATEGORY) &&
         [left, right].some((key) => isWildcardServerCategory(key)),
-      yields: (key) => serverPrefixKeys.has(key),
       isWithoutNotice: isWildcardServerCategory,
       patternLabel: ({ key, pattern }) =>
         (key === "webfetch" ? hostOfGlob?.get(pattern) : undefined) ?? pattern,
       logger,
     });
-    const { permission: restated, added } = withAllServersRules({
+    const { permission: restated, added } = withServerDefaults({
       permission: ordered,
+      categories: Object.keys(sharedCategories),
       builtinKeys: this.underscoredBuiltinKeys,
     });
     warnAboutWildcardServerCategories({
@@ -857,7 +842,6 @@ export class OpencodePermissions extends ToolPermissions {
       override: overridePermission,
       allTools: ordered[ALL_TOOLS_PERMISSION_CATEGORY],
       added,
-      builtinKeys: this.underscoredBuiltinKeys,
       toolTarget: this.layout.toolTarget,
       logger,
     });
