@@ -1,7 +1,9 @@
+import { DSH_HOME_ENV } from "../constants/dsh-paths.js";
 import { FREEHAND_HOME_ENV } from "../constants/freehand-paths.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { CLAUDE_CONFIG_DIR_ENV, getClaudecodeConfigDir } from "./claudecode-config-dir.js";
 import { getDeepagentsHome } from "./deepagents.js";
+import { getDshHome } from "./dsh.js";
 import { formatError } from "./error.js";
 import { validateOutputRoot } from "./file.js";
 import { getFreehandHome } from "./freehand.js";
@@ -15,6 +17,7 @@ const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
   claudecode: CLAUDE_CONFIG_DIR_ENV,
   "claudecode-legacy": CLAUDE_CONFIG_DIR_ENV,
   deepagents: "DEEPAGENTS_HOME",
+  dsh: DSH_HOME_ENV,
   freehand: FREEHAND_HOME_ENV,
   hermesagent: "HERMES_HOME",
   "kimi-code": "KIMI_CODE_HOME",
@@ -22,8 +25,20 @@ const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
   omp: OMP_AGENT_DIR_ENV_VARS.join(" / "),
 };
 
+/** The home each tool's override names, or `undefined` when it is unset. */
+const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>> = {
+  claudecode: getClaudecodeConfigDir,
+  "claudecode-legacy": getClaudecodeConfigDir,
+  deepagents: getDeepagentsHome,
+  dsh: getDshHome,
+  freehand: getFreehandHome,
+  "kimi-code": getKimiCodeHome,
+  "kiro-cli": getKiroCliHome,
+  omp: getOmpAgentDir,
+};
+
 /**
- * Substitute a tool's home override (`DEEPAGENTS_HOME`, `FREEHAND_HOME`, `HERMES_HOME`,
+ * Substitute a tool's home override (`DEEPAGENTS_HOME`, `DSH_HOME`, `FREEHAND_HOME`, `HERMES_HOME`,
  * `KIMI_CODE_HOME`, oh-my-pi's agent directory from `OMP_PROFILE` /
  * `PI_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`, the Kiro CLI's
  * `KIRO_HOME`, Claude Code's `CLAUDE_CONFIG_DIR`) for the output root in
@@ -50,19 +65,7 @@ export function resolveToolOutputRoot({
   const resolved =
     toolTarget === "hermesagent"
       ? resolveHermesagentOutputRoot({ outputRoot, global })
-      : toolTarget === "kimi-code"
-        ? (getKimiCodeHome() ?? outputRoot)
-        : toolTarget === "deepagents"
-          ? (getDeepagentsHome() ?? outputRoot)
-          : toolTarget === "freehand"
-            ? (getFreehandHome() ?? outputRoot)
-            : toolTarget === "omp"
-              ? (getOmpAgentDir() ?? outputRoot)
-              : toolTarget === "kiro-cli"
-                ? (getKiroCliHome() ?? outputRoot)
-                : toolTarget === "claudecode" || toolTarget === "claudecode-legacy"
-                  ? (getClaudecodeConfigDir() ?? outputRoot)
-                  : outputRoot;
+      : (TOOL_HOME_RESOLVERS[toolTarget]?.() ?? outputRoot);
   if (resolved === outputRoot) return resolved;
 
   try {

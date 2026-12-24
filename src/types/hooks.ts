@@ -1517,6 +1517,7 @@ export const HooksConfigSchema = v.looseObject({
   "kiro-cli": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   "kiro-ide": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   devin: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  dsh: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   augmentcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   "antigravity-ide": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   "antigravity-cli": v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
@@ -2123,6 +2124,49 @@ export const CANONICAL_TO_GAJAECODE_EVENT_NAMES: Record<string, string> = {
 export const GAJAECODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
   CANONICAL_TO_GAJAECODE_EVENT_NAMES,
 );
+
+/**
+ * Map canonical events to the DeepSeek Harness (`dsh`) seams the generated
+ * Cordis plugin listens on. dsh has no hooks file: a native hook is a plugin
+ * listening on typed events. `postToolUse` and `postToolUseFailure` share
+ * `tools/post-execute`, which carries the outcome in `result.isError`;
+ * `sessionStart` and `stop` run for the main agent only, since every subagent
+ * has its own `agent/created` and `agent/turn-stopping` beside the
+ * `subagent/start` and `subagent/end` pair.
+ *
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/cookbook/extension-cookbook.md
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/tools/src/events.ts
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/agent/src/runtime-types.ts
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/subagent/subagent/src/index.ts
+ */
+const CANONICAL_TO_DSH_EVENT_NAMES = {
+  sessionStart: "agent/created",
+  beforeSubmitPrompt: "agent/pre-step",
+  preToolUse: "tools/pre-execute",
+  postToolUse: "tools/post-execute",
+  postToolUseFailure: "tools/post-execute",
+  stop: "agent/turn-stopping",
+  subagentStart: "subagent/start",
+  subagentStop: "subagent/end",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Hook events supported by DeepSeek Harness through its generated Cordis plugin. */
+export const DSH_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_DSH_EVENT_NAMES);
+
+/**
+ * The events whose `matcher` applies: the tool events test it against the tool
+ * name, `sessionStart` against the session source (`startup`, `resume`, `clear`
+ * or `compact`, as in Claude Code), and the subagent events against
+ * `general-purpose`, since dsh names no kind of subagent.
+ */
+export const DSH_MATCHER_HOOK_EVENTS: readonly HookEvent[] = [
+  "sessionStart",
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "subagentStart",
+  "subagentStop",
+];
 
 /** Map canonical hook events to Amp Plugin API events. */
 export const CANONICAL_TO_AMP_EVENT_NAMES: Record<string, string> = {

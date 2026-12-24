@@ -1155,6 +1155,29 @@ export const SHARED_MARKDOWN_OWNERSHIP: Readonly<
   },
 };
 
+const DSH_CORDIS_PATCH_DECLARATION = {
+  features: {
+    mcp: "the `@deepseek-ai/dsh-mcp-client` rows",
+    hooks: "the row that mounts the generated hooks plugin",
+  },
+} as const;
+
+/**
+ * The files several features write whose root is a list rather than a mapping.
+ * The gateway merges keys, so it does not write them: each feature owns the
+ * list entries named here, and the shared module of the file keeps every other
+ * one. Declared next to {@link SHARED_CONFIG_OWNERSHIP} for the same reason as
+ * {@link SHARED_MARKDOWN_OWNERSHIP}.
+ */
+export const SHARED_LIST_OWNERSHIP: Readonly<
+  Record<string, { readonly features: Partial<Record<Feature, string>> }>
+> = {
+  // DeepSeek Harness's home patch layer (`dsh-cordis-patch.ts`). `DSH_HOME` can
+  // name the harness home itself, so the file has two spellings.
+  ".dsh/cordis.patch.yml": DSH_CORDIS_PATCH_DECLARATION,
+  "cordis.patch.yml": DSH_CORDIS_PATCH_DECLARATION,
+};
+
 /**
  * What the two Claude Code settings files have in common: both are plain JSON,
  * and both validate against the one published schema, which the gateway
