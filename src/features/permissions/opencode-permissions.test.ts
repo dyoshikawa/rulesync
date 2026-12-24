@@ -676,6 +676,93 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
     expect(rulesync.opencode?.permission).toEqual({ external_directory: { "*": "deny" } });
   });
 
+  // OpenCode 2.x reads these keys as one action, so its last matching rule
+  // would let a later spelling loosen an earlier one.
+  it.each([
+    { first: "bash", second: "shell", action: "shell" },
+    { first: "shell", second: "bash", action: "shell" },
+    { first: "edit", second: "patch", action: "edit" },
+    { first: "write", second: "patch", action: "edit" },
+    { first: "agent", second: "subagent", action: "subagent" },
+  ])(
+    "keeps the restrictions of $first when $second follows it",
+    async ({ first, second, action }) => {
+      const denied = await generate({
+        permission: { [first]: { "*": "deny" }, [second]: { "*": "allow" } },
+      });
+      expect(JSON.parse(denied.getFileContent()).permissions.at(-1)).toEqual({
+        action,
+        resource: "*",
+        effect: "deny",
+      });
+
+      const narrow = await generate({
+        permission: { [first]: { "secret *": "deny" } },
+        opencode: { permission: { [second]: "allow" } },
+      });
+      expect(JSON.parse(narrow.getFileContent()).permissions.at(-1)).toEqual({
+        action,
+        resource: "secret *",
+        effect: "deny",
+      });
+    },
+  );
+
+  it("keeps the restrictions of an MCP server when one of its tools follows it", async () => {
+    const instance = await generate({
+      permission: { mcp__srv: { "*": "deny" }, mcp__srv__tool: { "*": "allow" } },
+    });
+
+    expect(JSON.parse(instance.getFileContent()).permissions).toEqual([
+      { action: "srv_*", resource: "*", effect: "deny" },
+      { action: "srv_tool", resource: "*", effect: "deny" },
+    ]);
+  });
+
+  it("raises the rules a repeated all-tools catch-all overrides on import", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        permissions: [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "shell", resource: "rm *", effect: "deny" },
+          { action: "*", resource: "*", effect: "ask" },
+          { action: "read", resource: "src/*", effect: "allow" },
+        ],
+      }),
+    );
+
+    const rulesync = (await OpencodePermissions.fromFile({ outputRoot: testDir }))
+      .toRulesyncPermissions()
+      .getJson();
+
+    expect(rulesync.permission).toEqual({
+      "*": { "*": "ask" },
+      read: { "*": "ask", "src/*": "allow" },
+      bash: { "rm *": "deny" },
+    });
+  });
+
+  it("raises the V1 rules an all-tools catch-all overrides when the V2 array touches their key", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        permission: { read: { "a/*": "allow", ".env": "deny" }, "*": "ask" },
+        permissions: [{ action: "read", resource: "b/*", effect: "allow" }],
+      }),
+    );
+
+    const rulesync = (await OpencodePermissions.fromFile({ outputRoot: testDir }))
+      .toRulesyncPermissions()
+      .getJson();
+
+    expect(Object.entries(rulesync.permission)).toEqual([
+      ["*", { "*": "ask" }],
+      ["read", { "*": "ask", "a/*": "ask", ".env": "deny", "b/*": "allow" }],
+    ]);
+  });
+
   it("applies a V2 permissions array after the V1 map of the same file on import", async () => {
     await writeFileContent(
       join(testDir, "opencode.json"),

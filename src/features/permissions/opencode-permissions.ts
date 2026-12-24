@@ -40,6 +40,12 @@ import {
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import {
+  allToolsCatchAllRestriction,
+  raiseEachToAtLeast,
+  raiseIfOverriddenByAllTools,
+  raiseToAtLeast,
+} from "./all-tools-key-order.js";
+import {
   orderIntegerLikeRestrictionsLast,
   orderLastMatchPermission,
 } from "./last-match-restate.js";
@@ -48,7 +54,12 @@ import {
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
 } from "./opencode-family-action-only.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
-import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
+import {
+  ALL_TOOLS_PERMISSION_CATEGORY,
+  CATCH_ALL_PATTERN,
+  honorAllToolsOnBash,
+  MCP_CATEGORY_PREFIX,
+} from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
   ToolPermissions,
@@ -318,8 +329,10 @@ const OPENCODE_V2_TO_V1_PERMISSION_KEYS: Record<string, string> = {
  * Folds OpenCode V2's ordered `permissions` array back into the V1 per-key
  * map the import path splits into canonical categories (`shell` → `bash`,
  * `subagent` → `task`). A pattern repeated for one action keeps its last
- * effect, as the last matching V2 rule wins; the relative order of rules
- * across different actions is not representable in the map and is dropped.
+ * effect, as the last matching V2 rule wins. The map cannot interleave the
+ * rules of two actions, so each action takes the place of its first rule, and
+ * a repeated all-tools catch-all deny or ask raises the rules it overrides of
+ * the actions placed after `*`.
  */
 function fromOpencodeV2PermissionRules(
   rules: readonly OpencodeV2PermissionRule[],
@@ -327,6 +340,17 @@ function fromOpencodeV2PermissionRules(
   const permission: Record<string, Record<string, PermissionAction>> = {};
   for (const { action, resource, effect } of rules) {
     const key = lookupOwn({ record: OPENCODE_V2_TO_V1_PERMISSION_KEYS, key: action }) ?? action;
+    if (
+      key === ALL_TOOLS_PERMISSION_CATEGORY &&
+      resource === CATCH_ALL_PATTERN &&
+      effect !== "allow" &&
+      Object.hasOwn(permission, key)
+    ) {
+      const keys = Object.keys(permission);
+      for (const overridden of keys.slice(keys.indexOf(key) + 1)) {
+        setOwnEntry(permission, overridden, raiseEachToAtLeast(permission[overridden]!, effect));
+      }
+    }
     const patterns = Object.hasOwn(permission, key) ? permission[key]! : {};
     // Re-insert so the pattern takes the position of its last occurrence.
     // `setOwnEntry` keeps a `__proto__` action or resource an own key.
@@ -335,6 +359,32 @@ function fromOpencodeV2PermissionRules(
     setOwnEntry(permission, key, patterns);
   }
   return permission;
+}
+
+/**
+ * The V1 rules of `key`, raised to the all-tools catch-all denies and asks
+ * OpenCode V2 evaluates after them: that of a `*` key later in the V1 map,
+ * and that of the V2 array.
+ */
+function overriddenV1Rules({
+  v1Map,
+  key,
+  v2AllTools,
+}: {
+  v1Map: unknown;
+  key: string;
+  v2AllTools: Record<string, PermissionAction> | undefined;
+}): Record<string, unknown> {
+  if (!isRecord(v1Map) || !Object.hasOwn(v1Map, key)) return {};
+  const parsed = v.safeParse(v.record(v.string(), OpencodePermissionSchema), v1Map);
+  let value: unknown = v1Map[key];
+  // An invalid map is left for the schema to report.
+  if (parsed.success && key !== ALL_TOOLS_PERMISSION_CATEGORY) {
+    const v2CatchAll = allToolsCatchAllRestriction(v2AllTools);
+    const raised = raiseIfOverriddenByAllTools({ permission: parsed.data, key });
+    value = v2CatchAll === undefined ? raised : raiseToAtLeast(raised, v2CatchAll);
+  }
+  return typeof value === "string" ? { [CATCH_ALL_PATTERN]: value } : toRecord(value);
 }
 
 /**
@@ -563,7 +613,10 @@ export class OpencodePermissions extends ToolPermissions {
    * from the same config. OpenCode V2 applies the V1 map's rules before the
    * array's, so a key the array touches moves after the V1-only keys, with
    * the array's patterns after (and over) its V1 patterns: otherwise a later
-   * V1 key could override a V2 rule that OpenCode V2 evaluates after it.
+   * V1 key could override a V2 rule that OpenCode V2 evaluates after it. The
+   * V1 patterns an all-tools catch-all deny or ask overrides (of a `*` key
+   * later in the V1 map, or of the array) are raised to it, since they move
+   * after it.
    */
   private static mergeV2PermissionRules({
     v1Permission,
@@ -588,9 +641,8 @@ export class OpencodePermissions extends ToolPermissions {
       }
     }
     for (const [key, patterns] of Object.entries(fromV2)) {
-      const existing = Object.hasOwn(merged, key) ? merged[key] : undefined;
       const combined: Record<string, unknown> = {};
-      const base = typeof existing === "string" ? { "*": existing } : toRecord(existing);
+      const base = overriddenV1Rules({ v1Map, key, v2AllTools: fromV2["*"] });
       for (const [resource, effect] of [...Object.entries(base), ...Object.entries(patterns)]) {
         delete combined[resource];
         setOwnEntry(combined, resource, effect);
@@ -706,6 +758,13 @@ export class OpencodePermissions extends ToolPermissions {
     return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
+  override getLastMatchKeyOrder(): readonly string[] {
+    const permission = this.json.permission ?? {};
+    return typeof permission === "string"
+      ? [ALL_TOOLS_PERMISSION_CATEGORY]
+      : Object.keys(permission);
+  }
+
   toRulesyncPermissions(): RulesyncPermissions {
     const rawPermission = this.json.permission;
 
@@ -743,7 +802,10 @@ export class OpencodePermissions extends ToolPermissions {
           ? mergePatternRules(shared[canonicalCategory]!, patterns)
           : patterns;
       } else {
-        overrideOnly[category] = value;
+        overrideOnly[category] = raiseIfOverriddenByAllTools({
+          permission: rawPermission,
+          key: category,
+        });
       }
     }
 

@@ -106,6 +106,57 @@ export function allToolsCatchAllRestriction(
   return action === "allow" ? undefined : action;
 }
 
+function stricterAction(left: PermissionAction, right: PermissionAction): PermissionAction {
+  return isStricterAction({ action: left, existing: right }) ? left : right;
+}
+
+/** A pattern map with each action looser than `floor` raised to it. */
+export function raiseEachToAtLeast(
+  rules: Record<string, PermissionAction>,
+  floor: PermissionAction,
+): Record<string, PermissionAction> {
+  return Object.fromEntries(
+    Object.entries(rules).map(([pattern, action]) => [pattern, stricterAction(floor, action)]),
+  );
+}
+
+/**
+ * A key's rules raised to at least `floor`: each looser action becomes `floor`,
+ * and the inputs no rule names get it too. It is what the rules decide where a
+ * later catch-all deny or ask of another key overrides them, except that a
+ * stricter rule of the key is kept. Unlike the order of the two keys, the
+ * result survives the keys being written in different blocks.
+ */
+export function raiseToAtLeast(value: PermissionValue, floor: PermissionAction): PermissionValue {
+  if (typeof value === "string") return stricterAction(floor, value);
+  const raised = raiseEachToAtLeast(value, floor);
+  return Object.hasOwn(raised, CATCH_ALL_PATTERN)
+    ? raised
+    : { [CATCH_ALL_PATTERN]: floor, ...raised };
+}
+
+/**
+ * The rules of `key` as an import keeps them in the tool's own block, which
+ * generate writes after the shared `*` key: raised to the catch-all deny or
+ * ask of a `*` key the tool's file has after `key`, which overrides them there.
+ */
+export function raiseIfOverriddenByAllTools({
+  permission,
+  key,
+}: {
+  permission: Record<string, PermissionValue>;
+  key: string;
+}): PermissionValue {
+  const value = permission[key]!;
+  const keys = Object.keys(permission);
+  const catchAll = Object.hasOwn(permission, ALL_TOOLS_PERMISSION_CATEGORY)
+    ? allToolsCatchAllRestriction(permission[ALL_TOOLS_PERMISSION_CATEGORY])
+    : undefined;
+  return catchAll !== undefined && keys.indexOf(key) < keys.indexOf(ALL_TOOLS_PERMISSION_CATEGORY)
+    ? raiseToAtLeast(value, catchAll)
+    : value;
+}
+
 /**
  * The pattern-specific deny/ask rules of the shared and override `*` keys,
  * each pattern once with its strictest action, so a pattern restricted by
