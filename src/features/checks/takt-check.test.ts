@@ -832,8 +832,14 @@ describe("TaktCheck", () => {
       const takt = { machine_check: true, command: "./lint.sh" };
       const { definitions } = await generateAll(
         [
-          rulesyncCheck({ name: "lint", body: "Fix every error.", frontmatter: { takt } }),
-          rulesyncCheck({ name: "types", body: "\n", frontmatter: { takt } }),
+          rulesyncCheck({
+            name: "lint",
+            body: "Fix every error.",
+            frontmatter: { targets: ["takt"], takt },
+          }),
+          rulesyncCheck({ name: "types", body: "\n", frontmatter: { targets: ["takt"], takt } }),
+          // The other tools need this body, so it is only noted.
+          rulesyncCheck({ name: "shared", body: "For all.", frontmatter: { takt } }),
         ],
         { logger },
       );
@@ -842,6 +848,10 @@ describe("TaktCheck", () => {
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringMatching(/lint\.md is a machine check.*body, so it is not written/),
+      );
+      expect(logger.info).toHaveBeenCalledTimes(1);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringMatching(/shared\.md is a machine check.*body, so it is not written/),
       );
     });
 

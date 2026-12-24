@@ -287,11 +287,18 @@ function toMachineCheckDefinition({
   // Takt 0.81.0 can show guidance beside a check, but only from a directory
   // definition, which Takt 0.80.0 refuses together with every workflow.
   if (rulesyncCheck.getBody().trim() !== "") {
-    logger?.warn(
+    const message =
       `Takt checks: ${checkPathOf(rulesyncCheck)} is a machine check, which has no place for the ` +
-        `check's body, so it is not written. To give the agent that text, put it in a second check ` +
-        `without a \`command\`.`,
-    );
+      `check's body, so it is not written. To give the agent that text, put it in a second check ` +
+      `without a \`command\`.`;
+    // The other tools a check targets need its body, so there it is no mistake
+    // to warn about.
+    const targets = rulesyncCheck.getFrontmatter().targets;
+    if (targets.every((target) => target === "takt")) {
+      logger?.warn(message);
+    } else {
+      logger?.info(message);
+    }
   }
   const enforcement = enforcementOf({ rulesyncCheck, override });
   const dropRetry =
