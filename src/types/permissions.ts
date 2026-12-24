@@ -1752,6 +1752,23 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
 >;
 
 /**
+ * Kiro's local command sandbox settings (`sandbox.json`). The values are
+ * checked because Kiro ignores a project file with an invalid one, which would
+ * leave commands unconfined; keys Kiro may add later pass through.
+ * @see https://kiro.dev/docs/sandbox/#keys
+ */
+export const KiroSandboxSchema = v.looseObject({
+  enabled: v.optional(v.boolean()),
+  networkAccess: v.optional(
+    v.picklist(["DEFAULT_BLOCKED", "COMMON_DEPENDENCIES", "DEFAULT_ALLOWED"]),
+  ),
+  fsMode: v.optional(v.picklist(["allow", "block"])),
+  mcpSandboxing: v.optional(v.boolean()),
+});
+
+export type KiroSandbox = v.InferOutput<typeof KiroSandboxSchema>;
+
+/**
  * Tool-scoped override block for Kiro. Kiro's agent config (`.kiro/agents/<name>.json`)
  * exposes per-tool `toolsSettings` knobs with no canonical allow/ask/deny
  * category: the shell auto-trust flags `shell.autoAllowReadonly` /
@@ -1771,13 +1788,18 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
  * and reconciling them with the canonical `mcp__*` model is a distinct design
  * question left out of scope.
  *
+ * `sandbox` is written to the separate `.kiro/settings/sandbox.json` by the
+ * `kiro-cli` and `kiro-ide` targets.
+ *
  * @example
  * { "toolsSettings": { "shell": { "autoAllowReadonly": true },
  *     "aws": { "allowedServices": ["s3"], "deniedServices": ["eks"] },
- *     "web_fetch": { "trusted": [".*github\\.com.*"] } } }
+ *     "web_fetch": { "trusted": [".*github\\.com.*"] } },
+ *   "sandbox": { "enabled": true, "networkAccess": "DEFAULT_BLOCKED" } }
  */
 const KiroPermissionsOverrideSchema = v.looseObject({
   permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(KiroSandboxSchema),
   toolsSettings: v.optional(
     v.looseObject({
       shell: v.optional(
