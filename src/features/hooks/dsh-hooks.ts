@@ -7,6 +7,7 @@ import {
 } from "../../constants/dsh-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { RemovalOutcome, ValidationResult } from "../../types/ai-file.js";
+import { writeRefusalReason } from "../../types/feature-processor.js";
 import { DSH_HOOK_EVENTS, DSH_MATCHER_HOOK_EVENTS } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { getDshCordisPatchWritePaths, getDshRelativeDirPath } from "../../utils/dsh.js";
@@ -188,6 +189,15 @@ export class DshHooks extends ToolHooks {
     if (!(toolHooks instanceof DshHooks)) return [];
     const { file, existingContent } = await DshHooksPatchFile.load({ outputRoot });
     const mounted = toolHooks.isMounted();
+    // A plugin that is not written, because its path leads out of the harness
+    // home through a link, is not mounted either; a row that is there stays.
+    const refused = await writeRefusalReason({
+      rootPath: toolHooks.getOutputRoot(),
+      targetPath: toolHooks.getFilePath(),
+    });
+    if (mounted && refused !== null) {
+      return hasDshHooksRow(existingContent) ? [file(existingContent)] : [];
+    }
     if (!mounted && !hasDshHooksRow(existingContent)) return [];
     return [file(withDshHooksRow({ fileContent: existingContent, mounted }))];
   }

@@ -2,9 +2,9 @@ import { DSH_HOOKS_ROW_ID } from "../../constants/dsh-paths.js";
 import { type HooksConfig } from "../../types/hooks.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
-import { buildBlockReasonSanitizerLines } from "./hook-block-reason.js";
+import { buildBlockReasonSanitizerLines, buildStripTextLines } from "./hook-block-reason.js";
 import { sanitizeMatcherRegex } from "./hook-matcher-regex.js";
-import { capitalizedMatcherNames } from "./hook-matcher-tool-names.js";
+import { capitalizedMatcherNames, EXACT_NAMES_MATCHER_PATTERN } from "./hook-matcher-tool-names.js";
 import { buildNodeRunHelperLines, buildToBlockReasonLines } from "./hook-node-runner.js";
 import { hookTimingOf } from "./opencode-style-generator.js";
 
@@ -28,6 +28,19 @@ const DSH_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
   grep: "Grep",
   web_fetch: "WebFetch",
   web_search: "WebSearch",
+};
+
+/**
+ * The tools whose input names the file they act on, with the field, all resolved
+ * by dsh's filesystem service. `glob` and `grep` are not among them: they hand
+ * their `path` to ripgrep as written.
+ */
+const DSH_FILE_PATH_FIELDS: Readonly<Record<string, string>> = {
+  read: "file_path",
+  read_image: "file_path",
+  write: "file_path",
+  edit: "file_path",
+  str_replace_editor: "path",
 };
 
 /** Events whose `matcher` names a tool. */
@@ -71,14 +84,12 @@ type DshHandler = {
  *   returned value would stop the later listeners.
  */
 const DSH_PLUGIN_RUNTIME = String.raw`
-const PLAIN_NAME_MATCHER = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
-
-// Like Claude Code, a matcher made only of names joined by "|" is a list of
-// exact names, and anything else is an unanchored regular expression.
+// Like Claude Code, a matcher made of names only is a list of exact names, and
+// anything else is an unanchored regular expression.
 function matches(matcher, subjects) {
   if (matcher === undefined) return true;
-  if (PLAIN_NAME_MATCHER.test(matcher)) {
-    return matcher.split("|").some((entry) => subjects.includes(entry));
+  if (EXACT_NAMES_MATCHER.test(matcher)) {
+    return matcher.split(/[|,]/).some((entry) => subjects.includes(entry.trim()));
   }
   const regex = new RegExp(matcher);
   return subjects.some((subject) => regex.test(subject));
@@ -88,23 +99,52 @@ function canonicalToolName(toolName) {
   return Object.hasOwn(CANONICAL_TOOL_NAMES, toolName) ? CANONICAL_TOOL_NAMES[toolName] : toolName;
 }
 
-// The session's current directory, where dsh resolves relative paths.
-function directoryOf(ctx, agent) {
+// The session's current directory, where dsh resolves relative paths. Like dsh's
+// own tools, this goes back to the original project when the directory is gone.
+async function directoryOf(ctx, agent, signal) {
   if (!agent) return process.cwd();
-  return ctx.get("workingDirectory")?.get(agent.session) ?? agent.session.header.cwd ?? process.cwd();
+  return (await ctx.get("workingDirectory")?.ensure(agent, signal)) ?? agent.session.header.cwd ?? process.cwd();
 }
 
 function isSubagent(agent) {
   return (agent.session.header.delegationDepth ?? 0) > 0;
 }
 
-// Claude Code always sends an absolute file_path. A call that runs on another
-// host keeps the path as written, since it is not resolved on this machine.
+// The path the dsh file tools act on for what the model wrote: "~" is the home
+// directory, and ".." leaves the directory a symbolic link leads to, not the one
+// that holds the link, so a path with ".." is resolved on disk.
+function toolPath(cwd, path) {
+  const windows = process.platform === "win32";
+  const inHome = path === "~" || path.startsWith("~/") || (windows && path.startsWith("~\\"));
+  const expanded = inHome ? homedir() + path.slice(1) : path;
+  if (windows) return resolvePath(cwd, expanded);
+  const absolute = isAbsolute(expanded) ? expanded : cwd + "/" + expanded;
+  return absolute.split("/").includes("..") ? physicalPath(absolute) : resolvePath(absolute);
+}
+
+// The real path of the nearest existing directory plus the rest. A path dsh
+// refuses (".." below a missing directory, a link cycle) is kept as written.
+function physicalPath(path) {
+  const missing = [];
+  for (let ancestor = path; ancestor !== dirname(ancestor); ancestor = dirname(ancestor)) {
+    try {
+      const real = realpathSync.native(ancestor);
+      return missing.includes("..") ? path : joinPath(real, ...missing);
+    } catch (error) {
+      if (error?.code !== "ENOENT") return path;
+      missing.unshift(basename(ancestor));
+    }
+  }
+  return path;
+}
+
+// Claude Code always sends an absolute path. A call that runs on another host
+// keeps the path as written, since it is not resolved on this machine.
 function toolInput(exec, cwd) {
   const input = exec.arguments;
-  if (exec.host || !["read", "write", "edit"].includes(exec.name)) return input;
-  if (typeof input?.file_path !== "string") return input;
-  return { ...input, file_path: resolvePath(cwd, input.file_path) };
+  const field = Object.hasOwn(FILE_PATH_FIELDS, exec.name) ? FILE_PATH_FIELDS[exec.name] : undefined;
+  if (exec.host || !field || typeof input?.[field] !== "string") return input;
+  return { ...input, [field]: toolPath(cwd, input[field]) };
 }
 
 function textOf(content) {
@@ -157,7 +197,21 @@ function reasonText(reason) {
 
 // Capped at Claude Code's 10,000 characters.
 function contextText(text) {
-  return typeof text === "string" ? text.trim().slice(0, 10000) : "";
+  return typeof text === "string" ? dropTrailingLoneSurrogate(stripText(text).slice(0, 10000)) : "";
+}
+
+// What dsh keeps from its own child processes, its hook bridges included: names
+// that look like credentials, and its own DSH_* variables.
+function hookEnvironment() {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !/^DSH_/i.test(key),
+    ),
+  );
+}
+
+function runHook(hook, { input, cwd, signal }) {
+  return run(hook.command, { input, seconds: hook.seconds, cwd, env: hookEnvironment(), signal });
 }
 
 function userMessage(text) {
@@ -186,7 +240,7 @@ export function apply(ctx) {
     for (const hook of HOOKS[event] ?? []) {
       if (!matches(hook.matcher, subjects)) continue;
       try {
-        const { stdout } = await run(hook.command, { input, seconds: hook.seconds, cwd, signal });
+        const { stdout } = await runHook(hook, { input, cwd, signal });
         const output = parseHookOutput(stdout);
         if (output.decision === "deny") feedback.push(output.reason || "Blocked by a " + event + " hook.");
         if (output.context) contexts.push(output.context);
@@ -208,7 +262,7 @@ export function apply(ctx) {
     ctx.on("agent/created", async ({ agent, source, signal }) => {
       try {
         if (isSubagent(agent)) return;
-        const cwd = directoryOf(ctx, agent);
+        const cwd = await directoryOf(ctx, agent, signal);
         const { texts, contexts } = await observe({
           event: "sessionStart",
           subjects: [source],
@@ -231,14 +285,14 @@ export function apply(ctx) {
       // feedback and what another agent sent.
       const prompts = messages.filter((message) => ["user", "im"].includes(message.source?.kind));
       if (prompts.length === 0) return next();
-      const cwd = directoryOf(ctx, agent);
+      const cwd = await directoryOf(ctx, agent, signal);
       const prompt = prompts.map((message) => textOf(message.content)).join("\n\n");
       const input = hookInput("UserPromptSubmit", agent.session.header.id, cwd, { prompt });
       const contexts = [];
       for (const hook of HOOKS.beforeSubmitPrompt) {
         let output;
         try {
-          output = parseHookOutput((await run(hook.command, { input, seconds: hook.seconds, cwd, signal })).stdout);
+          output = parseHookOutput((await runHook(hook, { input, cwd, signal })).stdout);
         } catch (error) {
           if (!signal?.aborted) output = { decision: "deny", reason: toBlockReason(error) };
         }
@@ -260,13 +314,13 @@ export function apply(ctx) {
       const subjects = [exec.name, canonicalToolName(exec.name)];
       const hooks = HOOKS.preToolUse.filter((hook) => matches(hook.matcher, subjects));
       if (hooks.length === 0) return next();
-      const cwd = directoryOf(ctx, exec.agent);
+      const cwd = await directoryOf(ctx, exec.agent, exec.signal);
       const input = toolHookInput("PreToolUse", exec, cwd);
       let ask;
       for (const hook of hooks) {
         let output;
         try {
-          output = parseHookOutput((await run(hook.command, { input, seconds: hook.seconds, cwd, signal: exec.signal })).stdout);
+          output = parseHookOutput((await runHook(hook, { input, cwd, signal: exec.signal })).stdout);
         } catch (error) {
           if (exec.signal?.aborted) return { kind: "cancel" };
           if (error instanceof HookTimeoutError && hook.failClosed === false) {
@@ -296,19 +350,25 @@ export function apply(ctx) {
     ctx.on("tools/post-execute", async (exec, result, next) => {
       const event = result.isError ? "postToolUseFailure" : "postToolUse";
       if (!HOOKS[event] || !dispatched.has(exec)) return next();
-      const cwd = directoryOf(ctx, exec.agent);
-      const { feedback, contexts } = await observe({
-        event,
-        subjects: [exec.name, canonicalToolName(exec.name)],
-        cwd,
-        input: result.isError
-          ? toolHookInput("PostToolUseFailure", exec, cwd, { error: result.error?.message ?? textOf(result.content) })
-          : toolHookInput("PostToolUse", exec, cwd, { tool_response: { content: result.content, value: result.value } }),
-        signal: exec.signal,
-      });
-      const decision = await next();
+      const added = [];
+      try {
+        const cwd = await directoryOf(ctx, exec.agent, exec.signal);
+        const { feedback, contexts } = await observe({
+          event,
+          subjects: [exec.name, canonicalToolName(exec.name)],
+          cwd,
+          input: result.isError
+            ? toolHookInput("PostToolUseFailure", exec, cwd, { error: result.error?.message ?? textOf(result.content) })
+            : toolHookInput("PostToolUse", exec, cwd, { tool_response: { content: result.content, value: result.value } }),
+          signal: exec.signal,
+        });
+        added.push(...feedback.map((reason) => event + " hook feedback:\n" + reason), ...contexts);
+      } catch (error) {
+        // A listener that throws here would replace the result of the tool.
+        warn(event + " hook failed: " + toBlockReason(error));
+      }
       // The tool has run, so its result stays and the feedback is added to it.
-      const added = [...feedback.map((reason) => event + " hook feedback:\n" + reason), ...contexts];
+      const decision = await next();
       if (added.length === 0) return decision;
       return {
         ...decision,
@@ -323,15 +383,15 @@ export function apply(ctx) {
     const continuedTurns = new WeakMap();
     ctx.on("agent/turn-stopping", async ({ agent, turn, signal }) => {
       if (isSubagent(agent)) return;
-      const cwd = directoryOf(ctx, agent);
       const active = continuedTurns.get(agent) === turn;
-      const { feedback } = await observe({
-        event: "stop",
-        subjects: [],
-        cwd,
-        input: hookInput("Stop", agent.session.header.id, cwd, { stop_hook_active: active }),
-        signal,
-      });
+      const feedback = [];
+      try {
+        const cwd = await directoryOf(ctx, agent, signal);
+        const input = hookInput("Stop", agent.session.header.id, cwd, { stop_hook_active: active });
+        feedback.push(...(await observe({ event: "stop", subjects: [], cwd, input, signal })).feedback);
+      } catch (error) {
+        warn("stop hook failed: " + toBlockReason(error));
+      }
       if (feedback.length === 0 || signal?.aborted) return;
       if (active) {
         warn("stop hook asked to continue again in the same turn; the turn ends");
@@ -351,8 +411,10 @@ export function apply(ctx) {
     ctx.on("subagent/start", async (info) => {
       try {
         const child = ctx.get("agents")?.get(info.id);
-        const cwd = directoryOf(ctx, child);
-        directories.set(info.runId, cwd);
+        // Read without waiting, so that a child that ends at once still finds it.
+        const committed = child && ctx.get("workingDirectory")?.get(child.session);
+        directories.set(info.runId, committed ?? child?.session.header.cwd ?? process.cwd());
+        const cwd = await directoryOf(ctx, child);
         const { contexts } = await observe({
           event: "subagentStart",
           subjects: [],
@@ -406,9 +468,43 @@ function warnUnknownToolNames({
   );
 }
 
-/** The generated `matches` helper, applied to {@link SUBAGENT_TYPE}, which no plain-name matcher is. */
-function matchesSubagentType(matcher: string): boolean {
-  return !/^[A-Za-z0-9_|]+$/.test(matcher) && new RegExp(matcher).test(SUBAGENT_TYPE);
+/** The generated plugin's `matches`, for the decisions made while generating. */
+function matcherSelects(matcher: string | undefined, subjects: readonly string[]): boolean {
+  if (matcher === undefined) return true;
+  if (EXACT_NAMES_MATCHER_PATTERN.test(matcher)) {
+    return matcher.split(/[|,]/).some((entry) => subjects.includes(entry.trim()));
+  }
+  const regex = new RegExp(matcher);
+  return subjects.some((subject) => regex.test(subject));
+}
+
+/**
+ * Warn when the `preToolUse` hooks cover a tool but not another one dsh offers
+ * for the same thing, since the model can then use that one to get past them:
+ * `apply_patch` edits files beside `edit` and `write` in every shipped profile,
+ * and on Windows `pwsh` takes the place of `bash`.
+ */
+function warnUncoveredTools({
+  handlers,
+  logger,
+}: {
+  handlers: readonly DshHandler[];
+  logger?: Logger;
+}): void {
+  const covers = (...names: string[]) =>
+    handlers.some(({ matcher }) => matcherSelects(matcher, names));
+  const warn = (covered: string, uncovered: string) =>
+    logger?.warn(
+      `The preToolUse matchers cover ${covered} but not "${uncovered}", which DeepSeek Harness ` +
+        `also offers the model, so a guard can be got around with it. Add "${uncovered}" to the ` +
+        `matcher; its input is not the one Claude Code's tool has.`,
+    );
+  if ((covers("edit", "Edit") || covers("write", "Write")) && !covers("apply_patch")) {
+    warn("Edit or Write", "apply_patch");
+  }
+  if (process.platform === "win32" && covers("bash", "Bash") && !covers("pwsh")) {
+    warn("Bash", "pwsh");
+  }
 }
 
 function warnSubagentType({
@@ -449,7 +545,7 @@ function collectHandlers({
         const matcher = sanitizeMatcherRegex(def.matcher);
         if (SUBAGENT_EVENTS.has(event)) {
           // Decided here: every subagent has the one type dsh can report.
-          if (!matchesSubagentType(matcher)) {
+          if (!matcherSelects(matcher, [SUBAGENT_TYPE])) {
             warnSubagentType({ event, matcher, logger });
             continue;
           }
@@ -461,6 +557,7 @@ function collectHandlers({
       if (event === "preToolUse" && failClosed !== undefined) handler.failClosed = failClosed;
       handlers.push(handler);
     }
+    if (event === "preToolUse") warnUncoveredTools({ handlers, logger });
     if (handlers.length > 0) table[event] = handlers;
   }
   return table;
@@ -496,18 +593,24 @@ export function generateDshPluginCode({
     header,
     'import { spawn } from "node:child_process";',
     'import { randomUUID } from "node:crypto";',
-    'import { resolve as resolvePath } from "node:path";',
+    'import { realpathSync } from "node:fs";',
+    'import { homedir } from "node:os";',
+    'import { basename, dirname, isAbsolute, join as joinPath, resolve as resolvePath } from "node:path";',
     "",
     nameLine,
     "",
     `const HOOKS = ${JSON.stringify(table, null, 2)};`,
     "",
     `const CANONICAL_TOOL_NAMES = ${JSON.stringify(DSH_CANONICAL_TOOL_NAMES, null, 2)};`,
+    `const FILE_PATH_FIELDS = ${JSON.stringify(DSH_FILE_PATH_FIELDS, null, 2)};`,
+    `const EXACT_NAMES_MATCHER = ${EXACT_NAMES_MATCHER_PATTERN};`,
     `const SUBAGENT_TYPE = ${JSON.stringify(SUBAGENT_TYPE)};`,
     "",
     ...buildNodeRunHelperLines({ typed: false }),
     "",
     ...buildBlockReasonSanitizerLines({ typed: false }),
+    "",
+    ...buildStripTextLines(),
     "",
     ...buildToBlockReasonLines({ typed: false }),
     "",

@@ -26,8 +26,9 @@
  * running with no deadline until they exit on their own.
  *
  * `typed` emits the TypeScript form Pi's `.ts` extension uses. The plain
- * JavaScript form also takes the working directory (`cwd`) and an `AbortSignal`
- * (`signal`) that kills the command when it fires.
+ * JavaScript form also takes the working directory (`cwd`), the environment
+ * (`env`, the host's own when unset) and an `AbortSignal` (`signal`) that kills
+ * the command when it fires.
  */
 export function buildNodeRunHelperLines({ typed }: { typed: boolean }): string[] {
   const ts = (annotation: string): string => (typed ? annotation : "");
@@ -44,11 +45,11 @@ export function buildNodeRunHelperLines({ typed }: { typed: boolean }): string[]
     `  command${ts(": string")},`,
     typed
       ? '  { input = "", seconds }: { input?: string; seconds: number },'
-      : '  { input = "", seconds, cwd, signal },',
+      : '  { input = "", seconds, cwd, env, signal },',
     `)${ts(": Promise<{ stdout: string; stderr: string }>")} {`,
     "  return new Promise((resolve, reject) => {",
     '    const detached = process.platform !== "win32";',
-    `    const child = spawn(command, { shell: true, detached, windowsHide: true${typed ? "" : ", cwd"} });`,
+    `    const child = spawn(command, { shell: true, detached, windowsHide: true${typed ? "" : ", cwd, env"} });`,
     '    const output = { stdout: "", stderr: "" };',
     "    let settled = false;",
     `    const finish = (error${ts("?: Error")}) => {`,

@@ -1,3 +1,5 @@
+import { symlink } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -6,7 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import {
+  directoryExists,
+  ensureDir,
+  fileExists,
+  readFileContent,
+  writeFileContent,
+} from "../../utils/file.js";
 import { DshHooks } from "./dsh-hooks.js";
 import { HooksProcessor } from "./hooks-processor.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -111,7 +119,19 @@ describe("DshHooks", () => {
     const agents = new Map<string, unknown>();
     const disposers: (() => void)[] = [];
     const services: Record<string, unknown> = {
-      workingDirectory: { get: (session: { directory?: string }) => session.directory },
+      workingDirectory: {
+        get: (session: { directory: string }) => session.directory,
+        // dsh's own goes back to the original project when the directory is gone.
+        ensure: async ({
+          session,
+        }: {
+          session: { directory: string; header: { cwd: string } };
+        }) => {
+          if (await directoryExists(session.directory)) return session.directory;
+          if (await directoryExists(session.header.cwd)) return session.header.cwd;
+          throw new Error("working-directory: directory does not exist");
+        },
+      },
       agents: { get: (id: string) => agents.get(id) },
     };
     mod.apply({
@@ -260,6 +280,37 @@ describe("DshHooks", () => {
       expect(await readFileContent(patchPath())).toBe("- id: web-settings\n  disabled: true\n");
     });
 
+    it("does not mount a plugin that a link out of the harness home keeps from being written", async () => {
+      const outside = await setupTestDirectory({ home: true });
+      try {
+        await ensureDir(join(testDir, ".dsh"));
+        await symlink(outside.testDir, join(testDir, ".dsh", "plugins"), "junction");
+        const { warnings } = await generate({ hooks: { stop: [{ command: "notify" }] } });
+        expect(warnings).toEqual([expect.stringMatching(/Refusing to write .*rulesync-hooks/)]);
+        expect(await fileExists(patchPath())).toBe(false);
+
+        // A row that is already there is the user's setup to keep.
+        await writeFileContent(patchPath(), HOOKS_ROW);
+        await generate({ hooks: { stop: [{ command: "notify" }] } });
+        expect(await readFileContent(patchPath())).toBe(HOOKS_ROW);
+      } finally {
+        await outside.cleanup();
+      }
+    });
+
+    it("reports a failed removal when the patch file cannot be read", async () => {
+      await generate({ hooks: { stop: [{ command: "notify" }] } });
+      await writeFileContent(patchPath(), "- insert: [\n");
+      const processor = new HooksProcessor({
+        outputRoot: testDir,
+        toolTarget: "dsh",
+        global: true,
+        logger: createMockLogger(),
+      });
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+      expect(processor.hasFailedRemoval()).toBe(true);
+    });
+
     it("is global-only and cannot be imported", async () => {
       expect(HooksProcessor.getToolTargets()).not.toContain("dsh");
       expect(HooksProcessor.getToolTargets({ global: true })).toContain("dsh");
@@ -273,11 +324,34 @@ describe("DshHooks", () => {
   });
 
   describe("warnings", () => {
+    beforeEach(() => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    });
+
+    it("points out a tool the model can use to get around a guard", async () => {
+      const uncovered = async (...matchers: (string | undefined)[]) =>
+        (
+          await generate({
+            hooks: { preToolUse: matchers.map((matcher) => ({ command: "guard", matcher })) },
+          })
+        ).warnings.map((warning) => /but not "(\w+)"/.exec(warning)?.[1]);
+
+      expect(await uncovered("Edit, Write")).toEqual(["apply_patch"]);
+      expect(await uncovered("write")).toEqual(["apply_patch"]);
+      expect(await uncovered("Edit|apply_patch")).toEqual([]);
+      expect(await uncovered("Edit", "apply_patch")).toEqual([]);
+      expect(await uncovered("Edit", undefined)).toEqual([]);
+      expect(await uncovered("Bash|Read")).toEqual([]);
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      expect(await uncovered("Bash|Read")).toEqual(["pwsh"]);
+      expect(await uncovered("Bash|pwsh")).toEqual([]);
+    });
+
     it("reports what the plugin cannot do", async () => {
       const { warnings } = await generate({
         hooks: {
           preToolUse: [
-            { command: "a", matcher: "MultiEdit|Edit" },
+            { command: "a", matcher: "MultiEdit|Edit|apply_patch" },
             { type: "prompt", prompt: "ok?" },
           ],
           beforeSubmitPrompt: [{ command: "b", failClosed: false, matcher: "x" }],
@@ -361,6 +435,73 @@ describe("DshHooks", () => {
       ]);
     });
 
+    it("hands the guard the path the file tools act on", async () => {
+      const log = payloadLog();
+      const plugin = await loadPlugin({ hooks: { preToolUse: [{ command: log.command }] } });
+      const elsewhere = join(testDir, "elsewhere", "deep");
+      const project = join(testDir, "project");
+      await ensureDir(elsewhere);
+      await ensureDir(project);
+      await symlink(elsewhere, join(project, "link"), "junction");
+
+      const pathSeenFor = async (path: string, name = "write", field = "file_path") => {
+        const call = toolCall(name, { [field]: path });
+        call.agent.session.directory = project;
+        await plugin.preToolUse(call);
+        return (await log.read()).at(-1).tool_input[field];
+      };
+      const home = homedir();
+      expect(await pathSeenFor("~/pwned.txt")).toBe(join(home, "pwned.txt"));
+      expect(await pathSeenFor("~", "read")).toBe(home);
+      expect(await pathSeenFor("~/.ssh/id", "edit")).toBe(join(home, ".ssh", "id"));
+      expect(await pathSeenFor("~/a.png", "read_image")).toBe(join(home, "a.png"));
+      expect(await pathSeenFor("~/a", "str_replace_editor", "path")).toBe(join(home, "a"));
+      expect(await pathSeenFor(join(testDir, "a.txt"))).toBe(join(testDir, "a.txt"));
+      // Neither is a home directory to dsh.
+      expect(await pathSeenFor("~root/x")).toBe(join(project, "~root", "x"));
+      expect(await pathSeenFor("a/~/x")).toBe(join(project, "a", "~", "x"));
+      // ripgrep gets the path as written, so the guard does too.
+      expect(await pathSeenFor("~/x", "grep", "path")).toBe("~/x");
+
+      if (process.platform !== "win32") {
+        expect(await pathSeenFor("~\\x")).toBe(join(project, "~\\x"));
+        // ".." leaves the directory the link leads to; as text it would stay in the project.
+        expect(await pathSeenFor("link/../new.txt")).toBe(join(testDir, "elsewhere", "new.txt"));
+        expect(await pathSeenFor("link/../a/b.txt")).toBe(join(testDir, "elsewhere", "a", "b.txt"));
+        expect(await pathSeenFor(`${project}/link/../new.txt`)).toBe(
+          join(testDir, "elsewhere", "new.txt"),
+        );
+        expect(await pathSeenFor("../elsewhere/x")).toBe(join(testDir, "elsewhere", "x"));
+        // dsh refuses this one, so it is not made to look like a path in the project.
+        expect(await pathSeenFor("missing/../x")).toBe(`${project}/missing/../x`);
+      }
+    });
+
+    it("keeps credentials and dsh's own variables from the command, as dsh does", async () => {
+      vi.stubEnv("RULESYNC_TEST_API_KEY", "secret");
+      vi.stubEnv("rulesync_test_token", "secret");
+      vi.stubEnv("DSH_HOME", "/custom-dsh");
+      vi.stubEnv("RULESYNC_TEST_PLAIN", "kept");
+      const names =
+        "['RULESYNC_TEST_API_KEY','rulesync_test_token','DSH_HOME','RULESYNC_TEST_PLAIN']";
+      const plugin = await loadPlugin({
+        hooks: {
+          preToolUse: [
+            {
+              command: nodeCommand(
+                `process.stderr.write(${names}.filter((n)=>n in process.env).join());process.exitCode=2`,
+              ),
+            },
+          ],
+        },
+      });
+      expect(await plugin.preToolUse(toolCall("bash", {}))).toEqual({
+        kind: "deny",
+        reason: "RULESYNC_TEST_PLAIN",
+      });
+      expect(process.env.RULESYNC_TEST_API_KEY).toBe("secret");
+    });
+
     it("runs the command in the session's current directory", async () => {
       const directory = join(testDir, "session dir");
       await writeFileContent(join(directory, "marker.txt"), "x");
@@ -382,6 +523,10 @@ describe("DshHooks", () => {
       ["Write", ["write"]],
       // Plain names are exact, as in Claude Code.
       ["read", ["read"]],
+      ["Edit, Write", ["edit", "write"]],
+      ["Edit | Write", ["edit", "write"]],
+      ["mcp__docs__search ,bash", ["bash", "mcp__docs__search"]],
+      ["mcp__docs", []],
       ["Web.*", ["web_fetch", "web_search"]],
       ["^mcp__docs__", ["mcp__docs__search"]],
       [
@@ -504,6 +649,16 @@ describe("DshHooks", () => {
       });
     });
 
+    it("goes back to the original project when the session's directory is gone", async () => {
+      const plugin = await loadPlugin({ hooks: { preToolUse: [{ command: "exit 0" }] } });
+      const call = toolCall("bash", {});
+      call.agent.session.directory = join(testDir, "removed-worktree");
+      call.agent.session.header.cwd = testDir;
+      expect(await plugin.preToolUse(call)).toEqual({ kind: "allow" });
+      call.agent.session.header.cwd = join(testDir, "removed-too");
+      await expect(plugin.preToolUse(call)).rejects.toThrow(/directory does not exist/);
+    });
+
     it("fails the call rather than allowing it when the session cannot be read", async () => {
       const plugin = await loadPlugin({ hooks: { preToolUse: [{ command: "exit 0" }] } });
       await expect(plugin.preToolUse(toolCall("bash", {}, { agent: {} }))).rejects.toThrow();
@@ -617,6 +772,17 @@ describe("DshHooks", () => {
       ]);
     });
 
+    it("keeps the result when the session cannot be read", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const plugin = await loadPlugin({ hooks: { postToolUse: [{ command: "exit 0" }] } });
+      const exec = toolCall("bash", {}, { agent: {} });
+      await plugin.waterfall("tools/execute", [exec], async () => success);
+      expect(
+        await plugin.waterfall("tools/post-execute", [exec, success], async () => "theirs"),
+      ).toBe("theirs");
+      expect(error).toHaveBeenCalledTimes(1);
+    });
+
     it("only reports any other failure", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const plugin = await loadPlugin({ hooks: { postToolUse: [{ command: fail("oops", 1) }] } });
@@ -712,6 +878,26 @@ describe("DshHooks", () => {
       ]);
     });
 
+    it("strips terminal and direction controls from the context", async () => {
+      const plugin = await loadPlugin({
+        hooks: {
+          sessionStart: [
+            { command: nodeCommand("console.log('\\u001b[31m red\\u001b[0m \\u202eabc\\u200b')") },
+            {
+              command: printJson({
+                hookSpecificOutput: { additionalContext: "\u001b]0;title\u0007json" },
+              }),
+            },
+          ],
+        },
+      });
+      const main = agent();
+      await plugin.emit("agent/created", { agent: main, source: "startup" });
+      expect(main.inject).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ content: [{ type: "text", text: "red abc\n\njson" }] }),
+      );
+    });
+
     it("never fails the creation of a session", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const plugin = await loadPlugin({ hooks: { sessionStart: [{ command: fail("x", 1) }] } });
@@ -763,7 +949,11 @@ describe("DshHooks", () => {
       const context = printJson({ hookSpecificOutput: { additionalContext: "be brief" } });
       const plugin = await loadPlugin({
         hooks: {
-          subagentStart: [{ command: log.command, matcher: "general-.*" }, { command: context }],
+          subagentStart: [
+            { command: log.command, matcher: "Explore, general-purpose" },
+            { command: context, matcher: "general-.*" },
+            { command: log.command, matcher: "general" },
+          ],
           subagentStop: [{ command: log.command }],
         },
       });

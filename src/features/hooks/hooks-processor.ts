@@ -2009,6 +2009,8 @@ export class HooksProcessor extends FeatureProcessor {
         this.logger.debug(msg);
       } else {
         this.logger.error(msg);
+        // What it would have removed stays, so the run must not pass for done.
+        if (forDeletion) this.recordFailedRemoval();
       }
       return [];
     }
