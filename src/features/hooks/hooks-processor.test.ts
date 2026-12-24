@@ -732,6 +732,84 @@ describe("HooksProcessor", () => {
       },
     );
 
+    describe("native event names in the override block", () => {
+      const convert = async ({
+        toolTarget,
+        config,
+      }: {
+        toolTarget: string;
+        config: Record<string, unknown>;
+      }) => {
+        const factory = toolHooksFactories.get(toolTarget as never)!;
+        const runLogger = createMockLogger();
+        const processor = new HooksProcessor({
+          logger: runLogger,
+          outputRoot: testDir,
+          toolTarget: toolTarget as never,
+          global: !factory.meta.supportsProject,
+        });
+        const files = await processor.convertRulesyncFilesToToolFiles([
+          new RulesyncHooks({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({ version: 1, hooks: {}, ...config }),
+            validate: false,
+          }),
+        ]);
+        return {
+          contents: files.map((file) => file.getFileContent()),
+          warnings: runLogger.warn.mock.calls.map(([message]) => String(message)),
+        };
+      };
+      const mappedTargets = [...toolHooksFactories].flatMap(([toolTarget, factory]) =>
+        factory.toolToCanonicalEventNames === undefined
+          ? []
+          : [{ toolTarget, nativeNames: factory.toolToCanonicalEventNames }],
+      );
+
+      it.each(mappedTargets)(
+        "should be written like the canonical name for $toolTarget",
+        async ({ toolTarget, nativeNames }) => {
+          const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
+          const supported = toolHooksFactories.get(toolTarget)!.supportedEvents;
+          const pairs = Object.entries(nativeNames).filter(([, canonical]) =>
+            (supported as readonly string[]).includes(canonical),
+          );
+          expect(pairs.length).toBeGreaterThan(0);
+          for (const [native, canonical] of pairs) {
+            const run = (event: string) =>
+              convert({
+                toolTarget,
+                config: { [overrideKey]: { hooks: { [event]: [{ command: "guard.sh" }] } } },
+              });
+            const viaNative = await run(native);
+            expect(viaNative.contents.some((content) => content.includes("guard.sh"))).toBe(true);
+            // A second native name of an event keeps its own spelling in the file.
+            const viaCanonical = await run(canonical);
+            if (viaCanonical.contents.some((content) => content.includes(`"${native}"`))) {
+              expect(viaNative.contents).toEqual(viaCanonical.contents);
+            }
+          }
+        },
+      );
+
+      // Nothing reads the block of a target that shares another target's one.
+      it.each(mappedTargets.filter(({ toolTarget }) => toolTarget in HOOKS_OVERRIDE_KEY_ALIASES))(
+        "should be reported in the unread block of $toolTarget",
+        async ({ toolTarget, nativeNames }) => {
+          for (const event of Object.entries(nativeNames)[0] ?? []) {
+            const { contents, warnings } = await convert({
+              toolTarget,
+              config: { [toolTarget]: { hooks: { [event]: [{ command: "guard.sh" }] } } },
+            });
+            expect(contents.some((content) => content.includes("guard.sh"))).toBe(false);
+            expect(warnings).toEqual([expect.stringContaining(`The "${toolTarget}.hooks" block`)]);
+          }
+        },
+      );
+    });
+
     it("should log warning when prompt-type hooks exist and target does not support them", async () => {
       const config = {
         version: 1,
@@ -2125,7 +2203,6 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        dropsUnknownOverrideEvents: true,
         toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
         unsupportedEventNotes: { beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE },
       },
@@ -2158,7 +2235,6 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "mcp_tool", "agent"],
         supportsMatcher: true,
         supportsPerHookIf: true,
-        dropsUnknownOverrideEvents: true,
         toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],

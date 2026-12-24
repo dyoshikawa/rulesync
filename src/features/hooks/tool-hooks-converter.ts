@@ -526,7 +526,11 @@ function buildEffectiveHooks({
   toolOverrideHooks: HooksConfig["hooks"] | undefined;
   converterConfig: ToolHooksConverterConfig;
   warn: (message: string) => void;
-}): HooksConfig["hooks"] {
+}): {
+  effectiveHooks: HooksConfig["hooks"];
+  /** The shared definitions an override key replaced, by event. */
+  replacedHooks: HooksConfig["hooks"];
+} {
   const supported: Set<string> = new Set(converterConfig.supportedEvents);
   const sharedHooks: HooksConfig["hooks"] = {};
   for (const [event, defs] of Object.entries(config.hooks)) {
@@ -545,18 +549,59 @@ function buildEffectiveHooks({
       ),
   });
   const { toolToCanonicalEventNames } = converterConfig;
+  const effectiveHooks = { ...sharedHooks };
+  const replacedHooks: HooksConfig["hooks"] = {};
   for (const [eventName, defs] of Object.entries(overrides)) {
     if (
-      !isUnsupportedCanonicalOverrideEvent({
+      isUnsupportedCanonicalOverrideEvent({
         eventName,
         supportedEvents: supported,
         toolToCanonicalEventNames,
       })
     ) {
-      sharedHooks[eventName] = defs;
+      continue;
     }
+    effectiveHooks[eventName] = defs;
+    const shared = lookupOwn({ record: sharedHooks, key: eventName });
+    if (shared !== undefined) replacedHooks[eventName] = shared;
   }
-  return sharedHooks;
+  return { effectiveHooks, replacedHooks };
+}
+
+/**
+ * Warn about the events an override leaves without any hook (an empty list, or
+ * hooks this tool cannot take) although the shared block has some the tool
+ * could run: an override replaces the shared event, so a guard is lost there.
+ */
+function warnOnEmptiedEvents({
+  replacedHooks,
+  toolHooks,
+  converterConfig,
+  warn,
+}: {
+  replacedHooks: HooksConfig["hooks"];
+  toolHooks: Record<string, unknown[]>;
+  converterConfig: ToolHooksConverterConfig;
+  warn: (message: string) => void;
+}): void {
+  const emptied = Object.entries(replacedHooks)
+    .filter(
+      ([eventName, defs]) =>
+        !Object.hasOwn(toolHooks, toToolEventName({ eventName, converterConfig })) &&
+        defs.some((def) =>
+          isEmittableDefinition({
+            def,
+            hookType: def.type ?? "command",
+            eventName,
+            converterConfig,
+          }),
+        ),
+    )
+    .map(([eventName]) => `"${eventName}"`);
+  if (emptied.length === 0) return;
+  warn(
+    `The tool's hooks override block replaces the shared hooks on ${emptied.join(", ")} and leaves no hook there, so none of the shared ones run for this tool.`,
+  );
 }
 
 /**
@@ -1429,6 +1474,18 @@ function eventHookTypesFor({
   });
 }
 
+function toToolEventName({
+  eventName,
+  converterConfig,
+}: {
+  eventName: string;
+  converterConfig: ToolHooksConverterConfig;
+}): string {
+  return (
+    lookupOwn({ record: converterConfig.canonicalToToolEventNames, key: eventName }) ?? eventName
+  );
+}
+
 function toCanonicalEventName({
   eventName,
   converterConfig,
@@ -1891,11 +1948,15 @@ export function canonicalToToolHooks({
   // repeated per hook. It names the canonical field, the hook type and the
   // event, so one line already says everything the user needs.
   const warn = warnOnce(logger);
-  const effectiveHooks = buildEffectiveHooks({ config, toolOverrideHooks, converterConfig, warn });
+  const { effectiveHooks, replacedHooks } = buildEffectiveHooks({
+    config,
+    toolOverrideHooks,
+    converterConfig,
+    warn,
+  });
   const result: Record<string, unknown[]> = {};
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
-    const toolEventName =
-      lookupOwn({ record: converterConfig.canonicalToToolEventNames, key: eventName }) ?? eventName;
+    const toolEventName = toToolEventName({ eventName, converterConfig });
     const byMatcher = groupDefinitionsByMatcher({
       definitions,
       eventName,
@@ -1939,6 +2000,7 @@ export function canonicalToToolHooks({
       result[toolEventName] = entries;
     }
   }
+  warnOnEmptiedEvents({ replacedHooks, toolHooks: result, converterConfig, warn });
   return result;
 }
 

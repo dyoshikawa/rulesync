@@ -1397,6 +1397,34 @@ describe("canonicalToToolHooks with override keys", () => {
     expect(Object.keys(hooks)).toEqual(["PreToolUse", "OldStop", "FutureEvent"]);
   });
 
+  it.each([
+    { name: "an empty list", override: { preToolUse: [] } },
+    { name: "an empty list under the native name", override: { PreToolUse: [] } },
+    { name: "hooks the tool cannot take", override: { PreToolUse: [{ type: "http", url: "u" }] } },
+  ] as { name: string; override: HooksConfig["hooks"] }[])(
+    "warns once when $name leaves an event without the shared hooks",
+    ({ override }) => {
+      const { hooks, warnings } = emit(override);
+
+      expect(hooks).toEqual({});
+      expect(warnings).toEqual([
+        expect.stringContaining('replaces the shared hooks on "preToolUse" and leaves no hook'),
+      ]);
+    },
+  );
+
+  it("does not warn about an emptied event the shared block has no usable hook on", () => {
+    const logger = createMockLogger();
+    canonicalToToolHooks({
+      config: { version: 1, hooks: { preToolUse: [{ type: "http", url: "u" }] } },
+      toolOverrideHooks: { preToolUse: [], stop: [] },
+      converterConfig: CONFIG,
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("writes no command on a prompt hook and skips one without a prompt", () => {
     const { hooks, warnings } = emit({
       stop: [{ type: "prompt", prompt: "Done?", command: "stray.sh" }, { type: "prompt" }],

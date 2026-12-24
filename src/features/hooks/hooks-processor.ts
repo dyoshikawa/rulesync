@@ -400,6 +400,11 @@ function unsupportedMatcherEventNames({
  * (`PERMISSION_OVERRIDE_KEY_ALIASES`) features for the files they share.
  */
 export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
+  // A Claude Code plugin's hooks are Claude Code hooks, so it reads the
+  // `claudecode` block; likewise for an Antigravity plugin, whose adapter
+  // builds on the IDE's.
+  "claudecode-plugin": "claudecode",
+  "antigravity-plugin": "antigravity-ide",
   // Auggie plugin components are written in the `augmentcode` format, so the
   // packaging target reads the `augmentcode` block like its other features do.
   "augmentcode-plugin": "augmentcode",
@@ -425,15 +430,10 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
 };
 
 /**
- * Targets whose own-name hooks block is read by nothing because they read
- * another target's block (see {@link HOOKS_OVERRIDE_KEY_ALIASES}), and that
- * warn about it here. The Kiro targets warn about theirs in their adapter.
- */
-const WARN_IGNORED_ALIAS_SOURCE_TARGETS: ReadonlySet<ToolTarget> = new Set<ToolTarget>(["qodercn"]);
-
-/**
  * Warn about a hooks block authored under an alias SOURCE name (e.g.
- * `qodercn` instead of `qoder`) instead of silently ignoring it.
+ * `qodercn` instead of `qoder`, see {@link HOOKS_OVERRIDE_KEY_ALIASES}), which
+ * nothing reads, instead of silently ignoring it. The Kiro targets warn about
+ * theirs in their adapter.
  */
 function warnIgnoredAliasSourceBlock({
   config,
@@ -447,7 +447,7 @@ function warnIgnoredAliasSourceBlock({
   const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[toolTarget];
   if (
     overrideKey === undefined ||
-    !WARN_IGNORED_ALIAS_SOURCE_TARGETS.has(toolTarget) ||
+    overrideKey === KIRO_HOOKS_OVERRIDE_KEY ||
     !isRecord(config[toolTarget])
   ) {
     return;
@@ -723,9 +723,6 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(ANTIGRAVITY_CONVERTER_CONFIG),
       supportsMatcher: true,
-      // The adapter only emits its own native events; unknown override-block
-      // keys are dropped, so report them.
-      dropsUnknownOverrideEvents: true,
       unsupportedEventNotes: {
         beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
       },
@@ -769,9 +766,6 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(ClaudecodePluginHooks.getConverterConfig()),
       supportsMatcher: true,
-      // The adapter only emits its own native events; unknown override-block
-      // keys are dropped, so report them.
-      dropsUnknownOverrideEvents: true,
     },
   ],
   [
