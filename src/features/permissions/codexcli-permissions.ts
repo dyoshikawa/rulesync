@@ -373,10 +373,9 @@ export class CodexcliPermissions extends ToolPermissions {
       typeof table.default_permissions === "string" ? table.default_permissions : undefined;
     const permissionsTable = toMutableTable(table.permissions);
 
-    const defaultResult = toCodexProfile(permissionsTable[defaultProfile ?? RULESYNC_PROFILE_NAME]);
-    const { profile, domainsHadUnknown } = defaultResult.profile
-      ? defaultResult
-      : toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
+    const { profile, domainsHadUnknown } = readActiveProfile({ permissionsTable, defaultProfile });
+    const selectsBuiltin =
+      defaultProfile !== undefined && CODEX_SELECTABLE_BASELINES.has(defaultProfile);
 
     const config = convertCodexProfileToRulesync({ profile });
 
@@ -390,10 +389,7 @@ export class CodexcliPermissions extends ToolPermissions {
       );
       delete override.approval_policy;
     }
-    if (defaultProfile !== undefined && CODEX_SELECTABLE_BASELINES.has(defaultProfile)) {
-      // A directly selected built-in is the baseline in force. A `rulesync`
-      // profile left beside it is not active, so its own baseline, depth and
-      // network switch are not imported.
+    if (selectsBuiltin) {
       override.base_permission_profile = defaultProfile;
     } else if (profile !== undefined) {
       Object.assign(override, extractProfileOptions({ profile, domainsHadUnknown }));
@@ -407,6 +403,33 @@ export class CodexcliPermissions extends ToolPermissions {
       fileContent: JSON.stringify(result, null, 2),
     });
   }
+}
+
+/**
+ * The profile `default_permissions` puts in force: the one it names, or the
+ * managed one when it is unset or names a profile the file does not define. A
+ * directly selected built-in has none: a `rulesync` profile left beside it is
+ * not active, and importing its rules would have the next generate turn them
+ * on, so they are left out with a warning.
+ */
+function readActiveProfile({
+  permissionsTable,
+  defaultProfile,
+}: {
+  permissionsTable: UnknownTable;
+  defaultProfile: string | undefined;
+}): CodexProfileParseResult {
+  if (defaultProfile !== undefined && CODEX_SELECTABLE_BASELINES.has(defaultProfile)) {
+    if (permissionsTable[RULESYNC_PROFILE_NAME] !== undefined) {
+      warnWithFallback(
+        undefined,
+        `Codex CLI permissions: default_permissions selects ${quoteValueForWarning(defaultProfile)}, so the "${RULESYNC_PROFILE_NAME}" profile beside it is not in force and its filesystem and network rules were not imported.`,
+      );
+    }
+    return { profile: undefined, domainsHadUnknown: false };
+  }
+  const selected = toCodexProfile(permissionsTable[defaultProfile ?? RULESYNC_PROFILE_NAME]);
+  return selected.profile ? selected : toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
 }
 
 class CodexcliRulesFile extends ToolFile {
@@ -2093,7 +2116,8 @@ type MergedCodexFilesystemRule = {
  *   restriction into a grant, so the path is emitted as `"deny"`, with a
  *   warning. It is written even when no rule allows writing, because Codex
  *   merges a user-level profile of the same name into a project's, and a write
- *   grant there would otherwise still reach the path.
+ *   grant there would otherwise still reach the path. The exception is a deny
+ *   that would hide a narrower read allow (see restrictWithoutReadGrant).
  * - A `read` non-allow on the same pattern → `"deny"` regardless of the
  *   write side; a contradictory write-side `allow` (unreadable but writable
  *   is not expressible in Codex) is warned about.
@@ -2121,7 +2145,10 @@ function mergeFilesystemCategoryRules({
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): MergedCodexFilesystemRule[] {
   const readRules = categoryRules.read ?? {};
-  const writeSideRules = collapseWriteSideRules(categoryRules);
+  const collapsedWriteSideRules = collapseWriteSideRules(categoryRules);
+  const writeSideRules = hasBaseProfile
+    ? collapsedWriteSideRules
+    : rootWorkspaceRestrictions(collapsedWriteSideRules);
 
   // First-seen order, without repeats.
   const patterns = new Set([...Object.keys(readRules), ...Object.keys(writeSideRules)]);
@@ -2162,15 +2189,15 @@ function mergeFilesystemCategoryRules({
       continue;
     }
     if (!hasBaseProfile && readUnspecified && writeRestriction !== undefined) {
-      const denied = denyWithoutReadGrant({
+      const restricted = restrictWithoutReadGrant({
         pattern,
         writeRestriction,
         readRules,
         writeSideRules,
         logger,
       });
-      if (denied !== undefined) {
-        merged.push(denied);
+      if (restricted !== undefined) {
+        merged.push(...restricted);
         continue;
       }
     }
@@ -2185,11 +2212,36 @@ function mergeFilesystemCategoryRules({
   return merged;
 }
 
-// The entry for a write-side deny or ask in a profile without a base when no
-// rule makes the path readable (see mergeFilesystemCategoryRules), or
-// `undefined` when one does and `"read"` therefore grants nothing new.
-// `:minimal` always is readable, and Codex's `"write"` level includes reading.
-function denyWithoutReadGrant({
+// In a profile without a base, a write-side deny or ask on the whole workspace
+// (`*`, `**`) goes on the workspace root. Codex expands a deny glob to every
+// file it matches, which would close the narrower paths the profile opens.
+function rootWorkspaceRestrictions(
+  rules: Record<string, PermissionAction>,
+): Record<string, PermissionAction> {
+  const result: Record<string, PermissionAction> = {};
+  for (const [pattern, action] of Object.entries(rules)) {
+    const key =
+      action !== "allow" && (pattern === "*" || pattern === "**")
+        ? CODEX_WORKSPACE_ROOT_SUBPATH
+        : pattern;
+    if (isStricterAction({ action, existing: result[key] })) {
+      result[key] = action;
+    }
+  }
+  return result;
+}
+
+// What a profile without a base writes for a write-side deny or ask when no
+// rule makes the path readable (see mergeFilesystemCategoryRules): a `"deny"`
+// entry, no entry (`[]`), or `undefined` when a rule does and `"read"`
+// therefore grants nothing new. `:minimal` always is readable, and Codex's
+// `"write"` level includes reading.
+//
+// On Linux, Codex reopens only writable paths below a denied one, so a `"deny"`
+// also hides every narrower read allow. When there is one and no write allow
+// can reach the path, the entry is left out: a path the profile does not list
+// has no access anyway.
+function restrictWithoutReadGrant({
   pattern,
   writeRestriction,
   readRules,
@@ -2201,9 +2253,11 @@ function denyWithoutReadGrant({
   readRules: Record<string, PermissionAction>;
   writeSideRules: Record<string, PermissionAction>;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
-}): MergedCodexFilesystemRule | undefined {
+}): MergedCodexFilesystemRule[] | undefined {
   const writeAllows = Object.fromEntries(
-    Object.entries(writeSideRules).filter(([, action]) => action === "allow"),
+    Object.entries(writeSideRules).filter(
+      ([path, action]) => action === "allow" && !isSkippedCodexGrant(path),
+    ),
   );
   if (
     pattern === CODEX_MINIMAL_KEY ||
@@ -2211,17 +2265,120 @@ function denyWithoutReadGrant({
   ) {
     return undefined;
   }
+
+  const quoted = quoteValueForWarning(pattern);
+  const reason = `Codex CLI maps a write-side ${writeRestriction} to read-only access, but the profile has no base ("codexcli.base_permission_profile": "${CODEX_NO_BASE_PERMISSION_PROFILE}") and no rule makes ${quoted} readable, so`;
+  const hidden = Object.entries(readRules)
+    .filter(([path, action]) => action === "allow" && writeAllows[path] === undefined)
+    .map(([path]) => path)
+    .concat(CODEX_MINIMAL_KEY)
+    .filter((path) => !isSkippedCodexGrant(path) && mayLieBelow({ path, parent: pattern }));
+  const hiddenList = hidden.map((path) => quoteValueForWarning(path)).join(", ");
+  if (
+    hidden.length > 0 &&
+    !Object.keys(writeAllows).some((path) => mayReach({ grant: path, target: pattern }))
+  ) {
+    logger?.warn(
+      `${reason} no entry is written for it. The profile itself gives it no access, while a "deny" would also hide ${hiddenList} on Linux, where Codex reopens only writable paths below a denied one.`,
+    );
+    return [];
+  }
+
+  const advice = hasUnsupportedCodexFilesystemGlob(pattern)
+    ? ""
+    : ` Add a read allow for ${quoted} to keep it readable.`;
   logger?.warn(
-    `Codex CLI maps a write-side ${writeRestriction} to read-only access, but the profile has no base ("codexcli.base_permission_profile": "${CODEX_NO_BASE_PERMISSION_PROFILE}") and no rule makes ${quoteValueForWarning(pattern)} readable, so it is emitted as "deny" instead. Add a read allow for the pattern to keep it readable.`,
+    `${reason} it is emitted as "deny" instead.${advice}${
+      hidden.length > 0
+        ? ` On Linux this also hides ${hiddenList}, because Codex reopens only writable paths below a denied one. If no write allow reaches ${quoted}, remove its rule: a path without one has no access.`
+        : ""
+    }`,
   );
-  return { pattern: toSubtreePath(pattern), access: "deny" };
+  return [{ pattern: toSubtreePath(pattern), access: "deny" }];
+}
+
+// The system directories `":minimal" = "read"` opens on Linux.
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/linux-sandbox/src/bwrap.rs
+const CODEX_MINIMAL_LINUX_ROOTS = [
+  "/bin",
+  "/sbin",
+  "/usr",
+  "/etc",
+  "/lib",
+  "/lib64",
+  "/nix/store",
+  "/run/current-system/sw",
+];
+
+type CodexPathKind = "workspace" | "home" | "absolute" | "special";
+
+function codexPathKind(pattern: string): CodexPathKind {
+  if (pattern === CODEX_WORKSPACE_ROOTS_KEY || !canBeCodexFilesystemRoot(pattern)) {
+    return "workspace";
+  }
+  if (pattern.startsWith(":")) return "special";
+  return pattern.startsWith("~") ? "home" : "absolute";
+}
+
+// Whether a path names a home directory or something in one, where workspaces
+// usually live.
+function isHomeLikePath(pattern: string): boolean {
+  return /^(?:~|\/(?:home|Users|root)(?:\/|$)|[A-Za-z]:[\\/]Users(?:[\\/]|$))/i.test(pattern);
+}
+
+// Whether a path names a system temp directory or something in one.
+function isTempLikePath(pattern: string): boolean {
+  return /^\/(?:private\/)?(?:tmp|var)(?:\/|$)/.test(pattern);
+}
+
+/**
+ * Whether a `"deny"` at `parent` would hide `path`. Paths of different kinds
+ * cannot be compared exactly (Codex resolves `~` and the workspace on the
+ * machine it runs on), so a home directory is taken to contain workspaces.
+ */
+function mayLieBelow({ path, parent }: { path: string; parent: string }): boolean {
+  const root = toSubtreePath(parent);
+  if (root === "/" || root === ":root") return true;
+  if (path === CODEX_MINIMAL_KEY) {
+    return CODEX_MINIMAL_LINUX_ROOTS.some(
+      (systemRoot) => systemRoot === root || systemRoot.startsWith(`${root}/`),
+    );
+  }
+  const [pathKind, parentKind] = [codexPathKind(path), codexPathKind(parent)];
+  if (pathKind === "special") return isTempLikePath(parent);
+  if (pathKind !== parentKind) {
+    return isHomeLikePath(parent) && (pathKind === "workspace" || isHomeLikePath(path));
+  }
+  if (!hasUnsupportedCodexFilesystemGlob(parent)) {
+    return findReadCoverage({ pattern: path, readRules: { [parent]: "deny" } }) === "restricted";
+  }
+  // A deny glob hides what is below any directory it matches.
+  const segments = toSubtreePath(normalizeCoverageKey(path)).split("/");
+  return segments.some((_, index) =>
+    matchesGlob(normalizeCoverageKey(parent), segments.slice(0, index + 1).join("/")),
+  );
+}
+
+/**
+ * Whether a write allow may open `target` for writing without a `"deny"`
+ * there. Only a clear no is a no: the caller already knows that no rule covers
+ * `target` in the form it is written, so what is left are globs, `.` / `..`
+ * segments and paths of different kinds.
+ */
+function mayReach({ grant, target }: { grant: string; target: string }): boolean {
+  if (hasUnsupportedCodexFilesystemGlob(target)) return true;
+  if (codexPathKind(grant) === "special") return isTempLikePath(target) || grant === ":root";
+  return (
+    codexPathKind(grant) !== codexPathKind(target) ||
+    hasDotPathSegment(grant) ||
+    hasDotPathSegment(target)
+  );
 }
 
 // The path a subtree pattern (`/etc/**`) starts at. Codex applies a path entry
 // to everything below it, while it expands a deny glob to the files it finds
 // and refuses to run any command when it cannot read one of the directories.
 function toSubtreePath(pattern: string): string {
-  if (pattern === "**") return CODEX_WORKSPACE_ROOT_SUBPATH;
   return pattern.endsWith("/**") ? pattern.slice(0, -"/**".length) || "/" : pattern;
 }
 

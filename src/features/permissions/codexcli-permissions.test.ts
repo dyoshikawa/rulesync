@@ -4807,6 +4807,121 @@ default_permissions = "rulesync"
         expect(warnings.filter((line) => line.includes("no rule makes"))).toHaveLength(2);
       });
 
+      // On Linux, Codex reopens only writable paths below a denied one, so a
+      // deny around a narrower read allow would hide it.
+      it.each([
+        ["**", { "src/**": "allow" }, {}, { "src/**": "read" }],
+        ["*", { "src/**": "allow" }, {}, { "src/**": "read" }],
+        [
+          "*",
+          { "src/**": "allow" },
+          { "infra/**": "allow" },
+          { "src/**": "read", "infra/**": "write" },
+        ],
+        ["infra/**", { "infra/docs": "allow" }, {}, { "infra/docs": "read" }],
+        ["infra/*", { "infra/docs/**": "allow" }, {}, { "infra/docs/**": "read" }],
+        ["~/**", { ".": "allow" }, {}, { ".": "read" }],
+        ["/**", { "src/**": "allow" }, {}, { "src/**": "read" }],
+      ])(
+        "leaves out an edit deny on %s that would hide the read allow %o (edit allow %o)",
+        async (pattern, read, editAllow, table) => {
+          const { profile, warnings } = await generate({
+            source: { permission: { read, edit: { ...editAllow, [pattern]: "deny" } }, codexcli },
+          });
+
+          const { glob_scan_max_depth: _depth, ...filesystem } = profile.filesystem;
+          expect(filesystem).toEqual({ ":minimal": "read", ":workspace_roots": table });
+          expect(warnings).toEqual([expect.stringContaining("no entry is written for it")]);
+          expect(warnings[0]).toContain(JSON.stringify(Object.keys(read)[0]));
+        },
+      );
+
+      it("leaves out an edit deny on a folder that would hide a narrower read allow", async () => {
+        const { profile, warnings } = await generate({
+          source: {
+            permission: {
+              read: { "/data/sub/**": "allow" },
+              edit: { "/data/**": "deny", "/etc/**": "deny" },
+            },
+            codexcli,
+          },
+        });
+
+        // A deny on "/etc" would hide what `:minimal` opens there.
+        expect(profile.filesystem).toEqual({ ":minimal": "read", "/data/sub/**": "read" });
+        expect(warnings).toHaveLength(2);
+      });
+
+      it("keeps the deny, and names what it hides, when a write allow may reach the path", async () => {
+        const { profile, warnings } = await generate({
+          source: {
+            permission: {
+              read: { "/data/sub/**": "allow" },
+              edit: { ".": "allow", "/data/**": "deny" },
+            },
+            codexcli,
+          },
+        });
+
+        expect(profile.filesystem["/data"]).toBe("deny");
+        expect(warnings).toEqual([
+          expect.stringMatching(/emitted as "deny".*this also hides "\/data\/sub\/\*\*"/),
+        ]);
+      });
+
+      it.each(["*", "**", "./**"])(
+        "makes the workspace read-only for a read allow on it and an edit deny on %s",
+        async (pattern) => {
+          const { profile, warnings } = await generate({
+            source: {
+              permission: {
+                read: { ".": "allow" },
+                edit: { [pattern]: "deny", "src/**": "allow" },
+              },
+              codexcli,
+            },
+          });
+
+          expect(profile.filesystem[":workspace_roots"]).toEqual({
+            ".": "read",
+            "src/**": "write",
+          });
+          expect(warnings).toEqual([]);
+        },
+      );
+
+      it("advises a read allow only where one helps", async () => {
+        const { warnings } = await generate({
+          source: {
+            permission: { edit: { "src/**": "allow", "**": "deny", "docs/*.md": "deny" } },
+            codexcli,
+          },
+        });
+
+        const about = (pattern: string) =>
+          warnings.find((line) => line.includes(`makes "${pattern}"`));
+        expect(about(".")).toContain('Add a read allow for "."');
+        expect(about("docs/*.md")).not.toContain("Add a read allow");
+      });
+
+      it("names a user-level grant that reaches a path whose deny was left out", async () => {
+        const userDir = join(testDir, "home", ".codex");
+        await ensureDir(userDir);
+        await writeFileContent(
+          join(userDir, "config.toml"),
+          '[permissions.rulesync.filesystem.":workspace_roots"]\n"." = "write"\n',
+        );
+
+        const { warnings } = await generate({
+          source: { permission: { read: { "src/**": "allow" }, edit: { "**": "deny" } }, codexcli },
+        });
+
+        expect(warnings).toContainEqual(expect.stringContaining("no entry is written for it"));
+        expect(warnings).toContainEqual(
+          expect.stringContaining('config.toml grants ":workspace_roots"."." = "write"'),
+        );
+      });
+
       it("names the user-level grants that Codex merges into the project profile", async () => {
         const userDir = join(testDir, "home", ".codex");
         await ensureDir(userDir);
@@ -5002,8 +5117,11 @@ default_permissions = "rulesync"
           ].join("\n"),
         );
 
-        expect(json.codexcli).toEqual({ base_permission_profile: builtin });
-        expect(warnings).toEqual([]);
+        expect(json).toEqual({
+          permission: {},
+          codexcli: { base_permission_profile: builtin },
+        });
+        expect(warnings).toEqual([expect.stringContaining("is not in force")]);
         expect(importFrom(`default_permissions = "${builtin}"\n`).json.codexcli).toEqual({
           base_permission_profile: builtin,
         });
