@@ -10,7 +10,7 @@ import {
   type RefusedWrite,
 } from "../../lib/generate-plan.js";
 import {
-  formatSkippedTargets,
+  formatStrictFailure,
   formatSourceLoadFailure,
   generate,
   type GenerateResult,
@@ -25,6 +25,7 @@ import {
   watchTargets,
 } from "../../lib/watch.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import { buildFeatureCountSummaryParts, calculateTotalCount } from "../../utils/result.js";
@@ -250,25 +251,38 @@ async function generateOnce(
 
   // A target that cannot render a requested feature was only warned about, and
   // the run still exits 0 with that target's files missing. `--strict` turns
-  // that into a failure; the targets that could render it were written above.
-  const skippedTargetsMessage = options.strict ? formatSkippedTargets(result) : undefined;
-  if (skippedTargetsMessage !== undefined) {
-    throw new CLIError(skippedTargetsMessage, ErrorCodes.GENERATION_FAILED, 1, {
-      skippedTargets: result.skippedTargets,
-      plan,
-    });
-  }
+  // that into a failure; the targets that could render it were written above,
+  // so the run's own result is reported first.
+  const strictFailureMessage = options.strict ? formatStrictFailure(result) : undefined;
+  const strictFailureDetails = {
+    skippedTargets: result.skippedTargets,
+    unknownFeatures: result.unknownFeatures,
+    hasDiff: result.hasDiff,
+    plan,
+    refused,
+  };
 
   // Check mode must fail even when the change is delete-only and no files are written.
   if (check) {
     if (result.hasDiff) {
       // A failing command's JSON document carries no `data`, so the plan rides
       // on `error.details` — exactly the run a consumer most needs it for.
+      const notUpToDateMessage = "Files are not up to date. Run 'rulesync generate' to update.";
+      throw strictFailureMessage === undefined
+        ? new CLIError(notUpToDateMessage, ErrorCodes.GENERATION_FAILED, 1, { plan, refused })
+        : new CLIError(
+            `${strictFailureMessage}\n${notUpToDateMessage}`,
+            ErrorCodes.GENERATION_FAILED,
+            1,
+            strictFailureDetails,
+          );
+    }
+    if (strictFailureMessage !== undefined) {
       throw new CLIError(
-        "Files are not up to date. Run 'rulesync generate' to update.",
+        `${strictFailureMessage}\nAll other files are up to date.`,
         ErrorCodes.GENERATION_FAILED,
         1,
-        { plan, refused },
+        strictFailureDetails,
       );
     }
 
@@ -282,19 +296,51 @@ async function generateOnce(
     plan,
     refused,
     totalGenerated,
-    features,
+    features: features.map(stripControlCharacters),
     isPreview,
     modePrefix,
   });
 
-  // As with a source that failed to load: a caller that only sees the exit code
-  // must not take a file that was left out of date for a current one.
-  if (refused.length > 0 && !isPreview) {
-    throw new RefusedWriteError({
-      message: describeRefusedWrites({ refused, silent: logger.silent }),
-      refused,
-      plan,
-    });
+  failOnIncompleteRun({
+    strictFailureMessage,
+    strictFailureDetails,
+    refused: isPreview ? [] : refused,
+    plan,
+    silent: logger.silent,
+  });
+}
+
+/**
+ * Fail a run that wrote what it could but left something out: a target skipped
+ * under `--strict`, or a file whose write was refused. As with a source that
+ * failed to load, a caller that only sees the exit code must not take a file
+ * that was left out of date for a current one.
+ */
+function failOnIncompleteRun({
+  strictFailureMessage,
+  strictFailureDetails,
+  refused,
+  plan,
+  silent,
+}: {
+  strictFailureMessage: string | undefined;
+  strictFailureDetails: Record<string, unknown>;
+  refused: readonly RefusedWrite[];
+  plan: GeneratePlan;
+  silent: boolean;
+}): void {
+  const refusedMessage =
+    refused.length > 0 ? describeRefusedWrites({ refused, silent }) : undefined;
+  if (strictFailureMessage !== undefined) {
+    throw new CLIError(
+      [strictFailureMessage, refusedMessage].filter((message) => message !== undefined).join("\n"),
+      ErrorCodes.GENERATION_FAILED,
+      1,
+      strictFailureDetails,
+    );
+  }
+  if (refusedMessage !== undefined) {
+    throw new RefusedWriteError({ message: refusedMessage, refused, plan });
   }
 }
 
