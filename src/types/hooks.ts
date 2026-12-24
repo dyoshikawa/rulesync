@@ -253,6 +253,11 @@ export const HookDefinitionSchema = v.looseObject({
   // be emitted verbatim and could make Codex reject the whole hooks file.
   // https://learn.chatgpt.com/docs/hooks
   additionalContextLimit: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+  // Codex CLI command and mcp_tool hooks: when true, Codex adds a
+  // `workspace_roots` array to the hook input of `PreToolUse`, `PostToolUse`,
+  // `Stop` and `SubagentStop` (rust-v0.178.0+). Defaults to false upstream.
+  // https://github.com/openai/codex/pull/66725
+  includeWorkspaceRoots: v.optional(v.boolean()),
   // Claude Code command hooks: `asyncRewake` runs the hook in the background
   // and wakes Claude on exit code 2 (it implies `async`).
   // https://code.claude.com/docs/en/hooks
