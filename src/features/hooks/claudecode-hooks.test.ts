@@ -818,7 +818,7 @@ describe("ClaudecodeHooks", () => {
       expect(parsed.hooks ?? {}).not.toHaveProperty("SessionEnd");
       expect(parsed.hooks ?? {}).not.toHaveProperty("PreCompact");
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(`Skipping a "PreCompact" prompt hook`),
+        expect.stringContaining(`Skipping a "preCompact" prompt hook`),
       );
     });
 

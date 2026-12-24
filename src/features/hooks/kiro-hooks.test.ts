@@ -5,6 +5,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vite-plus/test";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { HooksProcessor } from "./hooks-processor.js";
 import { KiroHooks } from "./kiro-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
@@ -530,6 +531,50 @@ describe("KiroHooks", () => {
       const parsed = JSON.parse(content);
       expect(parsed).toEqual({});
     });
+  });
+
+  describe("sessionTypes, which the agent config cannot express", () => {
+    it.each(["shared", "kiro"])(
+      "should skip hooks outside main sessions and report the others (%s block)",
+      async (block) => {
+        const logger = createMockLogger();
+        const hooks = {
+          sessionStart: [
+            { command: "plain.sh" },
+            { command: "both.sh", sessionTypes: ["main", "subagent"] },
+            { command: "subagent.sh", sessionTypes: ["subagent"] },
+          ],
+          agentSpawn: [{ command: "step.sh", sessionTypes: ["workflow_step"] }],
+        };
+        const { agentSpawn: _agentSpawn, ...sharedHooks } = hooks;
+        const [file] = await new HooksProcessor({
+          outputRoot: testDir,
+          toolTarget: "kiro",
+          logger,
+        }).convertRulesyncFilesToToolFiles([
+          new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                ...(block === "shared" ? { hooks: sharedHooks } : { hooks: {}, kiro: { hooks } }),
+              }),
+            }),
+          ),
+        ]);
+
+        expect(JSON.parse(file?.getFileContent() ?? "{}").hooks).toEqual({
+          agentSpawn: [{ command: "plain.sh" }, { command: "both.sh" }],
+        });
+        const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+        expect(warnings).toEqual([
+          expect.stringContaining('Skipped 1 "sessionStart" hook(s)'),
+          expect.stringContaining('Writing 1 "sessionStart" hook(s) without their "sessionTypes"'),
+          ...(block === "shared"
+            ? []
+            : [expect.stringContaining('Skipped 1 "agentSpawn" hook(s)')]),
+        ]);
+      },
+    );
   });
 
   describe("isDeletable", () => {

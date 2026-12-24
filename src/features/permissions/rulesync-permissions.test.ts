@@ -1549,6 +1549,24 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('kept bash "*"'));
   });
 
+  it("keeps a Qoder CN deny the merged document loosens without changing the shared qoder block", () => {
+    const qoder = { permission: { read: { "*": "allow" } } };
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: { permission: { "*": { "*": "ask" }, bash: { "*": "allow" } }, qoder },
+      imported: {
+        permission: { "*": { "*": "ask" }, bash: { "rm *": "deny" }, read: { ".env": "deny" } },
+      },
+      readBack: { permission: { "*": { "*": "ask" }, bash: { "*": "ask" } } },
+      toolTarget: "qodercn",
+      logger: createMockLogger(),
+    });
+
+    expect(document).toEqual({
+      permission: { "*": { "*": "ask" }, bash: { "*": "allow", "rm *": "deny" } },
+      qoder: { permission: { read: { "*": "allow" } } },
+    });
+  });
+
   it("puts a kept restriction into the block key of its category", () => {
     const document = RulesyncPermissions.keepToolRestrictions({
       document: {
