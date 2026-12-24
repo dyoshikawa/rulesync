@@ -77,6 +77,8 @@ describe("generateCommand", () => {
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getPreservedSkillNames: vi.fn().mockReturnValue([]),
       isNamedRequest: vi.fn().mockReturnValue(true),
+      isNamedTarget: vi.fn().mockReturnValue(true),
+      getUnknownFeatures: vi.fn().mockReturnValue([]),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDryRun: vi.fn().mockReturnValue(false),
       getCheck: vi.fn().mockReturnValue(false),
