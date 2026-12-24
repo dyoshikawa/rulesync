@@ -212,6 +212,25 @@ export function formatSkippedTargets(
   return `Strict mode: ${result.skippedTargets.length} target/feature pair(s) you named were skipped, so their files were not generated:\n${lines.join("\n")}`;
 }
 
+/**
+ * The deletion candidates no writer of this run claims, plus the files whose
+ * removal takes out only their own feature's part
+ * ({@link AiFile.removesOnlyOwnPart}): another writer of the same file has no
+ * say in that part.
+ */
+async function rejectClaimedFiles({
+  sweepPlan,
+  files,
+}: {
+  sweepPlan: OrphanSweepPlan;
+  files: AiFile[];
+}): Promise<AiFile[]> {
+  const unclaimed = new Set(
+    await sweepPlan.rejectClaimed({ items: files, getPath: (f) => f.getFilePath() }),
+  );
+  return files.filter((f) => unclaimed.has(f) || f.removesOnlyOwnPart?.() === true);
+}
+
 async function processFeatureGeneration<T extends AiFile>(params: {
   config: Config;
   processor: FeatureProcessor;
@@ -261,10 +280,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
         // equivalent today, because a path this run claims is a path that
         // processor also lists in `generatedFiles`.
         const orphanCount = await processor.removeOrphanAiFiles(
-          await sweepPlan.rejectClaimed({
-            items: existingToolFiles,
-            getPath: (f) => f.getFilePath(),
-          }),
+          await rejectClaimedFiles({ sweepPlan, files: existingToolFiles }),
           toolFiles,
         );
         // A file that could not be deleted is not in the count, and is still
@@ -499,10 +515,7 @@ async function processEmptyFeatureGeneration(params: {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
 
         const filesToDelete = (
-          await sweepPlan.rejectClaimed({
-            items: existingToolFiles,
-            getPath: (f) => f.getFilePath(),
-          })
+          await rejectClaimedFiles({ sweepPlan, files: existingToolFiles })
         ).filter((f) => !skipFilePaths?.has(f.getRelativePathFromCwd()));
 
         const orphanCount = await processor.removeOrphanAiFiles(filesToDelete, []);

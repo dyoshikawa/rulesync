@@ -533,6 +533,7 @@ export function hookTimingOf(def: { timeout?: number; failClosed?: boolean }) {
 }
 
 const FAIL_CLOSED_TOOL_LABELS = {
+  dsh: "DeepSeek Harness",
   kilo: "Kilo Code",
   mimocode: "MiMo Code",
   opencode: "OpenCode",
@@ -541,8 +542,9 @@ const FAIL_CLOSED_TOOL_LABELS = {
 
 /**
  * Canonical events other than `preToolUse` whose hook runs before its action in
- * every OpenCode-style plugin (V1 and V2): a failing or timed-out command always
- * aborts the action there. A test checks it against `BLOCKING_HOOKS` and the V2
+ * every OpenCode-style plugin (V1 and V2), and in the DeepSeek Harness plugin
+ * (`beforeSubmitPrompt` only): a failing or timed-out command always aborts the
+ * action there. A test checks it against `BLOCKING_HOOKS` and the V2
  * generator's `isBlockingOpencodeV2Target`.
  */
 export const ALWAYS_BLOCKING_EVENTS: ReadonlySet<string> = new Set([

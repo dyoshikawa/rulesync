@@ -10,6 +10,8 @@ import {
   BOB_NATIVE_HOOK_EVENTS,
   BOB_OPT_IN_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  DSH_HOOK_EVENTS,
+  DSH_MATCHER_HOOK_EVENTS,
   FREEHAND_HOOK_EVENTS,
   FREEHAND_MATCHER_HOOK_EVENTS,
   FX_MATCHER_HOOK_EVENTS,
@@ -97,6 +99,7 @@ import { DeepagentsHooks } from "./deepagents-hooks.js";
 import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
+import { DshHooks } from "./dsh-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
 import { FreehandHooks } from "./freehand-hooks.js";
 import { FxHooks } from "./fx-hooks.js";
@@ -1099,6 +1102,32 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Matchers are evaluated as regexes against `event.toolName` on
       // Gajae-Code's tool_call / tool_result events.
       supportsMatcher: true,
+      dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "dsh",
+    {
+      class: DshHooks,
+      meta: {
+        // DeepSeek Harness has no hooks file: a native hook is a Cordis plugin
+        // listening on typed events. rulesync generates one under
+        // `~/.dsh/plugins/` and mounts it with a row in the home patch layer
+        // `~/.dsh/cordis.patch.yml` (global only: a project has no patch layer).
+        // Generated code cannot be parsed back, so import is unsupported.
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: false,
+      },
+      supportedEvents: DSH_HOOK_EVENTS,
+      supportedHookTypes: ["command"],
+      // Tool matchers are tested against dsh's tool name and its canonical one,
+      // a sessionStart matcher against the session source, and a subagent one
+      // against the only agent type dsh can report.
+      supportsMatcher: true,
+      matcherEvents: DSH_MATCHER_HOOK_EVENTS,
+      // The adapter only emits the events above; unknown override-block keys are
+      // dropped, so report them.
       dropsUnknownOverrideEvents: true,
     },
   ],

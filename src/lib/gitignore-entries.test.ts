@@ -313,6 +313,10 @@ describe("registry derivation", () => {
       "cline::hooks::**/.clinerules/hooks/TaskStart.ps1",
       "cline::hooks::**/.clinerules/hooks/UserPromptSubmit",
       "cline::hooks::**/.clinerules/hooks/UserPromptSubmit.ps1",
+      // DeepSeek Harness hooks are GLOBAL-only, so project derivation never
+      // yields the generated plugin. Listed as a file so the user's own plugins
+      // beside it stay tracked.
+      "dsh::hooks::**/.dsh/plugins/rulesync-hooks.mjs",
       // The allowlist is user-scope only; earlier versions wrote a project
       // `.junie/allowlist.json` Junie never reads (issue #2411).
       "junie::permissions::**/.junie/allowlist.json",

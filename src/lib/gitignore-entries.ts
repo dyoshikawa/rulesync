@@ -17,6 +17,7 @@ import {
   COMMANDCODE_SETTINGS_LOCAL_FILE_NAME,
 } from "../constants/commandcode-paths.js";
 import { CRUSH_LOCAL_RULE_FILE_NAME } from "../constants/crush-paths.js";
+import { DSH_DIR, DSH_HOOKS_FILE_NAME } from "../constants/dsh-paths.js";
 import {
   FACTORYDROID_DIR,
   FACTORYDROID_SETTINGS_LOCAL_FILE_NAME,
@@ -291,6 +292,14 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   { target: "copilotcli", feature: "subagents", entry: "**/.copilot/agents/" },
   { target: "copilotcli", feature: "mcp", entry: "**/.copilot/mcp-config.json" },
   { target: "copilotcli", feature: "hooks", entry: "**/.copilot/hooks/" },
+  // DeepSeek Harness hooks are global-only. Only the generated plugin is listed:
+  // the user may keep plugins of their own beside it, and the home
+  // `cordis.patch.yml` that mounts it is the user's file.
+  {
+    target: "dsh",
+    feature: "hooks",
+    entry: `**/${DSH_DIR}/plugins/${DSH_HOOKS_FILE_NAME}`,
+  },
   // Hermes project plugins include generated Python/manifest/ownership files
   // alongside the primary patterns/check specs exposed by getSettablePaths.
   { target: "hermesagent", feature: "ignore", entry: "**/.hermes/plugins/rulesync-ignore/" },

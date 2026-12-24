@@ -48,6 +48,28 @@ const collectMarkdownKeyPaths = (content: string): string[] => {
   ];
 };
 
+/**
+ * DeepSeek Harness's home patch layer is a list (`SHARED_LIST_OWNERSHIP`), so
+ * its "key paths" are the entries and the inserted rows it holds, by id: a step
+ * that dropped a sibling feature's row, or an entry of the user, fails here.
+ */
+const isPatchListFile = (relativeFilePath: string): boolean =>
+  relativeFilePath.endsWith("cordis.patch.yml");
+
+const collectPatchListKeyPaths = (content: string): string[] => {
+  const entries = loadYaml(content) as { id?: string; insert?: { id: string }[] }[];
+  return entries.flatMap(({ id, insert }) => [
+    ...(id === undefined ? [] : [id]),
+    ...(insert ?? []).map((row) => `insert.${row.id}`),
+  ]);
+};
+
+const collectFileKeyPaths = (relativeFilePath: string, content: string): string[] => {
+  if (isMarkdownFile(relativeFilePath)) return collectMarkdownKeyPaths(content);
+  if (isPatchListFile(relativeFilePath)) return collectPatchListKeyPaths(content);
+  return collectKeyPaths(parseSharedFile(relativeFilePath, content));
+};
+
 const parseSharedFile = (relativeFilePath: string, content: string): unknown => {
   if (relativeFilePath.endsWith(".toml")) return parseToml(content);
   if (relativeFilePath.endsWith(".yaml") || relativeFilePath.endsWith(".yml")) {
@@ -265,7 +287,9 @@ describe("shared-file cross-feature write contract", () => {
       if (isMarkdownFile(writer.relativeFilePath)) {
         continue;
       }
-      if (isHermesConfigKey(writer.key)) {
+      if (isPatchListFile(writer.relativeFilePath)) {
+        await writeFileContent(filePath, `- id: ${USER_SENTINEL_KEY}\n  disabled: true\n`);
+      } else if (isHermesConfigKey(writer.key)) {
         // Hermes nests its outbound webhook registry inside the same `hooks:`
         // mapping the hooks feature owns, so the sentinel has to sit one level
         // down to cover it — a top-level key alone let #2414 ship.
@@ -331,11 +355,7 @@ describe("shared-file cross-feature write contract", () => {
         }
         if (!filePath) continue;
         const content = await readFileContent(filePath);
-        const keyPaths = new Set(
-          isMarkdownFile(writer.relativeFilePath)
-            ? collectMarkdownKeyPaths(content)
-            : collectKeyPaths(parseSharedFile(writer.relativeFilePath, content)),
-        );
+        const keyPaths = new Set(collectFileKeyPaths(writer.relativeFilePath, content));
         const before = seenKeyPaths.get(writer.key) ?? new Set<string>();
         const deleted = [...before].filter((path) => !keyPaths.has(path));
         expect(
@@ -365,5 +385,10 @@ describe("shared-file cross-feature write contract", () => {
   it("no generation step deletes another step's key paths (global scope)", async () => {
     const seenKeyPaths = await runContract({ global: true, fileRoot: homeDir });
     expectFilesSeen(seenKeyPaths, [".hermes/config.yaml", ".config/opencode/opencode.json"]);
+    expect([...(seenKeyPaths.get(".dsh/cordis.patch.yml") ?? [])]).toEqual([
+      USER_SENTINEL_KEY,
+      "insert.mcp-contract-server",
+      "insert.rulesync-hooks",
+    ]);
   }, 120_000);
 });
