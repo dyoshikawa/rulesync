@@ -22,6 +22,9 @@ import { fileExists, readFileContent, writeFileContent } from "../utils/file.js"
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import {
   assertGenerateMatrixCoversTargets,
+  execFileAsync,
+  rulesyncArgs,
+  rulesyncCmd,
   runGenerate,
   runImport,
   useGlobalTestDirectories,
@@ -3910,6 +3913,53 @@ describe("E2E: permissions (global mode)", () => {
     // User scope is the only scope that accepts an allow list.
     expect(generated.allowedUrls).toEqual(["https://docs.example.com/*"]);
     expect(generated.deniedUrls).toEqual(["https://evil.example.com/*"]);
+  });
+
+  it("should fail only the copilotcli target on an unknown sandbox key, also under --silent and --check", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const settingsPath = join(homeDir, ".copilot", "settings.json");
+    const settings = JSON.stringify({ sandbox: { enabled: true } }, null, 2);
+    await writeFileContent(settingsPath, settings);
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { bash: { "git *": "allow" } },
+        copilotcli: {
+          sandbox: {
+            userPolicy: { filesystem: { readwritePaths: ["/data"], deniedPath: ["~/.ssh"] } },
+          },
+        },
+      }),
+    );
+    const generate = (...flags: string[]) =>
+      execFileAsync(
+        rulesyncCmd,
+        [
+          ...rulesyncArgs,
+          "generate",
+          "--targets",
+          "copilotcli,claudecode",
+          "--features",
+          "permissions",
+          "--global",
+          ...flags,
+        ],
+        { env: { ...process.env, HOME_DIR: homeDir, NODE_ENV: "e2e" } },
+      );
+    const failure = {
+      code: 1,
+      stderr: expect.stringContaining('"copilotcli.sandbox.userPolicy.filesystem.deniedPath"'),
+    };
+
+    await expect(generate("--silent")).rejects.toMatchObject(failure);
+
+    // The other target is generated, and Copilot CLI's file is untouched.
+    const claude = JSON.parse(await readFileContent(join(homeDir, ".claude", "settings.json")));
+    expect(claude.permissions.allow).toEqual(["Bash(git *)"]);
+    expect(await readFileContent(settingsPath)).toBe(settings);
+    await expect(generate("--check")).rejects.toMatchObject(failure);
+    await expect(generate("--check", "--silent")).rejects.toMatchObject(failure);
   });
 
   it("should generate codebuddy permissions in home directory with --global", async () => {
