@@ -36,6 +36,7 @@ import {
   type RulesyncFeatures,
 } from "../types/features.js";
 import { ALL_TOOL_TARGETS_WITH_WILDCARD, PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
 import {
   deriveAllGitignoreEntries,
@@ -467,7 +468,7 @@ const warnInvalidTargets = (targets: ReadonlyArray<string>, logger?: Logger): vo
   for (const target of targets) {
     if (!validTargets.has(target)) {
       logger?.warn(
-        `Unknown target '${target}'. Valid targets: ${ALL_TOOL_TARGETS_WITH_WILDCARD.join(", ")}`,
+        `Unknown target '${stripControlCharacters(target)}'. Valid targets: ${ALL_TOOL_TARGETS_WITH_WILDCARD.join(", ")}`,
       );
     }
   }
@@ -480,7 +481,7 @@ const warnInvalidFeatures = (features: RulesyncFeatures, logger?: Logger): void 
     if (!validFeatures.has(feature) && !warned.has(feature)) {
       warned.add(feature);
       logger?.warn(
-        `Unknown feature '${feature}'. Valid features: ${ALL_FEATURES_WITH_WILDCARD.join(", ")}`,
+        `Unknown feature '${stripControlCharacters(feature)}'. Valid features: ${ALL_FEATURES_WITH_WILDCARD.join(", ")}`,
       );
     }
   }
