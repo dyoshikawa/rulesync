@@ -245,17 +245,34 @@ export class RovodevCommand extends ToolCommand {
     });
     if (!Array.isArray(existing?.prompts)) return unchanged;
 
-    const prompts = reconcilePromptsEntries({
-      existingPrompts: existing.prompts,
-      generatedPrompts: [],
-      removedContentFiles: new Set(
-        removedPaths.map(({ path }) => posix.relative(toPosixPath(dir), toPosixPath(path))),
+    const removedContentFiles = new Set(
+      removedPaths.map(({ path }) => posix.relative(toPosixPath(dir), toPosixPath(path))),
+    );
+    const existingPrompts: unknown[] = existing.prompts;
+    // Match on a relativized copy, so an absolute `content_file` is recognized,
+    // but write the entries that stay back as they were.
+    const relativized = await Promise.all(
+      existingPrompts.map((entry) =>
+        relativizeContentFile({
+          entry,
+          manifestDir: join(outputRoot, dir),
+          generatedContentFiles: removedContentFiles,
+        }),
       ),
+    );
+    const originals = new Map<unknown, unknown>(
+      relativized.map((entry, index) => [entry, existingPrompts[index]]),
+    );
+
+    const prompts = reconcilePromptsEntries({
+      existingPrompts: relativized,
+      generatedPrompts: [],
+      removedContentFiles,
       displayName: this.displayName,
       manifestLabel,
       logger,
-    });
-    if (prompts.length === existing.prompts.length) return unchanged;
+    }).map((entry) => originals.get(entry));
+    if (prompts.length === existingPrompts.length) return unchanged;
 
     const newContent = dump({ ...existing, prompts });
     await warnIfWriteFollowsLink(write);

@@ -148,7 +148,7 @@ export abstract class ToolCommand extends AiFile {
    * Optional hook run once the processor has swept this target's orphaned
    * command files, for shared config outside them that must follow the sweep
    * (e.g. Goose's `slash_commands` registrations, Hermes Agent's commands
-   * plugin switch). Returns what it wrote (or would write under `--dry-run`)
+   * plugin switch, Rovo Dev's `prompts.yml` entries). Returns what it wrote (or would write under `--dry-run`)
    * so the mutation plan lists it. Most tools don't need this and inherit the
    * no-op default.
    */
