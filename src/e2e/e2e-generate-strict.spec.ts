@@ -113,13 +113,29 @@ describe("E2E: generate --strict", () => {
   it("should fail --strict for a misspelled feature or target", async () => {
     await writeSources();
 
-    const feature = await runGenerate(["--strict"], { targets: "*", features: "rule" });
-    const target = await runGenerate(["--strict"], { targets: "claude", features: null });
+    for (const features of ["rule", "*,rule"]) {
+      const result = await runGenerate(["--strict"], { targets: "*", features });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("unknown feature(s) 'rule'");
+    }
+    for (const features of [null, "*", "rules"]) {
+      const result = await runGenerate(["--strict"], { targets: "claude", features });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("- target 'claude': is not a known target");
+    }
+  });
 
-    expect(feature.code).toBe(1);
-    expect(feature.stderr).toContain("unknown feature(s) 'rule'");
-    expect(target.code).toBe(1);
-    expect(target.stderr).toContain("target 'claude'");
+  it("should fail --strict for a named target without an output root, whatever the features", async () => {
+    await writeSources();
+
+    for (const outputRoots of [{ claudecode: "." }, { claudecode: ".", agentsmd: [] }]) {
+      await writeFileContent(join(getTestDir(), "rulesync.jsonc"), JSON.stringify({ outputRoots }));
+      for (const features of [null, "*"]) {
+        const result = await runGenerate(["--strict"], { targets: "agentsmd", features });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("- target 'agentsmd': has no output root");
+      }
+    }
   });
 
   it("should list the skipped targets under --json, also for a packaging target with --global", async () => {
@@ -130,7 +146,7 @@ describe("E2E: generate --strict", () => {
     const project = await runGenerate(["--strict", "--json"]);
     const global = await runGenerate(["--strict", "--json", "--global"], {
       targets: "claudecode-plugin",
-      features: "commands",
+      features: null,
       env: { HOME_DIR: homeDir },
     });
 
@@ -146,7 +162,6 @@ describe("E2E: generate --strict", () => {
     expect(JSON.parse(global.stderr).error.details.skippedTargets).toEqual([
       {
         target: "claudecode-plugin",
-        feature: "commands",
         reason:
           "is a plugin packaging target and supports only project scope. Re-run without '--global'.",
       },

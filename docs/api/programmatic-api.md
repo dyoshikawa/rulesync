@@ -76,10 +76,11 @@ Generates configuration files for the specified targets and features.
 > generated files: `delete` skips their orphan sweep.)
 
 > **Skipped targets do not throw either.** A target you named that cannot render
-> a feature you named, or has no entry in the object form of the configuration file's `outputRoots`, is skipped with a warning, and the result lists each one
-> in `skippedTargets` (skips that came only from a `*` wildcard or from the default features are left out) as `{ target, feature, reason }`. The CLI's `--strict`
-> option turns a non-empty list into a non-zero exit; check the list yourself
-> before treating a run as complete.
+> a feature you named is skipped with a warning, and the result lists each one
+> in `skippedTargets` (skips that came only from a `*` wildcard or from the default features are left out) as `{ target, feature, reason }`. A target
+> you named that renders nothing at all is listed once, without a `feature`: an unknown one, one without an output root in the object form of the
+> configuration file's `outputRoots`, or a plugin packaging target with `global: true`. `unknownFeatures` lists the selected features that do not
+> exist. The CLI's `--strict` option turns either non-empty list into a non-zero exit; check both yourself before treating a run as complete.
 
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as

@@ -989,12 +989,11 @@ export class Config {
    * either from a `*` wildcard or from the built-in defaults. `generate
    * --strict` fails only on a skipped pair that is named, so `targets: ["*"]`
    * never fails it, and neither does the `rules` feature that no `features`
-   * asked for. A misspelled target is the exception to the latter: it renders
-   * nothing whatever the features are.
+   * asked for.
    */
   public isNamedRequest({ target, feature }: { target: ToolTarget; feature: Feature }): boolean {
     if (!this.isNamedTarget(target)) return false;
-    if (this.defaultedSelection?.features) return !ALL_TOOL_TARGETS.includes(target);
+    if (this.defaultedSelection?.features) return false;
     if (isRulesyncConfigTargetsObject(this.targets)) {
       const value = this.targets[target];
       if (!value) return false;
@@ -1004,16 +1003,20 @@ export class Config {
   }
 
   /**
-   * The features selected for some target that Rulesync does not know, e.g. a
-   * misspelled `--features` entry. The configuration file's schema refuses
-   * such a name in a list, but the command line and the per-feature object
-   * form reach here unchecked.
+   * The selected features Rulesync does not know, e.g. a misspelled
+   * `--features` entry. The configuration file's schema refuses such a name in
+   * a list, but the command line and the per-feature object form reach here
+   * unchecked. Read as authored, because expanding a `*` drops what is beside it.
    */
   public getUnknownFeatures(): string[] {
-    const knownFeatures = new Set<string>(ALL_FEATURES);
-    return [
-      ...new Set<string>(this.getTargets().flatMap((target) => this.getFeatures(target))),
-    ].filter((feature) => !knownFeatures.has(feature));
+    const knownNames = new Set<string>([...ALL_FEATURES, "*", GITIGNORE_DESTINATION_KEY]);
+    const authored = isRulesyncConfigTargetsObject(this.targets)
+      ? Object.values(this.targets).flatMap((value): string[] => {
+          if (value === undefined || Array.isArray(value)) return value ?? [];
+          return Object.keys(value).filter((feature) => isFeatureValueEnabled(value[feature]));
+        })
+      : this.features;
+    return [...new Set<string>(authored)].filter((feature) => !knownNames.has(feature));
   }
 
   public getConfigFileTargets(): ToolTarget[] {

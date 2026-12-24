@@ -426,7 +426,12 @@ describe("generate", () => {
       );
     });
 
-    it("should report a named target without an output root once, for each feature", async () => {
+    it.each([
+      ["*", true],
+      // The default features, or those a wildcard brought in.
+      ["default", false],
+    ])("should report a named target without an output root once (%s)", async (_, isNamed) => {
+      mockConfig.isNamedRequest.mockReturnValue(isNamed);
       mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
       mockConfig.getFeatures.mockReturnValue(["rules", "commands"]);
       mockConfig.getOutputRoots.mockImplementation((target?: string) =>
@@ -435,11 +440,8 @@ describe("generate", () => {
 
       const result = await generate({ logger, config: mockConfig as never });
 
-      const reason = "has no entry in 'outputRoots', so nothing is generated for it.";
-      expect(result.skippedTargets).toEqual([
-        { target: "agentsmd", feature: "rules", reason },
-        { target: "agentsmd", feature: "commands", reason },
-      ]);
+      const reason = "has no output root in 'outputRoots', so nothing is generated for it.";
+      expect(result.skippedTargets).toEqual([{ target: "agentsmd", reason }]);
       expect(vi.mocked(logger.warn).mock.calls.flat()).toEqual([
         `Target 'agentsmd' ${reason} Skipping.`,
       ]);
@@ -470,18 +472,43 @@ describe("generate", () => {
       expect(result.skippedTargets).toEqual([
         {
           target: "claudecode-plugin",
-          feature: "skills",
           reason:
             "is a plugin packaging target and supports only project scope. Re-run without '--global'.",
         },
       ]);
     });
 
+    it("should report a target that does not exist once, without control characters", async () => {
+      mockConfig.getTargets.mockReturnValue(["claude\u009b2J"]);
+      mockConfig.getFeatures.mockReturnValue(["rules", "commands"]);
+      mockConfig.isNamedRequest.mockReturnValue(false);
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      const reason = "is not a known target, so nothing is generated for it.";
+      expect(result.skippedTargets).toEqual([{ target: "claude2J", reason }]);
+      expect(vi.mocked(logger.warn).mock.calls.flat()).toEqual([
+        `Target 'claude2J' ${reason} Skipping.`,
+      ]);
+    });
+
+    it("should not report a named target that has no feature", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode"]);
+      mockConfig.getFeatures.mockReturnValue([]);
+      mockConfig.getOutputRoots.mockReturnValue([]);
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([]);
+    });
+
     it("should warn about a feature that does not exist", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
-      mockConfig.getUnknownFeatures.mockReturnValue(["rule"]);
+      mockConfig.getUnknownFeatures.mockReturnValue(["ru\u202ele"]);
 
-      await generate({ logger, config: mockConfig as never });
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.unknownFeatures).toEqual(["rule"]);
 
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("Unknown feature 'rule'. Valid features: rules,"),
@@ -3048,17 +3075,13 @@ describe("formatStrictFailure", () => {
     );
   });
 
-  it("should strip control characters from names that came from the command line", () => {
+  it("should name a target that was skipped as a whole", () => {
     const message = formatStrictFailure({
-      skippedTargets: [
-        { target: "a\u001b[31mb" as never, feature: "rules", reason: "does not support it." },
-      ],
-      unknownFeatures: ["c\u001b[2Jd"],
+      skippedTargets: [{ target: "agentsmd", reason: "has no output root." }],
+      unknownFeatures: [],
     });
 
-    expect(message).toContain("target 'a[31mb'");
-    expect(message).toContain("'c[2Jd'");
-    expect(message).not.toContain("\u001b");
+    expect(message).toContain("- target 'agentsmd': has no output root.");
   });
 
   it("should name every skipped target and feature", () => {
@@ -3070,7 +3093,7 @@ describe("formatStrictFailure", () => {
       ],
     });
 
-    expect(message).toContain("2 target/feature pair(s) you named");
+    expect(message).toContain("2 target(s) or target/feature pair(s) you named");
     expect(message).toContain("target 'agentsmd', feature 'commands'");
     expect(message).toContain("target 'cursor', feature 'hooks'");
   });

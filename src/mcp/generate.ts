@@ -276,12 +276,7 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
       }
 
       const response = buildSuccessResponse({ generateResult, config, logger });
-      const strictFailureMessage = options.strict
-        ? formatStrictFailure({
-            skippedTargets: generateResult.skippedTargets,
-            unknownFeatures: config.getUnknownFeatures(),
-          })
-        : undefined;
+      const strictFailureMessage = options.strict ? formatStrictFailure(generateResult) : undefined;
       // The rest of the run did what the response says (and a `check` or
       // `dryRun` answers with its `upToDate` and `plan`), so it is kept.
       return strictFailureMessage === undefined

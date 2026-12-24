@@ -185,11 +185,13 @@ The `generate` command reads source files from one or more rulesync source trees
 > skipping a feature you named counts: targets or features that came only from
 > `*` (`targets: ["*"]`, `-f "*"`) or from a default (the `rules` feature when
 > no `features` are set) are still warned about but never fail the run. A
-> misspelled feature or target name fails it too, and a target you named that
-> has no entry in the object form of `outputRoots` skips all its features. No
-> other warning changes the exit code. With `--check`, the message also says whether the other
+> misspelled feature fails it too, and so does a target you named that renders
+> nothing at all, whatever its features are: a misspelled one, one without an
+> output root in the object form of `outputRoots`, or a plugin packaging target
+> with `--global`. Such a target is reported once. No other warning changes the
+> exit code. With `--check`, the message also says whether the other
 > files are up to date. Under `--json`, `error.details` holds the pairs as
-> `skippedTargets`, the misspelled features as `unknownFeatures`, and the run's
+> `skippedTargets` (without a `feature` for a target skipped as a whole), the misspelled features as `unknownFeatures`, and the run's
 > `hasDiff`, `plan` and `refused`. With
 > `--watch`, `--strict` fails the first run at startup; later runs only log the
 > error and keep watching. The `generate` MCP tool takes the same `strict`

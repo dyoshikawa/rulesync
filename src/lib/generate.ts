@@ -41,7 +41,7 @@ import { FeatureProcessor, resetRootShadowingWarnings } from "../types/feature-p
 import { ALL_FEATURES, type Feature, type FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
-import type { ToolTarget } from "../types/tool-targets.js";
+import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
 import { intersection } from "../utils/array.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
@@ -81,13 +81,20 @@ import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 /**
  * A target the user named, left out of a feature the user named, because it
- * cannot render it in this run. A target or feature that only came from a `*`
+ * cannot render it in this run, or left out of the whole run. A target or feature that only came from a `*`
  * wildcard is warned about but not recorded here. Each one is also warned
  * about as "... Skipping.".
  */
 export type SkippedTarget = {
+  /** Without control characters: the command line's names reach here unchecked. */
   target: ToolTarget;
-  feature: Feature;
+  /**
+   * Absent when the target renders nothing in this run whatever its features
+   * are (an unknown target, one without an output root, a plugin packaging
+   * target in global mode), which is recorded once, also when its features
+   * came from `*` or from the default.
+   */
+  feature?: Feature;
   /**
    * Why, as the rest of a sentence that starts with the target, followed by
    * what would make it render the feature when something would.
@@ -137,12 +144,19 @@ export type GenerateResult = {
   sourceLoadFailedFeatures: GenerationStepId[];
   /**
    * The named targets a named feature was skipped for because the target
-   * cannot render it (unsupported, simulated only, or the other scope only) or
-   * has no output root, in run order. Skips that came from a `*` wildcard or
-   * from the default targets and features are left out. Empty when every such
-   * pair was rendered. `generate --strict` fails on a non-empty list.
+   * cannot render it (unsupported, simulated only, or the other scope only),
+   * and the named targets skipped as a whole (without a `feature`), in run
+   * order. Skips that came from a `*` wildcard or from the default targets and
+   * features are left out. Empty when every such pair was rendered. `generate
+   * --strict` fails on a non-empty list.
    */
   skippedTargets: SkippedTarget[];
+  /**
+   * The selected features that do not exist, such as a misspelled one, without
+   * control characters. Each is warned about and generates nothing. `generate
+   * --strict` fails on a non-empty list.
+   */
+  unknownFeatures: string[];
   /**
    * True when the `--delete` orphan sweep (or `--retire-targets`) could not
    * delete a file or directory it decided on. Each one was warned about, and
@@ -209,23 +223,20 @@ export function formatSourceLoadFailure(
 export function formatStrictFailure({
   skippedTargets,
   unknownFeatures,
-}: {
-  skippedTargets: readonly SkippedTarget[];
-  unknownFeatures: readonly string[];
-}): string | undefined {
+}: Pick<GenerateResult, "skippedTargets" | "unknownFeatures">): string | undefined {
   const sections: string[] = [];
   if (skippedTargets.length > 0) {
-    // A target from the command line is not checked against the known ones.
-    const lines = skippedTargets.map(
-      ({ target, feature, reason }) =>
-        `  - target '${stripControlCharacters(target)}', feature '${feature}': ${reason}`,
+    const lines = skippedTargets.map(({ target, feature, reason }) =>
+      feature === undefined
+        ? `  - target '${target}': ${reason}`
+        : `  - target '${target}', feature '${feature}': ${reason}`,
     );
     sections.push(
-      `Strict mode: ${skippedTargets.length} target/feature pair(s) you named were skipped, so their files were not generated:\n${lines.join("\n")}`,
+      `Strict mode: ${skippedTargets.length} target(s) or target/feature pair(s) you named were skipped, so their files were not generated:\n${lines.join("\n")}`,
     );
   }
   if (unknownFeatures.length > 0) {
-    const names = unknownFeatures.map((feature) => `'${stripControlCharacters(feature)}'`);
+    const names = unknownFeatures.map((feature) => `'${feature}'`);
     sections.push(
       `Strict mode: unknown feature(s) ${names.join(", ")}, for which nothing was generated.`,
     );
@@ -587,6 +598,9 @@ function findRunWideSkipReason({
   config: Config;
   target: ToolTarget;
 }): string | undefined {
+  if (!ALL_TOOL_TARGETS.includes(target)) {
+    return "is not a known target, so nothing is generated for it.";
+  }
   // No feature supports a packaging target in global mode.
   if (config.getGlobal() && isPackagingToolTarget(target)) {
     return PACKAGING_TARGET_GLOBAL_REASON;
@@ -594,7 +608,7 @@ function findRunWideSkipReason({
   // The object form of `outputRoots` may list only some targets. Not worth a
   // word for the targets a `*` wildcard brought in.
   if (config.getOutputRoots(target).length === 0 && config.isNamedTarget(target)) {
-    return "has no entry in 'outputRoots', so nothing is generated for it.";
+    return "has no output root in 'outputRoots', so nothing is generated for it.";
   }
   return undefined;
 }
@@ -619,7 +633,7 @@ function warnUnsupportedTargets(params: {
     if (config.isNamedRequest({ target, feature: featureName })) {
       skippedTargets.push({ target, feature: featureName, reason });
     }
-    logger.warn(`Target '${stripControlCharacters(target)}' ${reason} Skipping.`);
+    logger.warn(`Target '${target}' ${reason} Skipping.`);
   };
   let oppositeScopeTargets: ToolTarget[] = [];
   try {
@@ -1228,9 +1242,10 @@ async function generateInWriteLandingScope(params: {
     );
   }
 
-  for (const feature of config.getUnknownFeatures()) {
+  const unknownFeatures = config.getUnknownFeatures().map((name) => stripControlCharacters(name));
+  for (const feature of unknownFeatures) {
     logger.warn(
-      `Unknown feature '${stripControlCharacters(feature)}'. Valid features: ${ALL_FEATURES.join(", ")}. Skipping.`,
+      `Unknown feature '${feature}'. Valid features: ${ALL_FEATURES.join(", ")}. Skipping.`,
     );
   }
 
@@ -1240,11 +1255,11 @@ async function generateInWriteLandingScope(params: {
     // output root is the home directory and the check would walk all of $HOME.
     const reason = findRunWideSkipReason({ config, target: toolTarget });
     if (reason !== undefined) {
-      logger.warn(`Target '${stripControlCharacters(toolTarget)}' ${reason} Skipping.`);
-      for (const feature of config.getFeatures(toolTarget)) {
-        if (config.isNamedRequest({ target: toolTarget, feature })) {
-          skippedTargets.push({ target: toolTarget, feature, reason });
-        }
+      const target = stripControlCharacters(toolTarget) as ToolTarget;
+      logger.warn(`Target '${target}' ${reason} Skipping.`);
+      // A target listed without any feature is switched off, not skipped.
+      if (config.isNamedTarget(toolTarget) && config.getFeatures(toolTarget).length > 0) {
+        skippedTargets.push({ target, reason });
       }
       continue;
     }
@@ -1399,6 +1414,7 @@ async function generateInWriteLandingScope(params: {
     sourceLoadFailed: sourceLoadFailedFeatures.length > 0,
     sourceLoadFailedFeatures,
     skippedTargets,
+    unknownFeatures,
     hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),

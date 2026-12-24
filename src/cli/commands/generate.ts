@@ -232,13 +232,10 @@ async function generateOnce(
   // the run still exits 0 with that target's files missing. `--strict` turns
   // that into a failure; the targets that could render it were written above,
   // so the run's own result is reported first.
-  const unknownFeatures = config.getUnknownFeatures();
-  const strictFailureMessage = options.strict
-    ? formatStrictFailure({ skippedTargets: result.skippedTargets, unknownFeatures })
-    : undefined;
+  const strictFailureMessage = options.strict ? formatStrictFailure(result) : undefined;
   const strictFailureDetails = {
     skippedTargets: result.skippedTargets,
-    unknownFeatures,
+    unknownFeatures: result.unknownFeatures,
     hasDiff: result.hasDiff,
     plan,
     refused,
