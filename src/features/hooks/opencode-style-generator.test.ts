@@ -460,13 +460,13 @@ describe("generateOpencodeStylePluginCode", () => {
       expect(calls).toHaveLength(0);
     });
 
-    it("should keep escaping commands placed after the stdin pipe", () => {
+    it("should embed a preToolUse command as authored", () => {
       const code = generate({
         preToolUse: [{ type: "command", command: "echo ${HOME} `id` \\x" }],
       });
 
       expect(code).toContain(
-        '__rulesyncRunCommand({ command: "echo \\\\${HOME} \\\\`id\\\\` \\\\\\\\x", input: __rulesyncPreToolUseInput(), seconds: 600 })',
+        '__rulesyncRunCommand({ command: "echo ${HOME} `id` \\\\x", input: __rulesyncPreToolUseInput(), seconds: 600 })',
       );
       execFileSync("node", ["--input-type=module", "--check"], { input: code });
     });
