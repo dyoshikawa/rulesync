@@ -21,6 +21,7 @@ import {
   resolvePath,
   validateOutputRoot,
 } from "../utils/file.js";
+import { getFreehandHomeWarning } from "../utils/freehand.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
 import { assertKiroHomeOutsideInputRoots, getKiroCliHomeWarning } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
@@ -786,6 +787,10 @@ function assertToolHomesOutsideInputRoots({
             ],
           }),
     });
+  }
+  if (config.getTargets().includes("freehand")) {
+    const freehandHomeWarning = getFreehandHomeWarning();
+    if (freehandHomeWarning !== undefined) warnWithFallback(logger, freehandHomeWarning);
   }
   if (
     [...config.getTargets(), ...config.getConfigFileTargets()].some(

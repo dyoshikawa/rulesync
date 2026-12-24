@@ -13,6 +13,11 @@ import { lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  fromRovodevBashCommand,
+  type RovodevBashCommand,
+  toRovodevBashCommands,
+} from "./rovodev-bash-patterns.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { CATCH_ALL_PATTERN, honorAllToolsOnBash } from "./shell-command-categories.js";
 import { failSafeCatchAllAction } from "./single-action-collapse.js";
@@ -134,11 +139,6 @@ const OWNED_TOOL_PERMISSION_KEYS = ["allowedExternalPaths", "default"] as const;
 // https://support.atlassian.com/rovo/docs/manage-rovo-dev-cli-settings/
 const MANAGED_BASH_KEYS = ["default", "commands"] as const;
 
-type RovodevBashCommand = {
-  command: string;
-  permission: PermissionAction;
-};
-
 type RovodevBash = {
   default?: PermissionAction;
   commands?: RovodevBashCommand[];
@@ -178,7 +178,8 @@ type RovodevToolPermissions = {
  *
  * Mapping decisions (rulesync canonical -> Rovo Dev):
  *   - `bash`: the catch-all `*` pattern -> `bash.default`; every other pattern ->
- *     a `bash.commands[]` entry `{ command: <pattern as regex>, permission }`.
+ *     `bash.commands[]` entries `{ command: <regex>, permission }` (see
+ *     `toRovodevBashCommands`).
  *   - the all-tools category `*`: its catch-all -> `toolPermissions.default`,
  *     the level Rovo Dev falls back to for any tool with no more specific
  *     setting (Rovo Dev's own default is `ask`).
@@ -862,16 +863,12 @@ function convertAllToolsRules({
 
 function convertBashRules(rules: Record<string, PermissionAction>): RovodevBash | undefined {
   const bash: RovodevBash = {};
-  const commands: RovodevBashCommand[] = [];
-
-  for (const [pattern, action] of Object.entries(rules)) {
-    if (pattern === CATCH_ALL_PATTERN) {
-      bash.default = action;
-      continue;
-    }
-    commands.push({ command: pattern, permission: action });
+  const { [CATCH_ALL_PATTERN]: catchAll, ...patternRules } = rules;
+  if (catchAll !== undefined) {
+    bash.default = catchAll;
   }
 
+  const commands = toRovodevBashCommands(Object.entries(patternRules));
   if (commands.length > 0) {
     bash.commands = commands;
   }
@@ -906,7 +903,17 @@ function convertRovodevToolPermissionsToRulesync(
           typeof entry.command === "string" &&
           isPermissionAction(entry.permission)
         ) {
-          bashRules[entry.command] = entry.permission;
+          const pattern = fromRovodevBashCommand({
+            command: entry.command,
+            permission: entry.permission,
+          });
+          // Several entries can stand for one pattern (see
+          // `toRovodevBashCommands`), and which of two entries for the same
+          // command Rovo Dev follows is not documented: keep the stricter.
+          bashRules[pattern] = strictestAction(
+            Object.hasOwn(bashRules, pattern) ? bashRules[pattern] : undefined,
+            entry.permission,
+          );
         }
       }
     }

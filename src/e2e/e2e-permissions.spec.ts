@@ -405,6 +405,36 @@ describe("E2E: permissions", () => {
     },
   );
 
+  it.each([{ target: "kiro-cli" }, { target: "kiro-ide" }])(
+    "should generate and import the $target sandbox in .kiro/settings/sandbox.json",
+    async ({ target }) => {
+      const testDir = getTestDir();
+      const sandboxPath = join(testDir, ".kiro", "settings", "sandbox.json");
+      const sandbox = { enabled: true, networkAccess: "DEFAULT_BLOCKED", fsMode: "block" };
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({ permission: {}, kiro: { sandbox } }),
+      );
+
+      await runGenerate({ target, features: "permissions" });
+      expect(JSON.parse(await readFileContent(sandboxPath))).toEqual(sandbox);
+
+      await writeFileContent(
+        sandboxPath,
+        JSON.stringify({ ...sandbox, mcpSandboxing: true, fsMode: undefined }),
+      );
+      await runImport({ target, features: "permissions" });
+      const imported = JSON.parse(
+        await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      );
+      expect(imported.kiro.sandbox).toEqual({
+        enabled: true,
+        networkAccess: "DEFAULT_BLOCKED",
+        mcpSandboxing: true,
+      });
+    },
+  );
+
   it("should generate opencode permissions from .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
 
@@ -5563,7 +5593,7 @@ describe("E2E: permissions (global mode)", () => {
       JSON.stringify(
         {
           permission: {
-            bash: { "*": "ask", "git status": "allow", "rm -rf .*": "deny" },
+            bash: { "*": "ask", "git status": "allow", "rm *": "deny" },
             read: { "*": "allow" },
             edit: { "*": "deny" },
           },
@@ -5591,11 +5621,12 @@ describe("E2E: permissions (global mode)", () => {
     const root = toTable(parsed);
     const toolPermissions = toTable(root.toolPermissions);
     const bash = toTable(toolPermissions.bash);
-    // `bash` catch-all -> bash.default; other patterns -> bash.commands.
+    // `bash` catch-all -> bash.default; other patterns -> bash.commands, where
+    // Rovo Dev expects regular expressions.
     expect(bash.default).toBe("ask");
     expect(bash.commands).toEqual([
+      { command: "^rm( [\\s\\S]*)?$", permission: "deny" },
       { command: "git status", permission: "allow" },
-      { command: "rm -rf .*", permission: "deny" },
     ]);
     // `read` -> inspection tools, `edit` -> mutation tools, nested under
     // `toolPermissions.tools` where Rovo Dev reads them.
@@ -5605,6 +5636,21 @@ describe("E2E: permissions (global mode)", () => {
     // Unrelated user settings preserved by the non-destructive merge.
     expect(toTable(root.agent).model).toBe("claude");
     expect(toTable(root.sessions).retention).toBe(30);
+
+    await runImport({
+      target: "rovodev",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission.bash).toEqual({
+      "*": "ask",
+      "git status": "allow",
+      "rm *": "deny",
+    });
   });
 
   it("should generate and import rovo permissions in ~/.rovo/config.yml next to the mcp block", async () => {
