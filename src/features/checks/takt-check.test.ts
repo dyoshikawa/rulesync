@@ -827,6 +827,24 @@ describe("TaktCheck", () => {
       );
     });
 
+    it("warns that the body of a machine check is not written", async () => {
+      const logger = createMockLogger();
+      const takt = { machine_check: true, command: "./lint.sh" };
+      const { definitions } = await generateAll(
+        [
+          rulesyncCheck({ name: "lint", body: "Fix every error.", frontmatter: { takt } }),
+          rulesyncCheck({ name: "types", body: "\n", frontmatter: { takt } }),
+        ],
+        { logger },
+      );
+
+      expect(JSON.stringify(definitions)).not.toContain("Fix every error.");
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/lint\.md is a machine check.*body, so it is not written/),
+      );
+    });
+
     it("keeps two checks that slugify the same on separate IDs", async () => {
       const { definitions } = await generateAll([
         rulesyncCheck({
@@ -1046,6 +1064,7 @@ describe("TaktCheck", () => {
               machine_check: true,
               command: "./lint.sh",
               timeout_ms: 1000,
+              quint_replay: true,
               max_attempts: 2,
               applicability: { project_files: { any: ["package.json"] } },
               steps: ["implement", "fix"],
@@ -1071,6 +1090,7 @@ describe("TaktCheck", () => {
           machine_check: true,
           command: "./lint.sh",
           timeout_ms: 1000,
+          quint_replay: true,
           applicability: { project_files: { any: ["package.json"] } },
           enforcement: "required",
           max_attempts: 2,
@@ -1079,6 +1099,9 @@ describe("TaktCheck", () => {
       });
 
       const first = await generateAll(source);
+      expect(first.definitions["checks/rulesync/lint.yaml"]).toMatchObject({
+        executor: { quint_replay: true },
+      });
       const second = await generateAll(imported);
       expect(second.definitions).toEqual(first.definitions);
       expect(workflowOverridesOf(second.config)).toEqual(workflowOverridesOf(first.config));

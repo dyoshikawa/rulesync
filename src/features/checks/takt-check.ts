@@ -113,6 +113,8 @@ const TaktCheckOverrideSchema = v.looseObject({
   on_exhausted: v.optional(v.picklist(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
   /** Machine checks: when the check applies; omitted, it always applies. */
   applicability: v.optional(TaktMachineCheckApplicabilitySchema),
+  /** Machine checks: hand the command the approved Quint trace of a Manager/Director goal. */
+  quint_replay: v.optional(v.boolean()),
   /** Block-level: run unscoped machine checks only on steps that may edit files. */
   machine_checks_edit_only: v.optional(v.boolean()),
 });
@@ -125,6 +127,7 @@ const MACHINE_CHECK_ONLY_KEYS = [
   "max_attempts",
   "on_exhausted",
   "applicability",
+  "quint_replay",
 ] as const;
 
 /** `takt` keys that mean something only on a legacy command gate. */
@@ -281,6 +284,15 @@ function toMachineCheckDefinition({
         `on a machine check. They apply only to command quality gates, so they are not written.`,
     );
   }
+  // Takt 0.81.0 can show guidance beside a check, but only from a directory
+  // definition, which Takt 0.80.0 refuses together with every workflow.
+  if (rulesyncCheck.getBody().trim() !== "") {
+    logger?.warn(
+      `Takt checks: ${checkPathOf(rulesyncCheck)} is a machine check, which has no place for the ` +
+        `check's body, so it is not written. To give the agent that text, put it in a second check ` +
+        `without a \`command\`.`,
+    );
+  }
   const enforcement = enforcementOf({ rulesyncCheck, override });
   const dropRetry =
     enforcement === "advisory" &&
@@ -298,6 +310,7 @@ function toMachineCheckDefinition({
       command,
       ...(override.cwd !== undefined && { cwd: override.cwd }),
       ...(override.timeout_ms !== undefined && { timeout_ms: override.timeout_ms }),
+      ...(override.quint_replay !== undefined && { quint_replay: override.quint_replay }),
     },
     applicability: override.applicability ?? {},
     defaults: {
@@ -695,6 +708,7 @@ function toRulesyncCheckFromMachineCheck({
         command: executor.command,
         ...(executor.cwd !== undefined && { cwd: executor.cwd }),
         ...(executor.timeout_ms !== undefined && { timeout_ms: executor.timeout_ms }),
+        ...(executor.quint_replay !== undefined && { quint_replay: executor.quint_replay }),
         ...(Object.keys(applicability).length > 0 && { applicability }),
         ...(enforcement !== undefined && { enforcement }),
         ...(maxAttempts !== undefined && { max_attempts: maxAttempts }),
