@@ -41,6 +41,8 @@ export type McpConvertResult = {
     global: boolean;
     dryRun: boolean;
   };
+  /** Files left as they are because their write was refused. */
+  refused?: readonly string[];
   error?: string;
 } & McpWarnings;
 
@@ -152,6 +154,7 @@ function buildSuccessResponse(params: {
       global: config.getGlobal(),
       dryRun: config.isPreviewMode(),
     },
+    ...(convertResult.refusedPaths.length > 0 && { refused: convertResult.refusedPaths }),
     ...warningsField(logger),
   };
 }

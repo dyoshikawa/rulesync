@@ -180,6 +180,40 @@ describe("convertCommand", () => {
     });
   });
 
+  describe("refused writes", () => {
+    const refuse = (count: number) =>
+      vi.mocked(RulesProcessor).mockImplementation(function () {
+        return {
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "source" }]),
+          convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{ file: "rulesync" }]),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([{ file: "dest" }]),
+          writeAiFiles: vi
+            .fn()
+            .mockResolvedValue({ count, paths: [], refusedPaths: ["AGENTS.md"] }),
+        } as never;
+      });
+
+    it.each([0, 1])("should fail after the other files are written (%i written)", async (count) => {
+      refuse(count);
+      await expect(
+        convertCommand(mockLogger, { from: "cursor", to: ["claudecode", "copilot"] }),
+      ).rejects.toMatchObject({
+        message: "Refused to write 1 file(s) (see the warnings above)",
+        code: "CONVERT_FAILED",
+        exitCode: 1,
+        details: { refused: ["AGENTS.md"] },
+      });
+      expect(mockLogger.success).toHaveBeenCalledTimes(count);
+    });
+
+    it("should only say so in a dry run", async () => {
+      refuse(0);
+      mockConfig.isPreviewMode.mockReturnValue(true);
+      await convertCommand(mockLogger, { from: "cursor", to: ["claudecode"] });
+      expect(mockLogger.warn).toHaveBeenCalledWith("[DRY RUN] Would refuse to write 1 file(s)");
+    });
+  });
+
   describe("global mode", () => {
     it("should pass global=true to ConfigResolver when requested", async () => {
       const options: ConvertOptions = {

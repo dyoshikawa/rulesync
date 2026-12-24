@@ -738,6 +738,15 @@ export async function writeFileContent(filepath: string, content: string): Promi
  * dangling ones) atomically write to their resolved destination while leaving
  * the symlink intact, and existing POSIX mode bits are preserved via `fh.chmod`.
  *
+ * The replaced file keeps its owner and group, which a rename alone would hand
+ * to the user running the process (`sudo`). A file root creates goes to the
+ * owner of its directory. Where the owner cannot be kept, a warning says so. A
+ * hard link to the old file keeps the old content.
+ *
+ * With `options.removeStaleTempFiles`, the temp files that killed runs left
+ * beside the file are removed first. Pass it only when nothing else can be
+ * writing the file through this function, which a lock makes sure of.
+ *
  * When `options.beforeRename` is provided, it runs right after closing the
  * flushed temp file and right before `rename` (for example to verify that an
  * external advisory lock helper is still alive); if it throws, the temp file is
@@ -746,37 +755,18 @@ export async function writeFileContent(filepath: string, content: string): Promi
 export async function writeFileContentAtomic(
   filepath: string,
   content: string,
-  options?: { beforeRename?: () => void },
+  options?: { beforeRename?: () => void; removeStaleTempFiles?: boolean; logger?: Logger },
 ): Promise<void> {
-  let targetPath = filepath;
-  let existingMode: number | undefined;
-  try {
-    const existingStats = await lstat(filepath);
-    if (existingStats.isSymbolicLink()) {
-      const landing = await writeLandingPath(filepath);
-      if (landing === null) {
-        throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
-      }
-      targetPath = landing;
-      try {
-        const targetStats = await lstat(targetPath);
-        if (process.platform !== "win32") existingMode = targetStats.mode & 0o777;
-      } catch (error) {
-        if (!isFileNotFoundError(error)) throw error;
-      }
-    } else if (process.platform !== "win32") {
-      existingMode = existingStats.mode & 0o777;
-    }
-  } catch (error) {
-    if (!isFileNotFoundError(error)) throw error;
-  }
-
+  const { targetPath, existing } = await resolveAtomicTarget(filepath);
+  const existingMode = existing && existing.mode & 0o777;
   const dir = dirname(targetPath);
   await ensureDir(dir);
-  const tmpPath = join(
-    dir,
-    `.${basename(targetPath)}.rulesync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
-  );
+  const owner = existing ?? (process.getuid?.() === 0 ? await stat(dir) : undefined);
+  const tmpPrefix = `.${basename(targetPath)}.rulesync-`;
+  if (options?.removeStaleTempFiles === true) {
+    await removeStaleTempFiles({ dir, prefix: tmpPrefix });
+  }
+  const tmpPath = join(dir, `${tmpPrefix}${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
   let created = false;
   try {
     const fh = await open(
@@ -787,6 +777,9 @@ export async function writeFileContentAtomic(
     created = true;
     try {
       await fh.writeFile(content, "utf-8");
+      if (owner !== undefined) {
+        await keepOwner({ fh, owner, filePath: targetPath, logger: options?.logger });
+      }
       if (existingMode !== undefined) await fh.chmod(existingMode);
       await fh.sync();
     } finally {
@@ -798,6 +791,88 @@ export async function writeFileContentAtomic(
     if (created) await rm(tmpPath, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+/**
+ * The file an atomic write to `filepath` replaces, behind a link if it is one,
+ * and its mode and owner: `undefined` when it does not exist, and on Windows.
+ */
+async function resolveAtomicTarget(
+  filepath: string,
+): Promise<{ targetPath: string; existing: Stats | undefined }> {
+  const statIfPosix = async (path: string): Promise<Stats | undefined> => {
+    try {
+      const stats = await lstat(path);
+      return process.platform === "win32" ? undefined : stats;
+    } catch (error) {
+      if (!isFileNotFoundError(error)) throw error;
+      return undefined;
+    }
+  };
+  if (!(await isSymlink(filepath))) {
+    return { targetPath: filepath, existing: await statIfPosix(filepath) };
+  }
+  const landing = await writeLandingPath(filepath);
+  if (landing === null) {
+    throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
+  }
+  return { targetPath: landing, existing: await statIfPosix(landing) };
+}
+
+type FileOwner = { uid: number; gid: number };
+
+/** Give the new file behind `fh` the owner of the one it replaces, or warn that it lost it. */
+async function keepOwner({
+  fh,
+  owner,
+  filePath,
+  logger,
+}: {
+  fh: FileHandle;
+  owner: FileOwner;
+  filePath: string;
+  logger: Logger | undefined;
+}): Promise<void> {
+  const { uid, gid } = await fh.stat();
+  if (uid === owner.uid && gid === owner.gid) return;
+  try {
+    await fh.chown(owner.uid, owner.gid);
+  } catch (error) {
+    warnOnceWithFallback(
+      logger,
+      `${quoteForLog(filePath)} changes its owner from ${owner.uid}:${owner.gid} to ${uid}:${gid} ` +
+        `with this write, because the old one could not be kept: ${formatError(error)}`,
+    );
+  }
+}
+
+/** Remove the temp files `writeFileContentAtomic` calls that were killed left in `dir`. */
+async function removeStaleTempFiles({
+  dir,
+  prefix,
+}: {
+  dir: string;
+  prefix: string;
+}): Promise<void> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (
+      entry.isFile() &&
+      entry.name.startsWith(prefix) &&
+      /^\d+-[0-9a-f]{12}\.tmp$/.test(entry.name.slice(prefix.length))
+    ) {
+      // Best effort: one that stays is clutter, not a reason to fail the write.
+      await rm(join(dir, entry.name), { force: true }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Write a file that does not exist yet; fails with `EEXIST` when it does, also
+ * when it appeared a moment ago, so nothing is ever overwritten.
+ */
+export async function createFileContent(filepath: string, content: string): Promise<void> {
+  await ensureDir(dirname(filepath));
+  await writeFile(filepath, content, { encoding: "utf-8", flag: "wx" });
 }
 
 /**

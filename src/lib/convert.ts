@@ -16,18 +16,26 @@ import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
-import type { FeatureCounts } from "../utils/result.js";
+import type { FeatureCounts, WriteResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
-export type ConvertResult = FeatureCounts;
+export type ConvertResult = FeatureCounts & {
+  /**
+   * The files whose write was refused (see `WriteResult.refusedPaths`), sorted:
+   * they are left as they are, and were warned about.
+   */
+  refusedPaths: readonly string[];
+};
 
 type ConvertContext = {
   config: Config;
   fromTool: ToolTarget;
   toTools: ToolTarget[];
   logger: Logger;
+  /** Collects the refused writes of every feature and destination. */
+  refusedPaths: Set<string>;
 };
 
 /**
@@ -46,7 +54,7 @@ type ConvertStrategy<TProcessor, TSourceItem, TRulesyncItem> = {
   loadSource: (processor: TProcessor) => Promise<TSourceItem[]>;
   toRulesync: (processor: TProcessor, items: TSourceItem[]) => Promise<TRulesyncItem[]>;
   fromRulesync: (processor: TProcessor, items: TRulesyncItem[]) => Promise<TSourceItem[]>;
-  write: (processor: TProcessor, items: TSourceItem[]) => Promise<{ count: number }>;
+  write: (processor: TProcessor, items: TSourceItem[]) => Promise<WriteResult>;
 };
 
 /**
@@ -72,7 +80,8 @@ export async function convertFromTool(params: {
     );
   }
 
-  const ctx: ConvertContext = params;
+  const refusedPaths = new Set<string>();
+  const ctx: ConvertContext = { ...params, refusedPaths };
 
   const [
     rulesCount,
@@ -112,6 +121,7 @@ export async function convertFromTool(params: {
     permissionsCount,
     checksCount,
     workflowsCount,
+    refusedPaths: [...refusedPaths].toSorted(),
   };
 }
 
@@ -181,7 +191,8 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
     });
 
     const destItems = await fromRulesync(destProcessor, rulesyncItems);
-    const { count } = await write(destProcessor, destItems);
+    const { count, refusedPaths = [] } = await write(destProcessor, destItems);
+    for (const path of refusedPaths) ctx.refusedPaths.add(path);
     totalCount += count;
 
     if (config.getVerbose() && count > 0) {

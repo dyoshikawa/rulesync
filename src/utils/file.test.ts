@@ -1,4 +1,4 @@
-import { chmod, link, lstat, realpath, stat, symlink } from "node:fs/promises";
+import { chmod, chown, link, lstat, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -9,6 +9,7 @@ import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  createFileContent,
   assertDirectoryIfExists,
   assertLandingOutsideVcsMetadata,
   firstLinkBelowRoot,
@@ -3283,5 +3284,45 @@ describe("writeFileContentAtomic", () => {
     expect(await listDirectoryEntryNames(join(testDir, "dotfiles"))).toEqual([
       "dangling-settings.json",
     ]);
+  });
+
+  // The only change of owner an unprivileged user may make is to another group
+  // of their own.
+  const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.() && gid !== 0);
+  it.skipIf(otherGroup === undefined)("should keep the owner of the file it replaces", async () => {
+    const targetPath = join(testDir, "settings.json");
+    await writeFileContent(targetPath, '{"a":1}\n');
+    await chown(targetPath, process.getuid!(), otherGroup!);
+    const logger = createMockLogger();
+    await writeFileContentAtomic(targetPath, '{"a":2}\n', { logger });
+    expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
+    expect((await stat(targetPath)).gid).toBe(otherGroup);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should remove temp files of its own naming for the same file only when asked to", async () => {
+    const targetPath = join(testDir, "settings.json");
+    const stale = ".settings.json.rulesync-1-0123456789ab.tmp";
+    const other = ".settings.json.rulesync-1-backup.tmp";
+    await writeFileContent(join(testDir, stale), "{}");
+    await writeFileContent(join(testDir, other), "{}");
+    await writeFileContentAtomic(targetPath, "{}\n");
+    expect(await listDirectoryEntryNames(testDir)).toEqual([stale, other, "settings.json"]);
+    await writeFileContentAtomic(targetPath, "{}\n", { removeStaleTempFiles: true });
+    expect(await listDirectoryEntryNames(testDir)).toEqual([other, "settings.json"]);
+  });
+});
+
+describe("createFileContent", () => {
+  it("should create a file and its directory, and never replace one", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const filePath = join(testDir, "nested", "settings.json");
+      await createFileContent(filePath, "first");
+      await expect(createFileContent(filePath, "second")).rejects.toMatchObject({ code: "EEXIST" });
+      expect(await readFileContent(filePath)).toBe("first");
+    } finally {
+      await cleanup();
+    }
   });
 });

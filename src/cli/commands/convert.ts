@@ -71,6 +71,7 @@ export async function convertCommand(logger: Logger, options: ConvertOptions): P
   if (totalConverted === 0) {
     const enabledFeatures = config.getFeatures(fromTool).join(", ");
     logger.warn(`No files converted for enabled features: ${enabledFeatures}`);
+    reportRefusedWrites({ logger, refusedPaths: result.refusedPaths, isPreview });
     return;
   }
 
@@ -92,4 +93,28 @@ export async function convertCommand(logger: Logger, options: ConvertOptions): P
   } else {
     logger.success(summary);
   }
+  reportRefusedWrites({ logger, refusedPaths: result.refusedPaths, isPreview });
+}
+
+/** Fail, once everything else is written, on files whose write was refused, as `generate` does. */
+function reportRefusedWrites({
+  logger,
+  refusedPaths,
+  isPreview,
+}: {
+  logger: Logger;
+  refusedPaths: readonly string[];
+  isPreview: boolean;
+}): void {
+  if (refusedPaths.length === 0) return;
+  if (isPreview) {
+    logger.warn(`[DRY RUN] Would refuse to write ${refusedPaths.length} file(s)`);
+    return;
+  }
+  throw new CLIError(
+    `Refused to write ${refusedPaths.length} file(s) (see the warnings above)`,
+    ErrorCodes.CONVERT_FAILED,
+    1,
+    { refused: refusedPaths },
+  );
 }

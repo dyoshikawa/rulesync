@@ -112,6 +112,7 @@ const mockConvertResult: ConvertResult = {
   permissionsCount: 0,
   checksCount: 0,
   workflowsCount: 0,
+  refusedPaths: [],
 };
 
 beforeEach(() => {

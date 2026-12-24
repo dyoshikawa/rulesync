@@ -1,4 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { constants, lstatSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
@@ -28,6 +30,8 @@ export type AdvisoryLockHelperSpec = {
   readonly command: string;
   readonly args: (lockPath: string) => string[];
   readonly sendReadinessProbe: boolean;
+  /** Whether an environment variable is kept from the helper. */
+  readonly dropsEnv?: (name: string) => boolean;
 };
 
 export type AdvisoryLockHandle = {
@@ -47,6 +51,12 @@ const perlArgs = (lockPath: string): string[] => [
   lockPath,
 ];
 
+/**
+ * `PERL5OPT`, `PERL5LIB`, `PERL_USE_UNSAFE_INC` and the like make perl load
+ * code or change how it runs. The counterpart of python's `-I -S`.
+ */
+const isPerlVariable = (name: string): boolean => /^PERL/i.test(name);
+
 export const ADVISORY_LOCK_HELPERS = {
   flock: {
     name: "flock",
@@ -54,7 +64,13 @@ export const ADVISORY_LOCK_HELPERS = {
     args: (lockPath: string) => ["-x", "--", lockPath, "cat"],
     sendReadinessProbe: true,
   },
-  perl: { name: "perl", command: "perl", args: perlArgs, sendReadinessProbe: false },
+  perl: {
+    name: "perl",
+    command: "perl",
+    args: perlArgs,
+    sendReadinessProbe: false,
+    dropsEnv: isPerlVariable,
+  },
   python3: {
     name: "python3",
     command: "python3",
@@ -130,12 +146,7 @@ function resolveLockHelpers(platform: NodeJS.Platform): readonly AdvisoryLockHel
     // Xcode CLT; `/usr/bin/perl` ships with the OS and calls `flock(2)` via Fcntl.
     return [
       ADVISORY_LOCK_HELPERS.perl,
-      {
-        name: "/usr/bin/perl",
-        command: "/usr/bin/perl",
-        args: perlArgs,
-        sendReadinessProbe: false,
-      },
+      { ...ADVISORY_LOCK_HELPERS.perl, name: "/usr/bin/perl", command: "/usr/bin/perl" },
     ];
   }
   return [ADVISORY_LOCK_HELPERS.flock, ADVISORY_LOCK_HELPERS.perl, ADVISORY_LOCK_HELPERS.python3];
@@ -220,6 +231,9 @@ async function acquireWithHelper(params: {
   const detached = process.platform !== "win32";
   const child = spawn(helper.command, helper.args(lockPath), {
     cwd: dirname(lockPath),
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => helper.dropsEnv?.(name) !== true),
+    ),
     stdio: ["pipe", "pipe", "pipe"],
     detached,
     windowsHide: true,
@@ -335,6 +349,34 @@ async function acquireWithHelper(params: {
   });
 }
 
+/**
+ * Hand a lock file that root has just created to the owner of its directory,
+ * so that `sudo rulesync` does not lock that user's own tool out of it. The
+ * path is not followed when it is a link, and only an empty file with a single
+ * name is touched, so the user of the directory cannot have another file of
+ * root's put in its place.
+ */
+async function handLockFileToDirectoryOwner(lockPath: string): Promise<void> {
+  try {
+    const { uid, gid } = await stat(dirname(lockPath));
+    // `O_NONBLOCK`, or a FIFO put there would hold the run up.
+    const file = await open(
+      lockPath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stats = await file.stat();
+      if (stats.isFile() && stats.uid === 0 && stats.nlink === 1 && stats.size === 0) {
+        await file.chown(uid, gid);
+      }
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // The lock is held all the same.
+  }
+}
+
 async function runUnlockedOrThrow<T>(params: {
   lockPath: string;
   helpers: readonly string[];
@@ -398,6 +440,9 @@ export async function withAdvisoryLock<T>(params: {
   await ensureDir(dirname(resolvedLockPath));
   const candidates = helpers ?? resolveLockHelpers(platform);
   const deadline = Date.now() + Math.max(1, timeoutMs);
+  const createsAsRoot =
+    process.getuid?.() === 0 &&
+    lstatSync(resolvedLockPath, { throwIfNoEntry: false }) === undefined;
 
   let acquired: { handle: AdvisoryLockHandle; release: () => Promise<void> } | undefined;
   for (const helper of candidates) {
@@ -424,6 +469,7 @@ export async function withAdvisoryLock<T>(params: {
     });
   }
   try {
+    if (createsAsRoot) await handLockFileToDirectoryOwner(resolvedLockPath);
     // No `assertHeld()` after `action`: the writer checks it right before its
     // rename (`beforeRename`), which is the only unsafe window. A helper that
     // dies after the rename has not lost anything, so reporting the
