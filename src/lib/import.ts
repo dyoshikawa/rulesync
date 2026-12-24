@@ -1,5 +1,3 @@
-import { resolve } from "node:path";
-
 import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
@@ -97,26 +95,23 @@ function getToolOutputRoot({ config, tool }: { config: Config; tool: ToolTarget 
  * always belong to the project, where `generate` reads them (packaging targets
  * included: their output root is the plugin directory).
  *
- * Global mode keeps the root each adapter chose, with one exception: a source
- * an adapter left at a tool home override (such as `CLAUDE_CONFIG_DIR`) is
- * moved back to the configured output root. The override relocates the tool's
- * own files, not the `.rulesync/` sources imported out of them, which stay
- * where a default-home import puts them.
+ * In global mode every source goes to the configured output root, the home
+ * directory, whichever root the adapter chose. Some adapters name the current
+ * directory, and a tool home override (such as `CLAUDE_CONFIG_DIR`) relocates
+ * the tool's own files, not the `.rulesync/` sources imported out of them.
  */
-function toImportDestination<
-  T extends { withOutputRoot(outputRoot: string): T; getOutputRoot(): string },
->({ items, config, tool }: { items: T[]; config: Config; tool: ToolTarget }): T[] {
-  if (config.getGlobal()) {
-    const configuredRoot = getConfiguredOutputRoot({ config, tool });
-    const toolRoot = resolve(getToolOutputRoot({ config, tool }));
-    if (toolRoot === resolve(configuredRoot)) {
-      return items;
-    }
-    return items.map((item) =>
-      resolve(item.getOutputRoot()) === toolRoot ? item.withOutputRoot(configuredRoot) : item,
-    );
-  }
-  const destination = process.cwd();
+function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }>({
+  items,
+  config,
+  tool,
+}: {
+  items: T[];
+  config: Config;
+  tool: ToolTarget;
+}): T[] {
+  const destination = config.getGlobal()
+    ? getConfiguredOutputRoot({ config, tool })
+    : process.cwd();
   return items.map((item) => item.withOutputRoot(destination));
 }
 

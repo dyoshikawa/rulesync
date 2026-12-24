@@ -1,4 +1,4 @@
-import { symlink } from "node:fs/promises";
+import { readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -953,6 +953,43 @@ Check the PR diff and provide feedback.
     },
   );
 
+  // Targets that write commands as skills have no command files to import.
+  it.each(commandsGlobalTargets.filter(({ outputPath }) => !outputPath.endsWith("SKILL.md")))(
+    "should import $target commands into ~/.rulesync and keep them on generate --delete",
+    async ({ target, outputPath }) => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      const projectCommandPath = join(
+        projectDir,
+        RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        "review-pr.md",
+      );
+      await writeFileContent(
+        projectCommandPath,
+        '---\ndescription: "Review a pull request"\ntargets: ["*"]\n---\nCheck the PR diff and provide feedback.\n',
+      );
+      await runGenerate({ target, features: "commands", global: true, env: { HOME_DIR: homeDir } });
+      await removeFile(projectCommandPath);
+
+      await runImport({ target, features: "commands", global: true, env: { HOME_DIR: homeDir } });
+
+      // The test removed its own source above, so anything here came from the import.
+      expect(await readdir(join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH))).toEqual([]);
+
+      // Generate reads `.rulesync/` from the current directory, here the home directory.
+      process.chdir(homeDir);
+      await runGenerate({
+        target,
+        features: "commands",
+        global: true,
+        deleteFiles: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+      expect(await fileExists(join(homeDir, outputPath))).toBe(true);
+    },
+  );
+
   it("should index rovo prompts in ~/.rovo/prompts.yml", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -1194,7 +1231,6 @@ Check the PR diff and provide feedback.
   });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {
-    const projectDir = getProjectDir();
     const homeDir = getHomeDir();
     await writeFileContent(
       join(homeDir, ".gemini", "config", "workflows", "review-pr.md"),
@@ -1217,12 +1253,12 @@ Check the PR diff and provide feedback.
     });
 
     const reviewPr = await readFileContent(
-      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
     );
     expect(reviewPr).toContain("Current global workflow body");
     expect(reviewPr).not.toContain("Shadowed workflow body");
     const deploy = await readFileContent(
-      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
     );
     expect(deploy).toContain("Pre-2.0 global workflow body");
   });

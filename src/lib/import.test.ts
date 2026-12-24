@@ -1484,11 +1484,11 @@ describe("importFromTool", () => {
       }
     });
 
-    it("should keep the adapter's output root for the converted sources in global mode", async () => {
+    it("should write the converted sources under the configured output root in global mode", async () => {
       const mockProcessor = createMockProcessor({
         convertedFiles: [
           new RulesyncIgnore({
-            outputRoot: "/home/user",
+            outputRoot: ".",
             relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
             relativeFilePath: ".aiignore",
             fileContent: "secret/",

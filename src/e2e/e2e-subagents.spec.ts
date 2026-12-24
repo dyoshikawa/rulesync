@@ -1945,7 +1945,6 @@ describe("E2E: subagents (openhands)", () => {
     const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
 
     it("imports a name-less agent and skips README.md", async () => {
-      const projectDir = getProjectDir();
       const homeDir = getHomeDir();
       await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
       await writeFileContent(join(homeDir, agentsDir, "reviewer.md"), namelessAgent);
@@ -1958,11 +1957,11 @@ describe("E2E: subagents (openhands)", () => {
       });
 
       const imported = await readFileContent(
-        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+        join(homeDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
       );
       expect(imported).toContain("name: reviewer");
       expect(
-        await fileExists(join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+        await fileExists(join(homeDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
       ).toBe(false);
     });
 
