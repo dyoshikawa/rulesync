@@ -14,6 +14,7 @@ import {
   readFileContentOrNull,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
 import {
   CodewhaleMarkdownProfile,
@@ -536,11 +537,15 @@ export class CodewhaleSubagent extends ToolSubagent {
     if (!isMarkdownProfilePath(relativeFilePath)) {
       return true;
     }
-    const filePath = join(relativeDirPath, relativeFilePath);
-    const content = await readFileContentOrNull(join(outputRoot, filePath));
+    const content = await readFileContentOrNull(
+      join(outputRoot, relativeDirPath, relativeFilePath),
+    );
     if (content === null) {
       return false;
     }
+    // The file name and the frontmatter are someone else's data, and a quoted
+    // value may decode to a line break or a terminal escape.
+    const filePath = stripControlCharacters(join(relativeDirPath, relativeFilePath));
     let profile: CodewhaleMarkdownProfile | undefined;
     try {
       profile = parseCodewhaleMarkdownProfile(content);
@@ -553,20 +558,20 @@ export class CodewhaleSubagent extends ToolSubagent {
     }
     if (profile.problems.length > 0) {
       logger?.warn(
-        `Codewhale refuses the Markdown agent profile ${filePath}: ${profile.problems.join("; ")}; importing it as read.`,
+        `Codewhale refuses the Markdown agent profile ${filePath}: ${stripControlCharacters(profile.problems.join("; "))}; importing it as read.`,
       );
     }
     const unsupportedKeys = unsupportedMarkdownProfileKeys(profile);
     if (unsupportedKeys.length > 0) {
       logger?.warn(
-        `Codewhale refuses the Markdown agent profile ${filePath} because of its frontmatter keys ${unsupportedKeys.join(", ")}; importing it without them.`,
+        `Codewhale refuses the Markdown agent profile ${filePath} because of its frontmatter keys ${unsupportedKeys.map((key) => stripControlCharacters(key)).join(", ")}; importing it without them.`,
       );
     }
     const name = markdownProfileName(profile);
     if (name !== undefined && !isCodewhaleProfileToken(name)) {
       const stem = markdownProfileStem(relativeFilePath);
       logger?.warn(
-        `The name "${name}" of the Codewhale Markdown agent profile ${filePath} is not a valid profile id (letters, digits, ".", "_" and "-"); importing it under the file name, so the regenerated profile id is "${toProfileId(stem)}".`,
+        `The name ${quoteValueForWarning(name)} of the Codewhale Markdown agent profile ${filePath} is not a valid profile id (letters, digits, ".", "_" and "-"); importing it under the file name, so the regenerated profile id is "${toProfileId(stem)}".`,
       );
     }
     return true;

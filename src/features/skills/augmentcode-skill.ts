@@ -76,7 +76,7 @@ export class AugmentcodeSkill extends ToolSkill {
   }
 
   static getSettablePaths({
-    global: _global = false,
+    global = false,
   }: {
     global?: boolean;
   } = {}): ToolSkillSettablePaths {
@@ -87,8 +87,15 @@ export class AugmentcodeSkill extends ToolSkill {
     //
     // Auggie CLI 0.16.0+ additionally discovers skills from the cross-tool
     // `.agents/skills/` directory (project `.agents/skills/` and user
-    // `~/.agents/skills/`). That is an import-only root: generation still writes
-    // to `.augment/skills/`.
+    // `~/.agents/skills/`). Generation still writes to `.augment/skills/`.
+    // `~/.agents/skills/` is shared across tools and user-owned, so in global
+    // mode it is read without letting `--delete` sweep it.
+    if (global) {
+      return {
+        relativeDirPath: AUGMENTCODE_SKILLS_DIR_PATH,
+        importOnlySkillRoots: [AUGMENTCODE_AGENTS_SKILLS_DIR_PATH],
+      };
+    }
     return {
       relativeDirPath: AUGMENTCODE_SKILLS_DIR_PATH,
       alternativeSkillRoots: [AUGMENTCODE_AGENTS_SKILLS_DIR_PATH],
