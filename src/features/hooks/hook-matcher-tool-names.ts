@@ -6,6 +6,25 @@
  */
 export const EXACT_NAMES_MATCHER_PATTERN = /^[A-Za-z0-9_\-, |]+$/;
 
+/** The names of an exact-names matcher, or `undefined` when the matcher is a regular expression. */
+export function exactMatcherNames(matcher: string): string[] | undefined {
+  if (!EXACT_NAMES_MATCHER_PATTERN.test(matcher)) return undefined;
+  const names = matcher
+    .split(/[|,]/)
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  return names.length > 0 ? names : undefined;
+}
+
+/**
+ * Writes an exact-names matcher (`Edit, Write`) as a plain alternation
+ * (`Edit|Write`), for runtimes that test every matcher as a regular
+ * expression. Any other matcher is returned as written.
+ */
+export function normalizeExactNamesMatcher(matcher: string): string {
+  return exactMatcherNames(matcher)?.join("|") ?? matcher;
+}
+
 // Splits a matcher regex into escapes (`\S`, `\b`), character classes
 // (`[A-Z]`) and whole names. A name is not part of a longer identifier (so
 // `mcp__srv__Read` is untouched) but may follow an escape, as in `\bRead\b`.
