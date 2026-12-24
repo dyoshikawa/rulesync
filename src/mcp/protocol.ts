@@ -1,3 +1,4 @@
+import { truncateText } from "../utils/truncate.js";
 import * as v from "../utils/valibot.js";
 
 /**
@@ -18,6 +19,12 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
+
+/**
+ * The most characters of an error sent to the client. An error can quote the
+ * request or list every problem with it, and a request may be 10MB long.
+ */
+export const MAX_ERROR_TEXT_LENGTH = 10_000;
 
 const requestIdSchema = v.union([v.string(), v.pipe(v.number(), v.safeInteger())]);
 
@@ -117,16 +124,25 @@ function parseRequest<T>({
   return parsed.data;
 }
 
+function limitErrorText(text: string): string {
+  return truncateText({ text, maxLength: MAX_ERROR_TEXT_LENGTH, suffix: "…(truncated)" });
+}
+
+/** The issues one per line, no more of them than an error text can hold. */
 function formatIssues(issues: v.SchemaIssue[]): string {
-  return issues
-    .map(({ message, path }) =>
-      path.length === 0 ? message : `${message} at ${v.formatIssuePath(path)}`,
-    )
-    .join("\n");
+  const lines: string[] = [];
+  let length = 0;
+  for (const { message, path } of issues) {
+    const line = path.length === 0 ? message : `${message} at ${v.formatIssuePath(path)}`;
+    lines.push(line);
+    length += line.length;
+    if (length > MAX_ERROR_TEXT_LENGTH) break;
+  }
+  return lines.join("\n");
 }
 
 function toolError(text: string): Record<string, unknown> {
-  return { content: [{ type: "text", text }], isError: true };
+  return { content: [{ type: "text", text: limitErrorText(text) }], isError: true };
 }
 
 /**
@@ -224,7 +240,7 @@ export function createMcpServer<Args>({
     } catch (error) {
       const code = error instanceof ProtocolError ? error.code : INTERNAL_ERROR;
       const message = error instanceof Error ? error.message : String(error);
-      return { jsonrpc: "2.0", id, error: { code, message } };
+      return { jsonrpc: "2.0", id, error: { code, message: limitErrorText(message) } };
     }
   }
 

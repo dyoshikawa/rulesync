@@ -1,6 +1,7 @@
 import { type Dirent, lstatSync, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { quoteForLog } from "./control-characters.js";
 import { gitIgnoresCase } from "./git-ignore-case.js";
 import {
   foldCase,
@@ -27,6 +28,7 @@ import {
   type SearchPattern,
   startMatch,
 } from "./search-pattern.js";
+import { truncateText } from "./truncate.js";
 
 /**
  * The walks over a directory tree behind `findFilesByGlobs` and
@@ -48,6 +50,20 @@ type WalkOptions = {
 type Exclusions = readonly { pattern: SearchPattern; state: MatchState }[];
 
 type EntryKind = { isFile: () => boolean; isDirectory: () => boolean };
+
+/**
+ * How far a walk that follows links goes before it fails. Links that alias a
+ * sibling can double the walk at every level, and resolving the real path of a
+ * directory costs more the deeper it is, so a small tree could otherwise keep
+ * a run busy for hours. Failing, rather than leaving files out, keeps a run
+ * from acting on half a tree.
+ */
+export const LINKED_WALK_LIMITS = {
+  /** Levels below the directory the walk starts in. */
+  maxDepth: 200,
+  /** Directories read at or below a followed link, once per route to them. */
+  maxLinkedDirectories: 50_000,
+};
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
@@ -253,6 +269,10 @@ type PendingDirectory = {
   isAnyDepth: boolean;
   /** The real paths of the directories above it in the same walk. */
   realAncestors: readonly string[];
+  /** How many levels below the start of the walk it is. */
+  depth: number;
+  /** Whether it is a followed link, or below one. */
+  isLinked: boolean;
 };
 
 /** The directory a walk starts in, named by the literal start of the pattern. */
@@ -274,6 +294,8 @@ function startDirectory({
     cut: prefix.reduce(advanceExclusions, cut),
     isAnyDepth: entersAnyDepth(pattern, state),
     realAncestors: [],
+    depth: 0,
+    isLinked: false,
   };
 }
 
@@ -302,14 +324,17 @@ function openDirectory(
 function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void {
   const { type, followSymbolicLinks } = options;
   const pending = [startDirectory({ pattern, cwd, hidden, cut })];
+  let linkedDirectories = 0;
   // Breadth first; the array grows while it is read.
   for (const directory of pending) {
+    if (followSymbolicLinks) {
+      linkedDirectories += directory.isLinked ? 1 : 0;
+      assertWithinLinkedWalkLimits({ directory, linkedDirectories, cwd });
+    }
     const { entries, realAncestors } = openDirectory(directory, options) ?? NOTHING_OPENED;
     for (const entry of entries) {
-      const kind =
-        followSymbolicLinks && entry.isSymbolicLink()
-          ? followLink(entry, join(directory.path, entry.name))
-          : entry;
+      const isFollowedLink = followSymbolicLinks && entry.isSymbolicLink();
+      const kind = isFollowedLink ? followLink(entry, join(directory.path, entry.name)) : entry;
       const isDirectory = kind.isDirectory();
       const entryState = advanceMatch(pattern, directory.state, entry.name);
       const matches = isMatch(pattern, entryState, { isDirectory }) && isWanted(type, kind);
@@ -332,9 +357,36 @@ function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void
           cut: entryCut,
           isAnyDepth,
           realAncestors,
+          depth: directory.depth + 1,
+          isLinked: directory.isLinked || isFollowedLink,
         });
       }
     }
+  }
+}
+
+function assertWithinLinkedWalkLimits({
+  directory: { path, depth },
+  linkedDirectories,
+  cwd,
+}: {
+  directory: PendingDirectory;
+  linkedDirectories: number;
+  cwd: string;
+}): void {
+  const { maxDepth, maxLinkedDirectories } = LINKED_WALK_LIMITS;
+  if (depth > maxDepth) {
+    // The start of the path is enough to find the tree: the whole one can be
+    // thousands of characters long.
+    const start = truncateText({ text: path, maxLength: 300, suffix: "…" });
+    throw new Error(
+      `Stopped searching ${quoteForLog(cwd)}: ${quoteForLog(start)} is nested more than ${maxDepth} directories deep.`,
+    );
+  }
+  if (linkedDirectories > maxLinkedDirectories) {
+    throw new Error(
+      `Stopped searching ${quoteForLog(cwd)}: its symbolic links lead to more than ${maxLinkedDirectories} directories. Remove links that lead to large trees or to each other.`,
+    );
   }
 }
 
@@ -359,8 +411,9 @@ function followLink(entry: Dirent, path: string): EntryKind {
  * in `findFilesByGlobs` and the real path can represent the file. A directory
  * cut here only repeats one the walk is already inside, so its files are still
  * found under the ancestor's path (a pattern that names the looping link itself,
- * like `**\/loop/*.md`, no longer matches through it), and every endless descent
- * must repeat such a real path, so the walk always ends without a depth cap.
+ * like `**\/loop/*.md`, no longer matches through it). Every endless descent must
+ * repeat such a real path, so the walk always ends; `LINKED_WALK_LIMITS` bounds
+ * the ones that would end too late.
  */
 function withRealPath(
   directory: string,

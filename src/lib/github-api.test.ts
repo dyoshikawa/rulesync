@@ -2,10 +2,16 @@ import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { GitHubRequestError, requestGitHubApi } from "./github-api.js";
+import {
+  GitHubRequestError,
+  MAX_ERROR_RESPONSE_BYTES,
+  MAX_RESPONSE_BYTES,
+  requestGitHubApi,
+} from "./github-api.js";
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
@@ -273,6 +279,39 @@ describe("requestGitHubApi", () => {
 
       await expect(get()).rejects.toMatchObject({ name: "GitHubRequestError", status: 500 });
     });
+
+    it("gives up on a body that decompresses to more than the limit", async () => {
+      const body = gzipSync(Buffer.alloc(MAX_RESPONSE_BYTES + 1, "a"));
+      handler = (_req, res) => {
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" }).end(body);
+      };
+
+      await expect(get({ raw: true })).rejects.toMatchObject({
+        name: "GitHubRequestError",
+        message: "The response is larger than 64MB",
+      });
+    });
+
+    it("reads a compressed file of the maximum size rulesync accepts", async () => {
+      const content = "a".repeat(10 * 1024 * 1024);
+      handler = (_req, res) => {
+        res
+          .writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" })
+          .end(gzipSync(content));
+      };
+
+      expect((await get({ raw: true })) === content).toBe(true);
+    });
+
+    it("refuses a part of the content, empty or not", async () => {
+      for (const body of ["", "part"]) {
+        handler = (_req, res) => {
+          res.writeHead(206, { "content-type": "text/plain" }).end(body);
+        };
+
+        await expect(get({ raw: true })).rejects.toThrow("only a part of the content");
+      }
+    });
   });
 
   describe("responses that are neither a success nor an error", () => {
@@ -352,6 +391,24 @@ describe("requestGitHubApi", () => {
         status: 404,
         message,
       });
+    });
+
+    it("cuts a long message short", async () => {
+      handler = (_req, res) => sendJson(res, { message: "a".repeat(5_000) }, 404);
+
+      await expect(get()).rejects.toMatchObject({
+        status: 404,
+        message: `${"a".repeat(2_000)}…(truncated)`,
+      });
+    });
+
+    it("keeps the status of an error whose body is over the limit", async () => {
+      const body = gzipSync(Buffer.alloc(MAX_ERROR_RESPONSE_BYTES + 1, "a"));
+      handler = (_req, res) => {
+        res.writeHead(404, { "content-type": "text/plain", "content-encoding": "gzip" }).end(body);
+      };
+
+      await expect(get()).rejects.toMatchObject({ status: 404, message: "" });
     });
 
     it("reports the failed request on stderr without the token", async () => {
