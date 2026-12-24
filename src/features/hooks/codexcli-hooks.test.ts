@@ -735,6 +735,65 @@ describe("CodexcliHooks", () => {
       });
     });
 
+    it("should round-trip includeWorkspaceRoots on command and mcp_tool hooks", async () => {
+      const logger = createMockLogger();
+      const mcp = { type: "mcp_tool", server: "guard", tool: "check" };
+      const hooks = {
+        preToolUse: [
+          { type: "command", command: "guard.sh", includeWorkspaceRoots: true },
+          { ...mcp, includeWorkspaceRoots: true },
+        ],
+        postToolUse: [{ type: "command", command: "post.sh", includeWorkspaceRoots: false }],
+        stop: [{ type: "command", command: "stop.sh", async: true, includeWorkspaceRoots: true }],
+        subagentStop: [{ ...mcp, includeWorkspaceRoots: true }],
+      };
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: new RulesyncHooks(
+          createMockAiFileParams({ fileContent: JSON.stringify({ hooks }) }),
+        ),
+        validate: true,
+        logger,
+      });
+
+      const written = JSON.parse(codexHooks.getFileContent()).hooks;
+      expect(written.PreToolUse[0].hooks).toEqual(hooks.preToolUse);
+      expect(written.PostToolUse[0].hooks).toEqual(hooks.postToolUse);
+      expect(written.Stop[0].hooks).toEqual(hooks.stop);
+      expect(written.SubagentStop[0].hooks).toEqual(hooks.subagentStop);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(codexHooks.toRulesyncHooks().getJson().hooks).toEqual(hooks);
+    });
+
+    it("should drop includeWorkspaceRoots where Codex does not use it", async () => {
+      const logger = createMockLogger();
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: new RulesyncHooks(
+          createMockAiFileParams({
+            fileContent: JSON.stringify({
+              hooks: {
+                sessionStart: [{ command: "start.sh", includeWorkspaceRoots: true }],
+                stop: [{ type: "prompt", prompt: "Done?", includeWorkspaceRoots: true }],
+              },
+            }),
+          }),
+        ),
+        validate: true,
+        logger,
+      });
+
+      const written = JSON.parse(codexHooks.getFileContent()).hooks;
+      expect(written).toEqual({
+        SessionStart: [{ hooks: [{ type: "command", command: "start.sh" }] }],
+      });
+      // The hooks processor warns about the skipped `prompt` hook itself.
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(String(logger.warn.mock.calls[0]?.[0])).toContain(
+        'Dropping "includeWorkspaceRoots" from a "command" hook on "sessionStart"',
+      );
+    });
+
     it("should write an mcp_tool additionalContextLimit Codex clamps but warn about it", async () => {
       // On `mcp_tool` handlers Codex replaces `0` or a value above 10000 with
       // 10000 (and warns); on `command` handlers `0` is a valid value.

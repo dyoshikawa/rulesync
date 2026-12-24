@@ -144,12 +144,91 @@ describe("orderLastMatchPermission with wildcard keys", () => {
     expect(result.bash).toEqual({ "*": "allow" });
   });
 
-  it("keeps the given order of keys that only partly overlap, restating nothing between them", () => {
+  it.each([
+    { name: "a deny", action: "deny" },
+    { name: "an ask", action: "ask" },
+  ] as const)(
+    "writes $name of a partly overlapping key after the looser one, without a warning",
+    ({ action }) => {
+      const logger = { warn: vi.fn() };
+      const sharedPermission = {
+        "*": { "*": "deny" },
+        "github_*": { "*": action },
+        "*_search": { "*": "allow" },
+      } as const;
+      const result = orderLastMatchPermission({
+        sharedPermission,
+        toolTarget: "opencodev1",
+        logger: logger as any,
+      });
+
+      // `github_search` keeps the stricter rule, `slack_search` its allow.
+      expect(keysOf(result)).toEqual(["*", "*_search", "github_*"]);
+      expect(result).toEqual(sharedPermission);
+      expect(logger.warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("moves a partly overlapping key together with the keys it covers", () => {
+    const result = orderLastMatchPermission({
+      sharedPermission: {
+        "github_delete*": { "*": "deny" },
+        github_delete_repo: { "*": "ask" },
+        "github_*repo": { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    expect(result).toEqual({
+      "github_*repo": { "*": "allow" },
+      "github_delete*": { "*": "deny" },
+      github_delete_repo: { "*": "deny" },
+    });
+    expect(keysOf(result)).toEqual(["github_*repo", "github_delete*", "github_delete_repo"]);
+  });
+
+  it("moves a shared key after an override key it restricts", () => {
+    const result = orderLastMatchPermission({
+      sharedPermission: { "github_*": { "*": "deny" } },
+      overridePermission: { "*_search": "allow" },
+      toolTarget: "opencodev1",
+    });
+
+    expect(Object.entries(result)).toEqual([
+      ["*_search", "allow"],
+      ["github_*", { "*": "deny" }],
+    ]);
+  });
+
+  it("restates the denies, and warns, where two keys each restrict the other", () => {
+    const logger = { warn: vi.fn() };
+    const result = orderLastMatchPermission({
+      sharedPermission: {
+        "github_*": { "*": "allow", "secret *": "deny", "8080": "deny" },
+        "*_search": { "*": "ask", "secret *": "allow", "8080": "allow" },
+      },
+      toolTarget: "opencodev1",
+      logger: logger as any,
+    });
+
+    // `github_*` last would let its allow override the ask of `*_search`.
+    expect(keysOf(result)).toEqual(["github_*", "*_search"]);
+    expect(Object.entries(result["*_search"]!)).toEqual([
+      ["8080", "allow"],
+      ["*", "ask"],
+      ["secret *", "deny"],
+      ["8080*", "deny"],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"secret *", "8080*" of "github_*" in "*_search".'),
+    );
+  });
+
+  it("warns about an ask it leaves overridden", () => {
     const logger = { warn: vi.fn() };
     const sharedPermission = {
-      "*": { "*": "deny" },
-      "github_*": { "*": "ask" },
-      "*_read": { "src/**": "allow" },
+      "github_*": { "*": "allow", "secret *": "ask" },
+      "*_search": { "*": "allow", "x *": "deny" },
     } as const;
     const result = orderLastMatchPermission({
       sharedPermission,
@@ -157,34 +236,93 @@ describe("orderLastMatchPermission with wildcard keys", () => {
       logger: logger as any,
     });
 
-    // An ask restated from `github_*` would override the catch-all deny for
-    // the tools `github_*` does not match (`slack_read` outside `src`).
     expect(result).toEqual(sharedPermission);
-    expect(keysOf(result)).toEqual(["*", "github_*", "*_read"]);
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'overrides these deny/ask patterns of an earlier one: "secret *" of "github_*" in "*_search".',
+      ),
+    );
   });
 
-  it("restates the rules of a key moved before one it only partly overlaps, an ask that could override the catch-all deny as a deny", () => {
+  it("does not restate a catch-all deny a key only took from the all-tools key", () => {
+    const result = orderLastMatchPermission({
+      sharedPermission: {
+        "github_*": { "*": "allow" },
+        "*": { "*": "deny" },
+        "*_search": { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    expect(result["github_*"]).toEqual({ "*": "deny" });
+    expect(result["*_search"]).toEqual({ "*": "allow" });
+  });
+
+  it("does not pass a partly overlapping key's deny on to the keys the later one covers", () => {
+    const result = orderLastMatchPermission({
+      sharedPermission: {
+        "github_*": { "*": "allow", "secret *": "deny" },
+        "*_search": { "*": "allow", "x *": "ask" },
+        slack_search: { "*": "allow" },
+        github_search: { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    expect(result["*_search"]).toEqual({ "*": "allow", "x *": "ask", "secret *": "deny" });
+    expect(result.slack_search).toEqual({ "*": "allow", "x *": "ask" });
+    expect(result.github_search).toEqual({ "*": "allow", "x *": "ask", "secret *": "deny" });
+  });
+
+  it("keeps the authored order of two keys of the override block, with a warning", () => {
+    const logger = { warn: vi.fn() };
+    const overridePermission = { "github_*": "deny", "*_search": "allow" } as const;
+    const written = orderLastMatchPermission({
+      sharedPermission: {},
+      overridePermission,
+      toolTarget: "opencodev1",
+      logger: logger as any,
+    });
+    expect(written).toEqual(overridePermission);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"*" of "github_*" in "*_search"'),
+    );
+
+    // The shared key gives `github_*` its place, which is no order the author
+    // chose, so the deny goes last as between shared keys.
+    const placedByShared = orderLastMatchPermission({
+      sharedPermission: { "github_*": { "*": "allow" } },
+      overridePermission: { "*_search": "allow", "github_*": "deny" },
+      toolTarget: "opencodev1",
+    });
+    expect(Object.entries(placedByShared)).toEqual([
+      ["*_search", "allow"],
+      ["github_*", "deny"],
+    ]);
+  });
+
+  it("restates the rules of a key that cannot follow one it only partly overlaps, an ask that could override the catch-all deny as a deny", () => {
     const logger = { warn: vi.fn() };
     const result = orderLastMatchPermission({
       sharedPermission: {
         "*": { "*": "deny" },
         "ab*": { s1: "allow" },
-        "*c": { "*": "ask" },
-        "a*": { x: "deny" },
+        "*c": { "*": "ask", z: "allow" },
+        "a*": { x: "deny", z: "ask" },
       },
       toolTarget: "opencodev1",
       logger: logger as any,
     });
 
-    // `a*` goes before `ab*`, and `*c` before `a*`, so `*c` passes `ab*`:
-    // its ask is matched after `ab*` for `abc`, and restated there as a
-    // deny, since for `abd` it would override the catch-all deny.
-    expect(keysOf(result)).toEqual(["*", "*c", "a*", "ab*"]);
-    expect(result["ab*"]).toEqual({ s1: "allow", "*": "deny" });
+    // `*c` goes after `ab*`, which goes after `a*`, so `a*` cannot follow
+    // `*c`. Its rules are restated there, the ask as a deny: for `xc` it
+    // would override the catch-all deny.
+    expect(keysOf(result)).toEqual(["*", "a*", "ab*", "*c"]);
+    expect(result["ab*"]).toEqual({ s1: "allow" });
+    expect(result["*c"]).toEqual({ "*": "ask", x: "deny", z: "deny" });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        '"ab*" (from "*c", "a*"; "*c" not matching all of its tools; ask pattern(s) "*" restated as deny)',
+        '"*c" (from "a*"; "a*" not matching all of its tools; ask pattern(s) "z" restated as deny)',
       ),
     );
   });
@@ -240,8 +378,8 @@ describe("orderLastMatchPermission with wildcard keys", () => {
     const result = orderLastMatchPermission({
       sharedPermission: {
         "a*": { "s*": "ask" },
-        "*c": { "s*": "deny" },
-        "ab*": { s1: "allow" },
+        "*c": { "s*": "deny", x: "allow" },
+        "ab*": { s1: "allow", x: "ask" },
       },
       toolTarget: "opencodev1",
     });
@@ -249,7 +387,7 @@ describe("orderLastMatchPermission with wildcard keys", () => {
     // For `abc`, the ask restated from `a*` would override the deny of `*c`,
     // which only partly overlaps `ab*` and is not restated into it.
     expect(keysOf(result)).toEqual(["a*", "*c", "ab*"]);
-    expect(result["ab*"]).toEqual({ s1: "allow", "s*": "deny" });
+    expect(result["ab*"]).toEqual({ s1: "allow", x: "ask", "s*": "deny" });
   });
 
   it("warns when a wildcard key's rules change a key written after it, an override key included", () => {
@@ -625,6 +763,19 @@ describe("orderLastMatchPermission", () => {
       ),
     );
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('its catch-all "ask"'));
+  });
+
+  it("does not warn about a `*` key written last that decides the same first", () => {
+    const logger = { warn: vi.fn() };
+    // The order an import writes for a file that has it.
+    const result = orderLastMatchPermission({
+      sharedPermission: { read: { "*": "allow" }, "*": { "*": "ask" } },
+      toolTarget: "opencode",
+      logger: logger as any,
+    });
+
+    expect(result).toEqual({ "*": { "*": "ask" }, read: { "*": "ask" } });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("writes an override `*` key first without restating a catch-all allow", () => {

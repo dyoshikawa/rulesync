@@ -72,6 +72,30 @@ describe("MCP Generate Tools", () => {
       expect(lenient.success).toBe(true);
       expect(strict.success).toBe(false);
       expect(strict.error).toContain("target 'agentsmd', feature 'commands'");
+
+      const check = await executeGenerate({ ...options, strict: true, check: true });
+      expect(check.success).toBe(false);
+      expect(check.upToDate).toBe(true);
+      expect(check.plan?.operations).toEqual([]);
+    });
+
+    it("should still answer a strict check with its plan", async () => {
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+      );
+
+      const result = await executeGenerate({
+        targets: ["agentsmd"],
+        features: ["rules", "hooks"],
+        strict: true,
+        check: true,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("target 'agentsmd', feature 'hooks'");
+      expect(result.upToDate).toBe(false);
+      expect(result.plan?.operations).toMatchObject([{ path: "AGENTS.md" }]);
     });
 
     it("should report failure when a rulesync source cannot be loaded", async () => {

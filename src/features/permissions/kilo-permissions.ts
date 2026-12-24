@@ -23,6 +23,7 @@ import {
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
 import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
+import { raiseIfOverriddenByAllTools } from "./all-tools-key-order.js";
 import { orderLastMatchPermission } from "./last-match-restate.js";
 import {
   collapseActionOnlyPermission,
@@ -502,6 +503,10 @@ export class KiloPermissions extends ToolPermissions {
     return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
+  override getLastMatchKeyOrder(): readonly string[] {
+    return Object.keys(this.json.permission ?? {});
+  }
+
   toRulesyncPermissions(): RulesyncPermissions {
     const rawPermission = this.json.permission ?? {};
 
@@ -530,7 +535,7 @@ export class KiloPermissions extends ToolPermissions {
       if (isSharedKiloCategory(key)) {
         shared[key] = typeof value === "string" ? { "*": value } : value;
       } else {
-        overrideOnly[key] = value;
+        overrideOnly[key] = raiseIfOverriddenByAllTools({ permission: rawPermission, key });
       }
     }
 

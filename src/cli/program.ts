@@ -394,7 +394,7 @@ export function createProgram(): Command {
     .option("--check", "Check if files are up to date (exits with code 1 if changes needed)")
     .option(
       "--strict",
-      "Exit with code 1 when a target you named skips a feature you named (targets or features that came only from '*' do not count); other warnings do not change the exit code",
+      "Exit with code 1 when a target you named skips a feature you named, or a feature you named does not exist (targets or features that came only from '*' or a default do not count); other warnings do not change the exit code",
     )
     .option(
       "-w, --watch",

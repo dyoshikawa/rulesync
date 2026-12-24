@@ -121,6 +121,18 @@ export abstract class ToolPermissions extends ToolFile {
     return {};
   }
 
+  /**
+   * The keys of this file's `permission` map in the order the tool reads them,
+   * for a tool that applies the last matching rule across keys and within each
+   * key (OpenCode and its forks): the order decides which rule wins there, so
+   * an import keeps it (see `keepLastMatchOrder`). `undefined`, the default,
+   * for a tool whose rules do not depend on the order `toRulesyncPermissions`
+   * gives them.
+   */
+  getLastMatchKeyOrder(): readonly string[] | undefined {
+    return undefined;
+  }
+
   protected toRulesyncPermissionsDefault({
     fileContent,
     outputRoot = this.outputRoot,
