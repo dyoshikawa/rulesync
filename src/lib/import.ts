@@ -37,6 +37,7 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
+import { isRecord } from "../utils/type-guards.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
@@ -365,18 +366,21 @@ async function readBackPermissionsBaseline({
   existing: Record<string, unknown>;
   withContent: (fileContent: string) => RulesyncPermissions;
   tool: ToolTarget;
-}): Promise<{ full: unknown; shared: unknown } | undefined> {
+}): Promise<{ full: unknown; fullBlock: unknown; shared: unknown } | undefined> {
   if (processor === undefined) {
     return undefined;
   }
-  const readBack = async (json: Record<string, unknown>) =>
-    (await processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) }))
-      ?.permission;
-  const full = await readBack(existing);
-  const shared = await readBack(
+  const readBack = (json: Record<string, unknown>) =>
+    processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) });
+  const generated = await readBack(existing);
+  const sharedOnly = await readBack(
     RulesyncPermissions.withoutToolScopedPermission({ json: existing, toolTarget: tool }),
   );
-  return full === undefined || shared === undefined ? undefined : { full, shared };
+  const full = generated?.permission;
+  const shared = sharedOnly?.permission;
+  if (full === undefined || shared === undefined) return undefined;
+  const block: unknown = generated?.[tool];
+  return { full, fullBlock: isRecord(block) ? block.permission : undefined, shared };
 }
 
 /**
@@ -448,6 +452,7 @@ async function mergeIntoExistingPermissions({
   files,
   keptBlock,
   addedRestrictions,
+  lastMatchKeyOrder,
   processor,
   tool,
   logger,
@@ -455,6 +460,7 @@ async function mergeIntoExistingPermissions({
   files: RulesyncFile[];
   keptBlock: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
   addedRestrictions: Record<string, Record<string, PermissionAction>>;
+  lastMatchKeyOrder: readonly string[] | undefined;
   processor: PermissionsProcessor | undefined;
   tool: ToolTarget;
   logger: Logger;
@@ -501,6 +507,7 @@ async function mergeIntoExistingPermissions({
             keptBlock,
             baseline,
             addedRestrictions,
+            lastMatchKeyOrder,
             logger,
           })
         : document,
@@ -519,6 +526,9 @@ async function mergeIntoExistingPermissions({
     format: "jsonc",
     document: settled,
     existingContent,
+    // The merge decided the order of these for a tool that reads its rules in
+    // order; for any other tool the file's own order (and comments) stays.
+    orderedKeys: lastMatchKeyOrder === undefined ? [] : ["permission", tool],
     filePath: first.getRelativePathFromCwd(),
     logger,
   });
@@ -774,6 +784,9 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
           file instanceof ToolPermissions ? file.getAddedRestrictions() : {},
         ),
       ),
+      lastMatchKeyOrder: toolFiles
+        .map((file) => (file instanceof ToolPermissions ? file.getLastMatchKeyOrder() : undefined))
+        .find((order) => order !== undefined),
       processor: processor instanceof PermissionsProcessor ? processor : undefined,
       tool,
       logger,

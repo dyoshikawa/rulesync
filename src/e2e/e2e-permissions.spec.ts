@@ -2237,6 +2237,66 @@ web_search_request = true
     expect(regenerated.bash).toEqual({ "*": "ask", "/home/u/.ssh/*": "deny" });
   });
 
+  // These tools apply the last matching rule, so a rule the file overrides
+  // with a later catch-all must not come back to life in the document's order.
+  it.each([
+    { target: "opencodev1", file: "opencode.jsonc" },
+    { target: "mimocode", file: join(".mimocode", "mimocode.jsonc") },
+    { target: "kilo", file: "kilo.jsonc" },
+  ] as const)(
+    "should keep rules overridden by a later catch-all overridden when importing $target",
+    async ({ target, file }) => {
+      const testDir = getTestDir();
+      const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const configPath = join(testDir, file);
+      await writeFileContent(
+        sourcePath,
+        JSON.stringify({
+          permission: {
+            "*": { "*": "ask" },
+            read: { "*": "allow" },
+            edit: { "*": "ask", "docs/*": "allow" },
+          },
+          [target]: { permission: { skill: "allow" } },
+        }),
+      );
+      await writeFileContent(
+        configPath,
+        JSON.stringify({
+          permission: {
+            read: "allow",
+            skill: "allow",
+            "*": "ask",
+            edit: { "docs/*": "allow", "*": "ask" },
+          },
+        }),
+      );
+
+      await runImport({ target, features: "permissions" });
+
+      const imported = JSON.parse(await readFileContent(sourcePath));
+      expect(Object.keys(imported.permission)).toEqual(["read", "*", "edit"]);
+      expect(Object.keys(imported.permission.edit)).toEqual(["docs/*", "*"]);
+      expect(imported[target]).toEqual({ permission: { skill: "ask" } });
+
+      await runGenerate({ target, features: "permissions" });
+      const { permission } = JSON.parse(await readFileContent(configPath));
+      expect(Object.keys(permission)[0]).toBe("*");
+      expect(permission.read).toEqual({ "*": "ask" });
+      expect(permission.skill).toBe("ask");
+      expect(Object.entries(permission.edit)).toEqual([
+        ["docs/*", "allow"],
+        ["*", "ask"],
+      ]);
+      await runGenerate({ target, features: "permissions", check: true });
+
+      // Nothing changed in the tool's file: the document stays as it is.
+      const settled = await readFileContent(sourcePath);
+      await runImport({ target, features: "permissions" });
+      expect(await readFileContent(sourcePath)).toBe(settled);
+    },
+  );
+
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
     const testDir = getTestDir();
     const permissionsPath = join(testDir, ".maki", "permissions.toml");
