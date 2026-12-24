@@ -3,8 +3,8 @@ import { isAbsolute, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
-import { ALL_FEATURES } from "../types/features.js";
-import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
+import { ALL_FEATURES, type RulesyncFeatures } from "../types/features.js";
+import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
 import * as v from "../utils/valibot.js";
 import {
   assertTargetsFeaturesExclusive,
@@ -70,6 +70,55 @@ describe("Config", () => {
 
       expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
       expect(config.isNamedRequest({ target: "agentsmd", feature: "hooks" })).toBe(false);
+    });
+
+    it("should be false for features or targets that are only the defaults", () => {
+      const defaultFeatures = createConfig({
+        targets: ["claudecode-plugin"],
+        features: ["rules"],
+        defaultedSelection: { targets: false, features: true },
+      });
+      const defaultTargets = createConfig({
+        targets: ["agentsmd"],
+        features: ["commands"],
+        defaultedSelection: { targets: true, features: false },
+      });
+
+      expect(
+        defaultFeatures.isNamedRequest({ target: "claudecode-plugin", feature: "rules" }),
+      ).toBe(false);
+      expect(defaultFeatures.isNamedTarget("claudecode-plugin")).toBe(true);
+      expect(defaultTargets.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(
+        false,
+      );
+      expect(defaultTargets.isNamedTarget("agentsmd")).toBe(false);
+    });
+
+    it("should be true for a misspelled target even with the default features", () => {
+      const target = "claudcode" as unknown as ToolTarget;
+      const config = createConfig({
+        targets: [target],
+        features: ["rules"],
+        defaultedSelection: { targets: false, features: true },
+      });
+
+      expect(config.isNamedRequest({ target, feature: "rules" })).toBe(true);
+    });
+  });
+
+  describe("getUnknownFeatures", () => {
+    it("should list misspelled features once, in both forms of targets", () => {
+      const features = ["rules", "rulez"] as unknown as RulesyncFeatures;
+      const arrayForm = createConfig({ targets: ["agentsmd", "claudecode"], features });
+      const objectForm = createConfig({
+        targets: { agentsmd: { rules: true, rulez: true, commandz: false } },
+      });
+
+      expect(arrayForm.getUnknownFeatures()).toEqual(["rulez"]);
+      expect(objectForm.getUnknownFeatures()).toEqual(["rulez"]);
+      expect(createConfig({ targets: ["agentsmd"], features: ["*"] }).getUnknownFeatures()).toEqual(
+        [],
+      );
     });
   });
 

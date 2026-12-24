@@ -165,7 +165,7 @@ The `generate` command reads source files from one or more rulesync source trees
 | `--input-root <path>`       | **Deprecated.** Path to the PARENT directory of a `.rulesync/` source tree; kept for backward compatibility and expands internally to `--input-roots <path>/.rulesync`. Prefer `--input-roots`. Cannot be combined with it.                                                                                                                                                               | CWD                   |
 | `--dry-run`                 | Show what would change without writing files                                                                                                                                                                                                                                                                                                                                              | `false`               |
 | `--check`                   | Like `--dry-run` but exits with code 1 if files are not up to date                                                                                                                                                                                                                                                                                                                        | `false`               |
-| `--strict`                  | Exit with code 1 when a target you named skips a feature you named; other warnings do not change the exit code (see below)                                                                                                                                                                                                                                                                | `false`               |
+| `--strict`                  | Exit with code 1 when a target you named skips a feature you named, or a feature you named does not exist; other warnings do not change the exit code (see below)                                                                                                                                                                                                                         | `false`               |
 | `--global`                  | Generate for global (user-scope) configuration files                                                                                                                                                                                                                                                                                                                                      | `false`               |
 | `--simulate-commands`       | Generate simulated commands for tools that do not support them natively                                                                                                                                                                                                                                                                                                                   | `false`               |
 | `--simulate-subagents`      | Generate simulated subagents for tools that do not support them natively                                                                                                                                                                                                                                                                                                                  | `false`               |
@@ -181,10 +181,16 @@ The `generate` command reads source files from one or more rulesync source trees
 > target's files missing. With `--strict` the run writes everything the other
 > targets can render, then exits 1 with one line per skipped target and feature,
 > for example `target 'agentsmd', feature 'commands': only supports simulated
-> 'commands'.`. Only a target you named skipping a feature you named counts:
-> targets or features that came only from `*` (`targets: ["*"]`, `-f "*"`) are
-> still warned about but never fail the run, and no other warning changes the
-> exit code. Under `--json` the pairs are in `error.details.skippedTargets`. With
+> 'commands'. Use '--simulate-commands' to enable it.`. Only a target you named
+> skipping a feature you named counts: targets or features that came only from
+> `*` (`targets: ["*"]`, `-f "*"`) or from a default (the `rules` feature when
+> no `features` are set) are still warned about but never fail the run. A
+> misspelled feature or target name fails it too, and a target you named that
+> has no entry in the object form of `outputRoots` skips all its features. No
+> other warning changes the exit code. With `--check`, the message also says whether the other
+> files are up to date. Under `--json`, `error.details` holds the pairs as
+> `skippedTargets`, the misspelled features as `unknownFeatures`, and the run's
+> `hasDiff`, `plan` and `refused`. With
 > `--watch`, `--strict` fails the first run at startup; later runs only log the
 > error and keep watching. The `generate` MCP tool takes the same `strict`
 > option, and `generate()` reports the pairs as `skippedTargets` on its result.

@@ -1113,6 +1113,33 @@ describe("config-resolver", () => {
     });
   });
 
+  describe("defaults are not named requests", () => {
+    it("should not take the default features or targets for a choice of the user", async () => {
+      const configPath = "rulesync.jsonc";
+      await writeFileContent(
+        join(testDir, configPath),
+        JSON.stringify({ targets: { claudecode: ["rules"] } }),
+      );
+
+      const overlaid = await ConfigResolver.resolve({ configPath, targets: ["cursor"] });
+      const chosen = await ConfigResolver.resolve({
+        configPath,
+        targets: ["cursor"],
+        features: ["rules"],
+      });
+      const objectForm = await ConfigResolver.resolve({ configPath });
+      const nothingSet = await ConfigResolver.resolve({ configPath: "missing.jsonc" });
+
+      const request = { target: "cursor", feature: "rules" } as const;
+      expect(overlaid.getFeatures()).toEqual(["rules"]);
+      expect(overlaid.isNamedRequest(request)).toBe(false);
+      expect(chosen.isNamedRequest(request)).toBe(true);
+      expect(objectForm.isNamedRequest({ target: "claudecode", feature: "rules" })).toBe(true);
+      expect(nothingSet.getTargets()).toEqual(["agentsmd"]);
+      expect(nothingSet.isNamedTarget("agentsmd")).toBe(false);
+    });
+  });
+
   describe("object-form targets end-to-end", () => {
     it("should load object-form targets from rulesync.jsonc without reintroducing default features", async () => {
       const configContent = JSON.stringify({

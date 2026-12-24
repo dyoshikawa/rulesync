@@ -76,8 +76,8 @@ Generates configuration files for the specified targets and features.
 > generated files: `delete` skips their orphan sweep.)
 
 > **Skipped targets do not throw either.** A target you named that cannot render
-> a feature you named is skipped with a warning, and the result lists each one
-> in `skippedTargets` (skips that came only from a `*` wildcard are left out) as `{ target, feature, reason }`. The CLI's `--strict`
+> a feature you named, or has no entry in the object form of the configuration file's `outputRoots`, is skipped with a warning, and the result lists each one
+> in `skippedTargets` (skips that came only from a `*` wildcard or from the default features are left out) as `{ target, feature, reason }`. The CLI's `--strict`
 > option turns a non-empty list into a non-zero exit; check the list yourself
 > before treating a run as complete.
 

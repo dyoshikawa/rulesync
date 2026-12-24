@@ -34,6 +34,7 @@ import {
   ToolTarget,
   ToolTargets,
 } from "../types/tool-targets.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import * as v from "../utils/valibot.js";
 import { hasControlCharacters } from "../utils/validation.js";
 
@@ -357,6 +358,11 @@ export type ConfigParams = Omit<InferredConfigParams, "targets" | "features"> & 
   // declares it, before any CLI override. Set by `ConfigResolver`; lets a
   // `--targets`/`--features` run ask which features a target has in a full run.
   configFileSelection?: { targets: RulesyncConfigTargets; features?: RulesyncFeatures };
+  // Whether `targets` / `features` are the built-in defaults because neither
+  // the command line nor the configuration file set them. Set by
+  // `ConfigResolver`; a default is nothing the user named, which
+  // `Config.isNamedTarget` and `Config.isNamedRequest` need to know.
+  defaultedSelection?: { targets: boolean; features: boolean };
   // Absolute path of the configuration file this config was loaded from. Set
   // by `ConfigResolver`; it is process state rather than a user-settable
   // option, so it deliberately stays out of `ConfigParamsSchema` (and thus out
@@ -632,6 +638,7 @@ export class Config {
   private readonly objectFormTargetKeys: ToolTarget[] | undefined;
   private readonly configFileTargets: ToolTarget[] | undefined;
   private readonly configFileSelection: ConfigParams["configFileSelection"];
+  private readonly defaultedSelection: ConfigParams["defaultedSelection"];
   private readonly verbose: boolean;
   private readonly delete: boolean;
   private readonly global: boolean;
@@ -702,6 +709,7 @@ export class Config {
     sources,
     configFileTargets,
     configFileSelection,
+    defaultedSelection,
     ...aliasedParams
   }: ConfigParams) {
     const { targets, outputRoots, retireTargets } = resolveConfigTargetAliases(aliasedParams);
@@ -748,6 +756,7 @@ export class Config {
       : undefined;
     this.configFileTargets = configFileTargets;
     this.configFileSelection = configFileSelection;
+    this.defaultedSelection = defaultedSelection;
     this.verbose = verbose;
     this.delete = isDelete;
 
@@ -816,7 +825,9 @@ export class Config {
         );
       }
       if (!validTargets.has(key)) {
-        throw new Error(`Unknown target '${key}'. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`);
+        throw new Error(
+          `Unknown target '${stripControlCharacters(key)}'. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`,
+        );
       }
     }
   }
@@ -839,7 +850,7 @@ export class Config {
     for (const target of this.retireTargets) {
       if (!validTargets.has(target)) {
         throw new Error(
-          `Unknown target '${target}' in retireTargets. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`,
+          `Unknown target '${stripControlCharacters(target)}' in retireTargets. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`,
         );
       }
     }
@@ -849,7 +860,7 @@ export class Config {
     for (const feature of this.retireFeatures ?? []) {
       if (!validFeatures.has(feature)) {
         throw new Error(
-          `Unknown feature '${feature}' in --features. Valid features: ${ALL_FEATURES.join(", ")}.`,
+          `Unknown feature '${stripControlCharacters(feature)}' in --features. Valid features: ${ALL_FEATURES.join(", ")}.`,
         );
       }
     }
@@ -877,7 +888,7 @@ export class Config {
     for (const key of Object.keys(outputRoots)) {
       if (!validTargets.has(key)) {
         throw new Error(
-          `Unknown outputRoots target '${key}'. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`,
+          `Unknown outputRoots target '${stripControlCharacters(key)}'. Valid targets: ${ALL_TOOL_TARGETS.join(", ")}.`,
         );
       }
     }
@@ -963,17 +974,46 @@ export class Config {
   }
 
   /**
+   * Whether the user named `target`, as opposed to getting it from a `*`
+   * wildcard or from the built-in default.
+   */
+  public isNamedTarget(target: ToolTarget): boolean {
+    if (this.defaultedSelection?.targets) return false;
+    return isRulesyncConfigTargetsObject(this.targets)
+      ? Object.hasOwn(this.targets, target)
+      : this.targets.includes(target);
+  }
+
+  /**
    * Whether the user named both `target` and `feature`, as opposed to getting
-   * either from a `*` wildcard. `generate --strict` fails only on a skipped
-   * pair that is named, so `targets: ["*"]` never fails it.
+   * either from a `*` wildcard or from the built-in defaults. `generate
+   * --strict` fails only on a skipped pair that is named, so `targets: ["*"]`
+   * never fails it, and neither does the `rules` feature that no `features`
+   * asked for. A misspelled target is the exception to the latter: it renders
+   * nothing whatever the features are.
    */
   public isNamedRequest({ target, feature }: { target: ToolTarget; feature: Feature }): boolean {
+    if (!this.isNamedTarget(target)) return false;
+    if (this.defaultedSelection?.features) return !ALL_TOOL_TARGETS.includes(target);
     if (isRulesyncConfigTargetsObject(this.targets)) {
       const value = this.targets[target];
       if (!value) return false;
       return Array.isArray(value) ? value.includes(feature) : isFeatureValueEnabled(value[feature]);
     }
-    return this.targets.includes(target) && this.features.includes(feature);
+    return this.features.includes(feature);
+  }
+
+  /**
+   * The features selected for some target that Rulesync does not know, e.g. a
+   * misspelled `--features` entry. The configuration file's schema refuses
+   * such a name in a list, but the command line and the per-feature object
+   * form reach here unchecked.
+   */
+  public getUnknownFeatures(): string[] {
+    const knownFeatures = new Set<string>(ALL_FEATURES);
+    return [
+      ...new Set<string>(this.getTargets().flatMap((target) => this.getFeatures(target))),
+    ].filter((feature) => !knownFeatures.has(feature));
   }
 
   public getConfigFileTargets(): ToolTarget[] {

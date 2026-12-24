@@ -31,7 +31,7 @@ import {
 } from "../utils/file.js";
 import { assertPluginRootSafe } from "../utils/plugin-root.js";
 import {
-  formatSkippedTargets,
+  formatStrictFailure,
   generate,
   GENERATION_STEP_GRAPH,
   inspectInputRoots,
@@ -297,6 +297,8 @@ describe("generate", () => {
     getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
     getPreservedSkillNames: ReturnType<typeof vi.fn>;
     isNamedRequest: ReturnType<typeof vi.fn>;
+    isNamedTarget: ReturnType<typeof vi.fn>;
+    getUnknownFeatures: ReturnType<typeof vi.fn>;
     getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
@@ -332,6 +334,8 @@ describe("generate", () => {
       getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
       getPreservedSkillNames: vi.fn().mockReturnValue([]),
       isNamedRequest: vi.fn().mockReturnValue(true),
+      isNamedTarget: vi.fn().mockReturnValue(true),
+      getUnknownFeatures: vi.fn().mockReturnValue([]),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
@@ -419,6 +423,68 @@ describe("generate", () => {
       ]);
       expect(logger.warn).toHaveBeenCalledWith(
         "Target 'agentsmd' does not support the feature 'commands'. Skipping.",
+      );
+    });
+
+    it("should report a named target without an output root once, for each feature", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
+      mockConfig.getFeatures.mockReturnValue(["rules", "commands"]);
+      mockConfig.getOutputRoots.mockImplementation((target?: string) =>
+        target === "agentsmd" ? [] : ["."],
+      );
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      const reason = "has no entry in 'outputRoots', so nothing is generated for it.";
+      expect(result.skippedTargets).toEqual([
+        { target: "agentsmd", feature: "rules", reason },
+        { target: "agentsmd", feature: "commands", reason },
+      ]);
+      expect(vi.mocked(logger.warn).mock.calls.flat()).toEqual([
+        `Target 'agentsmd' ${reason} Skipping.`,
+      ]);
+    });
+
+    it("should stay quiet about a wildcard's target without an output root", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      mockConfig.isNamedTarget.mockReturnValue(false);
+      mockConfig.isNamedRequest.mockReturnValue(false);
+      mockConfig.getOutputRoots.mockImplementation((target?: string) =>
+        target === "agentsmd" ? [] : ["."],
+      );
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("outputRoots"));
+    });
+
+    it("should tell in the reason what would enable the feature", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode-plugin"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getGlobal.mockReturnValue(true);
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([
+        {
+          target: "claudecode-plugin",
+          feature: "skills",
+          reason:
+            "is a plugin packaging target and supports only project scope. Re-run without '--global'.",
+        },
+      ]);
+    });
+
+    it("should warn about a feature that does not exist", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      mockConfig.getUnknownFeatures.mockReturnValue(["rulez"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Unknown feature 'rulez'. Valid features: rules,"),
       );
     });
 
@@ -2969,13 +3035,35 @@ describe("mergeSweepWrittenPaths", () => {
   });
 });
 
-describe("formatSkippedTargets", () => {
+describe("formatStrictFailure", () => {
   it("should return undefined when no target was skipped", () => {
-    expect(formatSkippedTargets({ skippedTargets: [] })).toBeUndefined();
+    expect(formatStrictFailure({ skippedTargets: [], unknownFeatures: [] })).toBeUndefined();
+  });
+
+  it("should name unknown features", () => {
+    const message = formatStrictFailure({ skippedTargets: [], unknownFeatures: ["rulez"] });
+
+    expect(message).toBe(
+      "Strict mode: unknown feature(s) 'rulez', for which nothing was generated.",
+    );
+  });
+
+  it("should strip control characters from names that came from the command line", () => {
+    const message = formatStrictFailure({
+      skippedTargets: [
+        { target: "a\u001b[31mb" as never, feature: "rules", reason: "does not support it." },
+      ],
+      unknownFeatures: ["c\u001b[2Jd"],
+    });
+
+    expect(message).toContain("target 'a[31mb'");
+    expect(message).toContain("'c[2Jd'");
+    expect(message).not.toContain("\u001b");
   });
 
   it("should name every skipped target and feature", () => {
-    const message = formatSkippedTargets({
+    const message = formatStrictFailure({
+      unknownFeatures: [],
       skippedTargets: [
         { target: "agentsmd", feature: "commands", reason: "only supports simulated 'commands'." },
         { target: "cursor", feature: "hooks", reason: "does not support the feature 'hooks'." },

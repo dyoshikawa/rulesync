@@ -10,7 +10,7 @@ import {
   type RefusedWrite,
 } from "../lib/generate-plan.js";
 import {
-  formatSkippedTargets,
+  formatStrictFailure,
   formatSourceLoadFailure,
   generate,
   inspectInputRoots,
@@ -137,9 +137,10 @@ export const generateOptionsSchema = v.object({
    */
   check: v.optional(v.boolean()),
   /**
-   * Fail when a target you named skips a feature you named, naming both (CLI:
-   * `--strict`). Targets or features that came only from `*` do not count.
-   * The other targets' files are still written.
+   * Fail when a target you named skips a feature you named, naming both, or
+   * when a feature you named does not exist (CLI: `--strict`). Targets or
+   * features that came only from `*` or a default do not count. The other
+   * targets' files are still written, and the result still describes them.
    */
   strict: v.optional(v.boolean()),
   /**
@@ -274,14 +275,18 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
         throw new Error([sourceLoadFailureMessage, ...logger.getErrors()].join("\n"));
       }
 
-      const skippedTargetsMessage = options.strict
-        ? formatSkippedTargets(generateResult)
+      const response = buildSuccessResponse({ generateResult, config, logger });
+      const strictFailureMessage = options.strict
+        ? formatStrictFailure({
+            skippedTargets: generateResult.skippedTargets,
+            unknownFeatures: config.getUnknownFeatures(),
+          })
         : undefined;
-      if (skippedTargetsMessage !== undefined) {
-        throw new Error(skippedTargetsMessage);
-      }
-
-      return buildSuccessResponse({ generateResult, config, logger });
+      // The rest of the run did what the response says (and a `check` or
+      // `dryRun` answers with its `upToDate` and `plan`), so it is kept.
+      return strictFailureMessage === undefined
+        ? response
+        : { ...response, success: false, error: strictFailureMessage };
     },
   });
 }
