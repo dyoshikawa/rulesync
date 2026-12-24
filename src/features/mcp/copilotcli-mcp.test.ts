@@ -1128,6 +1128,70 @@ describe("CopilotcliMcp", () => {
       });
     });
 
+    it("should namespace auth.redirectPath on import and write it back for Copilot CLI only", async () => {
+      const native = {
+        type: "http",
+        url: "https://example.com/mcp",
+        auth: { redirectPort: 8765, redirectPath: "/oauth/callback" },
+      };
+      const imported = importServers({ remote: native });
+
+      expect(imported).toEqual({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          oauth: { callbackPort: 8765 },
+          copilotcliOauthRedirectPath: "/oauth/callback",
+        },
+      });
+      const { servers, warn } = await generate(imported);
+      expect(servers).toEqual({ remote: native });
+      expect(warn).not.toHaveBeenCalled();
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers: imported }),
+      });
+      expect(rulesyncMcp.getMcpServers()).toEqual({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          oauth: { callbackPort: 8765 },
+        },
+      });
+    });
+
+    it("should keep the rest of auth beside auth.redirectPath, and a path it cannot read", async () => {
+      const remote = { type: "http", url: "https://example.com/mcp" };
+
+      expect(
+        importServers({
+          only: { ...remote, auth: { redirectPath: "/cb" } },
+          mixed: { ...remote, auth: { redirectPath: "/cb", other: true } },
+          malformed: { ...remote, auth: { redirectPath: 1 } },
+          empty: { ...remote, auth: {} },
+        }),
+      ).toEqual({
+        only: { ...remote, copilotcliOauthRedirectPath: "/cb" },
+        mixed: { ...remote, auth: { other: true }, copilotcliOauthRedirectPath: "/cb" },
+        malformed: { ...remote, auth: { redirectPath: 1 } },
+        empty: remote,
+      });
+      const { servers, warn } = await generate({
+        merged: { ...remote, auth: { other: true }, copilotcliOauthRedirectPath: "/cb" },
+        local: { command: "node", copilotcliOauthRedirectPath: "/cb" },
+      });
+      expect(servers).toEqual({
+        merged: { ...remote, auth: { other: true, redirectPath: "/cb" } },
+        local: { type: "stdio", command: "node" },
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'dropping "copilotcliOauthRedirectPath", which Copilot CLI reads only on remote',
+        ),
+      );
+    });
+
     it("should round-trip the canonical oauth object through generate and import", async () => {
       const canonical = {
         type: "http",
@@ -1214,6 +1278,8 @@ describe("CopilotcliMcp", () => {
         ["a non-boolean copilotcliOauthPublicClient", { copilotcliOauthPublicClient: "false" }],
         ["a non-string copilotcliOauthGrantType", { copilotcliOauthGrantType: 1 }],
         ["a blank copilotcliOauthGrantType", { copilotcliOauthGrantType: " " }],
+        ["a non-string copilotcliOauthRedirectPath", { copilotcliOauthRedirectPath: 1 }],
+        ["a blank copilotcliOauthRedirectPath", { copilotcliOauthRedirectPath: " " }],
       ])("should reject a source with %s", (_label, fields) => {
         expect(
           () =>

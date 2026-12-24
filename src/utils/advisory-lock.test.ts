@@ -161,6 +161,21 @@ describe("withAdvisoryLock", () => {
       );
     });
 
+    it.skipIf(!hasPerl)("keeps perl's environment variables from the perl helper", async () => {
+      vi.stubEnv("PERL5OPT", "-MRulesyncNoSuchModule");
+      vi.stubEnv("PERL5LIB", testDir);
+      try {
+        const locked = await withAdvisoryLock({
+          lockPath: join(testDir, ".env.lock"),
+          helpers: [ADVISORY_LOCK_HELPERS.perl],
+          action: async (lock) => lock.locked,
+        });
+        expect(locked).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("waits for a held lock and runs action once released", async () => {
       const target = lockPath();
       const events: string[] = [];

@@ -126,6 +126,9 @@ const CLAUDECODE_GLOBAL_ONLY_SANDBOX_PATHS: readonly (readonly string[])[] = [
   ["credentials", "preset"],
   ["credentials", "sigv4"],
   ["allowAppleEvents"],
+  // Added in Claude Code v2.1.346 (macOS); `Scope: User or managed`.
+  // @see https://code.claude.com/docs/en/settings-reference#sandbox-allownewrepositories
+  ["allowNewRepositories"],
 ];
 
 /**
@@ -398,6 +401,15 @@ const CLAUDECODE_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
     path: ["allowNestedUserNamespaces"],
     reason:
       "lets sandboxed Linux commands create user namespaces, which gets around the sandbox's file protections",
+    widens: isNotFalse,
+  },
+  {
+    // Added in Claude Code v2.1.346. Only honored above project scope
+    // (`CLAUDECODE_GLOBAL_ONLY_SANDBOX_PATHS`), so this entry only ever sees a
+    // `--global` value.
+    path: ["allowNewRepositories"],
+    reason:
+      "lets sandboxed macOS commands clone or create Git repositories inside the working directory, which weakens the sandbox",
     widens: isNotFalse,
   },
   {
@@ -808,8 +820,11 @@ const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   allowedChannelPlugins: "managed settings",
   allowedProviders: "managed settings",
   allowManagedHooksOnly: "managed settings",
+  allowMobileSimulatorToolsOutsideSandbox: "managed settings",
+  allowNestedModelAccessUnderForceLogin: "managed settings",
   allowManagedMcpServersOnly: "managed settings",
   allowManagedPermissionRulesOnly: "managed settings",
+  attributionProjectPolicy: "managed settings",
   autoConnectIde: "~/.claude.json",
   autoInstallIdeExtension: "~/.claude.json",
   availableModelsMatch: "managed settings",
@@ -822,10 +837,13 @@ const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   copyOnSelect: "~/.claude.json",
   defaultToAgentsView: "~/.claude.json",
   deniedModels: "managed settings",
+  desktopMcpServersListScope: "managed settings",
   diffTool: "~/.claude.json",
   disableBrowserExternalNavigation: "managed settings",
   disableCommandPluginSources: "managed settings",
   disableDesktopLocalSessions: "managed settings",
+  // A `false` lets an organization's sessions use MCP skills that were not scanned.
+  disableDirectMcpSkills: "managed settings",
   disableMobileSimulatorTools: "managed settings",
   disableRemotePreviewScripts: "managed settings",
   disableSideloadFlags: "managed settings",
@@ -834,6 +852,7 @@ const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   externalEditorContext: "~/.claude.json",
   forceRemoteSettingsRefresh: "managed settings",
   gatewayInternalNetworks: "managed settings",
+  inferenceIdpOidc: "managed settings",
   leftArrowOpensAgents: "~/.claude.json",
   managedMcpServers: "managed settings",
   managedSourcesBehavior: "managed settings",
@@ -844,6 +863,7 @@ const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   prStatusFooterEnabled: "~/.claude.json",
   requiredMaximumVersion: "managed settings",
   requiredMinimumVersion: "managed settings",
+  showNotificationPreviews: "~/.claude.json",
   sshHostAllowlist: "managed settings",
   strictKnownMarketplaces: "managed settings",
   strictPluginOnlyCustomization: "managed settings",
@@ -1010,24 +1030,32 @@ const CLAUDECODE_PROJECT_SCOPE_IGNORED_VALUES: Readonly<
  * switches it reads from the launch environment only. Writing one to either
  * scope commits a setting that never applies.
  *
+ * The deferred-tool-resume, unchecked-actions, restore-from-backup and
+ * resume-hint variables are marked so on the environment variables page only.
+ *
  * @see https://code.claude.com/docs/en/settings-reference#variables-claude-code-ignores-in-env
+ * @see https://code.claude.com/docs/en/env-vars
  */
 const CLAUDECODE_ENV_IGNORED_IN_EVERY_FILE: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_ACCOUNT_UUID",
   "CLAUDE_CODE_ATTRIBUTION_PROJECT",
   "CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT",
+  "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME",
   "CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT",
   "CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT",
   "CLAUDE_CODE_DISABLE_POWERSHELL_CMD_RM_DENY",
   "CLAUDE_CODE_DISABLE_SUBSTITUTION_RM_PROMPT",
   // cspell:disable-next-line
   "CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK",
+  "CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR",
   "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS",
   "CLAUDE_CODE_MESSAGING_SOCKET",
   "CLAUDE_CODE_MESSAGING_TOKEN",
   "CLAUDE_CODE_PROJECT_DIR_NAME",
   "CLAUDE_CODE_REMOTE",
+  "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP",
   "CLAUDE_CODE_RESTRICTED",
+  "CLAUDE_CODE_RESUME_HINT_COMMAND",
   "CLAUDE_CODE_STRICT_INLINE_SHELL_RM_PROMPT",
   "CLAUDE_CODE_WARN_DISK_FREE_GIB",
   "CLAUDE_CODE_WARN_MEMORY_FREE_GIB",
@@ -1048,7 +1076,12 @@ const CLAUDECODE_ENV_IGNORED_IN_EVERY_FILE: ReadonlySet<string> = new Set([
  * not keep Code Mode off either, so any project value is skipped while user
  * settings (`--global`) still honor it.
  *
- * Only the names the settings reference lists are covered; its directory,
+ * The early-key-guard, proxy-scheme-repair, response-compression,
+ * deprecated-advisor, MCP-events and MCP-tool-discovery variables are marked
+ * "Ignored in project and local settings" on the environment variables page
+ * only (https://code.claude.com/docs/en/env-vars).
+ *
+ * Only the names those two pages list are covered; its directory,
  * Windows and sign-in groups are introduced with "such as", so an unlisted member of those
  * families is still written. Windows variable names are case-insensitive, so
  * that group is matched without regard to case. `ALLUSERSPROFILE`,
@@ -1063,10 +1096,16 @@ const CLAUDECODE_ENV_PROJECT_IGNORED_NAMES: ReadonlySet<string> = new Set([
   "CLAUDE_AFK_COUNTDOWN_MS",
   "CLAUDE_AFK_TIMEOUT_MS",
   "CLAUDE_CODE_DISABLE_ATTACHMENTS",
+  "CLAUDE_CODE_DISABLE_EARLY_KEY_GUARD",
   "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+  "CLAUDE_CODE_DISABLE_PROXY_SCHEME_REPAIR",
+  "CLAUDE_CODE_DISABLE_RESPONSE_COMPRESSION",
+  "CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR",
   "CLAUDE_CODE_ENABLE_TELEMETRY",
   "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
   "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
+  "CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS",
+  "CLAUDE_CODE_MCP_TOOL_DISCOVERY",
   "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
   "CLAUDE_CODE_OAUTH_SCOPES",
   "CLAUDE_CODE_OAUTH_TOKEN",
@@ -1225,7 +1264,7 @@ function stripIgnoredEnvVariables({
   }
   if (ignoredAtProjectScope.length > 0) {
     logger?.warn(
-      `Claude Code permissions: ${ignoredAtProjectScope.map((name) => `'env.${name}'`).join(", ")} ${ignoredAtProjectScope.length === 1 ? "is" : "are"} not honored in the project-scoped ${relativeFilePath}, so ${ignoredAtProjectScope.length === 1 ? "it is" : "they are"} not written there — Claude Code ignores variables there that choose where it writes its files, export session content or telemetry, change how it starts or syncs, set the claude.ai sign-in, set dialog timers, turn attachments or file mentions off, or turn Claude in Chrome on (a value that turns telemetry or Chrome off, such as "none" or "0", is still written). Author ${ignoredAtProjectScope.length === 1 ? "it" : "them"} in the global scope instead, and check that file for a stale value an earlier generate may have left there.`,
+      `Claude Code permissions: ${ignoredAtProjectScope.map((name) => `'env.${name}'`).join(", ")} ${ignoredAtProjectScope.length === 1 ? "is" : "are"} not honored in the project-scoped ${relativeFilePath}, so ${ignoredAtProjectScope.length === 1 ? "it is" : "they are"} not written there — Claude Code ignores variables there that choose where it writes its files, export session content or telemetry, change how it starts or syncs, turn on features a repository must not control, set the claude.ai sign-in, set dialog timers, turn attachments or file mentions off, or turn Claude in Chrome on (a value that turns telemetry or Chrome off, such as "none" or "0", is still written). Author ${ignoredAtProjectScope.length === 1 ? "it" : "them"} in the global scope instead, and check that file for a stale value an earlier generate may have left there.`,
     );
   }
   return kept;
@@ -1850,6 +1889,61 @@ function warnColonStarPatterns({
   );
 }
 
+/**
+ * Whether Claude Code skips an MCP rule when it loads the settings file. It
+ * loads no allow rule with a specifier, and a deny or ask rule with one has to
+ * name one tool, not a whole server or a `*` pattern, and one parameter
+ * (`mcp__github__create_pull_request(repo:acme*)`, v2.1.352+). Claude Code
+ * ignores whitespace around the colon.
+ * @see https://code.claude.com/docs/en/permissions#match-a-parameter-on-an-mcp-tool
+ */
+function isSkippedMcpRule({
+  toolName,
+  pattern,
+  action,
+}: {
+  toolName: string;
+  pattern: string;
+  action: PermissionAction;
+}): boolean {
+  if (!toolName.startsWith("mcp__") || pattern === "*") return false;
+  return (
+    action === "allow" ||
+    !/^mcp__[^*]+?__[^*]+$/.test(toolName) ||
+    !/^\s*[^:\s]+\s*:\s*\S/.test(pattern)
+  );
+}
+
+/**
+ * Warn about MCP rules with a specifier that Claude Code skips when it loads
+ * the settings file, listing them in its invalid-settings dialog. A skipped
+ * allow approves nothing, so it is not written. A skipped deny or ask is
+ * written as authored, and the warning says that it protects nothing.
+ * @see https://code.claude.com/docs/en/permissions#mcp
+ */
+function warnSkippedMcpRules({
+  allows,
+  restrictions,
+  logger,
+}: {
+  allows: readonly string[];
+  restrictions: readonly string[];
+  logger?: Logger;
+}): void {
+  const quote = (entries: readonly string[]) =>
+    entries.map((entry) => `'${displayKey(entry)}'`).join(", ");
+  if (allows.length > 0) {
+    logger?.warn(
+      `Claude Code permissions: Claude Code skips an MCP allow rule with parentheses, so ${quote(allows)} ${allows.length === 1 ? "is" : "are"} not written: without the rule, Claude Code keeps prompting for the tool. To stop the prompts, you can allow the tool with the pattern '*', which approves every other value too, so add 'deny' or 'ask' rules for the values to hold back.`,
+    );
+  }
+  if (restrictions.length > 0) {
+    logger?.warn(
+      `Claude Code permissions: Claude Code skips the deny or ask rule(s) ${quote(restrictions)}, so they do not protect anything. With parentheses, a rule has to name one MCP tool and one parameter, as in 'mcp__github__create_pull_request(repo:acme*)'. Use that form, or the pattern '*' to cover the whole tool or server.`,
+    );
+  }
+}
+
 function convertRulesyncToClaudePermissions({
   config,
   logger,
@@ -1861,9 +1955,7 @@ function convertRulesyncToClaudePermissions({
   ask: string[];
   deny: string[];
 } {
-  const allow: string[] = [];
-  const ask: string[] = [];
-  const deny: string[] = [];
+  const entriesByAction: Record<PermissionAction, string[]> = { allow: [], ask: [], deny: [] };
   // Two categories can now produce the same entry — `write` and `edit` both map
   // to `Edit(path)` — so a disagreement between them becomes a config that says
   // two things at once. Claude Code resolves deny first, but the author should
@@ -1872,6 +1964,8 @@ function convertRulesyncToClaudePermissions({
 
   const allToolsPatterns: string[] = [];
   const colonStarPatterns: Array<{ entry: string; action: PermissionAction }> = [];
+  const skippedMcpAllows: string[] = [];
+  const skippedMcpRestrictions: string[] = [];
 
   const categories = Object.keys(config.permission);
   if (categories.includes("skill") && categories.includes("Skill")) {
@@ -1894,6 +1988,13 @@ function convertRulesyncToClaudePermissions({
     }
     for (const [pattern, action] of Object.entries(rules)) {
       const entry = buildClaudePermissionEntry(claudeToolName, pattern);
+      if (isSkippedMcpRule({ toolName: claudeToolName, pattern, action })) {
+        if (action === "allow") {
+          skippedMcpAllows.push(entry);
+          continue;
+        }
+        skippedMcpRestrictions.push(entry);
+      }
       if (isLegacyPrefixPattern({ toolName: claudeToolName, pattern })) {
         colonStarPatterns.push({ entry, action });
       }
@@ -1914,21 +2015,16 @@ function convertRulesyncToClaudePermissions({
         );
       }
       actionByEntry.set(entry, action);
-      switch (action) {
-        case "allow":
-          allow.push(entry);
-          break;
-        case "ask":
-          ask.push(entry);
-          break;
-        case "deny":
-          deny.push(entry);
-          break;
-      }
+      entriesByAction[action].push(entry);
     }
   }
 
   warnColonStarPatterns({ entries: colonStarPatterns, logger });
+  warnSkippedMcpRules({
+    allows: skippedMcpAllows,
+    restrictions: skippedMcpRestrictions,
+    logger,
+  });
 
   if (allToolsPatterns.length > 0) {
     logger?.warn(
@@ -1939,7 +2035,7 @@ function convertRulesyncToClaudePermissions({
     );
   }
 
-  return { allow, ask, deny };
+  return entriesByAction;
 }
 
 /**

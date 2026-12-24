@@ -1,4 +1,5 @@
 import { DOCS_CONTENT } from "../generated/docs-content.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import { rankDocuments } from "./docs-search.js";
 
 /** Maximum number of search results returned. */
@@ -72,13 +73,15 @@ export function listDocuments(): string[] {
 export function readDocument(document: string): { id: string; content: string } {
   const id = normalizeDocId(document);
   if (id === null) {
-    throw new Error(`Invalid document identifier: '${document}'.`);
+    throw new Error(`Invalid document identifier: '${stripControlCharacters(document)}'.`);
   }
   // `Object.hasOwn` keeps prototype keys such as `constructor` from leaking
   // inherited values past the undefined check.
   const content = Object.hasOwn(DOCS_CONTENT, id) ? DOCS_CONTENT[id] : undefined;
   if (content === undefined) {
-    throw new Error(`Unknown document '${id}'. Run 'rulesync docs' to list documents.`);
+    throw new Error(
+      `Unknown document '${stripControlCharacters(id)}'. Run 'rulesync docs' to list documents.`,
+    );
   }
   return { id, content };
 }
