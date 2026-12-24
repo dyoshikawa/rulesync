@@ -769,11 +769,13 @@ export async function writeFileContentAtomic(
     logger?: Logger;
   },
 ): Promise<void> {
-  const { targetPath, existing } = await resolveAtomicTarget(filepath);
-  const existingMode = existing && existing.mode & 0o777;
+  const targetPath = await resolveAtomicTarget(filepath);
   const dir = dirname(targetPath);
   await ensureDir(dir);
+  // Before the file's owner is read, so that a swap in between is noticed below.
   const directory = await stat(dir);
+  const existing = await statReplacedFile(targetPath);
+  const existingMode = existing && existing.mode & 0o777;
   const owner = existing ?? (process.getuid?.() === 0 ? directory : undefined);
   const tmpPrefix = `.${basename(targetPath)}.rulesync-`;
   if (options?.removeStaleTempFiles === true) {
@@ -785,7 +787,8 @@ export async function writeFileContentAtomic(
     const fh = await open(
       tmpPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      existingMode ?? options?.newFileMode ?? 0o666,
+      // The group's and others' permissions wait until the file has its group.
+      existingMode === undefined ? (options?.newFileMode ?? 0o666) : existingMode & 0o700,
     );
     created = true;
     try {
@@ -811,30 +814,25 @@ export async function writeFileContentAtomic(
   }
 }
 
-/**
- * The file an atomic write to `filepath` replaces, behind a link if it is one,
- * and its mode and owner: `undefined` when it does not exist, and on Windows.
- */
-async function resolveAtomicTarget(
-  filepath: string,
-): Promise<{ targetPath: string; existing: Stats | undefined }> {
-  const statIfPosix = async (path: string): Promise<Stats | undefined> => {
-    try {
-      const stats = await lstat(path);
-      return process.platform === "win32" ? undefined : stats;
-    } catch (error) {
-      if (!isFileNotFoundError(error)) throw error;
-      return undefined;
-    }
-  };
-  if (!(await isSymlink(filepath))) {
-    return { targetPath: filepath, existing: await statIfPosix(filepath) };
-  }
+/** The file an atomic write to `filepath` replaces: the one behind a link, if it is one. */
+async function resolveAtomicTarget(filepath: string): Promise<string> {
+  if (!(await isSymlink(filepath))) return filepath;
   const landing = await writeLandingPath(filepath);
   if (landing === null) {
     throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
   }
-  return { targetPath: landing, existing: await statIfPosix(landing) };
+  return landing;
+}
+
+/** The mode and owner to keep: `undefined` when the file does not exist, and on Windows. */
+async function statReplacedFile(path: string): Promise<Stats | undefined> {
+  try {
+    const stats = await lstat(path);
+    return process.platform === "win32" ? undefined : stats;
+  } catch (error) {
+    if (!isFileNotFoundError(error)) throw error;
+    return undefined;
+  }
 }
 
 type FileOwner = { uid: number; gid: number };
