@@ -77,6 +77,22 @@ describe("CodexcliPluginHooks", () => {
     }
   });
 
+  it("writes and imports includeWorkspaceRoots", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const preToolUse = [{ type: "command", command: "guard.sh", includeWorkspaceRoots: true }];
+      const hooks = await CodexcliPluginHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({ hooks: { preToolUse } }),
+      });
+
+      expect(JSON.parse(hooks.getFileContent()).hooks.PreToolUse).toEqual([{ hooks: preToolUse }]);
+      expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse).toEqual(preToolUse);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("writes no Codex config.toml and shares no file with the codexcli target", async () => {
     expect(CodexcliPluginHooks.getExtraSharedWritePaths()).toEqual([]);
     expect(await CodexcliPluginHooks.getAuxiliaryFiles()).toEqual([]);
