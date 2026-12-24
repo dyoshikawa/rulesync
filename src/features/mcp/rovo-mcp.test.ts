@@ -802,6 +802,70 @@ describe("RovoMcp", () => {
     expect(rovodevLogger.warn).not.toHaveBeenCalled();
   });
 
+  const writeRovoFiles = async (mcpServers: Record<string, unknown>, disabled: string[]) => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(join(testDir, ".rovo", "mcp.json"), JSON.stringify({ mcpServers }));
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      ["mcp:", "  mcpConfigPath: ~/.rovo/mcp.json", "  disabledMcpServers:", ...disabled].join(
+        "\n",
+      ),
+    );
+  };
+
+  it("should import a listed server as disabled despite an unknown transport or an empty url", async () => {
+    await writeRovoFiles(
+      {
+        upper: { command: "foo", transport: "STDIO" },
+        emptyUrl: { command: "bar", url: "" },
+      },
+      ["    - 'stdio:foo:'", "    - 'stdio:bar:'"],
+    );
+
+    const imported = await RovoMcp.fromFile({ outputRoot: testDir, global: true });
+    const { mcpServers } = JSON.parse(imported.toRulesyncMcp().getFileContent());
+
+    expect(mcpServers.upper.disabled).toBe(true);
+    expect(mcpServers.emptyUrl.disabled).toBe(true);
+  });
+
+  it("should keep the disabledMcpServers items that are not strings", async () => {
+    // Unquoted, `- stdio:npx:` is a YAML mapping rather than a string.
+    await writeRovoFiles({ off: { command: "off" } }, ["    - 'stdio:off:'", "    - stdio:npx:"]);
+
+    const logger = createMockLogger();
+    const imported = await RovoMcp.fromFile({ outputRoot: testDir, global: true, logger });
+    expect(JSON.parse(imported.toRulesyncMcp().getFileContent()).mcpServers.off.disabled).toBe(
+      true,
+    );
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not strings"));
+
+    const [config] = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp: makeRulesyncMcp({
+        mcpServers: { off: { command: "off", disabled: true } },
+      }),
+      logger,
+    });
+    expect(config?.getFileContent()).toContain("stdio:off:");
+    expect(config?.getFileContent()).toContain("stdio:npx: null");
+  });
+
+  it("should leave a disabledMcpServers value that is not a list untouched", async () => {
+    await writeRovoFiles({}, ["    stdio:npx:x"]);
+
+    const logger = createMockLogger();
+    const [config] = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp: makeRulesyncMcp({ mcpServers: { on: { command: "on" } } }),
+      logger,
+    });
+    expect(config?.getFileContent()).toContain("disabledMcpServers: stdio:npx:x");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("as written"));
+  });
+
   it("should build a RovoMcp for deletion", () => {
     const mcp = RovoMcp.forDeletion({
       outputRoot: testDir,

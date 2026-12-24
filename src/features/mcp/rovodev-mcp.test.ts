@@ -403,6 +403,26 @@ describe("RovodevMcp", () => {
     });
   });
 
+  it("should not write a disabled server when disabledMcpServers is not a list", async () => {
+    await ensureDir(join(testDir, ".rovodev"));
+    await writeFileContent(
+      join(testDir, ".rovodev", "config.yml"),
+      "mcp:\n  disabledMcpServers: kept\n",
+    );
+
+    const mcp = await RovodevMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { off: { command: "off", disabled: true } } }),
+      }),
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({});
+  });
+
   describe("round-trip conversion", () => {
     it("should round-trip RulesyncMcp through RovodevMcp and back", async () => {
       const rulesyncMcp = new RulesyncMcp({
