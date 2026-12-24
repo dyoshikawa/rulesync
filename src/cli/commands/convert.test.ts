@@ -180,6 +180,58 @@ describe("convertCommand", () => {
     });
   });
 
+  describe("refused writes", () => {
+    const refuse = (count: number) =>
+      vi.mocked(RulesProcessor).mockImplementation(function () {
+        return {
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "source" }]),
+          convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{ file: "rulesync" }]),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([{ file: "dest" }]),
+          writeAiFiles: vi
+            .fn()
+            .mockResolvedValue({ count, paths: [], refusedPaths: ["AGENTS.md"] }),
+        } as never;
+      });
+
+    it.each([0, 1])("should fail after the other files are written (%i written)", async (count) => {
+      refuse(count);
+      await expect(
+        convertCommand(mockLogger, { from: "cursor", to: ["claudecode", "copilot"] }),
+      ).rejects.toMatchObject({
+        message:
+          "Refused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)",
+        code: "CONVERT_FAILED",
+        exitCode: 1,
+        details: {
+          from: "cursor",
+          to: ["claudecode", "copilot"],
+          features: expect.objectContaining({ rules: { count: 2 * count } }),
+          totalFiles: 2 * count,
+          refused: [{ feature: "rules", path: "AGENTS.md" }],
+        },
+      });
+      expect(mockLogger.success).toHaveBeenCalledTimes(count);
+    });
+
+    it("should only say so in a dry run", async () => {
+      refuse(0);
+      mockConfig.isPreviewMode.mockReturnValue(true);
+      await convertCommand(mockLogger, { from: "cursor", to: ["claudecode"] });
+      expect(mockLogger.warn).toHaveBeenCalledWith("[DRY RUN] Would refuse to write 1 file(s)");
+    });
+
+    it("should list it in the data, not in a warning, in a dry run with --json", async () => {
+      refuse(1);
+      mockConfig.isPreviewMode.mockReturnValue(true);
+      mockLogger = { ...mockLogger, jsonMode: true };
+      await convertCommand(mockLogger, { from: "cursor", to: ["claudecode"] });
+      expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [
+        { feature: "rules", path: "AGENTS.md" },
+      ]);
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+  });
+
   describe("global mode", () => {
     it("should pass global=true to ConfigResolver when requested", async () => {
       const options: ConvertOptions = {

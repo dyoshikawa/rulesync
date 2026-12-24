@@ -1,6 +1,9 @@
 import { join } from "node:path";
 
-import { FREEHAND_CONFIG_FILE_NAME } from "../../constants/freehand-paths.js";
+import {
+  FREEHAND_CONFIG_FILE_MODE,
+  FREEHAND_CONFIG_FILE_NAME,
+} from "../../constants/freehand-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import {
@@ -18,6 +21,7 @@ import {
   getFreehandRelativeDirPath,
   getFreehandRulesyncOutputRoot,
   getFreehandSharedConfigWritePaths,
+  warnOnReadableLinkedFreehandConfig,
   warnOnReplacedFreehandConfigKey,
 } from "../../utils/freehand.js";
 import type { Logger } from "../../utils/logger.js";
@@ -111,9 +115,6 @@ function definitionsToEntries({
         );
         continue;
       }
-      logger?.warn(
-        `Freehand runs the "${sourceEvent}" hook ${quoteValueForWarning(def.command)} as a "pre_bash" hook: it gets {"event", "session", "cwd", "command"} on stdin (not Claude Code's payload), and only a non-zero exit blocks the command; a JSON decision on stdout is not read.`,
-      );
     }
     const entry: FreehandHookEntry = { command: def.command };
     if (typeof def.timeout === "number") {
@@ -161,6 +162,11 @@ function canonicalToFreehandHooks({
     // `preToolUse` and `beforeShellExecution` (and their post twins) share
     // one Freehand event, so their entries are appended in source order.
     if (entries.length > 0) result[nativeEvent] = [...(result[nativeEvent] ?? []), ...entries];
+  }
+  if (result.pre_bash !== undefined) {
+    logger?.warn(
+      `Freehand runs the preToolUse / beforeShellExecution hook(s) ${result.pre_bash.map(({ command }) => quoteValueForWarning(command)).join(", ")} as "pre_bash" hooks: they get {"event", "session", "cwd", "command"} on stdin (not Claude Code's payload), and only a non-zero exit blocks the command; a JSON decision on stdout is not read.`,
+    );
   }
   return result;
 }
@@ -249,6 +255,14 @@ export class FreehandHooks extends ToolHooks {
     return false;
   }
 
+  override getFileMode(): number {
+    return FREEHAND_CONFIG_FILE_MODE;
+  }
+
+  override enforcesFileMode(): boolean {
+    return true;
+  }
+
   private parseConfig(): Record<string, unknown> {
     return parseSharedConfigFile({
       fileKey: getFreehandConfigSharedFileKey({ global: this.global }),
@@ -290,6 +304,7 @@ export class FreehandHooks extends ToolHooks {
     const hooks = canonicalToFreehandHooks({ config: rulesyncHooks.getJson(), logger });
     const fileKey = getFreehandConfigSharedFileKey({ global });
     const generated = Object.keys(hooks).length > 0 ? hooks : undefined;
+    await warnOnReadableLinkedFreehandConfig({ filePath, logger });
     warnOnReplacedFreehandConfigKey({
       existingContent,
       fileKey,

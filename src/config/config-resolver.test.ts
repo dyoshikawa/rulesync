@@ -2,7 +2,9 @@ import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
+import type { ToolTargets } from "../types/tool-targets.js";
 import { writeFileContent } from "../utils/file.js";
 import { fallbackLogger, type Logger } from "../utils/logger.js";
 import { ConfigResolver, resolveEffectiveInputRoots } from "./config-resolver.js";
@@ -1605,6 +1607,36 @@ describe("config-resolver", () => {
           configPath: join(testDir, "rulesync.jsonc"),
         }),
       ).rejects.toThrow(/outputRoot must not be the filesystem root/);
+    });
+  });
+
+  describe("relative FREEHAND_HOME", () => {
+    const originalFreehandHome = process.env.FREEHAND_HOME;
+
+    afterEach(() => {
+      if (originalFreehandHome === undefined) delete process.env.FREEHAND_HOME;
+      else process.env.FREEHAND_HOME = originalFreehandHome;
+    });
+
+    it("warns on a global freehand run only", async () => {
+      const run = async (options: { targets: ToolTargets; global: boolean }) => {
+        const logger = createMockLogger();
+        await ConfigResolver.resolve(
+          { configPath: join(testDir, "rulesync.jsonc"), ...options },
+          { logger },
+        );
+        return logger.warn.mock.calls.filter(([message]) =>
+          String(message).includes('FREEHAND_HOME "fh-home" is a relative path'),
+        );
+      };
+
+      process.env.FREEHAND_HOME = "fh-home";
+      expect(await run({ targets: ["freehand"], global: true })).toHaveLength(1);
+      expect(await run({ targets: ["freehand"], global: false })).toHaveLength(0);
+      expect(await run({ targets: ["kiro-ide"], global: true })).toHaveLength(0);
+
+      process.env.FREEHAND_HOME = join(resolve(testDir), "fh-home");
+      expect(await run({ targets: ["freehand"], global: true })).toHaveLength(0);
     });
   });
 
