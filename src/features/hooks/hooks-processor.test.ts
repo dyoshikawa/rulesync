@@ -1083,6 +1083,30 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"commandRegex"'));
     });
 
+    it("should warn that sessionTypes are dropped outside kiro-cli / kiro-ide", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { sessionStart: [{ command: "start.sh", sessionTypes: ["subagent"] }] },
+        }),
+        validate: false,
+      });
+
+      const claude = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await claude.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Emitting hook(s) without their "sessionTypes" for claudecode (only the kiro-cli / kiro-ide hooks formats support them): sessionStart',
+      );
+
+      logger.warn.mockClear();
+      const kiro = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "kiro-cli" });
+      await kiro.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should warn that a disabled hook is emitted as active outside kiro-ide", async () => {
       const config = {
         version: 1,
@@ -2447,6 +2471,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookEnabled: true,
         supportsPerHookConfirm: true,
+        supportsPerHookSessionTypes: true,
       },
     ],
     [
@@ -2458,6 +2483,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookEnabled: true,
         supportsPerHookConfirm: true,
+        supportsPerHookSessionTypes: true,
       },
     ],
     [

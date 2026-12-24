@@ -91,6 +91,17 @@ export const HookConfirmSchema = v.looseObject({
 export type HookConfirm = v.InferOutput<typeof HookConfirmSchema>;
 
 /**
+ * The session types a Kiro `SessionStart` / `SessionEnd` hook can run in.
+ * https://kiro.dev/docs/hooks/types/#select-sessions-for-session-start-and-session-end-hooks
+ */
+export const HookSessionTypesSchema = v.pipe(
+  v.array(v.picklist(["main", "subagent", "workflow_step"])),
+  v.minLength(1),
+);
+
+export type HookSessionTypes = v.InferOutput<typeof HookSessionTypesSchema>;
+
+/**
  * Canonical hook definition.
  * Used in .rulesync/hooks.jsonc and mapped to tool-specific formats.
  */
@@ -121,6 +132,13 @@ export const HookDefinitionSchema = v.looseObject({
   // equivalent.
   // https://kiro.dev/docs/hooks/
   confirm: v.optional(HookConfirmSchema),
+  // Kiro: the session types a `sessionStart` / `sessionEnd` hook runs in,
+  // written as the object matcher `{ "session_type": [...] }`. Without it Kiro
+  // runs such a hook in main sessions only (CLI 3.12.0+, IDE 1.7.76+). The
+  // values are checked because one unknown value makes Kiro skip every hook in
+  // the file.
+  // https://kiro.dev/docs/hooks/types/
+  sessionTypes: v.optional(HookSessionTypesSchema),
   prompt: v.optional(safeString),
   loop_limit: v.optional(v.nullable(v.number())),
   name: v.optional(safeString),

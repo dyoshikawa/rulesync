@@ -402,6 +402,36 @@ describe("E2E: permissions", () => {
     },
   );
 
+  it.each([{ target: "kiro-cli" }, { target: "kiro-ide" }])(
+    "should generate and import the $target sandbox in .kiro/settings/sandbox.json",
+    async ({ target }) => {
+      const testDir = getTestDir();
+      const sandboxPath = join(testDir, ".kiro", "settings", "sandbox.json");
+      const sandbox = { enabled: true, networkAccess: "DEFAULT_BLOCKED", fsMode: "block" };
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({ permission: {}, kiro: { sandbox } }),
+      );
+
+      await runGenerate({ target, features: "permissions" });
+      expect(JSON.parse(await readFileContent(sandboxPath))).toEqual(sandbox);
+
+      await writeFileContent(
+        sandboxPath,
+        JSON.stringify({ ...sandbox, mcpSandboxing: true, fsMode: undefined }),
+      );
+      await runImport({ target, features: "permissions" });
+      const imported = JSON.parse(
+        await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      );
+      expect(imported.kiro.sandbox).toEqual({
+        enabled: true,
+        networkAccess: "DEFAULT_BLOCKED",
+        mcpSandboxing: true,
+      });
+    },
+  );
+
   it("should generate opencode permissions from .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
 

@@ -248,6 +248,8 @@ type ToolHooksFactory = {
   supportsPerHookEnabled?: boolean;
   /** Whether the target's hooks format carries the Kiro `confirm` prompt. */
   supportsPerHookConfirm?: boolean;
+  /** Whether the target's hooks format can select the session types a session hook runs in. */
+  supportsPerHookSessionTypes?: boolean;
   /**
    * Whether the target forwards the per-hook `if` condition. Every other
    * target skips a definition carrying one (with a warning) instead of
@@ -1341,6 +1343,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       supportsPerHookEnabled: true,
       supportsPerHookConfirm: true,
+      supportsPerHookSessionTypes: true,
       // Triggers with no canonical event (PostFileSave, PreTaskExec, …)
       // supplied via the shared `kiro` override block are emitted verbatim.
     },
@@ -1365,6 +1368,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       supportsPerHookEnabled: true,
       supportsPerHookConfirm: true,
+      supportsPerHookSessionTypes: true,
       // IDE-only triggers (PostFileSave, PreTaskExec, …) supplied via the
       // shared `kiro` override block are emitted verbatim.
     },
@@ -1814,6 +1818,7 @@ function targetsSupporting(
   capability:
     | "supportsPerHookEnabled"
     | "supportsPerHookConfirm"
+    | "supportsPerHookSessionTypes"
     | "supportsPerHookIf"
     | "supportsPerHookWhen"
     | "supportsCommandRegex",
@@ -2272,6 +2277,20 @@ export class HooksProcessor extends FeatureProcessor {
       if (eventsWithConfirmHooks.length > 0) {
         this.logger.warn(
           `Emitting hook(s) without their "confirm" prompt for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookConfirm")} hooks formats support it): ${eventsWithConfirmHooks.join(", ")}`,
+        );
+      }
+    }
+
+    // The Kiro `sessionTypes` select the sessions a session hook runs in; any
+    // other target runs it in its own sessions, a subagent-only hook included.
+    if (!factory.supportsPerHookSessionTypes) {
+      const eventsWithSessionTypes = emittedEventsWithHook({
+        canonicalHooks,
+        predicate: (def) => def.sessionTypes !== undefined,
+      });
+      if (eventsWithSessionTypes.length > 0) {
+        this.logger.warn(
+          `Emitting hook(s) without their "sessionTypes" for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookSessionTypes")} hooks formats support them): ${eventsWithSessionTypes.join(", ")}`,
         );
       }
     }
