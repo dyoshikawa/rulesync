@@ -2303,7 +2303,7 @@ enabled = true
     expect(json.permission.webfetch?.["github.com"]).toBe("allow");
   });
 
-  it("should import network.enabled=true without domains as webfetch wildcard allow", () => {
+  it("should import network.enabled=true without domains as codexcli.network_enabled", () => {
     const codexPermissions = new CodexcliPermissions({
       outputRoot: testDir,
       relativeDirPath: ".codex",
@@ -2318,7 +2318,9 @@ enabled = true
 
     const rulesyncPermissions = codexPermissions.toRulesyncPermissions();
     const json = rulesyncPermissions.getJson();
-    expect(json.permission.webfetch?.["*"]).toBe("allow");
+    // Not a shared webfetch rule, which every other tool would receive too.
+    expect(json.permission.webfetch).toBeUndefined();
+    expect(json.codexcli?.network_enabled).toBe(true);
   });
 
   it("should place preserved fields in the correct TOML table structure", async () => {
@@ -4350,6 +4352,9 @@ command = "node"
         fileContent: `
 default_permissions = "rulesync"
 
+[permissions.rulesync]
+extends = ":workspace"
+
 [permissions.rulesync.filesystem.":workspace_roots"]
 ".git/**" = "write"
 ".git/config" = "read"
@@ -4565,6 +4570,360 @@ default_permissions = "rulesync"
       const network = parsed.permissions?.rulesync?.network ?? {};
       expect(network.enabled).toBe(true);
       expect(network.domains?.["example.com"]).toBe("deny");
+    });
+  });
+
+  describe("codexcli managed-profile options", () => {
+    type Source = {
+      permission: Record<string, Record<string, string>>;
+      codexcli?: Record<string, unknown>;
+    };
+    const rulesyncPermissionsOf = (source: Source) =>
+      new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify(source),
+      });
+    const generate = async ({
+      source,
+      existing,
+      global = false,
+    }: {
+      source: Source;
+      existing?: string;
+      global?: boolean;
+    }) => {
+      if (existing !== undefined) {
+        await ensureDir(join(testDir, ".codex"));
+        await writeFileContent(join(testDir, ".codex", "config.toml"), existing);
+      }
+      const logger = createMockLogger();
+      const generated = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsOf(source),
+        logger,
+        global,
+      });
+      const fileContent = generated.getFileContent();
+      const parsed = smolToml.parse(fileContent) as ParsedToml;
+      return {
+        fileContent,
+        profile: parsed.permissions?.rulesync as ParsedToml,
+        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+    const importFrom = (fileContent: string) => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const json = new CodexcliPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent,
+      })
+        .toRulesyncPermissions()
+        .getJson() as Source;
+      return { json, warnings: warn.mock.calls.map(([message]) => String(message)) };
+    };
+    const isTrustWarning = (line: string) => line.includes("trust-affecting");
+
+    describe("glob_scan_max_depth", () => {
+      it("replaces the default depth and round-trips", async () => {
+        const source: Source = {
+          permission: { read: { "**/*.pem": "deny" } },
+          codexcli: { glob_scan_max_depth: 256 },
+        };
+        const { fileContent, profile, warnings } = await generate({ source });
+
+        expect(profile.filesystem.glob_scan_max_depth).toBe(256);
+        expect(smolToml.parse(fileContent).glob_scan_max_depth).toBeUndefined();
+        expect(warnings).toEqual([]);
+
+        const { json } = importFrom(fileContent);
+        expect(json.codexcli?.glob_scan_max_depth).toBe(256);
+        expect((await generate({ source: json })).fileContent).toBe(fileContent);
+      });
+
+      it("is written without a workspace-relative '**' rule, even at the default", async () => {
+        const { fileContent, profile } = await generate({
+          source: {
+            permission: { read: { "/srv/**/*.pem": "deny" } },
+            codexcli: { glob_scan_max_depth: 8, git_write_rules: false },
+          },
+        });
+
+        expect(profile.filesystem.glob_scan_max_depth).toBe(8);
+        expect(importFrom(fileContent).json.codexcli?.glob_scan_max_depth).toBe(8);
+      });
+
+      it("does not import the depth generate writes by itself", async () => {
+        const { fileContent, profile } = await generate({
+          source: { permission: { read: { "**/*.pem": "deny" } } },
+        });
+
+        expect(profile.filesystem.glob_scan_max_depth).toBe(8);
+        expect(importFrom(fileContent).json.codexcli).not.toHaveProperty("glob_scan_max_depth");
+      });
+
+      it("warns on a depth below the default, which leaves deeper files readable", async () => {
+        const { warnings } = await generate({
+          source: {
+            permission: { read: { "**/*.pem": "deny" } },
+            codexcli: { glob_scan_max_depth: 2 },
+          },
+        });
+
+        expect(warnings.filter(isTrustWarning)).toEqual([
+          expect.stringContaining("filesystem.glob_scan_max_depth"),
+        ]);
+      });
+
+      it.each([0, -1, 1.5, "8"])("rejects %j", (glob_scan_max_depth) => {
+        const source = { permission: {}, codexcli: { glob_scan_max_depth } };
+        expect(rulesyncPermissionsOf(source).validate().success).toBe(false);
+      });
+
+      it("does not import a depth Codex refuses", () => {
+        const { json } = importFrom(
+          '[permissions.rulesync]\nextends = ":workspace"\n[permissions.rulesync.filesystem]\nglob_scan_max_depth = 0\n"/srv" = "read"\n',
+        );
+
+        expect(json.codexcli).not.toHaveProperty("glob_scan_max_depth");
+      });
+    });
+
+    describe("base_permission_profile: none", () => {
+      const codexcli = { base_permission_profile: "none" };
+
+      it("writes a profile of only :minimal and the listed paths, and round-trips", async () => {
+        const source: Source = {
+          permission: {
+            read: { "~/work/**": "allow", "**/*.pem": "deny" },
+            edit: { ".": "allow" },
+          },
+          codexcli,
+        };
+        const { fileContent, profile, warnings } = await generate({ source });
+
+        expect(profile).toEqual({
+          filesystem: {
+            ":minimal": "read",
+            "~/work/**": "read",
+            glob_scan_max_depth: 8,
+            ":workspace_roots": { "**/*.pem": "deny", ".": "write" },
+          },
+        });
+        expect(smolToml.parse(fileContent).default_permissions).toBe("rulesync");
+        expect(warnings).toEqual([]);
+
+        const { json } = importFrom(fileContent);
+        expect(json.codexcli?.base_permission_profile).toBe("none");
+        const again = await generate({ source: json, existing: fileContent });
+        expect(again.fileContent).toBe(fileContent);
+        expect(again.warnings).toEqual([]);
+      });
+
+      it("removes the extends of a profile generated before", async () => {
+        const source: Source = { permission: { read: { ".": "allow" } } };
+        const before = await generate({ source });
+        const { profile, warnings } = await generate({
+          source: { ...source, codexcli },
+          existing: before.fileContent,
+        });
+
+        expect(profile).not.toHaveProperty("extends");
+        expect(profile.filesystem[":workspace_roots"]).toEqual({ ".": "read" });
+        expect(warnings).toContainEqual(expect.stringContaining('Rulesync-managed "(none)"'));
+      });
+
+      it("keeps a listed .git write rule through import", async () => {
+        const { fileContent } = await generate({
+          source: {
+            permission: { read: { ".": "allow" }, edit: { ".": "allow", ".git/**": "allow" } },
+            codexcli,
+          },
+        });
+
+        expect(parseWorkspaceRoots(fileContent)).toEqual({ ".": "write", ".git/**": "write" });
+        const { json } = importFrom(fileContent);
+        expect(json.permission.edit?.[".git/**"]).toBe("allow");
+        expect((await generate({ source: json })).fileContent).toBe(fileContent);
+      });
+
+      it.each(["deny", "ask"])(
+        "does not turn an edit %s into a read grant where nothing is readable",
+        async (action) => {
+          const { profile, warnings } = await generate({
+            source: {
+              permission: {
+                edit: { "src/**": "allow", "/etc/**": action, "docs/**": action, "~/**": action },
+              },
+              codexcli,
+            },
+          });
+
+          // A plain path covers its subtree without Codex expanding a glob.
+          expect(profile.filesystem).toEqual({
+            ":minimal": "read",
+            "/etc": "deny",
+            "~": "deny",
+            glob_scan_max_depth: 8,
+            ":workspace_roots": { "src/**": "write", docs: "deny" },
+          });
+          expect(warnings.filter((line) => line.includes("no rule makes"))).toHaveLength(3);
+        },
+      );
+
+      it.each([
+        ["/**", "/"],
+        ["**/*.lock", "**/*.lock"],
+        ["**", "."],
+      ])("denies %s as %s when a write allow may reach it", async (pattern, key) => {
+        const { profile } = await generate({
+          source: { permission: { edit: { "src/**": "allow", [pattern]: "deny" } }, codexcli },
+        });
+
+        const table = key === "/" ? profile.filesystem : profile.filesystem[":workspace_roots"];
+        expect(table[key]).toBe("deny");
+      });
+
+      it("writes no entry for an edit deny when nothing is writable", async () => {
+        const { profile, warnings } = await generate({
+          source: {
+            permission: { read: { "src/**": "allow" }, edit: { "/etc/**": "deny" } },
+            codexcli,
+          },
+        });
+
+        expect(profile.filesystem).toEqual({
+          ":minimal": "read",
+          glob_scan_max_depth: 8,
+          ":workspace_roots": { "src/**": "read" },
+        });
+        expect(warnings).toEqual([]);
+      });
+
+      it.each([
+        ["a read allow", { read: { ".": "allow" } }],
+        ["a write allow", { write: { ".": "allow" } }],
+        ["a :root read allow", { read: { ":root": "allow" } }],
+      ])("keeps an edit deny readable under %s", async (_label, permission) => {
+        const { profile } = await generate({
+          source: { permission: { ...permission, edit: { "docs/**": "deny" } }, codexcli },
+        });
+
+        expect(profile.filesystem[":workspace_roots"]["docs/**"]).toBe("read");
+      });
+
+      it("keeps an edit deny readable with a base profile", async () => {
+        const { profile } = await generate({
+          source: { permission: { edit: { "/etc/**": "deny" } } },
+        });
+
+        expect(profile.filesystem["/etc/**"]).toBe("read");
+      });
+
+      it("keeps :minimal readable under an edit deny", async () => {
+        const { profile } = await generate({
+          source: { permission: { edit: { ":minimal": "deny" } }, codexcli },
+        });
+
+        expect(profile.filesystem).toEqual({ ":minimal": "read" });
+      });
+
+      it("warns when the user-level profile gives the project profile a base back", async () => {
+        const userDir = join(testDir, "home", ".codex");
+        await ensureDir(userDir);
+        await writeFileContent(
+          join(userDir, "config.toml"),
+          '[permissions.rulesync]\nextends = ":workspace"\n',
+        );
+        const source: Source = { permission: { read: { ".": "allow" } }, codexcli };
+        const isInherited = (line: string) => line.includes("~/.codex/config.toml extends");
+
+        const project = await generate({ source });
+        expect(project.warnings.filter(isInherited)).toHaveLength(1);
+        const global = await generate({ source, global: true });
+        expect(global.warnings.filter(isInherited)).toHaveLength(0);
+        const based = await generate({ source: { permission: source.permission } });
+        expect(based.warnings.filter(isInherited)).toHaveLength(0);
+      });
+    });
+
+    describe("network_enabled", () => {
+      it("turns the network on without a webfetch rule, warns, and round-trips", async () => {
+        const source: Source = { permission: {}, codexcli: { network_enabled: true } };
+        const { fileContent, profile, warnings } = await generate({ source });
+
+        expect(profile.network).toEqual({ enabled: true });
+        expect(warnings.filter(isTrustWarning)).toEqual([
+          expect.stringMatching(/'network\.enabled'.*without a webfetch rule/),
+        ]);
+
+        const imported = importFrom(fileContent);
+        expect(imported.json.codexcli?.network_enabled).toBe(true);
+        expect(imported.json.permission.webfetch).toBeUndefined();
+        expect(imported.warnings.filter(isTrustWarning)).toHaveLength(1);
+        expect((await generate({ source: imported.json })).fileContent).toBe(fileContent);
+      });
+
+      it("keeps the network off beside a webfetch allow when false", async () => {
+        const source: Source = {
+          permission: { webfetch: { "github.com": "allow" } },
+          codexcli: { network_enabled: false },
+        };
+        const { fileContent, profile, warnings } = await generate({
+          source,
+          existing: "[permissions.rulesync.network]\nenabled = true\n",
+        });
+
+        expect(profile.network).toEqual({ enabled: false, domains: { "github.com": "allow" } });
+        expect(warnings.filter(isTrustWarning)).toEqual([]);
+        const { json } = importFrom(fileContent);
+        expect(json.codexcli?.network_enabled).toBe(false);
+        expect(json.permission.webfetch).toBeUndefined();
+      });
+
+      it("round-trips beside deny-only domains", async () => {
+        const source: Source = {
+          permission: { webfetch: { "example.com": "deny" } },
+          codexcli: { network_enabled: true },
+        };
+        const { fileContent, warnings } = await generate({ source });
+
+        // Without the proxy the deny is not enforced.
+        expect(warnings).toContainEqual(expect.stringContaining("features.network_proxy = true"));
+        const { json } = importFrom(fileContent);
+        expect(json.permission.webfetch).toEqual({ "example.com": "deny" });
+        expect(json.codexcli?.network_enabled).toBe(true);
+      });
+
+      it("is not imported beside an allow domain or an unrecognized one", () => {
+        for (const domain of ["allow", "ask"]) {
+          const { json } = importFrom(
+            `[permissions.rulesync]\nextends = ":workspace"\n[permissions.rulesync.network]\nenabled = true\n[permissions.rulesync.network.domains]\n"github.com" = "${domain}"\n`,
+          );
+          expect(json.codexcli).toEqual({ base_permission_profile: ":workspace" });
+        }
+      });
+    });
+
+    it("warns that the options do nothing under :danger-full-access", async () => {
+      const { profile, warnings } = await generate({
+        source: {
+          permission: {},
+          codexcli: {
+            base_permission_profile: ":danger-full-access",
+            glob_scan_max_depth: 20,
+            network_enabled: false,
+          },
+        },
+      });
+
+      expect(profile).toBeUndefined();
+      expect(warnings).toEqual([
+        expect.stringContaining('"codexcli.glob_scan_max_depth" and "codexcli.network_enabled"'),
+      ]);
     });
   });
 });

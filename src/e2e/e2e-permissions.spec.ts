@@ -18,7 +18,7 @@ import {
 import { warpcliConfigDir } from "../constants/warp-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
-import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import {
   assertGenerateMatrixCoversTargets,
@@ -937,6 +937,45 @@ describe("E2E: permissions", () => {
     expect(rulesContent).toContain('decision = "prompt"');
     expect(rulesContent).toContain('pattern = ["rm", "-rf"]');
     expect(rulesContent).toContain('decision = "forbidden"');
+  });
+
+  it("should round-trip a codexcli profile without a base, its glob depth and its network", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const source = {
+      permission: {
+        read: { ".": "allow", "**/*.pem": "deny" },
+        edit: { ".": "allow", "**/*.pem": "deny" },
+      },
+      codexcli: {
+        approval_policy: "on-request",
+        approvals_reviewer: "auto_review",
+        base_permission_profile: "none",
+        glob_scan_max_depth: 256,
+        network_enabled: true,
+      },
+    };
+    await writeFileContent(permissionsPath, JSON.stringify(source));
+
+    await runGenerate({ target: "codexcli", features: "permissions" });
+
+    const configPath = join(testDir, ".codex", "config.toml");
+    const generated = await readFileContent(configPath);
+    expect(toTable(toTable(smolToml.parse(generated)).permissions).rulesync).toEqual({
+      filesystem: {
+        ":minimal": "read",
+        glob_scan_max_depth: 256,
+        ":workspace_roots": { ".": "write", "**/*.pem": "deny" },
+      },
+      network: { enabled: true },
+    });
+
+    await removeFile(permissionsPath);
+    await runImport({ target: "codexcli", features: "permissions" });
+    expect(JSON.parse(await readFileContent(permissionsPath))).toEqual(source);
+
+    await runGenerate({ target: "codexcli", features: "permissions" });
+    expect(await readFileContent(configPath)).toBe(generated);
   });
 
   it("should generate Codex-only settings from JSONC when shared permissions are empty", async () => {
