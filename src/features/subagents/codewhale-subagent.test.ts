@@ -622,6 +622,31 @@ describe("CodewhaleSubagent", () => {
       );
     });
 
+    it("should keep decoded control characters of a profile out of the warnings", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        `---\nname: "a\\e[2J\\nfake line"\nba\u001b[31md: x\n---\nReview.\n`,
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(2);
+      for (const warning of warnings) {
+        // oxlint-disable-next-line no-control-regex
+        expect(warning).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+      }
+      expect(warnings[1]).toContain("is not a valid profile id");
+    });
+
     it("should warn about a value Codewhale cannot read and still import the profile", async () => {
       const dir = join(".codewhale", "agents");
       await writeFileContent(

@@ -187,7 +187,7 @@ function canonicalDefToQwencodeHook({
   return {
     type,
     ...compact({
-      command: def.command,
+      command: isHttp || isPrompt ? undefined : def.command,
       url: def.url,
       timeout: isCommand ? canonicalTimeoutToQwencodeCommandTimeout(def.timeout) : def.timeout,
       name: def.name,
@@ -815,32 +815,38 @@ function collectQwencodeHookIdentifiers({
 }
 
 /**
- * Take the `hooks.disabled` list out of the existing settings.json, so the
- * hook merge sees only event arrays. `existing` is `undefined` when the file
- * has no such key (or cannot be parsed); otherwise it holds the value as
- * found, malformed or not.
+ * Take the reserved settings fields ({@link QWENCODE_HOOKS_CONFIG_FIELDS}) out
+ * of the existing settings.json, so the hook merge sees only event arrays.
+ * `disabledList` is `undefined` when the file has no such key (or cannot be
+ * parsed); otherwise it holds the value as found, malformed or not.
+ * `otherFields` holds the rest (`enabled`, `notifications`): Qwen Code does
+ * not document them and Rulesync has no source for them, so they are written
+ * back as found.
  */
-function splitExistingQwencodeDisabledList(existingContent: string): {
-  existing: { readonly value: unknown } | undefined;
-  contentWithoutList: string;
+function splitExistingQwencodeConfigFields(existingContent: string): {
+  disabledList: { readonly value: unknown } | undefined;
+  otherFields: Record<string, unknown>;
+  eventsContent: string;
 } {
+  const none = { disabledList: undefined, otherFields: {}, eventsContent: existingContent };
   let parsed: unknown;
   try {
     parsed = JSON.parse(existingContent);
   } catch {
-    return { existing: undefined, contentWithoutList: existingContent };
+    return none;
   }
-  if (
-    !isPlainObject(parsed) ||
-    !isPlainObject(parsed.hooks) ||
-    !Object.hasOwn(parsed.hooks, QWENCODE_DISABLED_LIST_KEY)
-  ) {
-    return { existing: undefined, contentWithoutList: existingContent };
-  }
-  const { [QWENCODE_DISABLED_LIST_KEY]: value, ...events } = parsed.hooks;
+  if (!isPlainObject(parsed) || !isPlainObject(parsed.hooks)) return none;
+  const entries = Object.entries(parsed.hooks);
+  const fields = entries.filter(([key]) => QWENCODE_HOOKS_CONFIG_FIELDS.has(key));
+  if (fields.length === 0) return none;
+  const { [QWENCODE_DISABLED_LIST_KEY]: value, ...otherFields } = Object.fromEntries(fields);
   return {
-    existing: { value },
-    contentWithoutList: JSON.stringify({ ...parsed, hooks: events }),
+    disabledList: Object.hasOwn(parsed.hooks, QWENCODE_DISABLED_LIST_KEY) ? { value } : undefined,
+    otherFields,
+    eventsContent: JSON.stringify({
+      ...parsed,
+      hooks: Object.fromEntries(entries.filter(([key]) => !QWENCODE_HOOKS_CONFIG_FIELDS.has(key))),
+    }),
   };
 }
 
@@ -885,6 +891,30 @@ function warnOnEntriesDisablingEnabledHooks({
     authored
       ? `"qwencode.hooksDisabled" switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. If that is intended, set "enabled": false on those hooks instead; otherwise remove the entries.${note}`
       : `Kept the "hooks.disabled" list already in settings.json because "qwencode.hooksDisabled" is not set; it switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. Remove those entries (for example with "qwen hooks enable") or set "qwencode.hooksDisabled" to manage the list from Rulesync.${note}`,
+  );
+}
+
+/**
+ * Warn about entries of the kept `hooks.disabled` list that match no hook in
+ * the written file while the name or key of an enabled hook could not be
+ * checked: one of them may be what switches that hook off.
+ */
+function warnOnUncheckedKeptEntries({
+  entries,
+  enabledGenerated,
+  written,
+  logger,
+}: {
+  entries: readonly string[];
+  enabledGenerated: QwencodeHookIdentifiers;
+  written: QwencodeHookIdentifiers;
+  logger?: Logger;
+}): void {
+  if (enabledGenerated.unchecked === 0) return;
+  const unmatched = entries.filter((entry) => entry !== "" && !written.identifiers.has(entry));
+  if (unmatched.length === 0) return;
+  logger?.warn(
+    `Kept the "hooks.disabled" list already in settings.json because "qwencode.hooksDisabled" is not set; ${formatEntryList(unmatched)} matches no hook name or key Rulesync could compute, and may switch off a hook the Rulesync source keeps enabled.${formatUncheckedNote(enabledGenerated.unchecked)} Check with "qwen hooks list", or set "qwencode.hooksDisabled" to manage the list from Rulesync.`,
   );
 }
 
@@ -950,7 +980,8 @@ function warnOnDroppedExistingEntries({
  *   stays off.
  * Either way, an entry that switches off a hook the source writes as enabled
  * is reported rather than left silent, and so is an authored entry that
- * matches no hook in the file, or an entry of the file's list that an
+ * matches no hook in the file, a kept entry that may switch off a hook whose
+ * name or key could not be checked, or an entry of the file's list that an
  * authored list drops while it still switches off a written hook.
  */
 function resolveQwencodeDisabledList({
@@ -978,6 +1009,12 @@ function resolveQwencodeDisabledList({
         entries: stringEntries(existing.value),
         enabledGenerated,
         authored: false,
+        logger,
+      });
+      warnOnUncheckedKeptEntries({
+        entries: stringEntries(existing.value),
+        enabledGenerated,
+        written: collectQwencodeHookIdentifiers({ hooks: writtenHooks, onlyEnabled: false }),
         logger,
       });
     }
@@ -1058,8 +1095,11 @@ export class QwencodeHooks extends ToolHooks {
     const paths = QwencodeHooks.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
-    const { existing: existingDisabledList, contentWithoutList } =
-      splitExistingQwencodeDisabledList(existingContent);
+    const {
+      disabledList: existingDisabledList,
+      otherFields,
+      eventsContent,
+    } = splitExistingQwencodeConfigFields(existingContent);
     const config = rulesyncHooks.getJson();
     const previouslyOwned = preserveUnowned
       ? await readPreviouslyOwnedHooks({ outputRoot, relativeDirPath: paths.relativeDirPath })
@@ -1071,8 +1111,8 @@ export class QwencodeHooks extends ToolHooks {
     // it.)
     const generatedHooks = canonicalToQwencodeHooks(config, logger);
     const merged = mergeGeneratedHookLists({
-      // The disable list is not an event array; it is resolved below.
-      existingContent: contentWithoutList,
+      // The reserved settings fields are not event arrays; they are added below.
+      existingContent: eventsContent,
       generatedHooks,
       shape: "matcher-groups",
       preserveUnowned,
@@ -1087,13 +1127,20 @@ export class QwencodeHooks extends ToolHooks {
       global,
       logger,
     });
-    // `generate` rewrites the whole `hooks` object, so the disable list is
-    // written back into it explicitly (first, as Qwen Code's docs place it).
+    if (otherFields.enabled === false && Object.keys(generatedHooks).length > 0) {
+      logger?.warn(
+        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it, or set "qwencode.disableAllHooks" to say whether hooks run.`,
+      );
+    }
+    // `generate` rewrites the whole `hooks` object, so the reserved settings
+    // fields are written back into it explicitly (first, as Qwen Code's docs
+    // place the disable list).
     const patch: Record<string, unknown> = {
-      hooks:
-        disabledList === undefined
-          ? merged.hooks
-          : { [QWENCODE_DISABLED_LIST_KEY]: disabledList.value, ...merged.hooks },
+      hooks: {
+        ...otherFields,
+        ...(disabledList !== undefined && { [QWENCODE_DISABLED_LIST_KEY]: disabledList.value }),
+        ...merged.hooks,
+      },
     };
     // Round-trip Qwen Code's top-level switch that disables every hook.
     const disableAllHooks = config.qwencode?.disableAllHooks;
