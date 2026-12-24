@@ -4307,8 +4307,42 @@ describe("resolveAndFetchSources", () => {
 
       expect(result.failedSourceCount).toBe(0);
       expect(result.fetchedSkillCount).toBe(1);
-      expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+      expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+        owner: "trusted-org",
+        repo: "skills",
+        base: LOCKED_SHA,
+        head: LOCKED_SHA,
+      });
     });
+
+    it.each([{ frozen: false }, { frozen: true }])(
+      "fails, and removes nothing, when GitHub does not find the commit a source declares (frozen=$frozen)",
+      async ({ frozen }) => {
+        const { GitHubClientError } = await import("./github-client.js");
+        const { writeLockFile } = await import("./sources-lock.js");
+        await lockDemoSkill({});
+        // A deleted or now private repository: every request answers 404.
+        const notFound = new GitHubClientError("Not Found", 404);
+        mockClientInstance.compareCommits.mockRejectedValue(notFound);
+        mockClientInstance.listDirectory.mockRejectedValue(notFound);
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, ref: LOCKED_SHA, skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining("GitHub could not compare it with"),
+        );
+        expect(removeDirectory).not.toHaveBeenCalled();
+        for (const [{ lock }] of vi.mocked(writeLockFile).mock.calls) {
+          expect(Object.values(lock.sources)[0]?.skills).toHaveProperty("demo");
+        }
+      },
+    );
 
     it.each(["attacker:main", "main...attacker:main", "main..v2"])(
       "refuses the declared GitHub ref %s without asking GitHub",

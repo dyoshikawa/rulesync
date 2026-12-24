@@ -593,20 +593,55 @@ describe("installGh", () => {
     setupSingleSkill("s");
     const sources = [source({ source: "owner/repo", ref: VALID_SHA })];
     await installGh({ projectRoot: testDir, sources, logger });
-    // An ancestor of the declared commit, for all GitHub would say.
-    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    // Compared with itself, which also shows that the repository is readable.
+    mockClientInstance.compareCommits.mockResolvedValue("identical");
     await installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger });
+    expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+      owner: "owner",
+      repo: "repo",
+      base: VALID_SHA,
+      head: VALID_SHA,
+    });
+    mockClientInstance.compareCommits.mockClear();
 
     const lock = await readGhLock(testDir);
     if (!lock?.installations[0]) throw new Error("expected a lock entry");
     lock.installations[0].resolved_commit = SECOND_SHA;
     await writeGhLock({ projectRoot: testDir, lock });
 
+    // An ancestor of the declared commit, for all GitHub would say.
+    mockClientInstance.compareCommits.mockResolvedValue("behind");
     await expect(
       installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger }),
     ).rejects.toThrow(`to ${SECOND_SHA} (ref ${VALID_SHA}), but the source declares the commit`);
     expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
   });
+
+  it.each([{ frozen: false }, { frozen: true }])(
+    "fails and keeps the files when the repository answers 404 for a declared commit (frozen: $frozen)",
+    async ({ frozen }) => {
+      setupSingleSkill("s");
+      const sources = [source({ source: "owner/repo", ref: VALID_SHA })];
+      await installGh({ projectRoot: testDir, sources, logger });
+      const lockBefore = await readGhLock(testDir);
+      // Deleted, made private, or read with an expired token.
+      const { GitHubClientError } = await import("../github-client.js");
+      const notFound = new GitHubClientError("Not Found", 404);
+      for (const method of ["compareCommits", "listDirectory", "getFileInfo", "getFileContent"]) {
+        mockClientInstance[method].mockRejectedValue(notFound);
+      }
+
+      const run = installGh({ projectRoot: testDir, sources, options: { frozen }, logger });
+      if (frozen) {
+        await expect(run).rejects.toThrow("GitHub could not compare it with");
+      } else {
+        expect((await run).failedSourceCount).toBe(1);
+      }
+
+      expect(await fileExists(join(testDir, ".agents/skills/s/SKILL.md"))).toBe(true);
+      expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
+    },
+  );
 
   it("refuses a locked commit that a rewound ref no longer contains", async () => {
     setupSingleSkill("s");

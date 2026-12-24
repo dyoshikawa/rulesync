@@ -40,11 +40,12 @@ export async function findLockedCommitProblem(
   question: LockedCommitQuestion,
 ): Promise<LockedCommitProblem | undefined> {
   const { commit, ref } = question;
-  if (FULL_COMMIT_SHA_PATTERN.test(ref)) {
-    return ref.toLowerCase() === commit.toLowerCase()
-      ? undefined
-      : { detail: `the source declares the commit ${ref}` };
+  if (FULL_COMMIT_SHA_PATTERN.test(ref) && ref.toLowerCase() !== commit.toLowerCase()) {
+    return { detail: `the source declares the commit ${ref}` };
   }
+  // Asked for the very commit too. The answer also shows that the repository
+  // and the commit can be read: a directory listing that finds neither reads as
+  // an empty source, whose deployed files would then be removed as stale.
   return await findCommitHistoryProblem(question);
 }
 

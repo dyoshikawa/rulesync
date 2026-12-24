@@ -1142,6 +1142,45 @@ dependencies:
     ).rejects.toThrow(`but the source declares the commit ${VALID_SHA}`);
   });
 
+  it.each([{ frozen: false }, { frozen: true }])(
+    "fails and keeps the files when the repository answers 404 for a declared commit (frozen: $frozen)",
+    async ({ frozen }) => {
+      await writeManifest(`dependencies:\n  apm:\n    - acme/security#${VALID_SHA}\n`);
+      mockClientInstance.listDirectory.mockImplementation(
+        async (_owner: string, _repo: string, path: string) =>
+          path === ".apm/instructions"
+            ? [
+                {
+                  name: "a.instructions.md",
+                  path: `${path}/a.instructions.md`,
+                  type: "file",
+                  size: 1,
+                },
+              ]
+            : [],
+      );
+      mockClientInstance.getFileContent.mockResolvedValue("# A\n");
+      await installApm({ projectRoot: testDir, logger });
+      const deployed = join(testDir, ".github", "instructions", "a.instructions.md");
+      expect(await fileExists(deployed)).toBe(true);
+      const lockBefore = await readApmLock(testDir);
+      const { GitHubClientError } = await import("../github-client.js");
+      const notFound = new GitHubClientError("Not Found", 404);
+      mockClientInstance.compareCommits.mockRejectedValue(notFound);
+      mockClientInstance.listDirectory.mockRejectedValue(notFound);
+
+      const run = installApm({ projectRoot: testDir, logger, options: { frozen } });
+      if (frozen) {
+        await expect(run).rejects.toThrow("GitHub could not compare it with");
+      } else {
+        expect((await run).failedDependencyCount).toBe(1);
+      }
+
+      expect(await fileExists(deployed)).toBe(true);
+      expect((await readApmLock(testDir))?.dependencies).toEqual(lockBefore?.dependencies);
+    },
+  );
+
   it("--frozen refuses a locked default branch that is no longer the default branch", async () => {
     await writeManifest(
       `dependencies:
