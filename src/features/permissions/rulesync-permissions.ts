@@ -213,8 +213,8 @@ export class RulesyncPermissions extends RulesyncFile {
      * (the translator's `getOverrideValuesNotRead`), given the existing block:
      * they are kept rather than dropped with the rest of the block.
      */
-    keptBlock?: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
-    baseline?: { full: unknown; fullBlock?: unknown; shared: unknown };
+    keptBlock?: KeptBlock;
+    baseline?: PermissionsImportBaseline | undefined;
     addedRestrictions?: Record<string, Record<string, PermissionAction>>;
     lastMatchKeyOrder?: readonly string[] | undefined;
     logger?: Logger;
@@ -225,6 +225,7 @@ export class RulesyncPermissions extends RulesyncFile {
       imported,
       blockKey: ownOverrideKey,
       baseline,
+      categoryScope,
       ordered: lastMatchKeyOrder !== undefined,
     });
     if (unchanged !== undefined) return unchanged;
@@ -246,18 +247,17 @@ export class RulesyncPermissions extends RulesyncFile {
     for (const [key, value] of Object.entries(importedJson)) {
       const current = merged[key];
       if (key === "permission") {
-        const { shared, scoped } =
-          baseline !== undefined && isDeepStrictEqual(value, baseline.full)
-            ? { shared: {}, scoped: blockPermission }
-            : routeImportedPermission({
-                permission: value,
-                existingShared: isRecord(current) ? current : {},
-                blockPermission,
-                importedBlock: imported[ownOverrideKey],
-                categoryScope,
-                baseline: isRecord(baseline?.shared) ? baseline.shared : undefined,
-                context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, logger },
-              });
+        const { shared, scoped } = isSameAsBaseline({ permission: value, baseline, categoryScope })
+          ? { shared: {}, scoped: blockPermission }
+          : routeImportedPermission({
+              permission: value,
+              existingShared: isRecord(current) ? current : {},
+              blockPermission,
+              importedBlock: imported[ownOverrideKey],
+              categoryScope,
+              baseline: isRecord(baseline?.shared) ? baseline.shared : undefined,
+              context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, logger },
+            });
         scopedImported = scoped;
         merged[key] = mergePermissionCategories({ existing: current, imported: shared });
       } else if (skipsSharedBlock && key === ownOverrideKey) {
@@ -448,6 +448,7 @@ export class RulesyncPermissions extends RulesyncFile {
     document,
     imported,
     readBack,
+    readBackScope,
     toolTarget,
     categoryScope = canonicalCategoryScope,
     logger,
@@ -455,6 +456,8 @@ export class RulesyncPermissions extends RulesyncFile {
     document: Record<string, unknown>;
     imported: unknown;
     readBack: Record<string, unknown>;
+    /** How the file read back names its categories, where that depends on the file. */
+    readBackScope?: ((category: string) => PermissionCategoryScope) | undefined;
     toolTarget: ToolTarget;
     categoryScope?: (category: string) => PermissionCategoryScope;
     logger?: Logger;
@@ -482,7 +485,11 @@ export class RulesyncPermissions extends RulesyncFile {
       const label = inBlock ? `${blockKey}.permission.${key}` : category;
       const patterns = putBackRestrictions({
         rules,
-        readBackRules: asPatternRules(readBackPermission[category]) ?? {},
+        // Rules read from another key of the tool say nothing about this one.
+        readBackRules:
+          (readBackScope === undefined || readBackScope(category).overrideKey === key
+            ? asPatternRules(readBackPermission[category])
+            : undefined) ?? {},
         target: inBlock ? blockPermission : shared,
         targetKey,
       });
@@ -654,6 +661,51 @@ const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new 
   "rovo",
 ]);
 
+/** The values of the tool's block to keep; see `ToolPermissions.getOverrideValuesNotRead`. */
+export type KeptBlock = (blocks: {
+  existing: Record<string, unknown>;
+  existingBlock: Record<string, unknown>;
+  importedBlock: Record<string, unknown>;
+}) => Record<string, unknown>;
+
+/**
+ * What an import of the tool reads back from a generate of the existing
+ * document; see {@link RulesyncPermissions.mergeImportedJson}.
+ */
+export type PermissionsImportBaseline = {
+  full: unknown;
+  fullBlock?: unknown;
+  /** How the file behind `full` names its categories, where that depends on the file. */
+  fullScope?: ((category: string) => PermissionCategoryScope) | undefined;
+  shared: unknown;
+};
+
+/**
+ * Whether the imported categories are those of the baseline, whatever their
+ * order, each from the same key of the tool's file: the same rules read from
+ * another key are a change (MiMo Code's `agent` is read from `task` where the
+ * file has no `actor`).
+ */
+function isSameAsBaseline({
+  permission,
+  baseline,
+  categoryScope,
+}: {
+  permission: unknown;
+  baseline: PermissionsImportBaseline | undefined;
+  categoryScope: (category: string) => PermissionCategoryScope;
+}): boolean {
+  if (baseline === undefined || !isDeepStrictEqual(permission, baseline.full)) return false;
+  const { fullScope } = baseline;
+  return (
+    fullScope === undefined ||
+    !isRecord(permission) ||
+    Object.keys(permission).every(
+      (category) => fullScope(category).overrideKey === categoryScope(category).overrideKey,
+    )
+  );
+}
+
 /**
  * The merged document when a tool that applies the last matching rule
  * (`ordered`) changed no permission rule, shared or in its own block, else
@@ -666,17 +718,20 @@ function unchangedLastMatchDocument({
   imported,
   blockKey,
   baseline,
+  categoryScope,
   ordered,
 }: {
   existing: Record<string, unknown>;
   imported: Record<string, unknown>;
   blockKey: string;
-  baseline: { full: unknown; fullBlock?: unknown } | undefined;
+  baseline: PermissionsImportBaseline | undefined;
+  categoryScope: (category: string) => PermissionCategoryScope;
   ordered: boolean;
 }): Record<string, unknown> | undefined {
   if (
     !ordered ||
     baseline === undefined ||
+    !isSameAsBaseline({ permission: imported.permission, baseline, categoryScope }) ||
     !structuredValuesEquivalent({
       expected: [imported.permission, blockPermissionOf({ json: imported, blockKey })],
       existing: [baseline.full, baseline.fullBlock ?? {}],
@@ -740,7 +795,25 @@ export type PermissionCategoryScope = {
    * into its `write` settings.
    */
   foldedKeys: readonly string[];
+  /**
+   * Whether the import can write the category's value into the block besides
+   * the category, because the tool needs it there (MiMo Code's `actor` beside
+   * a `task` of the block's own). Such a value is no reason to change the
+   * shared category where the block had the key already or it is looser.
+   */
+  isRepeatedInBlock?: boolean;
 };
+
+/** Whether `block` holds a category the import repeats there; see `isRepeatedInBlock`. */
+function isRepeatedIn({
+  block,
+  scope,
+}: {
+  block: Record<string, unknown>;
+  scope: PermissionCategoryScope;
+}): boolean {
+  return scope.isRepeatedInBlock === true && Object.hasOwn(block, scope.overrideKey);
+}
 
 /** The scope of a tool whose block names categories canonically and folds none. */
 function canonicalCategoryScope(category: string): PermissionCategoryScope {
@@ -832,7 +905,10 @@ function routeImportedPermission({
   const sharedScopes = new Map<string, PermissionCategoryScope>();
   for (const [category, rules] of Object.entries(permission)) {
     const scope = categoryScope(category);
-    if (Object.hasOwn(importedBlockPermission, scope.overrideKey)) {
+    if (
+      Object.hasOwn(importedBlockPermission, scope.overrideKey) &&
+      !isRepeatedIn({ block: blockPermission, scope })
+    ) {
       shared[category] = rules;
       sharedScopes.set(category, scope);
       continue;
@@ -841,9 +917,12 @@ function routeImportedPermission({
       addScopedRules({ scoped, key: scope.overrideKey, rules });
       continue;
     }
+    // A key the import wrote into the block itself was read apart, not folded.
     const owners = scope.foldedKeys.filter(
       (key) =>
-        Object.hasOwn(blockPermission, key) && asPatternRules(blockPermission[key]) !== undefined,
+        Object.hasOwn(blockPermission, key) &&
+        !Object.hasOwn(importedBlockPermission, key) &&
+        asPatternRules(blockPermission[key]) !== undefined,
     );
     if (owners.length > 0 && isRecord(rules)) {
       const sharedRules = splitFoldedRules({
@@ -893,7 +972,7 @@ function routeImportedPermission({
       shared[category] = toolValue;
       continue;
     }
-    if (!hasBlock) {
+    if (!hasBlock && !isRepeatedIn({ block: importedBlockPermission, scope })) {
       shared[category] = toolValue;
       warnLoosenedSharedCategory({ category, overrideKey: scope.overrideKey, loosened, context });
       continue;
@@ -1267,14 +1346,16 @@ function keepUnreadBlockValues({
   merged: Record<string, unknown>;
   existing: Record<string, unknown>;
   blockKey: string;
-  keptBlock: ((existingBlock: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  keptBlock: KeptBlock | undefined;
 }): void {
-  const existingBlock = existing[blockKey];
-  if (keptBlock === undefined || !isRecord(existingBlock)) {
+  if (keptBlock === undefined) {
     return;
   }
+  const existingBlock = isRecord(existing[blockKey]) ? existing[blockKey] : {};
   const block: Record<string, unknown> = isRecord(merged[blockKey]) ? { ...merged[blockKey] } : {};
-  for (const [key, kept] of Object.entries(keptBlock(existingBlock))) {
+  for (const [key, kept] of Object.entries(
+    keptBlock({ existing, existingBlock, importedBlock: block }),
+  )) {
     const current = Object.hasOwn(block, key) ? block[key] : undefined;
     if (current === undefined) {
       block[key] = kept;

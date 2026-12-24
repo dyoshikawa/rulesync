@@ -607,6 +607,7 @@
     "tcgetattr",
     "termios",
     "waitpid",
-    "WNOHANG"
+    "WNOHANG",
+    "unforward"
   ]
 }
