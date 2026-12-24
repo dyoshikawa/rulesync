@@ -302,6 +302,7 @@ function resolveFeaturesAndTargets({
 }): {
   resolvedFeatures: ConfigParams["features"];
   resolvedTargets: ConfigParams["targets"];
+  defaultedSelection: NonNullable<ConfigParams["defaultedSelection"]>;
 } {
   const userProvidedFeatures = features ?? configByFile.features;
   const userProvidedTargets = targets ?? configByFile.targets;
@@ -309,7 +310,14 @@ function resolveFeaturesAndTargets({
   const resolvedFeatures =
     userProvidedFeatures ?? (targetsIsObject ? undefined : getDefaults().features);
   const resolvedTargets = userProvidedTargets ?? getDefaults().targets;
-  return { resolvedFeatures, resolvedTargets };
+  return {
+    resolvedFeatures,
+    resolvedTargets,
+    defaultedSelection: {
+      targets: userProvidedTargets === undefined,
+      features: userProvidedFeatures === undefined && !targetsIsObject,
+    },
+  };
 }
 
 /**
@@ -633,7 +641,7 @@ export class ConfigResolver {
       retireTargets,
       configByFile,
     });
-    const { resolvedFeatures, resolvedTargets } = resolveFeaturesAndTargets({
+    const { resolvedFeatures, resolvedTargets, defaultedSelection } = resolveFeaturesAndTargets({
       features: runFeatures,
       targets,
       configByFile,
@@ -742,6 +750,7 @@ export class ConfigResolver {
                 configByFile,
               }).resolvedFeatures,
             },
+      defaultedSelection,
     };
     const config = new Config(configParams);
     assertToolHomesOutsideInputRoots({ config, logger });
