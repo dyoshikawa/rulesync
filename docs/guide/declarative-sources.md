@@ -130,7 +130,7 @@ The `npm` transport fetches skills from any registry that implements the npm reg
 How a package is fetched:
 
 1. The package metadata (packument) is fetched from `<registry>/<package>` using the abbreviated `application/vnd.npm.install-v1+json` form.
-2. The declared `ref` (an **exact version** or a **dist-tag** such as `latest` or `beta` — semver ranges are not supported) is resolved to a concrete version.
+2. The declared `ref` (an **exact version**, also written `v1.2.3` or `=1.2.3`, or a **dist-tag** such as `latest` or `beta` — semver ranges are not supported) is resolved to a concrete version.
 3. The version's tarball is downloaded and verified against the registry's `dist.integrity` / `dist.shasum` metadata.
 4. The tarball is extracted **in memory** with a hardened minimal tar reader: only regular files are materialized (symlinks, hardlinks, and device entries are skipped), path traversal is rejected, and extraction is capped at 10,000 files / 100 MB to prevent decompression bombs.
 

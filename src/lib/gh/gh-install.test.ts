@@ -516,7 +516,9 @@ describe("installGh", () => {
     });
 
     expect(result.failedSourceCount).toBe(1);
-    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/could not be checked/));
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/GitHub could not compare it with "v1\.0\.0".*--update/),
+    );
     expect(await fileExists(join(testDir, ".agents/skills/s/SKILL.md"))).toBe(true);
     expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
   });
@@ -535,22 +537,47 @@ describe("installGh", () => {
         options: { frozen: true },
         logger,
       }),
-    ).rejects.toThrow(/not in the ref's history \(diverged\)/);
+    ).rejects.toThrow(/not in the history of "v1\.0\.0" \(diverged\)/);
 
     expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
       owner: "owner",
       repo: "repo",
-      base: VALID_SHA,
-      head: "v1.0.0",
+      base: "v1.0.0",
+      head: VALID_SHA,
     });
     expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["the comparison", "compareCommits"],
+    ["the default branch", "getDefaultBranch"],
+    ["the release", "getReleaseByTag"],
+  ] as const)(
+    "does not point to --update when GitHub does not answer about %s",
+    async (_name, method) => {
+      setupSingleSkill("s");
+      const sources = [source({ source: "owner/repo" })];
+      await installGh({ projectRoot: testDir, sources, logger });
+      const lockBefore = await readGhLock(testDir);
+      mockClientInstance[method].mockRejectedValue(
+        Object.assign(new Error("API rate limit exceeded"), { statusCode: 403 }),
+      );
+
+      const result = await installGh({ projectRoot: testDir, sources, logger });
+
+      expect(result.failedSourceCount).toBe(1);
+      const errors = vi.mocked(logger.error).mock.calls.map(([text]) => String(text));
+      expect(errors.join("\n")).toContain("API rate limit exceeded");
+      expect(errors.join("\n")).not.toContain("--update");
+      expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
+    },
+  );
 
   it("refuses a locked commit that a rewound ref no longer contains", async () => {
     setupSingleSkill("s");
     await installGh({ projectRoot: testDir, sources: [source({ source: "owner/repo" })], logger });
 
-    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    mockClientInstance.compareCommits.mockResolvedValue("ahead");
     const result = await installGh({
       projectRoot: testDir,
       sources: [source({ source: "owner/repo" })],
@@ -558,7 +585,7 @@ describe("installGh", () => {
     });
 
     expect(result.failedSourceCount).toBe(1);
-    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/\(behind\)/));
+    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/\(ahead\)/));
   });
 
   describe("does not let the lock vouch for its own pin", () => {
@@ -633,8 +660,8 @@ describe("installGh", () => {
       expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
         owner: "owner",
         repo: "repo",
-        base: VALID_SHA,
-        head: "main",
+        base: "main",
+        head: VALID_SHA,
       });
     });
   });

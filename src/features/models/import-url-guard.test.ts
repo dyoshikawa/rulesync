@@ -34,6 +34,10 @@ describe("baseUrlImportRefusal", () => {
     "{env:GATEWAY_URL}/v1",
     "https://h.example.com/v1//models",
     "https://h.example.com/a//me@x/v1",
+    "https://h.example.com/a:/me@x/v1",
+    "https://h.example.com/v1/a&b/c=d",
+    "https://h.example.com/v1?",
+    "https://h.example.com/v1?API-Version=2024-10-21",
   ])("imports %j", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toBeUndefined();
   });
@@ -74,6 +78,12 @@ describe("baseUrlImportRefusal", () => {
     `\${SCHEME}://${credentials}@h.example.com/v1`,
     `http\${S}://${credentials}@h.example.com/v1`,
     `$SCHEME://${credentials}@h.example.com/v1`,
+    // One slash, or three, after a scheme that is a variable or not at the start.
+    `{env:SCHEME}:/${credentials}@h.example.com/v1`,
+    `\${SCHEME}:\\${credentials}@h.example.com/v1`,
+    `{env:SCHEME}:///${credentials}@h.example.com/v1`,
+    `\u00A0https:/${credentials}@h.example.com/v1`,
+    `\uFEFF\u2003https:/${credentials}@h.example.com/v1`,
   ])("refuses user information behind what a URL parser strips or a variable in %j", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
       reason: "with user information, which may hold a key",
@@ -90,11 +100,19 @@ describe("baseUrlImportRefusal", () => {
     "https://h.example.com/v1;api_key=LITERAL",
     "https://h.example.com/v1%25%33Fkey=LITERAL",
     "https://h.example.com/v1%25%32%33LITERAL",
+    // A URL parser strips the tab or line break and reads `%3F`.
+    "https://h.example.com/v1%3\tFkey=LITERAL",
+    "https://h.example.com/v1%\r\n3Bkey=LITERAL",
+    // A parameter without a `?` before it, as written and encoded.
+    "https://h.example.com/v1&api_key=LITERAL",
+    "https://h.example.com/v1%26api_key%3DLITERAL",
     // Still encoded after every round the screen decodes.
     `https://h.example.com/v1%${"25".repeat(8)}3Fk=LITERAL`,
   ])("refuses a ; or a percent-encoded ?, # or ; in the path of %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
-      reason: expect.stringContaining('with a ";", or a "?", "#" or ";" percent-encoded'),
+      reason: expect.stringContaining(
+        'with a ";", an "&name=value", or a "?", "#" or ";" percent-encoded',
+      ),
       queryString: false,
     });
   });
@@ -102,6 +120,10 @@ describe("baseUrlImportRefusal", () => {
   it.each([
     "https://h.example.com/v1?api_key=LITERAL",
     "https://h.example.com/v1?api-version=LITERAL",
+    "https://h.example.com/v1?API-VERSION=LITERAL",
+    "https://h.example.com/v1?API-KEY=2024-10-21",
+    "https://h.example.com/v1?api-version=latest",
+    "https://h.example.com/v1?&",
     "https://h.example.com/v1?api-version=2024-10-21;key=LITERAL",
     "https://h.example.com/v1?LITERAL",
     "https://h.example.com/v1#key=LITERAL",

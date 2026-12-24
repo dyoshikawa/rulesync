@@ -19,6 +19,7 @@ import type { Logger } from "../utils/logger.js";
 import { GitHubClient, GitHubClientError } from "./github-client.js";
 import { listDirectoryRecursive, resolveExecutablePaths, withSemaphore } from "./github-utils.js";
 import { redactSourceForLog, redactSourceInText } from "./source-credentials.js";
+import { findLockedCommitProblem } from "./source-lock-pin.js";
 import { parseSource } from "./source-parser.js";
 import {
   assertMatchingFilesFound,
@@ -669,10 +670,8 @@ function parseGithubSourceEntry(sourceEntry: SourceEntry): ParsedSource {
  * The ref comes from the manifest or the repository, never from the lock: the
  * lock is as easy to edit as the commit it pins, and a locked `requestedRef`
  * equal to the commit, or a cross-repository `fork:branch`, would vouch for any
- * commit. GitHub serves the commits of pull-request refs and of the whole fork
- * network through the repository, so a lockfile edited to pin one of them would
- * otherwise install its files under the source's name. As in gh and apm mode,
- * such a commit fails the source, under `--frozen` too.
+ * commit (see {@link findLockedCommitProblem}). As in gh and apm mode, such a
+ * commit fails the source, under `--frozen` too.
  *
  * Curated files the lock still vouches for are reused without this check, so
  * an install that fetches nothing needs no network.
@@ -696,39 +695,16 @@ async function assertLockedGithubCommitInHistory(params: {
     return parsed.ref;
   }
   const historyRef = parsed.ref ?? (await client.getDefaultBranch(parsed.owner, parsed.repo));
-  let status: string;
-  try {
-    // The ref is the base and the locked commit the head: GitHub lists the
-    // commits the head has that the base lacks, none for an ancestor, where
-    // the other way round would list every commit made since the pin.
-    status = await client.compareCommits({
-      owner: parsed.owner,
-      repo: parsed.repo,
-      base: historyRef,
-      head: lockedSha,
-    });
-  } catch (error) {
-    // Not found, or nothing to compare: GitHub knows no such commit or ref in
-    // this repository's network. Other failures (rate limits, the network)
-    // say nothing about the lock.
-    if (
-      error instanceof GitHubClientError &&
-      (error.statusCode === 404 || error.statusCode === 422)
-    ) {
-      throw pinError({
-        detail: `GitHub could not compare it with ${quoteForLog(historyRef)}, which may have been deleted (${formatError(error)})`,
-        cause: error,
-      });
-    }
-    throw new Error(
-      `Failed to check the commit ${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${sourceKey} to (${lockedSha}) against ${quoteForLog(historyRef)}: ${formatError(error)}`,
-      { cause: error },
-    );
-  }
-  if (status !== "identical" && status !== "behind") {
-    throw pinError({
-      detail: `that commit is not in the history of ${quoteForLog(historyRef)} (${status})`,
-    });
+  const problem = await findLockedCommitProblem({
+    client,
+    owner: parsed.owner,
+    repo: parsed.repo,
+    commit: lockedSha,
+    ref: historyRef,
+    pin: `${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${sourceKey} to`,
+  });
+  if (problem !== undefined) {
+    throw pinError(problem);
   }
   return historyRef;
 }

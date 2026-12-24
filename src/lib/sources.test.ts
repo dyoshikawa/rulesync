@@ -4772,6 +4772,32 @@ describe("resolveAndFetchSources", () => {
       },
     ];
 
+    it.each(["v2.0.0", "=2.0.0", "= v2.0.0 "])(
+      "reads the declared ref %j as the exact version it names",
+      async (ref) => {
+        const sources = [
+          { source: "acme-skills", transport: "npm" as const, ref, skills: ["demo"] },
+        ];
+        const { fetchPackument, resolvePackumentVersion } = await import("./npm-client.js");
+        // A lock that names the declared ref but pins another version.
+        await mockNpmPackage({ locked: { requestedVersion: ref, resolvedVersion: "1.0.0" } });
+        await expect(
+          resolveAndFetchSources({
+            logger,
+            sources,
+            projectRoot: testDir,
+            options: { frozen: true },
+          }),
+        ).rejects.toThrow("declared ref does not match the lockfile for: acme-skills");
+        expect(fetchPackument).not.toHaveBeenCalled();
+
+        await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(resolvePackumentVersion).toHaveBeenCalledWith(
+          expect.objectContaining({ requested: "2.0.0" }),
+        );
+      },
+    );
+
     it.each(DRIFTED_LOCKS)(
       "resolves the declared version again when the lock was $name",
       async ({ locked }) => {

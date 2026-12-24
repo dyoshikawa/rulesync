@@ -1092,15 +1092,25 @@ dependencies:
     expect(mockClientInstance.compareCommits).toHaveBeenLastCalledWith({
       owner: "acme",
       repo: "security",
-      base: VALID_SHA,
-      head: "v1.0.0",
+      base: "v1.0.0",
+      head: VALID_SHA,
     });
     expect(result.failedDependencyCount).toBe(1);
     expect((await readApmLock(testDir))?.dependencies).toEqual(lockBefore?.dependencies);
 
     await expect(
       installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
-    ).rejects.toThrow(/not in the ref's history \(diverged\)/);
+    ).rejects.toThrow(/not in the history of "v1\.0\.0" \(diverged\).*--mode apm --update/);
+
+    // A failure that says nothing about the lock does not point to --update.
+    mockClientInstance.compareCommits.mockRejectedValue(new Error("fetch failed"));
+    const error: unknown = await installApm({
+      projectRoot: testDir,
+      logger,
+      options: { frozen: true },
+    }).catch((caught: unknown) => caught);
+    expect(String(error)).toContain("Failed to check the commit rulesync-apm.lock.yaml pins");
+    expect(String(error)).not.toContain("--update");
   });
 
   it("--frozen refuses a locked default branch that is no longer the default branch", async () => {
