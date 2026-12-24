@@ -38,9 +38,13 @@ describe("AugmentcodeSkill", () => {
       expect(AugmentcodeSkill.getSettablePaths().alternativeSkillRoots).toEqual([
         join(".agents", "skills"),
       ]);
-      expect(AugmentcodeSkill.getSettablePaths({ global: true }).alternativeSkillRoots).toEqual([
-        join(".agents", "skills"),
-      ]);
+    });
+
+    it("should only read ~/.agents/skills in global mode, never sweep it", () => {
+      expect(AugmentcodeSkill.getSettablePaths({ global: true })).toEqual({
+        relativeDirPath: join(".augment", "skills"),
+        importOnlySkillRoots: [join(".agents", "skills")],
+      });
     });
   });
 

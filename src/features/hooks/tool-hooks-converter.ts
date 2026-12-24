@@ -83,10 +83,17 @@ export type ToolHooksConverterConfig = {
       | "continueOnBlock"
       | "enabled"
       | "strictJsonOutput"
-      | "preserveRiskLevel";
+      | "preserveRiskLevel"
+      | "includeWorkspaceRoots";
     readonly tool: string;
     /** Emit only on `command` hooks, for a field the tool documents there only. */
     readonly commandOnly?: boolean;
+    /**
+     * Hook types the tool documents the field on, for a field wider than
+     * `command` alone (Codex's `includeWorkspaceRoots` on `command` and
+     * `mcp_tool`); unrestricted when absent.
+     */
+    readonly hookTypes?: ReadonlySet<HookType>;
     /**
      * Canonical events the tool honours the field on; unrestricted when absent.
      * On any other event the field is dropped in both directions, with a
