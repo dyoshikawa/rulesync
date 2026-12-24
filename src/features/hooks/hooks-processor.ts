@@ -2283,7 +2283,8 @@ export class HooksProcessor extends FeatureProcessor {
 
     // The Kiro `sessionTypes` select the sessions a session hook runs in; any
     // other target runs it in its own sessions, a subagent-only hook included.
-    if (!factory.supportsPerHookSessionTypes) {
+    // The deprecated `kiro` adapter skips or reports such hooks itself.
+    if (!factory.supportsPerHookSessionTypes && this.toolTarget !== "kiro") {
       const eventsWithSessionTypes = emittedEventsWithHook({
         canonicalHooks,
         predicate: (def) => def.sessionTypes !== undefined,

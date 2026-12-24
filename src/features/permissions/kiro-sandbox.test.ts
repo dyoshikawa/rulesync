@@ -186,6 +186,23 @@ describe("Kiro sandbox.json", () => {
     }
   });
 
+  it("warns about an invalid value already in the file, also when nothing changes", async () => {
+    const existing = { enabled: true, networkAccess: "WIDE" };
+    await writeFileContent(join(testDir, PROJECT_FILE), JSON.stringify(existing));
+
+    for (const [sandbox, expected] of [
+      [{ enabled: true }, existing],
+      [{ fsMode: "block" }, { ...existing, fsMode: "block" }],
+    ] as const) {
+      const { warnings } = await generate({ sandbox });
+      expect(await readJson(join(testDir, PROJECT_FILE))).toEqual(expected);
+      expect(warnings).toEqual([expect.stringContaining('"networkAccess": "WIDE"')]);
+    }
+
+    const fixed = await generate({ sandbox: { networkAccess: "DEFAULT_BLOCKED" } });
+    expect(fixed.warnings).toEqual([]);
+  });
+
   it("refuses a value Kiro does not accept", () => {
     const config = { permission: {}, kiro: { sandbox: { enabled: true, fsMode: "blocked" } } };
 

@@ -162,6 +162,12 @@ export async function createKiroSandboxFile({
     );
     return null;
   }
+  const invalidKeys = invalidSandboxKeys(merged);
+  if (invalidKeys.length > 0) {
+    logger?.warn(
+      `Kiro permissions: ${filePath} holds a value Kiro does not accept (${invalidKeys.map((key) => `${quoteValueForWarning(key)}: ${quoteValueForWarning(merged[key])}`).join(", ")}), so Kiro does not use the file and the sandbox settings in it have no effect. Correct it there, or set the key in 'kiro.sandbox'.`,
+    );
+  }
   if (isDeepStrictEqual(merged, existing)) return null;
   warnOnLoosenedSandbox({ before: existing, after: merged, filePath, logger });
   return new KiroSandboxFile({
@@ -170,6 +176,13 @@ export async function createKiroSandboxFile({
     fileContent: JSON.stringify(merged, null, 2),
     global,
   });
+}
+
+/** The keys of a sandbox config whose value Kiro does not accept. */
+function invalidSandboxKeys(sandbox: Record<string, unknown>): string[] {
+  return Object.entries(sandbox)
+    .filter(([key, value]) => !v.safeParse(KiroSandboxSchema, { [key]: value }).success)
+    .map(([key]) => key);
 }
 
 function parseSandbox({
@@ -219,8 +232,9 @@ export async function readKiroSandboxForImport({
     logger?.warn(`${formatError(error)}. The sandbox settings were not imported.`);
     return undefined;
   }
+  const invalidKeys = new Set(invalidSandboxKeys(parsed));
   const entries = Object.entries(parsed).filter(([key, value]) => {
-    if (v.safeParse(KiroSandboxSchema, { [key]: value }).success) return true;
+    if (!invalidKeys.has(key)) return true;
     logger?.warn(
       `Kiro permissions: ${quoteValueForWarning(key)} in ${filePath} was not imported: ${quoteValueForWarning(value)} is not a value Kiro documents for it.`,
     );

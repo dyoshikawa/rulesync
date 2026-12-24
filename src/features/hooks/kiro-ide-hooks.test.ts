@@ -801,6 +801,42 @@ describe("KiroIdeHooks", () => {
       ]);
     });
 
+    it("warns that sessionTypes takes the place of a string matcher", async () => {
+      const { entries, warnings } = await generate({
+        hooks: {},
+        kiro: {
+          hooks: {
+            sessionStart: [{ command: "a.sh", matcher: "startup", sessionTypes: ["main"] }],
+          },
+        },
+      });
+
+      expect(entries[0]?.matcher).toEqual({ session_type: ["main"] });
+      expect(warnings).toEqual([expect.stringContaining('Dropped the string matcher "startup"')]);
+    });
+
+    it.each(["AgentSpawn", "agentSpawn"])(
+      "round-trips a session_type matcher on the %s alias of SessionStart",
+      async (trigger) => {
+        const { config, warnings } = importEntries([
+          { trigger, matcher: { session_type: ["subagent"] } },
+        ]);
+
+        expect(warnings).toEqual([]);
+        expect(config).toEqual({
+          version: 1,
+          hooks: {},
+          kiro: {
+            hooks: {
+              [trigger]: [{ type: "command", command: "hook-0.sh", sessionTypes: ["subagent"] }],
+            },
+          },
+        });
+        const { entries } = await generate(config);
+        expect(entries[0]?.matcher).toEqual({ session_type: ["subagent"] });
+      },
+    );
+
     it("drops sessionTypes on another trigger with a warning", async () => {
       const { entries, warnings } = await generate({
         hooks: {},

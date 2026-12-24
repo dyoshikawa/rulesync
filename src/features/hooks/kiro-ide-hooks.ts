@@ -125,12 +125,18 @@ function dropPromptHooksOnCommandOnlyTrigger(
  * Triggers whose `matcher` may be a `{ "session_type": [...] }` object (Kiro
  * CLI 3.12.0+, Kiro IDE 1.7.76+). Without one, such a hook runs in main
  * sessions only, and "a string matcher does not change which sessions these
- * Hooks run in".
+ * Hooks run in". `AgentSpawn` / `agentSpawn` are the CLI 2.x names Kiro CLI V3
+ * still accepts for `SessionStart`.
  * @see https://kiro.dev/docs/hooks/types/#select-sessions-for-session-start-and-session-end-hooks
  */
-const KIRO_SESSION_TRIGGERS: ReadonlySet<string> = new Set(["SessionStart", "SessionEnd"]);
+const KIRO_SESSION_TRIGGERS: ReadonlySet<string> = new Set([
+  "SessionStart",
+  "SessionEnd",
+  "AgentSpawn",
+  "agentSpawn",
+]);
 
-/** The canonical events of {@link KIRO_SESSION_TRIGGERS}. */
+/** The canonical session events, which an import may have to move to `kiro.hooks`. */
 const SESSION_EVENTS = ["sessionStart", "sessionEnd"] as const;
 
 /**
@@ -199,7 +205,8 @@ function buildKiroIdeEntriesForEvent(
  * The `matcher` of a Kiro entry: the canonical string, or the `session_type`
  * object for `sessionTypes` on a session trigger. Warns about what Kiro does
  * not apply: `sessionTypes` on another trigger, and a string matcher on a
- * session trigger (still written, as before).
+ * session trigger (still written, as before, unless `sessionTypes` takes its
+ * place).
  */
 function buildKiroMatcher({
   trigger,
@@ -211,8 +218,15 @@ function buildKiroMatcher({
   logger?: Logger;
 }): KiroIdeHookEntry["matcher"] {
   const isSessionTrigger = KIRO_SESSION_TRIGGERS.has(trigger);
+  if (def.sessionTypes !== undefined && isSessionTrigger) {
+    if (def.matcher) {
+      logger?.warn(
+        `Dropped the string matcher ${quoteValueForWarning(def.matcher)} of a hook on Kiro's "${trigger}" trigger: "sessionTypes" is written as its matcher instead, and Kiro ignores a string there.`,
+      );
+    }
+    return { session_type: def.sessionTypes };
+  }
   if (def.sessionTypes !== undefined) {
-    if (isSessionTrigger) return { session_type: def.sessionTypes };
     logger?.warn(
       `Dropped "sessionTypes" from a hook on Kiro's "${trigger}" trigger: Kiro selects sessions only on SessionStart and SessionEnd hooks.`,
     );
