@@ -598,7 +598,7 @@ describe("Opencodev1Hooks", () => {
       );
     });
 
-    it("should escape ${} interpolation in commands", () => {
+    it("should embed ${} in commands as authored", () => {
       const config = {
         version: 1,
         hooks: {
@@ -620,9 +620,8 @@ describe("Opencodev1Hooks", () => {
       });
 
       const content = opencodeHooks.getFileContent();
-      // ${} should be escaped in the template literal
-      expect(content).toContain('"echo \\\\${HOME}"');
-      expect(content).not.toContain("echo ${HOME}");
+      // A plain string literal: `${}` needs no escaping, and the shell would see any
+      expect(content).toContain('command: "echo ${HOME}"');
     });
 
     it("should handle multiple handlers for the same event", () => {
@@ -929,7 +928,7 @@ describe("Opencodev1Hooks", () => {
       expect(content).toContain('new RegExp("\\\\bwrite\\\\b")');
     });
 
-    it("should escape backticks in commands", () => {
+    it("should embed backticks in commands as authored", () => {
       const config = {
         version: 1,
         hooks: {
@@ -951,8 +950,8 @@ describe("Opencodev1Hooks", () => {
       });
 
       const content = opencodeHooks.getFileContent();
-      // Backticks should be escaped in the template literal
-      expect(content).toContain('"echo \\\\`date\\\\`"');
+      // A plain string literal: backticks need no escaping, and the shell would see any
+      expect(content).toContain('command: "echo `date`"');
     });
   });
 
