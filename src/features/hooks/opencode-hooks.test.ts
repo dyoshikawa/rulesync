@@ -424,12 +424,12 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       expect(content).not.toContain("experimental.idle");
     });
 
-    it("escapes template literal syntax in commands", () => {
+    it("embeds a command with shell and template literal syntax as authored", () => {
       const content = generate({
         hooks: { stop: [{ command: "echo ${HOME} `date` \\n" }] },
       });
       expect(content).toContain(
-        'command: "echo \\\\${HOME} \\\\`date\\\\` \\\\\\\\n", input: __rulesyncStopInput(), seconds: 600',
+        'command: "echo ${HOME} `date` \\\\n", input: __rulesyncStopInput(), seconds: 600',
       );
       execFileSync("node", ["--input-type=module", "--check"], {
         input: content,
@@ -595,7 +595,7 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       });
       // The first reader consumes the payload; `$(...)` and later parts see its end.
       expect([byName.sub?.stdin, byName["post-b"]?.stdin]).toEqual(["", ""]);
-      expect(byName["post-b"]?.rest).toEqual(["visible-sub", "quote\\inner"]);
+      expect(byName["post-b"]?.rest).toEqual(["visible-sub", 'quote"inner']);
       expect(byName["post-fail"]?.rest).toEqual([]);
       expect(payloadOf(byName.stop)).toEqual({
         hook_event_name: "Stop",
@@ -961,6 +961,64 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       });
       expect(fallback.out).toEqual(viaExec.out);
       expect(payloadOf(fallback.records[0])).toMatchObject({ hook_event_name: "PostToolUse" });
+    }, 60_000);
+
+    it("passes a command with quotes, backslashes, backticks and variables to the shell as authored", async () => {
+      // One shell word a line, and what the hook receives for it.
+      const value = 'v "; $(echo no) `echo no` \\';
+      const words: [word: string, received: string][] = [
+        [String.raw`"say \"hi\""`, 'say "hi"'],
+        [String.raw`"quote\"inner"`, 'quote"inner'],
+        [String.raw`"back\\slash"`, "back\\slash"],
+        [String.raw`a\ b`, "a b"],
+        [String.raw`"\$RS_VALUE"`, "$RS_VALUE"],
+        ["'raw \\ ${X} `id`'", "raw \\ ${X} `id`"],
+        ['"\\`id\\`"', "`id`"],
+        ["`echo ticks`", "ticks"],
+        ["$(echo sub)", "sub"],
+        ["$RS_VALUE", value],
+        ['"$RS_VALUE"', value],
+      ];
+      const args = words.map(([word]) => word).join(" ");
+      const expected = words.map(([, received]) => received);
+      const hooks = {
+        preToolUse: [{ command: `node hook.cjs pre 0 ${args}` }],
+        stop: [{ command: `node hook.cjs stop 0 ${args}` }],
+      };
+      const setEnv = `process.env.RS_VALUE = ${JSON.stringify(value)};`;
+      const noBunCli = `process.execPath = ${JSON.stringify(process.execPath)};`;
+      const v1 = {
+        content: generateOpencodeStylePluginCode(
+          { version: 1, hooks },
+          OPENCODE_HOOK_EVENTS,
+          "opencodev1",
+          CANONICAL_TO_OPENCODE_EVENT_NAMES,
+        ),
+        prelude: `${setEnv} hooks = await mod.RulesyncHooksPlugin({ directory });`,
+        body: [
+          "await call(() => hooks['tool.execute.before']({ tool: 'bash', sessionID: 's1', callID: 'c1' }, { args: {} }));",
+          "await call(() => hooks.event({ event: { type: 'session.idle', properties: { sessionID: 's1' } } }));",
+        ].join("\n"),
+      };
+      const v2 = {
+        content: generate({ hooks }),
+        prelude: `${setEnv} await mod.default.setup(ctx);`,
+        body: [
+          "await call(() => hooks['tool:execute.before']({ tool: 'shell', sessionID: 's1', id: 'c1', input: {} }));",
+          "await call(() => hooks['session:experimental.idle']({ sessionID: 's1', background: [] }));",
+        ].join("\n"),
+      };
+      for (const run of [v1, v2]) {
+        // Through the Bun CLI (`stop` in V1 is in-process already), then all on Bun Shell.
+        for (const prelude of [run.prelude, `${noBunCli} ${run.prelude}`]) {
+          const { out, records } = await runUnderBun({ ...run, prelude });
+          expect(out).toEqual(["ok", "ok"]);
+          expect(records.map(({ name, rest }) => ({ name, rest }))).toEqual([
+            { name: "pre", rest: expected },
+            { name: "stop", rest: expected },
+          ]);
+        }
+      }
     }, 60_000);
 
     it("kills a command at its timeout and stops waiting for output pipes a leftover holds", async () => {
