@@ -1371,6 +1371,134 @@ describe("ClaudecodePermissions", () => {
       );
     });
 
+    it.each([false, true])(
+      "drops the managed-only and ~/.claude.json keys added up to v2.1.353 (global: %s)",
+      async (global) => {
+        const unhonored = {
+          allowMobileSimulatorToolsOutsideSandbox: "managed settings",
+          allowNestedModelAccessUnderForceLogin: "managed settings",
+          attributionProjectPolicy: "managed settings",
+          desktopMcpServersListScope: "managed settings",
+          disableDirectMcpSkills: "managed settings",
+          inferenceIdpOidc: "managed settings",
+          showNotificationPreviews: "~/.claude.json",
+        };
+        const mockLogger = createMockLogger();
+        const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: {},
+              claudecode: Object.fromEntries(Object.keys(unhonored).map((key) => [key, false])),
+            }),
+          }),
+          global,
+          logger: mockLogger,
+        });
+
+        const content = JSON.parse(instance.getFileContent());
+        for (const [key, source] of Object.entries(unhonored)) {
+          expect(content).not.toHaveProperty(key);
+          expect(mockLogger.warn).toHaveBeenCalledWith(
+            expect.stringContaining(`'${key}' is only honored in ${source}`),
+          );
+        }
+      },
+    );
+
+    it("writes sandbox.allowNewRepositories only under --global, with a trust warning", async () => {
+      const generate = async (global: boolean, value: boolean) => {
+        const mockLogger = createMockLogger();
+        const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: {},
+              claudecode: { sandbox: { allowNewRepositories: value } },
+            }),
+          }),
+          global,
+          logger: mockLogger,
+        });
+        return {
+          sandbox: JSON.parse(instance.getFileContent()).sandbox,
+          warnings: mockLogger.warn.mock.calls.map(([message]) => String(message)),
+        };
+      };
+
+      const project = await generate(false, true);
+      expect(project.sandbox).toBeUndefined();
+      expect(project.warnings).toEqual([
+        expect.stringContaining("'sandbox.allowNewRepositories' is only honored"),
+      ]);
+      const global = await generate(true, true);
+      expect(global.sandbox).toEqual({ allowNewRepositories: true });
+      expect(global.warnings).toEqual([
+        expect.stringContaining("'sandbox.allowNewRepositories' —"),
+      ]);
+      const off = await generate(true, false);
+      expect(off.sandbox).toEqual({ allowNewRepositories: false });
+      expect(off.warnings).toEqual([]);
+    });
+
+    it("skips MCP allow rules with a specifier and warns about deny and ask rules Claude Code skips", async () => {
+      const mockLogger = createMockLogger();
+      await ensureDir(join(testDir, ".claude"));
+      await writeFileContent(
+        join(testDir, ".claude", "settings.json"),
+        JSON.stringify({
+          permissions: { allow: ["mcp__github__create_pull_request(repo:acme*)"] },
+        }),
+      );
+      const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify({
+            permission: {
+              mcp__github__create_pull_request: {
+                "*": "allow",
+                "repo:acme*": "allow",
+                "repo:secret*": "deny",
+                "base:main": "ask",
+                acme: "deny",
+              },
+              mcp__github: { "*": "ask", "repo:x": "deny" },
+              "mcp__jira__*": { "*": "deny", "key:x": "ask" },
+            },
+          }),
+        }),
+        logger: mockLogger,
+      });
+
+      const { allow, ask, deny } = JSON.parse(instance.getFileContent()).permissions;
+      expect(allow).toEqual(["mcp__github__create_pull_request"]);
+      expect(ask.toSorted()).toEqual([
+        "mcp__github",
+        "mcp__github__create_pull_request(base:main)",
+        "mcp__jira__*(key:x)",
+      ]);
+      expect(deny.toSorted()).toEqual([
+        "mcp__github(repo:x)",
+        "mcp__github__create_pull_request(acme)",
+        "mcp__github__create_pull_request(repo:secret*)",
+        "mcp__jira__*",
+      ]);
+      const warnings = mockLogger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain(
+        "so 'mcp__github__create_pull_request(repo:acme*)' is not written",
+      );
+      expect(warnings[1]).toContain(
+        "'mcp__github__create_pull_request(acme)', 'mcp__github(repo:x)', 'mcp__jira__*(key:x)'",
+      );
+    });
+
     it("drops the managed-only and ~/.claude.json keys from the 2026-09 reference refresh in global mode", async () => {
       const mockLogger = createMockLogger();
       const warnSpy = vi.spyOn(mockLogger, "warn");
@@ -2575,6 +2703,9 @@ describe("ClaudecodePermissions", () => {
           OTEL_RESOURCE_INCLUDE_HOST: "1",
           // Code Mode ignores any project value, a `0` included.
           CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0",
+          CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS: "1",
+          CLAUDE_CODE_MCP_TOOL_DISCOVERY: "1",
+          CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR: "1",
           // Windows variable names are case-insensitive.
           systemdrive: "D:",
           "COMMONPROGRAMFILES(X86)": "D:\\Common Files",
@@ -2683,6 +2814,10 @@ describe("ClaudecodePermissions", () => {
               CLAUDE_CODE_STRICT_INLINE_SHELL_RM_PROMPT: "1",
               // cspell:disable-next-line
               CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK: "1",
+              CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: "1",
+              CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME: "1",
+              CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: "1",
+              CLAUDE_CODE_RESUME_HINT_COMMAND: "my-tool",
               MY_VAR: "1",
             }),
             global,
@@ -2694,7 +2829,7 @@ describe("ClaudecodePermissions", () => {
           expect(warnSpy).toHaveBeenCalledWith(
             expect.stringContaining(
               // cspell:disable-next-line
-              "'env.CLAUDE_CODE_REMOTE', 'env.CLAUDE_CODE_PROJECT_DIR_NAME', 'env.CLAUDE_CODE_WARN_DISK_FREE_GIB', 'env.CLAUDE_CODE_WARN_MEMORY_FREE_GIB', 'env.CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT', 'env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS', 'env.CLAUDE_CODE_STRICT_INLINE_SHELL_RM_PROMPT', 'env.CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK' in every settings file",
+              "'env.CLAUDE_CODE_REMOTE', 'env.CLAUDE_CODE_PROJECT_DIR_NAME', 'env.CLAUDE_CODE_WARN_DISK_FREE_GIB', 'env.CLAUDE_CODE_WARN_MEMORY_FREE_GIB', 'env.CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT', 'env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS', 'env.CLAUDE_CODE_STRICT_INLINE_SHELL_RM_PROMPT', 'env.CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK', 'env.CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP', 'env.CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME', 'env.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR', 'env.CLAUDE_CODE_RESUME_HINT_COMMAND' in every settings file",
             ),
           );
         },
