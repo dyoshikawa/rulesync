@@ -386,30 +386,41 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
  * nested shape the CLI stores. Only the keys the CLI config-dir reference and
  * changelog document are accepted: `enumeratePaths` (v1.0.108),
  * `seatbelt.extraMachLookups` (v1.0.115) and `network.extraCaCertificates`
- * (v1.0.117) come from the changelog. Managed-only keys
- * (`sandbox.failIfUnavailable`) are not modeled.
+ * (v1.0.117) come from the changelog, and `sandboxMcpServers`,
+ * `sandboxLspServers`, `allowDevToolAccess` and `addCurrentWorkingDirectory`
+ * are named in the managed `sandbox` row and set by users in `/sandbox`.
+ * Managed-only keys (`sandbox.failIfUnavailable`) are not modeled.
+ *
+ * The objects are loose: the CLI adds sandbox keys every few releases, and a
+ * strict object would fail the whole permissions file, for every target, on
+ * one of them. The generator does not write an unknown key and warns about it.
+ * `credentials` entries and `proxy` stay strict, since they name secrets.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
  */
-const CopilotcliSandboxSchema = v.strictObject({
+const CopilotcliSandboxSchema = v.looseObject({
   enabled: v.optional(v.boolean()),
   allowBypass: v.optional(v.boolean()),
+  sandboxMcpServers: v.optional(v.boolean()),
+  sandboxLspServers: v.optional(v.boolean()),
+  allowDevToolAccess: v.optional(v.boolean()),
+  addCurrentWorkingDirectory: v.optional(v.boolean()),
   auth: v.optional(
-    v.strictObject({
+    v.looseObject({
       git: v.optional(v.boolean()),
       gh: v.optional(v.boolean()),
     }),
   ),
   credentials: v.optional(
-    v.strictObject({
+    v.looseObject({
       envVars: v.optional(CopilotcliSandboxCredentialEnvVarsSchema),
     }),
   ),
   userPolicy: v.optional(
-    v.strictObject({
+    v.looseObject({
       network: v.optional(
-        v.strictObject({
+        v.looseObject({
           allowOutbound: v.optional(v.boolean()),
           allowLocalNetwork: v.optional(v.boolean()),
           proxy: v.optional(CopilotcliSandboxProxySchema),
@@ -419,7 +430,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       filesystem: v.optional(
-        v.strictObject({
+        v.looseObject({
           readonlyPaths: v.optional(v.array(v.string())),
           readwritePaths: v.optional(v.array(v.string())),
           deniedPaths: v.optional(v.array(v.string())),
@@ -427,7 +438,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       seatbelt: v.optional(
-        v.strictObject({
+        v.looseObject({
           keychainAccess: v.optional(v.boolean()),
           extraMachLookups: v.optional(v.array(v.string())),
         }),

@@ -35,6 +35,7 @@ import {
   isNonEmptyList,
   isNonEmptyMap,
   isNotFalse,
+  isNotTrue,
   readSandboxPath,
   type RestrictionLosingSandboxPath,
   type TrustAffectingSandboxPath,
@@ -112,6 +113,10 @@ const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
 const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: v.GenericSchema }[] = [
   { path: ["enabled"], schema: v.boolean() },
   { path: ["allowBypass"], schema: v.boolean() },
+  { path: ["sandboxMcpServers"], schema: v.boolean() },
+  { path: ["sandboxLspServers"], schema: v.boolean() },
+  { path: ["allowDevToolAccess"], schema: v.boolean() },
+  { path: ["addCurrentWorkingDirectory"], schema: v.boolean() },
   { path: ["auth", "git"], schema: v.boolean() },
   { path: ["auth", "gh"], schema: v.boolean() },
   { path: ["credentials", "envVars"], schema: CopilotcliSandboxCredentialEnvVarsSchema },
@@ -142,6 +147,27 @@ const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
   {
     path: ["allowBypass"],
     reason: "lets sandboxed commands ask to bypass the sandbox for specific operations",
+    widens: isNotFalse,
+  },
+  {
+    path: ["sandboxMcpServers"],
+    reason: "runs MCP servers outside the sandbox",
+    widens: isNotTrue,
+  },
+  {
+    path: ["sandboxLspServers"],
+    reason: "runs language servers outside the sandbox",
+    widens: isNotTrue,
+  },
+  {
+    path: ["allowDevToolAccess"],
+    reason:
+      "lets sandboxed commands read developer-tool configuration, registry tokens included, and write shared build caches",
+    widens: isNotFalse,
+  },
+  {
+    path: ["addCurrentWorkingDirectory"],
+    reason: "lets sandboxed commands read and modify the working directory and its `.git`",
     widens: isNotFalse,
   },
   {
@@ -343,6 +369,56 @@ function mergeSandbox({
     merged = setAtPath(merged, path, value);
   }
   return { merged, droppedProxyCredentials };
+}
+
+/**
+ * The authored `sandbox` keys that are neither a leaf in {@link SANDBOX_LEAVES}
+ * nor a container on the way to one, as paths under `sandbox`.
+ */
+function findUnknownSandboxPaths(
+  value: Record<string, unknown>,
+  parent: readonly string[] = [],
+): string[][] {
+  return Object.entries(value).flatMap(([key, child]) => {
+    const path = [...parent, key];
+    const known = SANDBOX_LEAVES.filter((leaf) =>
+      path.every((segment, index) => leaf.path[index] === segment),
+    );
+    if (known.length === 0) return [path];
+    const isLeaf = known.some((leaf) => leaf.path.length === path.length);
+    return isLeaf || !isPlainObject(child) ? [] : findUnknownSandboxPaths(child, path);
+  });
+}
+
+/**
+ * An unknown `copilotcli.sandbox` key is not written: whether it is a new CLI
+ * key or a misspelled one, its effect is unknown. The author may have meant it
+ * as a restriction, so the warning says that nothing enforces it. A value the
+ * file already holds is in effect and stays, so it is not reported.
+ */
+function warnOnUnknownSandboxKeys({
+  sandbox,
+  existing,
+  relativeFilePath,
+  logger,
+}: {
+  sandbox: CopilotcliSandbox;
+  existing: Record<string, unknown>;
+  relativeFilePath: string;
+  logger?: Logger;
+}): void {
+  const skipped = findUnknownSandboxPaths(sandbox).filter(
+    (path) =>
+      !isDeepStrictEqual(
+        readSandboxPath({ sandbox: existing, path }),
+        readSandboxPath({ sandbox, path }),
+      ),
+  );
+  if (skipped.length === 0) return;
+  const one = skipped.length === 1;
+  logger?.warn(
+    `Copilot CLI permissions: ${skipped.map((path) => JSON.stringify(["sandbox", ...path].join("."))).join(", ")} ${one ? "is" : "are"} not known to this Rulesync version, so ${one ? "it was" : "they were"} NOT written to ${relativeFilePath}. If ${one ? "it restricts" : "they restrict"} the sandbox, nothing enforces ${one ? "it" : "them"}. Check the spelling, or set ${one ? "it" : "them"} in ${relativeFilePath} by hand, where Rulesync keeps ${one ? "it" : "them"}.`,
+  );
 }
 
 /**
@@ -550,6 +626,7 @@ function buildSandboxPatch({
   }
   const existingSandboxValue = existingSettings()[SANDBOX_KEY];
   const existingSandbox = isPlainObject(existingSandboxValue) ? existingSandboxValue : {};
+  warnOnUnknownSandboxKeys({ sandbox, existing: existingSandbox, relativeFilePath, logger });
   const { merged: mergedSandbox, droppedProxyCredentials } = mergeSandbox({
     existing: existingSandbox,
     authored: sandbox,
@@ -598,6 +675,8 @@ function buildSandboxPatch({
     logger,
   });
   warnOnWildcardInjectHosts({ envVars, relativeFilePath, logger });
+  // Nothing but unknown keys was authored: do not add an empty block.
+  if (existingSandboxValue === undefined && Object.keys(mergedSandbox).length === 0) return {};
   return { [SANDBOX_KEY]: mergedSandbox };
 }
 

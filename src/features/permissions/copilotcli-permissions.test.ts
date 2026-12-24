@@ -664,13 +664,99 @@ describe("CopilotcliPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"copilotcli.sandbox"'));
     });
 
-    it("rejects an unknown sandbox key", () => {
-      expect(() =>
-        createRulesyncPermissionsFromJson({
-          permission: {},
-          copilotcli: { sandbox: { enable: true } },
-        }),
-      ).toThrow();
+    it("skips unknown sandbox keys at any depth with one warning and writes the others", async () => {
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        logger,
+        copilotcli: {
+          sandbox: {
+            enabled: true,
+            computerUseBypass: true,
+            userPolicy: {
+              filesystem: { deniedPath: [".env"], deniedPaths: ["secrets/"] },
+              newSection: { on: true },
+            },
+          },
+        },
+      });
+
+      expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({
+        enabled: true,
+        userPolicy: { filesystem: { deniedPaths: ["secrets/"] } },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain(
+        '"sandbox.computerUseBypass", "sandbox.userPolicy.filesystem.deniedPath", "sandbox.userPolicy.newSection" are not known',
+      );
+      expect(message).toContain("NOT written");
+      expect(message).toContain("nothing enforces them");
+    });
+
+    it("adds no sandbox block when only unknown keys are authored", async () => {
+      const logger = createMockLogger();
+
+      const permissions = await generate({ logger, copilotcli: { sandbox: { enable: true } } });
+
+      expect(JSON.parse(permissions.getFileContent())).not.toHaveProperty("sandbox");
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"sandbox.enable" is not'));
+    });
+
+    it("keeps an unknown sandbox key set by hand, quietly when it holds the authored value", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: { sandbox: { enabled: true, futureKey: { strict: true } } },
+      });
+      const same = createMockLogger();
+      const other = createMockLogger();
+
+      const permissions = await generate({
+        logger: same,
+        copilotcli: { sandbox: { futureKey: { strict: true } } },
+      });
+      await generate({ logger: other, copilotcli: { sandbox: { futureKey: { strict: false } } } });
+
+      expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({
+        enabled: true,
+        futureKey: { strict: true },
+      });
+      expect(same.warn).not.toHaveBeenCalled();
+      expect(other.warn).toHaveBeenCalledWith(expect.stringContaining('"sandbox.futureKey"'));
+    });
+
+    it("still rejects a known sandbox key of the wrong type and an unknown proxy key", () => {
+      for (const sandbox of [
+        { enabled: "true" },
+        { sandboxMcpServers: "no" },
+        { userPolicy: { network: { proxy: { url: "http://proxy.example", token: "x" } } } },
+      ]) {
+        expect(() =>
+          createRulesyncPermissionsFromJson({ permission: {}, copilotcli: { sandbox } }),
+        ).toThrow();
+      }
+    });
+
+    it.each([
+      ["sandboxMcpServers", false],
+      ["sandboxLspServers", false],
+      ["allowDevToolAccess", true],
+      ["addCurrentWorkingDirectory", true],
+    ])("writes sandbox.%s, warns only when it is %s, and imports it", async (key, widening) => {
+      for (const value of [true, false]) {
+        const logger = createMockLogger();
+        const permissions = await generate({ logger, copilotcli: { sandbox: { [key]: value } } });
+
+        expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({ [key]: value });
+        const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+        expect(warnings).toEqual(
+          value === widening ? [expect.stringContaining(`'sandbox.${key}' —`)] : [],
+        );
+        expect(JSON.parse(permissions.toRulesyncPermissions().getFileContent()).copilotcli).toEqual(
+          { sandbox: { [key]: value } },
+        );
+      }
     });
 
     it("writes disabledSkills at project scope and leaves a hand-written list alone when not authored", async () => {

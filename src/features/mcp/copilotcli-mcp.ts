@@ -309,10 +309,21 @@ function flattenOauthForCopilotcli({
 }
 
 /**
+ * How {@link COPILOTCLI_ONLY_FIELDS} names the nested `auth.redirectPath`. No
+ * server holds a key of this name: import and generate move the value between
+ * the namespaced key and the `auth` object themselves.
+ */
+const AUTH_REDIRECT_PATH_FIELD = "auth.redirectPath";
+
+const isNonBlankString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/**
  * Copilot CLI fields with no canonical counterpart: the OAuth fields of a
  * remote server, `oauthPublicClient` (`false` for a confidential client with a
- * stored secret) and `oauthGrantType` (`"authorization_code"` by default, or
- * `"client_credentials"` for the headless flow), and `oidc`, which turns on
+ * stored secret), `oauthGrantType` (`"authorization_code"` by default, or
+ * `"client_credentials"` for the headless flow) and `auth.redirectPath` (a
+ * custom OAuth callback path, v1.0.129), and `oidc`, which turns on
  * OIDC token injection. With `oidc: true` Copilot CLI sends the token as a
  * `Bearer` `Authorization` header to a remote server, and fills in any
  * `GITHUB_COPILOT_OIDC_MCP_TOKEN` / `GITHUB_COPILOT_OIDC_MCP_TOKEN_<SUFFIX>`
@@ -342,7 +353,14 @@ const COPILOTCLI_ONLY_FIELDS: readonly (ToolOnlyMcpKey & {
   {
     canonical: "copilotcliOauthGrantType",
     native: "oauthGrantType",
-    accepts: (value) => typeof value === "string" && value.trim() !== "",
+    accepts: isNonBlankString,
+    expected: "a non-blank string",
+    remoteOnly: true,
+  },
+  {
+    canonical: "copilotcliOauthRedirectPath",
+    native: AUTH_REDIRECT_PATH_FIELD,
+    accepts: isNonBlankString,
     expected: "a non-blank string",
     remoteOnly: true,
   },
@@ -573,9 +591,9 @@ export function dropOidcImportedFromOtherTools({
  * canonical `oauth` object, so they reach other tools on the next generate in
  * the shape those tools are translated from. A legacy nested `oauth` object
  * the file still carries is kept as the base, with the flat fields winning, as
- * Copilot CLI's own migration does. `auth` is removed once `redirectPort` was
- * its only key. The Copilot-only fields with no canonical counterpart
- * (`oauthPublicClient`, `oauthGrantType`, `oidc`) move to their namespaced keys
+ * Copilot CLI's own migration does. `auth` is removed once nothing else is
+ * left in it. The Copilot-only fields with no canonical counterpart
+ * (`oauthPublicClient`, `oauthGrantType`, `auth.redirectPath`, `oidc`) move to their namespaced keys
  * (see `COPILOTCLI_ONLY_FIELDS`), so they do not reach other tools. A value of
  * the wrong type keeps its Copilot CLI spelling, which `getMcpServers()` strips
  * as well, so it reaches no other tool either; the next generate reports it.
@@ -597,14 +615,19 @@ function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string
     result["oauthScopes"] = oauthScopes;
   }
 
-  if (isPlainObject(auth) && isValidPort(auth["redirectPort"])) {
-    oauth["callbackPort"] = auth["redirectPort"];
-    const { redirectPort: _redirectPort, ...otherAuth } = auth;
-    if (Object.keys(otherAuth).length > 0) {
-      result["auth"] = otherAuth;
-    }
-  } else if (auth !== undefined) {
-    result["auth"] = auth;
+  const otherAuth = isPlainObject(auth) ? { ...auth } : undefined;
+  if (isValidPort(otherAuth?.["redirectPort"])) {
+    oauth["callbackPort"] = otherAuth["redirectPort"];
+    delete otherAuth["redirectPort"];
+  }
+  if (isNonBlankString(otherAuth?.["redirectPath"])) {
+    result[AUTH_REDIRECT_PATH_FIELD] = otherAuth["redirectPath"];
+    delete otherAuth["redirectPath"];
+  }
+  if (otherAuth === undefined) {
+    if (auth !== undefined) result["auth"] = auth;
+  } else if (Object.keys(otherAuth).length > 0) {
+    result["auth"] = otherAuth;
   }
 
   if (Object.keys(oauth).length > 0) {
@@ -677,17 +700,22 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
         server: rest,
         remote: true,
       });
-      result[name] = {
-        ...flattenOauthForCopilotcli({
-          server: renameEnabledToolsToTools({
-            server: withoutCopilotcliOnly,
-            serverName: name,
-            logger,
-          }),
+      const { [AUTH_REDIRECT_PATH_FIELD]: redirectPath, ...flatFields } = copilotcliOnly;
+      const flattened = flattenOauthForCopilotcli({
+        server: renameEnabledToolsToTools({
+          server: withoutCopilotcliOnly,
           serverName: name,
           logger,
         }),
-        ...copilotcliOnly,
+        serverName: name,
+        logger,
+      });
+      result[name] = {
+        ...flattened,
+        ...(redirectPath !== undefined && {
+          auth: { ...(isPlainObject(flattened.auth) && flattened.auth), redirectPath },
+        }),
+        ...flatFields,
         type,
         url,
       };
