@@ -4787,20 +4787,63 @@ default_permissions = "rulesync"
         expect(table[key]).toBe("deny");
       });
 
-      it("writes no entry for an edit deny when nothing is writable", async () => {
+      it("writes an edit deny when nothing is writable, since a user-level profile may be", async () => {
         const { profile, warnings } = await generate({
           source: {
-            permission: { read: { "src/**": "allow" }, edit: { "/etc/**": "deny" } },
+            permission: {
+              read: { "src/**": "allow" },
+              edit: { "/data": "deny", "infra/**": "ask" },
+            },
             codexcli,
           },
         });
 
         expect(profile.filesystem).toEqual({
           ":minimal": "read",
+          "/data": "deny",
           glob_scan_max_depth: 8,
-          ":workspace_roots": { "src/**": "read" },
+          ":workspace_roots": { "src/**": "read", infra: "deny" },
         });
-        expect(warnings).toEqual([]);
+        expect(warnings.filter((line) => line.includes("no rule makes"))).toHaveLength(2);
+      });
+
+      it("names the user-level grants that Codex merges into the project profile", async () => {
+        const userDir = join(testDir, "home", ".codex");
+        await ensureDir(userDir);
+        await writeFileContent(
+          join(userDir, "config.toml"),
+          [
+            "[permissions.rulesync.filesystem]",
+            '":minimal" = "read"',
+            '"/data" = "write"',
+            '"/other" = "read"',
+            '"/denied" = "deny"',
+            '[permissions.rulesync.filesystem.":workspace_roots"]',
+            '"." = "write"',
+            '"infra" = "write"',
+            '"docs" = "deny"',
+          ].join("\n"),
+        );
+        const source: Source = {
+          permission: { edit: { "/data": "deny", "infra/**": "deny" } },
+          codexcli,
+        };
+        const isInherited = (line: string) => line.includes("~/.codex/config.toml grants");
+
+        const project = await generate({ source });
+        // What the two layers merge into: the project's denies win.
+        expect(project.profile.filesystem["/data"]).toBe("deny");
+        expect(project.profile.filesystem[":workspace_roots"].infra).toBe("deny");
+        const inherited = project.warnings.filter(isInherited);
+        expect(inherited).toHaveLength(1);
+        expect(inherited[0]).toContain(
+          'grants "/other" = "read", ":workspace_roots"."." = "write", and Codex',
+        );
+
+        const global = await generate({ source, global: true });
+        expect(global.warnings.filter(isInherited)).toHaveLength(0);
+        const based = await generate({ source: { permission: source.permission } });
+        expect(based.warnings.filter(isInherited)).toHaveLength(0);
       });
 
       it.each([
@@ -4884,6 +4927,43 @@ default_permissions = "rulesync"
         expect(json.permission.webfetch).toBeUndefined();
       });
 
+      it("keeps a deny beside enabled = false on import", async () => {
+        const source: Source = {
+          permission: { webfetch: { "evil.com": "deny", "github.com": "allow" } },
+          codexcli: { network_enabled: false },
+        };
+        const { fileContent } = await generate({ source });
+
+        expect(importFrom(fileContent).json.permission.webfetch).toEqual({ "evil.com": "deny" });
+      });
+
+      it.each([
+        [true, "it has no effect"],
+        [undefined, "unlisted domains are denied by default"],
+      ])("says what a dropped '*' deny means when set to %s", async (network_enabled, text) => {
+        const { warnings } = await generate({
+          source: { permission: { webfetch: { "*": "deny" } }, codexcli: { network_enabled } },
+        });
+
+        expect(warnings).toContainEqual(expect.stringContaining(text));
+      });
+
+      it.each([
+        [true, true],
+        [false, false],
+      ])("says how to close a preserved enabled = %s", async (enabled, saysHow) => {
+        const { profile, warnings } = await generate({
+          source: { permission: {} },
+          existing: `[permissions.rulesync]\nextends = ":workspace"\n[permissions.rulesync.network]\nenabled = ${enabled}\n`,
+        });
+
+        expect(profile.network).toEqual({ enabled });
+        const preserved = warnings.find((line) =>
+          line.includes('Preserving existing "network.enabled"'),
+        );
+        expect(preserved?.includes('set "codexcli.network_enabled" to false')).toBe(saysHow);
+      });
+
       it("round-trips beside deny-only domains", async () => {
         const source: Source = {
           permission: { webfetch: { "example.com": "deny" } },
@@ -4906,6 +4986,44 @@ default_permissions = "rulesync"
           expect(json.codexcli).toEqual({ base_permission_profile: ":workspace" });
         }
       });
+    });
+
+    it.each([":workspace", ":read-only"])(
+      "imports a directly selected %s as the baseline, not the profile left beside it",
+      (builtin) => {
+        const { json, warnings } = importFrom(
+          [
+            `default_permissions = "${builtin}"`,
+            "[permissions.rulesync.filesystem]",
+            '"/srv" = "read"',
+            "glob_scan_max_depth = 2",
+            "[permissions.rulesync.network]",
+            "enabled = true",
+          ].join("\n"),
+        );
+
+        expect(json.codexcli).toEqual({ base_permission_profile: builtin });
+        expect(warnings).toEqual([]);
+        expect(importFrom(`default_permissions = "${builtin}"\n`).json.codexcli).toEqual({
+          base_permission_profile: builtin,
+        });
+      },
+    );
+
+    it.each([
+      ['extends = ":workspace"', '"/srv/**/*.pem" = "deny"', true],
+      ['extends = ":workspace"', '":workspace_roots" = { "**/*.pem" = "deny" }', true],
+      ['description = "no base"', '":workspace_roots" = { "**/*.pem" = "deny" }', true],
+      // Generate writes no depth here, so nothing changes.
+      ['extends = ":read-only"', '"/srv/**/*.pem" = "deny"', false],
+      ['extends = ":workspace"', '"/srv" = "deny"', false],
+      ['extends = ":workspace"', '"/srv/**/*.pem" = "deny"\nglob_scan_max_depth = 20', false],
+    ])("warns on import when generate would cap a deny glob (%s, %s)", (head, entry, warns) => {
+      const { warnings } = importFrom(
+        `[permissions.rulesync]\n${head}\n[permissions.rulesync.filesystem]\n${entry}\n`,
+      );
+
+      expect(warnings.filter((line) => line.includes("at any depth"))).toHaveLength(warns ? 1 : 0);
     });
 
     it("warns that the options do nothing under :danger-full-access", async () => {
