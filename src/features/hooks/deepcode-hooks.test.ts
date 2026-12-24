@@ -110,6 +110,15 @@ describe("DeepcodeHooks", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it("should translate a comma list of names as alternatives", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash, Edit" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("bash|edit|apply_patch");
+  });
+
   it("should cover apply_patch for Edit, Write and MultiEdit, grouping it inside a regex", async () => {
     const { parsed } = await generate(testDir, {
       version: 1,

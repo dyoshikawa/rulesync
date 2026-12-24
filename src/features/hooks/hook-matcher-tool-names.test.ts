@@ -58,3 +58,14 @@ describe("capitalizedMatcherNames", () => {
     expect(capitalizedMatcherNames("run_command|mcp__srv__Bash|\\Bar|[A-Z]+")).toEqual([]);
   });
 });
+
+describe("normalizeExactNamesMatcher surroundings", () => {
+  it("should trim tabs and no-break spaces around a list of names", () => {
+    expect(normalizeExactNamesMatcher("\tEdit")).toBe("Edit");
+    expect(normalizeExactNamesMatcher("\u00a0Edit, Write\t")).toBe("Edit|Write");
+  });
+
+  it("should not let a trailing separator match every tool", () => {
+    expect(normalizeExactNamesMatcher("Edit|")).toBe("Edit");
+  });
+});

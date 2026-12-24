@@ -7,7 +7,11 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
-import { exactMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import {
+  exactMatcherNames,
+  normalizeExactNamesMatcher,
+  replaceMatcherNames,
+} from "./hook-matcher-tool-names.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
 import type { ToolHooksSettablePaths } from "./tool-hooks.js";
@@ -171,7 +175,8 @@ const CODEBUFF_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   matcherTranslation: {
     // Freebuff takes the Claude Code names as they are (and widens `Bash`,
     // `Edit` and `Write` to the related Freebuff tools), so generate keeps them.
-    toTool: ({ matcher }) => matcher,
+    // It splits on `|` only, so a comma list is rewritten with `|`.
+    toTool: ({ matcher }) => normalizeExactNamesMatcher(matcher),
     toCanonical: codebuffMatcherToCanonical,
   },
 };

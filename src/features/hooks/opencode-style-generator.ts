@@ -618,7 +618,8 @@ export type OpencodeMatcherTranslator = (matcher: string, eventName: string) => 
  * The plugins test the matcher unanchored, so a translated exact-names matcher
  * is anchored as `^(?:...)$` to keep Claude Code's exact-name semantics:
  * otherwise `write` would also match OpenCode's `todowrite`. Regex-style and
- * untranslated matchers are left as written.
+ * untranslated matchers are left as written, except that a comma list of exact
+ * names is written as `a|b`.
  */
 export function createOpencodeMatcherTranslator({
   toolNames,

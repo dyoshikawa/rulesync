@@ -14,7 +14,11 @@ import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
-import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import {
+  capitalizedMatcherNames,
+  normalizeExactNamesMatcher,
+  replaceMatcherNames,
+} from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
 import {
@@ -110,7 +114,10 @@ function canonicalToAntigravityMatcher({
   eventName: string;
   warn: (message: string) => void;
 }): string {
-  const translated = replaceMatcherNames(matcher, CANONICAL_TO_ANTIGRAVITY_TOOL_NAMES);
+  const translated = replaceMatcherNames(
+    normalizeExactNamesMatcher(matcher),
+    CANONICAL_TO_ANTIGRAVITY_TOOL_NAMES,
+  );
   // Antigravity reports lowercase tool names, so a capitalized name left over
   // (`Glob`, `WebFetch`) can never match.
   const unmatched = capitalizedMatcherNames(translated);

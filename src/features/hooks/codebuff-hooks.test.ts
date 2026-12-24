@@ -51,6 +51,15 @@ describe("CodebuffHooks", () => {
     vi.restoreAllMocks();
   });
 
+  it("should write a comma list of names with |, which Freebuff splits on", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Edit, Write" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("Edit|Write");
+  });
+
   it("writes ~/.agents/hooks.json and never deletes it", async () => {
     expect(CodebuffHooks.getSettablePaths({ global: true })).toEqual({
       relativeDirPath: ".agents",
