@@ -309,8 +309,14 @@ export class CodexcliPermissions extends ToolPermissions {
     });
 
     const permissionsTable = toMutableTable(existing.permissions);
-    const { profile: existingProfile, domainsHadUnknown: existingDomainsHadUnknown } =
+    const { profile: parsedExistingProfile, domainsHadUnknown: existingDomainsHadUnknown } =
       toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
+    const existingProfile = withoutInactiveNetworkSwitch({
+      existingProfile: parsedExistingProfile,
+      newProfile,
+      defaultPermissions: existing.default_permissions,
+      logger,
+    });
     warnAboutPreservedProfileState({
       existingProfile,
       newProfile,
@@ -1258,6 +1264,37 @@ function warnAboutPreservedProfileState({
       `Existing "network.domains" contained unrecognized values. These entries were skipped and will not be imported.`,
     );
   }
+}
+
+// The existing profile without an `enabled = true` that is not in force: when
+// `default_permissions` selects a built-in, the profile left beside it opens
+// nothing, but this generate selects it again, and preserving the switch would
+// open the network then.
+function withoutInactiveNetworkSwitch({
+  existingProfile,
+  newProfile,
+  defaultPermissions,
+  logger,
+}: {
+  existingProfile: CodexPermissionProfile | undefined;
+  newProfile: CodexPermissionProfile;
+  defaultPermissions: unknown;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): CodexPermissionProfile | undefined {
+  if (
+    existingProfile?.network?.enabled !== true ||
+    typeof defaultPermissions !== "string" ||
+    !CODEX_SELECTABLE_BASELINES.has(defaultPermissions)
+  ) {
+    return existingProfile;
+  }
+  if (newProfile.network?.enabled === undefined) {
+    logger?.warn(
+      `Not preserving "network.enabled = true" of the existing "${RULESYNC_PROFILE_NAME}" profile: default_permissions selected ${quoteValueForWarning(defaultPermissions)}, so it was not in force, and this generate selects the profile. Set "codexcli.network_enabled" to true to open the network.`,
+    );
+  }
+  const { enabled: _enabled, ...network } = existingProfile.network;
+  return { ...existingProfile, network };
 }
 
 // An allow domain in a profile's network table is the signature of
@@ -2328,26 +2365,38 @@ function isHomeLikePath(pattern: string): boolean {
 
 // Whether a path names a system temp directory or something in one.
 function isTempLikePath(pattern: string): boolean {
+  if (pattern === ":tmpdir" || pattern === ":slash_tmp") return true;
   return /^\/(?:private\/)?(?:tmp|var)(?:\/|$)/.test(pattern);
+}
+
+// Whether a path names the whole file system.
+function isFilesystemRoot(pattern: string): boolean {
+  const root = toSubtreePath(pattern);
+  return root === "/" || root === ":root";
 }
 
 /**
  * Whether a `"deny"` at `parent` would hide `path`. Paths of different kinds
  * cannot be compared exactly (Codex resolves `~` and the workspace on the
- * machine it runs on), so a home directory is taken to contain workspaces.
+ * machine it runs on), so a home or temp directory is taken to contain
+ * workspaces.
  */
 function mayLieBelow({ path, parent }: { path: string; parent: string }): boolean {
+  if (isFilesystemRoot(parent)) return true;
   const root = toSubtreePath(parent);
-  if (root === "/" || root === ":root") return true;
   if (path === CODEX_MINIMAL_KEY) {
     return CODEX_MINIMAL_LINUX_ROOTS.some(
       (systemRoot) => systemRoot === root || systemRoot.startsWith(`${root}/`),
     );
   }
   const [pathKind, parentKind] = [codexPathKind(path), codexPathKind(parent)];
-  if (pathKind === "special") return isTempLikePath(parent);
-  if (pathKind !== parentKind) {
-    return isHomeLikePath(parent) && (pathKind === "workspace" || isHomeLikePath(path));
+  if (pathKind !== parentKind || pathKind === "special") {
+    const mayHoldWorkspace = isHomeLikePath(parent) || isTempLikePath(parent);
+    return (
+      (mayHoldWorkspace && pathKind === "workspace") ||
+      (isHomeLikePath(parent) && isHomeLikePath(path)) ||
+      (isTempLikePath(parent) && isTempLikePath(path))
+    );
   }
   if (!hasUnsupportedCodexFilesystemGlob(parent)) {
     return findReadCoverage({ pattern: path, readRules: { [parent]: "deny" } }) === "restricted";
@@ -2363,12 +2412,15 @@ function mayLieBelow({ path, parent }: { path: string; parent: string }): boolea
  * Whether a write allow may open `target` for writing without a `"deny"`
  * there. Only a clear no is a no: the caller already knows that no rule covers
  * `target` in the form it is written, so what is left are globs, `.` / `..`
- * segments and paths of different kinds.
+ * segments and paths of different kinds. A special path (`:slash_tmp`,
+ * `:tmpdir`) is of a different kind than any other, since the workspace or the
+ * target may lie in it. Nothing reaches the file system root but a grant on it.
  */
 function mayReach({ grant, target }: { grant: string; target: string }): boolean {
+  if (isFilesystemRoot(target)) return false;
   if (hasUnsupportedCodexFilesystemGlob(target)) return true;
-  if (codexPathKind(grant) === "special") return isTempLikePath(target) || grant === ":root";
   return (
+    codexPathKind(grant) === "special" ||
     codexPathKind(grant) !== codexPathKind(target) ||
     hasDotPathSegment(grant) ||
     hasDotPathSegment(target)

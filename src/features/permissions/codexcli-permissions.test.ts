@@ -4775,7 +4775,6 @@ default_permissions = "rulesync"
       );
 
       it.each([
-        ["/**", "/"],
         ["**/*.lock", "**/*.lock"],
         ["**", "."],
       ])("denies %s as %s when a write allow may reach it", async (pattern, key) => {
@@ -4783,8 +4782,7 @@ default_permissions = "rulesync"
           source: { permission: { edit: { "src/**": "allow", [pattern]: "deny" } }, codexcli },
         });
 
-        const table = key === "/" ? profile.filesystem : profile.filesystem[":workspace_roots"];
-        expect(table[key]).toBe("deny");
+        expect(profile.filesystem[":workspace_roots"][key]).toBe("deny");
       });
 
       it("writes an edit deny when nothing is writable, since a user-level profile may be", async () => {
@@ -4868,6 +4866,84 @@ default_permissions = "rulesync"
           expect.stringMatching(/emitted as "deny".*this also hides "\/data\/sub\/\*\*"/),
         ]);
       });
+
+      // The workspace may lie in a temp directory (or `$TMPDIR` in it), so a
+      // write allow there may reach any path in the workspace.
+      it.each([
+        [":slash_tmp", "**", "."],
+        [":tmpdir", "**", "."],
+        [":slash_tmp", "infra/**", "infra"],
+        ["/tmp/**", "**", "."],
+        ["~/**", "**", "."],
+      ])(
+        "keeps the deny beside a write allow on %s, which may hold the workspace (deny on %s)",
+        async (grant, denied, key) => {
+          const read = denied === "**" ? "src/**" : "infra/docs/**";
+          const { profile, warnings } = await generate({
+            source: {
+              permission: {
+                read: { [read]: "allow" },
+                edit: { [grant]: "allow", [denied]: "deny" },
+              },
+              codexcli,
+            },
+          });
+
+          expect(profile.filesystem[grant]).toBe("write");
+          expect(profile.filesystem[":workspace_roots"]).toEqual({ [read]: "read", [key]: "deny" });
+          expect(warnings).toEqual([expect.stringContaining(`this also hides "${read}"`)]);
+        },
+      );
+
+      it.each([
+        ["/tmp/**", { "src/**": "allow" }, '"src/**"'],
+        [":slash_tmp", { "src/**": "allow" }, '"src/**"'],
+        [":tmpdir", { "/tmp/shared": "allow" }, '"/tmp/shared"'],
+        ["/tmp", { ":tmpdir": "allow" }, '":tmpdir"'],
+        [":slash_tmp", { ":tmpdir": "allow" }, '":tmpdir"'],
+      ])(
+        "leaves out an edit deny on the temp directory %s that may hide %o",
+        async (denied, read, hidden) => {
+          const { profile, warnings } = await generate({
+            source: { permission: { read, edit: { [denied]: "deny" } }, codexcli },
+          });
+
+          expect(profile.filesystem).not.toHaveProperty([denied]);
+          expect(warnings).toEqual([expect.stringContaining(`would also hide ${hidden}`)]);
+        },
+      );
+
+      it("keeps a deny on a temp directory that hides nothing", async () => {
+        const { profile } = await generate({
+          source: {
+            permission: {
+              read: { "/data/**": "allow", "~/x": "allow" },
+              edit: { ":slash_tmp": "deny" },
+            },
+            codexcli,
+          },
+        });
+
+        expect(profile.filesystem[":slash_tmp"]).toBe("deny");
+      });
+
+      // Every other write allow lies below the root, and a deny there would
+      // hide even the system paths of `:minimal`.
+      it.each(["/**", ":root"])(
+        "leaves out an edit deny on %s beside a write allow",
+        async (root) => {
+          const { profile, warnings } = await generate({
+            source: { permission: { edit: { [root]: "deny", "src/**": "allow" } }, codexcli },
+          });
+
+          expect(profile.filesystem).toEqual({
+            ":minimal": "read",
+            glob_scan_max_depth: 8,
+            ":workspace_roots": { "src/**": "write" },
+          });
+          expect(warnings).toEqual([expect.stringContaining('would also hide ":minimal"')]);
+        },
+      );
 
       it.each(["*", "**", "./**"])(
         "makes the workspace read-only for a read allow on it and an edit deny on %s",
@@ -5078,6 +5154,25 @@ default_permissions = "rulesync"
         );
         expect(preserved?.includes('set "codexcli.network_enabled" to false')).toBe(saysHow);
       });
+
+      it.each([":workspace", ":read-only", ":danger-full-access"])(
+        "does not open the network with the switch of a profile that %s left unused",
+        async (builtin) => {
+          const existing = `default_permissions = "${builtin}"\n[permissions.rulesync]\nextends = ":workspace"\n[permissions.rulesync.network]\nenabled = true\nmode = "limited"\n`;
+          const closed = await generate({ source: { permission: {} }, existing });
+
+          expect(closed.profile.network).toEqual({ mode: "limited" });
+          expect(closed.warnings).toContainEqual(
+            expect.stringContaining('Not preserving "network.enabled = true"'),
+          );
+          const opened = await generate({
+            source: { permission: {}, codexcli: { network_enabled: true } },
+            existing,
+          });
+          expect(opened.profile.network).toEqual({ enabled: true, mode: "limited" });
+          expect(opened.warnings.join()).not.toContain("Not preserving");
+        },
+      );
 
       it("round-trips beside deny-only domains", async () => {
         const source: Source = {
