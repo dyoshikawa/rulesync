@@ -113,13 +113,13 @@ describe("E2E: generate --strict", () => {
   it("should fail --strict for a misspelled feature or target", async () => {
     await writeSources();
 
-    const feature = await runGenerate(["--strict"], { targets: "*", features: "rulez" });
-    const target = await runGenerate(["--strict"], { targets: "claudcode", features: null });
+    const feature = await runGenerate(["--strict"], { targets: "*", features: "rule" });
+    const target = await runGenerate(["--strict"], { targets: "claude", features: null });
 
     expect(feature.code).toBe(1);
-    expect(feature.stderr).toContain("unknown feature(s) 'rulez'");
+    expect(feature.stderr).toContain("unknown feature(s) 'rule'");
     expect(target.code).toBe(1);
-    expect(target.stderr).toContain("target 'claudcode'");
+    expect(target.stderr).toContain("target 'claude'");
   });
 
   it("should list the skipped targets under --json, also for a packaging target with --global", async () => {

@@ -479,12 +479,12 @@ describe("generate", () => {
 
     it("should warn about a feature that does not exist", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
-      mockConfig.getUnknownFeatures.mockReturnValue(["rulez"]);
+      mockConfig.getUnknownFeatures.mockReturnValue(["rule"]);
 
       await generate({ logger, config: mockConfig as never });
 
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("Unknown feature 'rulez'. Valid features: rules,"),
+        expect.stringContaining("Unknown feature 'rule'. Valid features: rules,"),
       );
     });
 
@@ -3041,10 +3041,10 @@ describe("formatStrictFailure", () => {
   });
 
   it("should name unknown features", () => {
-    const message = formatStrictFailure({ skippedTargets: [], unknownFeatures: ["rulez"] });
+    const message = formatStrictFailure({ skippedTargets: [], unknownFeatures: ["rule"] });
 
     expect(message).toBe(
-      "Strict mode: unknown feature(s) 'rulez', for which nothing was generated.",
+      "Strict mode: unknown feature(s) 'rule', for which nothing was generated.",
     );
   });
 

@@ -95,7 +95,7 @@ describe("Config", () => {
     });
 
     it("should be true for a misspelled target even with the default features", () => {
-      const target = "claudcode" as unknown as ToolTarget;
+      const target = "claude" as unknown as ToolTarget;
       const config = createConfig({
         targets: [target],
         features: ["rules"],
@@ -108,14 +108,14 @@ describe("Config", () => {
 
   describe("getUnknownFeatures", () => {
     it("should list misspelled features once, in both forms of targets", () => {
-      const features = ["rules", "rulez"] as unknown as RulesyncFeatures;
+      const features = ["rules", "rule"] as unknown as RulesyncFeatures;
       const arrayForm = createConfig({ targets: ["agentsmd", "claudecode"], features });
       const objectForm = createConfig({
-        targets: { agentsmd: { rules: true, rulez: true, commandz: false } },
+        targets: { agentsmd: { rules: true, rule: true, command: false } },
       });
 
-      expect(arrayForm.getUnknownFeatures()).toEqual(["rulez"]);
-      expect(objectForm.getUnknownFeatures()).toEqual(["rulez"]);
+      expect(arrayForm.getUnknownFeatures()).toEqual(["rule"]);
+      expect(objectForm.getUnknownFeatures()).toEqual(["rule"]);
       expect(createConfig({ targets: ["agentsmd"], features: ["*"] }).getUnknownFeatures()).toEqual(
         [],
       );
