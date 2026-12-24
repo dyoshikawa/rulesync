@@ -34,7 +34,7 @@ import {
   sourceHasCredentials,
   stripSourceCredentials,
 } from "../source-credentials.js";
-import { findLockedCommitProblem } from "../source-lock-pin.js";
+import { findCommitHistoryProblem, findLockedCommitProblem } from "../source-lock-pin.js";
 import { parseSource } from "../source-parser.js";
 import {
   injectSourceMetadata,
@@ -199,7 +199,18 @@ export async function installGh(params: {
   };
 
   const results: SourceResult[] = frozen
-    ? await Promise.all(resolvedSources.map(runOne))
+    ? await Promise.all(
+        resolvedSources.map((rs) =>
+          runOne(rs).catch((error: unknown) => {
+            // GitHub's own error ("Not found") names no source.
+            if (!(error instanceof GitHubClientError)) throw error;
+            throw new Error(
+              `Failed to install gh source "${redactSourceForLog(rs.entry.source)}": ${formatError(error)}`,
+              { cause: error },
+            );
+          }),
+        ),
+      )
     : await Promise.all(
         resolvedSources.map(async (rs): Promise<SourceResult> => {
           try {
@@ -1088,7 +1099,7 @@ async function lockOnlyPinProblem(params: {
       (await client.getRefCommitSha({ owner, repo, ref: `heads/${ref}` })) ??
       (await client.getRefCommitSha({ owner, repo, ref: `tags/${ref}` }));
     // Without a branch or tag by that name, the default branch has to hold it.
-    const problem = await findLockedCommitProblem({
+    const problem = await findCommitHistoryProblem({
       client,
       owner,
       repo,

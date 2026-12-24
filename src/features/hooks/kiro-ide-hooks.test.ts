@@ -341,6 +341,7 @@ describe("KiroIdeHooks", () => {
       ),
       expect.stringMatching(/^Skipped hook 4 in .*expected object, received string/),
     ]);
+    expect(warnings[0]).toContain("The next generate for this target writes the file without it");
     expect(warnings.join()).not.toContain("SECRET");
   });
 

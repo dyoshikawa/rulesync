@@ -84,6 +84,11 @@ describe("baseUrlImportRefusal", () => {
     `{env:SCHEME}:///${credentials}@h.example.com/v1`,
     `\u00A0https:/${credentials}@h.example.com/v1`,
     `\uFEFF\u2003https:/${credentials}@h.example.com/v1`,
+    // A `:/` in the variable, before the one that starts the authority.
+    `{file:/run/scheme}://${credentials}@h.example.com/v1`,
+    `\${SCHEME:-/x:/y}://${credentials}@h.example.com/v1`,
+    `{file:C:\\x\\s}://${credentials}@h.example.com/v1`,
+    `x:/y//${credentials}@h.example.com/v1`,
   ])("refuses user information behind what a URL parser strips or a variable in %j", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
       reason: "with user information, which may hold a key",
@@ -105,6 +110,7 @@ describe("baseUrlImportRefusal", () => {
     "https://h.example.com/v1%\r\n3Bkey=LITERAL",
     // A parameter without a `?` before it, as written and encoded.
     "https://h.example.com/v1&api_key=LITERAL",
+    "https://h.example.com/v1&=LITERAL",
     "https://h.example.com/v1%26api_key%3DLITERAL",
     // Still encoded after every round the screen decodes.
     `https://h.example.com/v1%${"25".repeat(8)}3Fk=LITERAL`,

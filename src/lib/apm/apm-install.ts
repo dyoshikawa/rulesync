@@ -145,7 +145,18 @@ export async function installApm(params: {
   };
 
   const results: DepResult[] = frozen
-    ? await Promise.all(manifest.dependencies.map(runOne))
+    ? await Promise.all(
+        manifest.dependencies.map((dep) =>
+          runOne(dep).catch((error: unknown) => {
+            // GitHub's own error ("Not found") names no dependency.
+            if (!(error instanceof GitHubClientError)) throw error;
+            throw new Error(
+              `Failed to install apm dependency "${dep.gitUrl}": ${formatError(error)}`,
+              { cause: error },
+            );
+          }),
+        ),
+      )
     : await Promise.all(
         manifest.dependencies.map(async (dep): Promise<DepResult> => {
           try {

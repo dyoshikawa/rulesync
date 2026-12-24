@@ -1113,6 +1113,35 @@ dependencies:
     expect(String(error)).not.toContain("--update");
   });
 
+  it("names the dependency of a GitHub error under --frozen", async () => {
+    await writeManifest("dependencies:\n  apm:\n    - acme/security\n");
+    mockClientInstance.listDirectory.mockResolvedValue([]);
+    await installApm({ projectRoot: testDir, logger });
+    const { GitHubClientError } = await import("../github-client.js");
+    mockClientInstance.getDefaultBranch.mockRejectedValue(new GitHubClientError("Not found", 404));
+
+    await expect(
+      installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
+    ).rejects.toThrow(/^Failed to install apm dependency ".*acme\/security.*": .*Not found$/);
+  });
+
+  it("requires the locked commit to be the one the manifest declares", async () => {
+    await writeManifest(`dependencies:\n  apm:\n    - acme/security#${VALID_SHA}\n`);
+    mockClientInstance.listDirectory.mockResolvedValue([]);
+    await installApm({ projectRoot: testDir, logger });
+    const lockPath = getApmLockPath(testDir);
+    const lock = await readFileContent(lockPath);
+    await writeFileContent(
+      lockPath,
+      lock.replace(/resolved_commit: .*/, `resolved_commit: ${SECOND_SHA}`),
+    );
+
+    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    await expect(
+      installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
+    ).rejects.toThrow(`but the source declares the commit ${VALID_SHA}`);
+  });
+
   it("--frozen refuses a locked default branch that is no longer the default branch", async () => {
     await writeManifest(
       `dependencies:

@@ -2,6 +2,8 @@ import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { GitHubClient } from "./github-client.js";
 
+const FULL_COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
+
 /** Why the repository does not confirm a commit read from a lockfile. */
 export type LockedCommitProblem = { detail: string; cause?: unknown };
 
@@ -17,10 +19,38 @@ function meansUnknownCommit(error: unknown): boolean {
   );
 }
 
+type LockedCommitQuestion = {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  commit: string;
+  ref: string;
+  /** Names the pin in an error (`rulesync.lock pins <source> to`). */
+  pin: string;
+};
+
+/**
+ * Why `commit`, read from a lockfile, is not one that `ref`, the ref a source is
+ * installed at, stands for, or `undefined` when it is: the very commit when
+ * `ref` is a full commit SHA, and otherwise what `ref` points to or one of its
+ * ancestors (see {@link findCommitHistoryProblem}). Shared by every install mode
+ * that downloads through the GitHub API.
+ */
+export async function findLockedCommitProblem(
+  question: LockedCommitQuestion,
+): Promise<LockedCommitProblem | undefined> {
+  const { commit, ref } = question;
+  if (FULL_COMMIT_SHA_PATTERN.test(ref)) {
+    return ref.toLowerCase() === commit.toLowerCase()
+      ? undefined
+      : { detail: `the source declares the commit ${ref}` };
+  }
+  return await findCommitHistoryProblem(question);
+}
+
 /**
  * Why `commit`, read from a lockfile, is not `ref` or one of its ancestors in
- * the repository, or `undefined` when it is. Shared by every install mode that
- * downloads through the GitHub API.
+ * the repository, or `undefined` when it is.
  *
  * `ref` has to come from the manifest or the repository, never from the lock
  * alone, which is as easy to edit as the commit it pins. GitHub serves the
@@ -30,23 +60,15 @@ function meansUnknownCommit(error: unknown): boolean {
  *
  * Throws when GitHub did not answer the question (a rate limit, the network):
  * that says nothing about the lock, so the error does not point to `--update`.
- * `pin` names the pin in it (`rulesync.lock pins <source> to`).
  */
-export async function findLockedCommitProblem({
+export async function findCommitHistoryProblem({
   client,
   owner,
   repo,
   commit,
   ref,
   pin,
-}: {
-  client: GitHubClient;
-  owner: string;
-  repo: string;
-  commit: string;
-  ref: string;
-  pin: string;
-}): Promise<LockedCommitProblem | undefined> {
+}: LockedCommitQuestion): Promise<LockedCommitProblem | undefined> {
   let status: string;
   try {
     // The ref is the base and the locked commit the head: GitHub lists the

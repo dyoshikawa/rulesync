@@ -46,7 +46,7 @@ export type ToolEnvReference = { pattern: RegExp; form: string };
 // The characters that end a path and start a query string, a fragment or
 // path parameters (`;api_key=…`, which some servers split off), and a
 // parameter added with `&` to a URL that has no `?` (`…/v1&api_key=…`).
-const PATH_DELIMITER_PATTERN = /[?#;]|&[^/&=]+=/;
+const PATH_DELIMITER_PATTERN = /[?#;]|&[^/&=]*=/;
 
 // How a URL's authority starts: a scheme followed by `//`, or by `\\` (which
 // URL parsers read as `//` for http and https), or `//` alone (a
@@ -62,13 +62,17 @@ const AUTHORITY_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]{2}([^/?#]*)/;
 // information and a host.
 const LEADING_SEGMENT_PATTERN = /^[^/?#]*/;
 
-// What follows the first `//`, `\\`, `:/` or `:\` before the query string or
-// fragment, up to the next `/`, `?` or `#`: the authority of a URL whose scheme
-// is written as a variable (`${SCHEME}://`, `{env:SCHEME}://`, `http${S}://`) or
-// has something in front of it (a no-break space, which some tools trim),
-// which `AUTHORITY_PATTERN` does not take for a scheme. URL parsers read one
-// slash after an http scheme, or three, as two.
-const UNANCHORED_AUTHORITY_PATTERN = /^[^?#]*?(?::[/\\]|[/\\]{2})[/\\]*([^/?#]*)/;
+// What follows the first `//` or `\\`, and the first `:/` or `:\`, before the
+// query string or fragment, up to the next `/`, `?` or `#`: the authority of a
+// URL whose scheme is written as a variable (`${SCHEME}://`, `{env:SCHEME}://`,
+// `http${S}://`) or has something in front of it (a no-break space, which some
+// tools trim), which `AUTHORITY_PATTERN` does not take for a scheme. URL parsers
+// read one slash after an http scheme, or three, as two. Each is looked for on
+// its own, since the variable can hold the other (`{file:/run/scheme}://…`).
+const UNANCHORED_AUTHORITY_PATTERNS = [
+  /^[^?#]*?[/\\]{2}[/\\]*([^/?#]*)/,
+  /^[^?#]*?:[/\\]+([^/?#]*)/,
+];
 
 const URL_TAB_OR_NEWLINE_PATTERN = /[\t\n\r]/g;
 
@@ -126,7 +130,7 @@ export const describeUrlRest = (rest: string): string =>
  * Whether a URL holds user information: an `@` (or its fullwidth or small
  * form), as written or percent-encoded once or more, in what may be read as
  * its authority (see `AUTHORITY_PATTERN`, `LEADING_SEGMENT_PATTERN` and
- * `UNANCHORED_AUTHORITY_PATTERN`), or a user name or password as parsed. The
+ * `UNANCHORED_AUTHORITY_PATTERNS`), or a user name or password as parsed. The
  * URL is screened as a URL parser reads it, without the characters it strips
  * (`https:/<TAB>/DOMAIN\user:pass@host` is `https://DOMAIN\user:pass@host`).
  */
@@ -134,7 +138,7 @@ function hasUserInfo(url: string): boolean {
   const stripped = stripUrlParserIgnoredCharacters(url);
   const authorities = [
     AUTHORITY_PATTERN.exec(stripped)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(stripped)?.[0] ?? "",
-    UNANCHORED_AUTHORITY_PATTERN.exec(stripped)?.[1] ?? "",
+    ...UNANCHORED_AUTHORITY_PATTERNS.map((pattern) => pattern.exec(stripped)?.[1] ?? ""),
   ];
   for (const authority of authorities) {
     const decoded = decodeRepeatedly(authority);

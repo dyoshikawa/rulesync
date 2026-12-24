@@ -4859,6 +4859,8 @@ describe("resolveAndFetchSources", () => {
       { ref: "beta", locked: { requestedVersion: "beta", resolvedVersion: "1.1.0-beta.1" } },
       { ref: "1.0.0", locked: { requestedVersion: "1.0.0", resolvedVersion: "1.0.0" } },
       { ref: undefined, locked: { resolvedVersion: "1.0.0" } },
+      { ref: "v1.0.0", locked: { requestedVersion: "v1.0.0", resolvedVersion: "1.0.0" } },
+      { ref: "1.0.0", locked: { requestedVersion: "=1.0.0", resolvedVersion: "1.0.0" } },
     ])(
       "keeps reusing a lock written for the declared ref $ref under --frozen ($locked.resolvedVersion)",
       async ({ ref, locked }) => {

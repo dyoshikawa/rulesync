@@ -148,8 +148,11 @@ const EXACT_NPM_VERSION_PATTERN =
  * exact version comes back the way a registry spells it (`v1.2.3` is `1.2.3`).
  */
 export function getDeclaredNpmVersion(sourceEntry: SourceEntry): string {
-  const declared = sourceEntry.ref ?? "latest";
-  return EXACT_NPM_VERSION_PATTERN.exec(declared)?.[1] ?? declared;
+  return normalizeNpmVersion(sourceEntry.ref ?? "latest");
+}
+
+function normalizeNpmVersion(version: string): string {
+  return EXACT_NPM_VERSION_PATTERN.exec(version)?.[1] ?? version;
 }
 
 /**
@@ -167,7 +170,10 @@ export function npmLockedVersionMatchesDeclared(params: {
   declaredVersion: string;
 }): boolean {
   const { locked, declaredVersion } = params;
-  if (locked.requestedVersion !== undefined && locked.requestedVersion !== declaredVersion) {
+  if (
+    locked.requestedVersion !== undefined &&
+    normalizeNpmVersion(locked.requestedVersion) !== declaredVersion
+  ) {
     return false;
   }
   return (

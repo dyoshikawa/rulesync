@@ -282,7 +282,7 @@ function parseKiroIdeHookEntries({
     if (parsed.success) return [parsed.data];
     const name = isRecord(entry) && typeof entry.name === "string" ? entry.name : undefined;
     logger?.warn(
-      `Skipped ${name === undefined ? `hook ${index + 1}` : `the hook ${quoteValueForWarning(name)}`} in ${filePath}, which Rulesync cannot import: ${parsed.error.message}.`,
+      `Skipped ${name === undefined ? `hook ${index + 1}` : `the hook ${quoteValueForWarning(name)}`} in ${filePath}, which Rulesync cannot import: ${parsed.error.message}. The next generate for this target writes the file without it: to keep it, put a command over several lines into a script and call that, or fix the value, and import again.`,
     );
     return [];
   });

@@ -104,9 +104,6 @@ type NameClaim = {
  */
 const ANY_NAME = Symbol("any name");
 
-/** A declared ref that names a commit rather than a branch or tag. */
-const FULL_COMMIT_SHA_PATTERN = /^[0-9a-fA-F]{40}$/;
-
 type ClaimedNames = string[] | typeof ANY_NAME;
 
 /** The names earlier sources are expected to take, `names` being those known by name. */
@@ -688,12 +685,6 @@ async function assertLockedGithubCommitInHistory(params: {
       `${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${sourceKey} to ${lockedSha}, but ${pin.detail}. Run 'rulesync install --update' to re-resolve it.`,
       pin.cause === undefined ? undefined : { cause: pin.cause },
     );
-  if (parsed.ref !== undefined && FULL_COMMIT_SHA_PATTERN.test(parsed.ref)) {
-    if (parsed.ref.toLowerCase() !== lockedSha.toLowerCase()) {
-      throw pinError({ detail: `the source declares the commit ${parsed.ref}` });
-    }
-    return parsed.ref;
-  }
   const historyRef = parsed.ref ?? (await client.getDefaultBranch(parsed.owner, parsed.repo));
   const problem = await findLockedCommitProblem({
     client,

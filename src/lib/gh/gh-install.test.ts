@@ -573,6 +573,41 @@ describe("installGh", () => {
     },
   );
 
+  it("names the source of a GitHub error under --frozen, without pointing to --update", async () => {
+    setupSingleSkill("s");
+    const sources = [source({ source: "owner/repo" })];
+    await installGh({ projectRoot: testDir, sources, logger });
+    const { GitHubClientError } = await import("../github-client.js");
+    mockClientInstance.getDefaultBranch.mockRejectedValue(new GitHubClientError("Not found", 404));
+
+    const error: unknown = await installGh({
+      projectRoot: testDir,
+      sources,
+      options: { frozen: true },
+      logger,
+    }).catch((caught: unknown) => caught);
+    expect(String(error)).toMatch(/Failed to install gh source "owner\/repo": .*Not found$/);
+  });
+
+  it("requires the locked commit to be the one a source declares", async () => {
+    setupSingleSkill("s");
+    const sources = [source({ source: "owner/repo", ref: VALID_SHA })];
+    await installGh({ projectRoot: testDir, sources, logger });
+    // An ancestor of the declared commit, for all GitHub would say.
+    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    await installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger });
+
+    const lock = await readGhLock(testDir);
+    if (!lock?.installations[0]) throw new Error("expected a lock entry");
+    lock.installations[0].resolved_commit = SECOND_SHA;
+    await writeGhLock({ projectRoot: testDir, lock });
+
+    await expect(
+      installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger }),
+    ).rejects.toThrow(`to ${SECOND_SHA} (ref ${VALID_SHA}), but the source declares the commit`);
+    expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+  });
+
   it("refuses a locked commit that a rewound ref no longer contains", async () => {
     setupSingleSkill("s");
     await installGh({ projectRoot: testDir, sources: [source({ source: "owner/repo" })], logger });
