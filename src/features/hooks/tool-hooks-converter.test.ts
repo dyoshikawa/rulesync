@@ -1080,7 +1080,7 @@ describe("eventHookTypes (per-event hook types)", () => {
 
     expect(emitted).not.toHaveProperty("Notification");
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Skipping a "Notification" prompt hook'),
+      expect.stringContaining('Skipping a "notification" prompt hook'),
     );
   });
 
@@ -1329,5 +1329,82 @@ describe("toolHooksToCanonical with a matcher that is not a string", () => {
       { type: "command", command: "none.sh" },
     ]);
     expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("canonicalToToolHooks with override keys", () => {
+  const CONFIG: ToolHooksConverterConfig = {
+    supportedEvents: ["preToolUse", "stop"],
+    canonicalToToolEventNames: { preToolUse: "PreToolUse", stop: "Stop" },
+    toolToCanonicalEventNames: { PreToolUse: "preToolUse", Stop: "stop", OldStop: "stop" },
+    projectDirVar: "",
+    supportedHookTypes: new Set(["command", "prompt"]),
+    noMatcherEvents: new Set(["stop"]),
+    booleanPassthroughFields: [
+      { canonical: "failClosed", tool: "failClosed", events: new Set(["preToolUse"]) },
+    ],
+  };
+  const emit = (toolOverrideHooks: HooksConfig["hooks"]) => {
+    const logger = createMockLogger();
+    const hooks = canonicalToToolHooks({
+      config: { version: 1, hooks: { preToolUse: [{ command: "shared.sh" }] } },
+      toolOverrideHooks,
+      converterConfig: CONFIG,
+      logger,
+    });
+    return { hooks, warnings: logger.warn.mock.calls.map(([message]) => String(message)) };
+  };
+
+  it("reads a native key as its canonical event, keeping the event's fields and matcher rules", () => {
+    const { hooks, warnings } = emit({
+      PreToolUse: [{ command: "native.sh", failClosed: true }],
+      Stop: [{ command: "stop.sh", matcher: "x" }],
+    });
+
+    expect(hooks).toEqual({
+      PreToolUse: [{ hooks: [{ type: "command", command: "native.sh", failClosed: true }] }],
+      Stop: [{ hooks: [{ type: "command", command: "stop.sh" }] }],
+    });
+    expect(warnings).toEqual([expect.stringContaining('matcher "x" on "stop" hook')]);
+  });
+
+  it.each([
+    { order: "canonical key first", keys: ["preToolUse", "PreToolUse"] },
+    { order: "native key first", keys: ["PreToolUse", "preToolUse"] },
+  ])("merges both spellings of an event with a warning ($order)", ({ keys }) => {
+    const { hooks, warnings } = emit(
+      Object.fromEntries(keys.map((key) => [key, [{ command: `${key}.sh` }]])),
+    );
+
+    expect(hooks.PreToolUse).toEqual([
+      {
+        hooks: [
+          { type: "command", command: "preToolUse.sh" },
+          { type: "command", command: "PreToolUse.sh" },
+        ],
+      },
+    ]);
+    expect(warnings).toEqual([expect.stringContaining('holds both "preToolUse" and "PreToolUse"')]);
+  });
+
+  it("writes other native keys as they are and drops a canonical name the tool does not have", () => {
+    const { hooks } = emit({
+      OldStop: [{ command: "old.sh" }],
+      FutureEvent: [{ command: "future.sh" }],
+      queryEnd: [{ command: "never.sh" }],
+    });
+
+    expect(Object.keys(hooks)).toEqual(["PreToolUse", "OldStop", "FutureEvent"]);
+  });
+
+  it("writes no command on a prompt hook and skips one without a prompt", () => {
+    const { hooks, warnings } = emit({
+      stop: [{ type: "prompt", prompt: "Done?", command: "stray.sh" }, { type: "prompt" }],
+    });
+
+    expect(hooks.Stop).toEqual([{ hooks: [{ type: "prompt", prompt: "Done?" }] }]);
+    expect(warnings).toEqual([
+      expect.stringContaining('Skipping a "stop" prompt hook with no "prompt"'),
+    ]);
   });
 });
