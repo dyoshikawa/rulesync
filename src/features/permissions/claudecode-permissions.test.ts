@@ -1466,6 +1466,7 @@ describe("ClaudecodePermissions", () => {
                 "repo:acme*": "allow",
                 "repo:secret*": "deny",
                 "base:main": "ask",
+                "repo : other": "deny",
                 acme: "deny",
               },
               mcp__github: { "*": "ask", "repo:x": "deny" },
@@ -1486,14 +1487,16 @@ describe("ClaudecodePermissions", () => {
       expect(deny.toSorted()).toEqual([
         "mcp__github(repo:x)",
         "mcp__github__create_pull_request(acme)",
+        "mcp__github__create_pull_request(repo : other)",
         "mcp__github__create_pull_request(repo:secret*)",
         "mcp__jira__*",
       ]);
       const warnings = mockLogger.warn.mock.calls.map(([message]) => String(message));
       expect(warnings).toHaveLength(2);
       expect(warnings[0]).toContain(
-        "so 'mcp__github__create_pull_request(repo:acme*)' is not written",
+        "so 'mcp__github__create_pull_request(repo:acme*)' is not written: without the rule, Claude Code keeps prompting for the tool.",
       );
+      expect(warnings[0]).toContain("which approves every other value too");
       expect(warnings[1]).toContain(
         "'mcp__github__create_pull_request(acme)', 'mcp__github(repo:x)', 'mcp__jira__*(key:x)'",
       );
@@ -2706,6 +2709,9 @@ describe("ClaudecodePermissions", () => {
           CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS: "1",
           CLAUDE_CODE_MCP_TOOL_DISCOVERY: "1",
           CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR: "1",
+          CLAUDE_CODE_DISABLE_EARLY_KEY_GUARD: "1",
+          CLAUDE_CODE_DISABLE_PROXY_SCHEME_REPAIR: "1",
+          CLAUDE_CODE_DISABLE_RESPONSE_COMPRESSION: "1",
           // Windows variable names are case-insensitive.
           systemdrive: "D:",
           "COMMONPROGRAMFILES(X86)": "D:\\Common Files",

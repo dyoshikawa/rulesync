@@ -1893,7 +1893,8 @@ function warnColonStarPatterns({
  * Whether Claude Code skips an MCP rule when it loads the settings file. It
  * loads no allow rule with a specifier, and a deny or ask rule with one has to
  * name one tool, not a whole server or a `*` pattern, and one parameter
- * (`mcp__github__create_pull_request(repo:acme*)`, v2.1.352+).
+ * (`mcp__github__create_pull_request(repo:acme*)`, v2.1.352+). Claude Code
+ * ignores whitespace around the colon.
  * @see https://code.claude.com/docs/en/permissions#match-a-parameter-on-an-mcp-tool
  */
 function isSkippedMcpRule({
@@ -1907,7 +1908,9 @@ function isSkippedMcpRule({
 }): boolean {
   if (!toolName.startsWith("mcp__") || pattern === "*") return false;
   return (
-    action === "allow" || !/^mcp__[^*]+?__[^*]+$/.test(toolName) || !/^[^:\s]+:./.test(pattern)
+    action === "allow" ||
+    !/^mcp__[^*]+?__[^*]+$/.test(toolName) ||
+    !/^\s*[^:\s]+\s*:\s*\S/.test(pattern)
   );
 }
 
@@ -1931,7 +1934,7 @@ function warnSkippedMcpRules({
     entries.map((entry) => `'${displayKey(entry)}'`).join(", ");
   if (allows.length > 0) {
     logger?.warn(
-      `Claude Code permissions: Claude Code skips an MCP allow rule with parentheses, so ${quote(allows)} ${allows.length === 1 ? "is" : "are"} not written. Allow the whole tool with the pattern '*', and add 'deny' or 'ask' rules for the parameter values to hold back.`,
+      `Claude Code permissions: Claude Code skips an MCP allow rule with parentheses, so ${quote(allows)} ${allows.length === 1 ? "is" : "are"} not written: without the rule, Claude Code keeps prompting for the tool. To stop the prompts, you can allow the tool with the pattern '*', which approves every other value too, so add 'deny' or 'ask' rules for the values to hold back.`,
     );
   }
   if (restrictions.length > 0) {
