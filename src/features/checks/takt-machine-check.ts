@@ -181,6 +181,7 @@ const TaktMachineCheckDefinitionSchema = v.object({
     timeout_ms: v.optional(
       v.pipe(v.number(), v.safeInteger(), v.gtValue(0), v.maxValue(TAKT_MAX_TIMEOUT_MS)),
     ),
+    quint_replay: v.optional(v.boolean()),
   }),
   applicability: TaktMachineCheckApplicabilitySchema,
   defaults: v.object({

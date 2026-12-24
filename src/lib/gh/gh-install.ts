@@ -27,7 +27,12 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
-import { isGitHubNotFoundError, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
+import {
+  getListedFileContent,
+  isGitHubNotFoundError,
+  listDirectoryRecursive,
+  withSemaphore,
+} from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
 import {
   redactSourceForLog,
@@ -1802,7 +1807,7 @@ async function buildSkillDeployment(params: {
     checkPathTraversal({ relativePath: withinInstallDir, intendedRootDir: installAbs });
 
     let content = await withSemaphore(semaphore, () =>
-      client.getFileContent(owner, repo, file.path, resolvedSha),
+      getListedFileContent({ client, owner, repo, file, ref: resolvedSha }),
     );
     const byteLength = Buffer.byteLength(content, "utf8");
     if (byteLength > MAX_FILE_SIZE) {

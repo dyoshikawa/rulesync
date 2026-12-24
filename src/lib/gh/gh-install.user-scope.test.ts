@@ -138,7 +138,7 @@ describe("installGh — user scope", () => {
             // values; honor any name shaped like a relative path here.
             path: f.name.includes("..") ? f.name : `skills/${skillName}/${f.name}`,
             type: "file",
-            size: f.size ?? 10,
+            size: f.size ?? 1,
           }));
         }
         throw makeNotFound();
@@ -146,7 +146,7 @@ describe("installGh — user scope", () => {
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
       p === `skills/${skillName}/SKILL.md`
-        ? { name: "SKILL.md", path: p, type: "file", size: 10 }
+        ? { name: "SKILL.md", path: p, type: "file", size: 1 }
         : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
@@ -189,14 +189,14 @@ describe("installGh — user scope", () => {
           name,
           path: `${p}/${name}`,
           type,
-          size: type === "dir" ? 0 : 10,
+          size: type === "dir" ? 0 : 1,
         }));
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) => {
       const { files, rest } = locate(p);
       return rest === "SKILL.md" && files?.[rest] !== undefined
-        ? { name: rest, path: p, type: "file", size: 10 }
+        ? { name: rest, path: p, type: "file", size: 1 }
         : null;
     });
     mockClientInstance.getFileContent.mockImplementation(
@@ -333,16 +333,16 @@ describe("installGh — user scope", () => {
         }
         if (p === "skills/evil") {
           return [
-            { name: "SKILL.md", path: "skills/evil/SKILL.md", type: "file", size: 10 },
+            { name: "SKILL.md", path: "skills/evil/SKILL.md", type: "file", size: 1 },
             // Attacker-controlled path: would resolve to <home>/escape.md.
-            { name: "escape.md", path: "../../../../escape.md", type: "file", size: 10 },
+            { name: "escape.md", path: "../../../../escape.md", type: "file", size: 1 },
           ];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/evil/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/evil/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockResolvedValue("payload\n");
 
@@ -372,15 +372,15 @@ describe("installGh — user scope", () => {
         }
         if (p === "skills/s") {
           return [
-            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 },
-            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 10 },
+            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 },
+            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 1 },
           ];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `content of ${p}\n`,
@@ -402,7 +402,7 @@ describe("installGh — user scope", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
@@ -437,13 +437,13 @@ describe("installGh — user scope", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `content of ${p}\n`,

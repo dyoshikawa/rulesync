@@ -28,6 +28,7 @@ import {
   serializeSharedConfig,
   serializeSharedConfigFile,
   SHARED_CONFIG_OWNERSHIP,
+  SHARED_LIST_OWNERSHIP,
   SHARED_MARKDOWN_OWNERSHIP,
   stringifySharedConfig,
   TAKT_CONFIG_SHARED_FILE_KEY,
@@ -1548,13 +1549,25 @@ describe("SHARED_CONFIG_OWNERSHIP", () => {
     }
   });
 
+  it("declares exactly the writer features the registry derives per shared list file", () => {
+    const derived = new Map(deriveSharedFileWriters().map((w) => [w.key, [...w.features]]));
+    for (const [fileKey, declaration] of Object.entries(SHARED_LIST_OWNERSHIP)) {
+      expect(
+        Object.keys(declaration.features).toSorted(),
+        `list ownership declaration for '${fileKey}' out of sync with the registry-derived writers`,
+      ).toEqual(derived.get(fileKey) ?? []);
+      expect(SHARED_CONFIG_OWNERSHIP[fileKey]).toBeUndefined();
+    }
+  });
+
   it("accounts for every registry-derived shared file with an ownership declaration", () => {
     const unaccounted = deriveSharedFileWriters()
       .map((writer) => writer.key)
       .filter(
         (key) =>
           SHARED_CONFIG_OWNERSHIP[key] === undefined &&
-          SHARED_MARKDOWN_OWNERSHIP[key] === undefined,
+          SHARED_MARKDOWN_OWNERSHIP[key] === undefined &&
+          SHARED_LIST_OWNERSHIP[key] === undefined,
       );
     expect(
       unaccounted,

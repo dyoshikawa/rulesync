@@ -74,8 +74,8 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // dedicated .trae/hooks.json in both scopes.
   trae: { sessionStart: "SessionStart", stop: "Stop" },
   // CodeBuddy Code stores Claude-style PascalCase events under the `hooks`
-  // key of .codebuddy/settings.json in both scopes; dot-relative commands are
-  // anchored with $CODEBUDDY_PROJECT_DIR.
+  // key of .codebuddy/settings.json in both scopes; commands are written
+  // verbatim.
   codebuddy: { sessionStart: "SessionStart", stop: "Stop" },
   // fx reads Claude-style PascalCase events from the `hooks` key of
   // .fx/hooks.json in both scopes; dot-relative commands are anchored with
@@ -1579,6 +1579,7 @@ const hooksGlobalTargets = [
     target: "gajaecode",
     outputPath: join(".gjc", "agent", "extensions", "rulesync-hooks.ts"),
   },
+  { target: "dsh", outputPath: join(".dsh", "plugins", "rulesync-hooks.mjs") },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
   { target: "deepcode", outputPath: join(".deepcode", "hooks.json") },
@@ -1684,6 +1685,14 @@ describe("E2E: hooks (global mode)", () => {
         expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
       } else if (isPiExtensionTarget(target)) {
         assertPiExtensionHooks({ target, generatedContent });
+      } else if (target === "dsh") {
+        // The home patch layer mounts the generated Cordis plugin.
+        expect(generatedContent).toContain('ctx.on("agent/created"');
+        expect(generatedContent).toContain(".rulesync/hooks/session-start.sh");
+        expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
+        expect(await readFileContent(join(homeDir, ".dsh", "cordis.patch.yml"))).toContain(
+          "name: ./plugins/rulesync-hooks.mjs",
+        );
       } else if (target === "copilot" || target === "copilotcli") {
         // Neither Copilot target supports the `stop` hook event, so audit.sh is
         // intentionally dropped during generation.
@@ -2097,6 +2106,70 @@ describe("E2E: hooks (global mode)", () => {
       hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
     });
     expect(await fileExists(join(homeDir, ".codewhale", "hooks.toml"))).toBe(false);
+  });
+
+  it("should share dsh's home patch layer between hooks and mcp, each owning its rows", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir };
+    const hooksPath = join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+    const patchPath = join(homeDir, ".dsh", "cordis.patch.yml");
+    const pluginPath = join(homeDir, ".dsh", "plugins", "rulesync-hooks.mjs");
+    const userPatch = "- id: web-settings\n  config:\n    port: !!js ctx.webStartup.port ?? 3080\n";
+    const run = (features: string, options: { deleteFiles?: boolean; check?: boolean } = {}) =>
+      runGenerate({ target: "dsh", features, global: true, env, ...options });
+
+    await writeFileContent(patchPath, `# mine\n${userPatch}`);
+    await writeFileContent(
+      hooksPath,
+      JSON.stringify({ hooks: { preToolUse: [{ matcher: "Bash", command: "guard" }] } }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { docs: { command: "docs-server" } } }),
+    );
+
+    // Hooks alone: the row is appended and the user's comment stays.
+    await run("hooks");
+    expect(await readFileContent(patchPath)).toBe(
+      `# mine\n${userPatch}- insert:\n    - id: rulesync-hooks\n      name: ./plugins/rulesync-hooks.mjs\n`,
+    );
+
+    await run("hooks,mcp");
+    await run("hooks,mcp", { check: true });
+    const both = await readFileContent(patchPath);
+    expect(both).toContain(userPatch);
+    expect(both).toContain("id: rulesync-hooks");
+    expect(both).toContain("serverName: docs");
+
+    // Each feature on its own leaves the other's row alone, --delete included.
+    await run("mcp", { deleteFiles: true });
+    await run("hooks", { deleteFiles: true });
+    expect(await readFileContent(patchPath)).toBe(both);
+
+    // The hooks source is gone while mcp still writes the file: only the hooks
+    // row and the plugin go.
+    await removeFile(hooksPath);
+    await run("hooks,mcp", { deleteFiles: true });
+    expect(await fileExists(pluginPath)).toBe(false);
+    const mcpOnly = await readFileContent(patchPath);
+    expect(mcpOnly).toContain(userPatch);
+    expect(mcpOnly).not.toContain("rulesync-hooks");
+    expect(mcpOnly).toContain("serverName: docs");
+  });
+
+  it("should not generate dsh hooks in project mode, which has no patch layer", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: "echo pre" }] } }),
+    );
+
+    await runGenerate({ target: "dsh", features: "hooks", env: { HOME_DIR: homeDir } });
+
+    expect(await fileExists(join(projectDir, ".dsh"))).toBe(false);
+    expect(await fileExists(join(homeDir, ".dsh"))).toBe(false);
   });
 
   it("should not generate gajaecode hooks in project mode, where Gajae-Code loads none", async () => {

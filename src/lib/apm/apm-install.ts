@@ -19,7 +19,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
-import { listDirectoryRecursive, withSemaphore } from "../github-utils.js";
+import { getListedFileContent, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
 import { findLockedCommitProblem } from "../source-lock-pin.js";
 import {
@@ -569,7 +569,7 @@ async function collectPrimitiveDeployments(params: {
       intendedRootDir: projectRoot,
     });
     const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(dep.owner, dep.repo, file.path, resolvedSha),
+      getListedFileContent({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
     );
     // The tree-listing size can lie (LFS pointers, filter-driver output),
     // so enforce the cap on the fetched bytes as well.

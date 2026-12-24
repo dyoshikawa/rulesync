@@ -274,6 +274,7 @@ rulesync.local.jsonc
 **/.copilot/agents/
 **/.copilot/mcp-config.json
 **/.copilot/hooks/
+**/.dsh/plugins/rulesync-hooks.mjs
 **/.hermes/plugins/rulesync-ignore/
 **/.hermes/plugins/rulesync-checks/
 **/.hermes/plugins/rulesync-commands/

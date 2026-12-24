@@ -1,4 +1,4 @@
-import { encode } from "@toon-format/toon";
+import { decode, encode } from "@toon-format/toon";
 import { describe, expect, it } from "vite-plus/test";
 
 import { encodeToonRecords } from "./toon.js";
@@ -93,8 +93,18 @@ const CHARACTERS = [
 
 type SampleRecord = { path: string; description?: string; applyTo?: string[] };
 
+/** Characters written as an escape here and literally by the library. */
+// oxlint-disable-next-line no-control-regex
+const ESCAPED_ONLY_HERE = /[\u007F-\u009F\u2028\u2029]/;
+
 function expectSameAsLibrary(records: SampleRecord[]): void {
-  expect(encodeToonRecords({ name: "rules", records })).toBe(encode({ rules: records }));
+  const encoded = encodeToonRecords({ name: "rules", records });
+  if (ESCAPED_ONLY_HERE.test(JSON.stringify(records))) {
+    expect(encoded).not.toMatch(ESCAPED_ONLY_HERE);
+    expect(decode(encoded)).toEqual({ rules: records });
+  } else {
+    expect(encoded).toBe(encode({ rules: records }));
+  }
 }
 
 describe("encodeToonRecords", () => {
@@ -155,6 +165,15 @@ describe("encodeToonRecords", () => {
         records: [{ path: "@a.md", description: "one\ntwo\u001B[31m" }],
       }),
     ).toBe('rules[1]{path,description}:\n  @a.md,"one\\ntwo\\u001b[31m"');
+  });
+
+  it("escapes what a reader could take for a line break or a control sequence", () => {
+    expect(
+      encodeToonRecords({
+        name: "rules",
+        records: [{ path: "@a.md", description: "a\u0085b\u2028c\u2029d\u009Be\u007F" }],
+      }),
+    ).toBe('rules[1]{path,description}:\n  @a.md,"a\\u0085b\\u2028c\\u2029d\\u009be\\u007f"');
   });
 
   it("rejects text that is not valid Unicode, as the reference library does", () => {

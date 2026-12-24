@@ -21,6 +21,7 @@
 import * as valibot from "valibot";
 
 import { stripControlCharacters } from "./control-characters.js";
+import { truncateText } from "./truncate.js";
 import { isPlainObject, isRecord } from "./type-guards.js";
 
 // By name, not `export *`: the bundler of the published type definitions leaves
@@ -64,11 +65,15 @@ export type SafeParseResult<TOutput> =
   | { success: true; data: TOutput; error?: undefined }
   | { success: false; data?: undefined; error: SchemaError };
 
+/** A key longer than this is cut in a message: every issue below it repeats it. */
+const MAX_PATH_KEY_LENGTH = 200;
+
 /** Write an issue path the way JavaScript would: `bash["git *"]`, `targets[0]`. */
 export function formatIssuePath(path: SchemaIssue["path"]): string {
   return path
-    .map((segment, index) => {
-      if (typeof segment === "number") return `[${segment}]`;
+    .map((key, index) => {
+      if (typeof key === "number") return `[${key}]`;
+      const segment = truncateText({ text: key, maxLength: MAX_PATH_KEY_LENGTH, suffix: "…" });
       if (!/^[\w$-]+$/.test(segment)) return `[${JSON.stringify(segment)}]`;
       return index === 0 ? segment : `.${segment}`;
     })

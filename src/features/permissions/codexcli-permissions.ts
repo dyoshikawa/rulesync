@@ -12,6 +12,7 @@ import {
 import type { ValidationResult } from "../../types/ai-file.js";
 import {
   CODEX_EXTENDABLE_BASELINE_PROFILES,
+  CODEX_NO_BASE_PERMISSION_PROFILE,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
@@ -25,6 +26,11 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
+import {
+  formatTrustAffectingEntries,
+  type TrustAffectingEntry,
+  warnOnTrustAffectingEntries,
+} from "./sandbox-trust.js";
 import {
   honorAllToolsRestrictions,
   restateAllToolsRestrictionsInCategory,
@@ -64,6 +70,11 @@ const CODEX_DANGER_FULL_ACCESS_BASELINE = ":danger-full-access";
 // `:workspace` is the default baseline when
 // `codexcli.base_permission_profile` is unspecified.
 const CODEX_EXTENDABLE_BASELINES = new Set<string>(CODEX_EXTENDABLE_BASELINE_PROFILES);
+// Built-in profiles `default_permissions` may select directly.
+const CODEX_SELECTABLE_BASELINES = new Set<string>([
+  ...CODEX_EXTENDABLE_BASELINE_PROFILES,
+  CODEX_DANGER_FULL_ACCESS_BASELINE,
+]);
 // Defaults emitted when neither the `codexcli` override nor the existing
 // config.toml sets the key (an existing user-set value is never clobbered).
 const CODEX_DEFAULT_APPROVAL_POLICY = "on-request";
@@ -86,7 +97,10 @@ const CODEX_DEPRECATED_APPROVAL_POLICY = "on-failure";
 // them, so they are written as authored, with a warning.
 // https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/config/src/strict_config.rs
 const CODEX_REMOVED_AUTO_REVIEW_KEYS = ["extra_policy", "experimental_policy_template"] as const;
-const CODEX_GLOB_SCAN_MAX_DEPTH = 8; // Matches Codex CLI default glob_scan_max_depth
+// How deep Codex expands a deny glob before it starts a sandboxed command.
+// Emitted whenever a workspace-root rule holds `**`, unless
+// `codexcli.glob_scan_max_depth` sets another depth.
+const CODEX_GLOB_SCAN_MAX_DEPTH = 8;
 // `:minimal = "read"` enables `include_platform_defaults()` (FileSystemSpecialPath::Minimal,
 // openai/codex#13434), providing platform/runtime read access for basic sandboxed command execution.
 // It is always emitted as a fixed baseline and is the only special filesystem path that rulesync
@@ -156,6 +170,19 @@ type CodexProfileParseResult = {
 };
 
 type UnknownTable = Record<string, unknown>;
+
+// `codexcli` override keys the generators consume instead of writing them as
+// top-level config.toml keys: `base_permission_profile` (the managed profile's
+// `extends`), `git_write_rules` (the `.git` carve-out), `glob_scan_max_depth`
+// and `network_enabled` (values inside the managed profile), and
+// `bash_canonical_matching` (the bash rules file).
+const CODEXCLI_GENERATOR_OPTION_KEYS: ReadonlySet<string> = new Set([
+  "base_permission_profile",
+  "git_write_rules",
+  "glob_scan_max_depth",
+  "network_enabled",
+  "bash_canonical_matching",
+]);
 
 export class CodexcliPermissions extends ToolPermissions {
   /** The bash rules file Codex CLI reads beside `config.toml`. */
@@ -239,6 +266,7 @@ export class CodexcliPermissions extends ToolPermissions {
           `Codex CLI baseline ":danger-full-access" removes the sandbox, so canonical ${ignoredCategories.join("/")} rules are not representable and are ignored for Codex CLI.`,
         );
       }
+      warnAboutProfileOptionsWithoutSandbox({ codexcli: canonicalConfig.codexcli, logger });
       const permissionsTable = toMutableTable(existing.permissions);
       if (permissionsTable[RULESYNC_PROFILE_NAME] !== undefined) {
         // Never prune silently: the managed profile may carry hand-written
@@ -281,8 +309,14 @@ export class CodexcliPermissions extends ToolPermissions {
     });
 
     const permissionsTable = toMutableTable(existing.permissions);
-    const { profile: existingProfile, domainsHadUnknown: existingDomainsHadUnknown } =
+    const { profile: parsedExistingProfile, domainsHadUnknown: existingDomainsHadUnknown } =
       toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
+    const existingProfile = withoutInactiveNetworkSwitch({
+      existingProfile: parsedExistingProfile,
+      newProfile,
+      defaultPermissions: existing.default_permissions,
+      logger,
+    });
     warnAboutPreservedProfileState({
       existingProfile,
       newProfile,
@@ -291,6 +325,13 @@ export class CodexcliPermissions extends ToolPermissions {
     });
     const profile = mergeWithExistingProfile({ newProfile, existingProfile });
     await warnAboutUnenforcedNetworkDomains({ profile, existing, global, logger });
+    if (!global) await warnAboutGrantsFromUserConfig({ profile, logger });
+    warnOnTrustAffectingEntries({
+      toolLabel: "Codex CLI",
+      entries: collectTrustAffectingProfileOptions(canonicalConfig.codexcli),
+      relativeFilePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
     permissionsTable[RULESYNC_PROFILE_NAME] = preserveUnmanagedProfileKeys({
       rawExistingProfile: permissionsTable[RULESYNC_PROFILE_NAME],
       profile,
@@ -338,12 +379,11 @@ export class CodexcliPermissions extends ToolPermissions {
       typeof table.default_permissions === "string" ? table.default_permissions : undefined;
     const permissionsTable = toMutableTable(table.permissions);
 
-    const defaultResult = toCodexProfile(permissionsTable[defaultProfile ?? RULESYNC_PROFILE_NAME]);
-    const { profile, domainsHadUnknown } = defaultResult.profile
-      ? defaultResult
-      : toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
+    const { profile, domainsHadUnknown } = readActiveProfile({ permissionsTable, defaultProfile });
+    const selectsBuiltin =
+      defaultProfile !== undefined && CODEX_SELECTABLE_BASELINES.has(defaultProfile);
 
-    const config = convertCodexProfileToRulesync({ profile, domainsHadUnknown });
+    const config = convertCodexProfileToRulesync({ profile });
 
     const override = extractCodexcliOverride(table);
     if (override.approval_policy === CODEX_RETIRED_APPROVAL_POLICY) {
@@ -355,18 +395,12 @@ export class CodexcliPermissions extends ToolPermissions {
       );
       delete override.approval_policy;
     }
-    // The profile's `extends` baseline is modeled as the
-    // `codexcli.base_permission_profile` override (not a top-level key), so it
-    // round-trips explicitly. Non-extendable or custom parents are skipped;
-    // regeneration replaces them with the managed baseline (with a warning).
-    if (typeof profile?.extends === "string" && CODEX_EXTENDABLE_BASELINES.has(profile.extends)) {
-      override.base_permission_profile = profile.extends;
-    }
-    // A directly-selected `:danger-full-access` baseline has no managed
-    // profile (it cannot be extended), so it round-trips from the top-level
-    // `default_permissions` key instead of the profile's `extends`.
-    if (defaultProfile === CODEX_DANGER_FULL_ACCESS_BASELINE) {
-      override.base_permission_profile = CODEX_DANGER_FULL_ACCESS_BASELINE;
+    if (selectsBuiltin) {
+      override.base_permission_profile = defaultProfile;
+    } else if (profile !== undefined) {
+      Object.assign(override, extractProfileOptions({ profile, domainsHadUnknown }));
+      warnAboutImportedProfileOptions(override);
+      warnAboutUncappedDenyGlobs(profile);
     }
     const result: Record<string, unknown> =
       Object.keys(override).length > 0 ? { ...config, codexcli: override } : config;
@@ -375,6 +409,33 @@ export class CodexcliPermissions extends ToolPermissions {
       fileContent: JSON.stringify(result, null, 2),
     });
   }
+}
+
+/**
+ * The profile `default_permissions` puts in force: the one it names, or the
+ * managed one when it is unset or names a profile the file does not define. A
+ * directly selected built-in has none: a `rulesync` profile left beside it is
+ * not active, and importing its rules would have the next generate turn them
+ * on, so they are left out with a warning.
+ */
+function readActiveProfile({
+  permissionsTable,
+  defaultProfile,
+}: {
+  permissionsTable: UnknownTable;
+  defaultProfile: string | undefined;
+}): CodexProfileParseResult {
+  if (defaultProfile !== undefined && CODEX_SELECTABLE_BASELINES.has(defaultProfile)) {
+    if (permissionsTable[RULESYNC_PROFILE_NAME] !== undefined) {
+      warnWithFallback(
+        undefined,
+        `Codex CLI permissions: default_permissions selects ${quoteValueForWarning(defaultProfile)}, so the "${RULESYNC_PROFILE_NAME}" profile beside it is not in force and its filesystem and network rules were not imported.`,
+      );
+    }
+    return { profile: undefined, domainsHadUnknown: false };
+  }
+  const selected = toCodexProfile(permissionsTable[defaultProfile ?? RULESYNC_PROFILE_NAME]);
+  return selected.profile ? selected : toCodexProfile(permissionsTable[RULESYNC_PROFILE_NAME]);
 }
 
 class CodexcliRulesFile extends ToolFile {
@@ -403,10 +464,12 @@ export function createCodexcliBashRulesFile({
 function addCodexWebfetchRules({
   rules,
   domains,
+  networkEnabled,
   logger,
 }: {
   rules: Record<string, PermissionAction>;
   domains: Record<string, "allow" | "deny">;
+  networkEnabled: boolean | undefined;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): void {
   for (const [pattern, action] of Object.entries(rules)) {
@@ -418,7 +481,11 @@ function addCodexWebfetchRules({
     }
     if (pattern === GLOBAL_WILDCARD_DOMAIN && action === "deny") {
       logger?.warn(
-        `Codex CLI rejects the global wildcard ${quoteValueForWarning(pattern)} in denied network domains at config load time. Skipping webfetch rule; unlisted domains are denied by default.`,
+        `Codex CLI rejects the global wildcard ${quoteValueForWarning(pattern)} in denied network domains at config load time. Skipping webfetch rule; ${
+          networkEnabled === true
+            ? 'it has no effect, because "codexcli.network_enabled" is true, which opens the network to every host unless Codex\'s network proxy runs.'
+            : "unlisted domains are denied by default."
+        }`,
       );
       continue;
     }
@@ -518,7 +585,12 @@ function convertRulesyncToCodexProfile({
         toolLabel: "Codex CLI network domains",
         logger,
       });
-      addCodexWebfetchRules({ rules: webfetchRules, domains, logger });
+      addCodexWebfetchRules({
+        rules: webfetchRules,
+        domains,
+        networkEnabled: config.codexcli?.network_enabled,
+        logger,
+      });
       continue;
     }
 
@@ -537,6 +609,7 @@ function convertRulesyncToCodexProfile({
 
   addCodexFilesystemRules({
     categoryRules: filesystemCategoryRules,
+    hasBaseProfile: config.codexcli?.base_permission_profile !== CODEX_NO_BASE_PERMISSION_PROFILE,
     filesystem,
     workspaceRootFilesystem,
     logger,
@@ -549,59 +622,219 @@ function convertRulesyncToCodexProfile({
     logger,
   });
 
-  if (Object.keys(workspaceRootFilesystem).length > 0) {
-    const directWorkspaceRootsAccess = filesystem[CODEX_WORKSPACE_ROOTS_KEY];
-    if (isCodexFilesystemAccess(directWorkspaceRootsAccess)) {
-      // Codex addresses the workspace root itself as the `"."` subpath of a
-      // `:workspace_roots` table (compile_scoped_filesystem_path in
-      // codex-rs/core/src/config/permissions.rs), so the direct access rule is
-      // preserved there instead of being silently dropped. When an explicit
-      // `"."` (or `"./"`) rule also exists, the more restrictive access wins.
-      mergeIntoWorkspaceRootTable({
-        workspaceRootFilesystem,
-        pattern: CODEX_WORKSPACE_ROOT_SUBPATH,
-        access: directWorkspaceRootsAccess,
-      });
-      logger?.warn(
-        `"${CODEX_WORKSPACE_ROOTS_KEY}" is set as a direct filesystem access rule in the permissions alongside workspace-relative rules; it is emitted as the "${CODEX_WORKSPACE_ROOT_SUBPATH}" entry of the "${CODEX_WORKSPACE_ROOTS_KEY}" table.`,
-      );
-    }
-    if (Object.keys(workspaceRootFilesystem).some((pattern) => pattern.includes("**"))) {
-      filesystem.glob_scan_max_depth = CODEX_GLOB_SCAN_MAX_DEPTH;
-    }
-    filesystem[CODEX_WORKSPACE_ROOTS_KEY] = workspaceRootFilesystem;
+  attachWorkspaceRootTable({ filesystem, workspaceRootFilesystem, logger });
+  if (config.codexcli?.glob_scan_max_depth !== undefined) {
+    filesystem.glob_scan_max_depth = config.codexcli.glob_scan_max_depth;
   }
 
   warnAboutWindowsFilesystemDeny({ filesystem, config, logger });
 
-  // The managed profile always extends a built-in baseline. The baseline comes
-  // from the `codexcli.base_permission_profile` override and defaults to
-  // `:workspace` (workspace-wide + temp-dir write); filesystem entries then
-  // grant or deny access on top of it.
+  // The baseline comes from the `codexcli.base_permission_profile` override
+  // and defaults to `:workspace` (workspace-wide + temp-dir write); filesystem
+  // entries then grant or deny access on top of it. With "none" the profile
+  // has no `extends`, so Codex starts from no access at all and only the
+  // `:minimal` platform paths and the listed rules apply.
   const basePermissionProfile =
     config.codexcli?.base_permission_profile ?? CODEX_WORKSPACE_BASELINE;
 
-  // `enabled = true` is emitted only when at least one allow rule exists. Deny-only domain
-  // sets are emitted without `enabled` so Codex keeps the network restricted (its default)
-  // while the deny entries still round-trip back into rulesync rules.
-  const hasAllowDomain = Object.values(domains).some((action) => action === "allow");
-  const network: CodexNetwork | undefined =
-    Object.keys(domains).length > 0
-      ? {
-          ...(hasAllowDomain ? { enabled: true } : {}),
-          domains,
-        }
-      : undefined;
+  const network = buildCodexNetwork({ config, domains });
 
   return {
-    extends: basePermissionProfile,
+    ...(basePermissionProfile === CODEX_NO_BASE_PERMISSION_PROFILE
+      ? {}
+      : { extends: basePermissionProfile }),
     filesystem,
-    ...(network ? { network } : {}),
+    ...(Object.keys(network).length > 0 ? { network } : {}),
   };
 }
 
-/** How many denied paths the Windows warning lists before summarizing. */
-const WINDOWS_DENY_WARNING_PATH_LIMIT = 10;
+function buildCodexNetwork({
+  config,
+  domains,
+}: {
+  config: PermissionsConfig;
+  domains: Record<string, "allow" | "deny">;
+}): CodexNetwork {
+  // Without a `codexcli.network_enabled` override, `enabled = true` is emitted only when at
+  // least one allow rule exists. Deny-only domain sets are emitted without `enabled` so Codex
+  // keeps the network restricted (its default) while the deny entries still round-trip back
+  // into rulesync rules.
+  const hasAllowDomain = Object.values(domains).some((action) => action === "allow");
+  const networkEnabled = config.codexcli?.network_enabled ?? (hasAllowDomain ? true : undefined);
+  return {
+    ...(networkEnabled !== undefined ? { enabled: networkEnabled } : {}),
+    ...(Object.keys(domains).length > 0 ? { domains } : {}),
+  };
+}
+
+// Put the workspace-relative rules, if any, into the `filesystem` table.
+function attachWorkspaceRootTable({
+  filesystem,
+  workspaceRootFilesystem,
+  logger,
+}: {
+  filesystem: CodexFilesystem;
+  workspaceRootFilesystem: CodexFilesystemRuleTable;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  if (Object.keys(workspaceRootFilesystem).length === 0) return;
+  const directWorkspaceRootsAccess = filesystem[CODEX_WORKSPACE_ROOTS_KEY];
+  if (isCodexFilesystemAccess(directWorkspaceRootsAccess)) {
+    // Codex addresses the workspace root itself as the `"."` subpath of a
+    // `:workspace_roots` table (compile_scoped_filesystem_path in
+    // codex-rs/core/src/config/permissions.rs), so the direct access rule is
+    // preserved there instead of being silently dropped. When an explicit
+    // `"."` (or `"./"`) rule also exists, the more restrictive access wins.
+    mergeIntoWorkspaceRootTable({
+      workspaceRootFilesystem,
+      pattern: CODEX_WORKSPACE_ROOT_SUBPATH,
+      access: directWorkspaceRootsAccess,
+    });
+    logger?.warn(
+      `"${CODEX_WORKSPACE_ROOTS_KEY}" is set as a direct filesystem access rule in the permissions alongside workspace-relative rules; it is emitted as the "${CODEX_WORKSPACE_ROOT_SUBPATH}" entry of the "${CODEX_WORKSPACE_ROOTS_KEY}" table.`,
+    );
+  }
+  if (hasGlobstarEntry(workspaceRootFilesystem)) {
+    filesystem.glob_scan_max_depth = CODEX_GLOB_SCAN_MAX_DEPTH;
+  }
+  filesystem[CODEX_WORKSPACE_ROOTS_KEY] = workspaceRootFilesystem;
+}
+
+function hasGlobstarEntry(table: CodexFilesystemRuleTable): boolean {
+  return Object.keys(table).some((pattern) => pattern.includes("**"));
+}
+
+// Options that shape the managed profile do nothing once
+// `:danger-full-access` skips it. `network_enabled: false` is the one that
+// matters: the author asked for no network and gets all of it.
+function warnAboutProfileOptionsWithoutSandbox({
+  codexcli,
+  logger,
+}: {
+  codexcli: PermissionsConfig["codexcli"];
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  const ignored = (["glob_scan_max_depth", "network_enabled"] as const).filter(
+    (key) => codexcli?.[key] !== undefined,
+  );
+  if (ignored.length === 0) return;
+  logger?.warn(
+    `Codex CLI baseline ":danger-full-access" removes the sandbox, so ${ignored.map((key) => `"codexcli.${key}"`).join(" and ")} ${ignored.length === 1 ? "has" : "have"} no effect: commands can read every file and reach the network.`,
+  );
+}
+
+// The authored profile options whose value loosens the managed profile.
+function collectTrustAffectingProfileOptions(
+  codexcli: Record<string, unknown> | undefined,
+): TrustAffectingEntry[] {
+  const entries: TrustAffectingEntry[] = [];
+  if (codexcli?.network_enabled === true) {
+    entries.push({
+      label: "network.enabled",
+      reason:
+        "lets every sandboxed command reach the network without a webfetch rule, and any host while Codex's network proxy is off",
+    });
+  }
+  const depth = codexcli?.glob_scan_max_depth;
+  if (typeof depth === "number" && depth < CODEX_GLOB_SCAN_MAX_DEPTH) {
+    entries.push({
+      label: "filesystem.glob_scan_max_depth",
+      reason: `stops looking for files that match a deny glob at depth ${depth} instead of ${CODEX_GLOB_SCAN_MAX_DEPTH}, so deeper ones can stay readable`,
+    });
+  }
+  return entries;
+}
+
+// The `codexcli` options that live inside a Codex profile rather than at the
+// top level of config.toml. A profile without `extends` has no baseline, which
+// imports as such: leaving it out would have the next generate widen the
+// profile to the default `:workspace`. A parent other than the extendable
+// built-ins is skipped; regeneration replaces it with the managed baseline
+// (with a warning).
+function extractProfileOptions({
+  profile,
+  domainsHadUnknown,
+}: CodexProfileParseResult & { profile: CodexPermissionProfile }): Record<string, unknown> {
+  const options: Record<string, unknown> = {};
+  if (profile.extends === undefined) {
+    options.base_permission_profile = CODEX_NO_BASE_PERMISSION_PROFILE;
+  } else if (CODEX_EXTENDABLE_BASELINES.has(profile.extends)) {
+    options.base_permission_profile = profile.extends;
+  }
+
+  const depth = profile.filesystem?.glob_scan_max_depth;
+  const workspaceRoots = profile.filesystem?.[CODEX_WORKSPACE_ROOTS_KEY];
+  // The default depth beside a `**` entry is what generate writes by itself.
+  const isDefaultDepth =
+    depth === CODEX_GLOB_SCAN_MAX_DEPTH &&
+    isCodexFilesystemRuleTable(workspaceRoots) &&
+    hasGlobstarEntry(workspaceRoots);
+  // Codex refuses a depth of 0, and the permissions schema does too.
+  if (Number.isSafeInteger(depth) && Number(depth) >= 1 && !isDefaultDepth) {
+    options.glob_scan_max_depth = depth;
+  }
+
+  // Beside an allow domain, `enabled = true` follows from the webfetch rules.
+  // Unrecognized domain values may have restricted the network, so it is not
+  // imported as open either.
+  const enabled = profile.network?.enabled;
+  if (
+    enabled === false ||
+    (enabled === true && !networkHasAllowDomain(profile.network) && !domainsHadUnknown)
+  ) {
+    options.network_enabled = enabled;
+  }
+  return options;
+}
+
+function warnAboutImportedProfileOptions(override: Record<string, unknown>): void {
+  const entries = collectTrustAffectingProfileOptions(override);
+  if (entries.length === 0) return;
+  warnWithFallback(
+    undefined,
+    `Codex CLI permissions: the codexcli override now carries ${entries.length} trust-affecting setting${entries.length === 1 ? "" : "s"} that 'rulesync generate' writes back as authored: ${formatTrustAffectingEntries(entries)}.`,
+  );
+}
+
+// Without `glob_scan_max_depth`, Codex looks for the files a `**` deny glob
+// matches at any depth, while the next generate writes the default cap (into
+// any profile with a `**` workspace-root rule, the `.git` carve-out included).
+function warnAboutUncappedDenyGlobs(profile: CodexPermissionProfile): void {
+  const filesystem = profile.filesystem ?? {};
+  if (filesystem.glob_scan_max_depth !== undefined) return;
+  const workspaceRoots = filesystem[CODEX_WORKSPACE_ROOTS_KEY];
+  const getsDefaultDepth =
+    (isCodexFilesystemRuleTable(workspaceRoots) && hasGlobstarEntry(workspaceRoots)) ||
+    (profile.extends !== undefined && profile.extends !== CODEX_READ_ONLY_BASELINE);
+  const uncapped = listDeniedPaths(filesystem).filter((pattern) => pattern.includes("**"));
+  if (!getsDefaultDepth || uncapped.length === 0) return;
+  warnWithFallback(
+    undefined,
+    `Codex CLI permissions: the imported profile denies ${uncapped
+      .slice(0, DENY_WARNING_PATH_LIMIT)
+      .map((pattern) => quoteValueForWarning(pattern))
+      .join(
+        ", ",
+      )} at any depth, because it sets no "glob_scan_max_depth". The next 'rulesync generate' writes glob_scan_max_depth = ${CODEX_GLOB_SCAN_MAX_DEPTH}, so deeper files would become readable. Set "codexcli.glob_scan_max_depth" to a larger value to keep them denied.`,
+  );
+}
+
+// The paths and patterns a filesystem table denies, nested tables included.
+function listDeniedPaths(filesystem: CodexFilesystem): string[] {
+  return Object.entries(filesystem).flatMap(([pattern, access]) => {
+    if (access === "deny" || access === "none") {
+      return [pattern];
+    }
+    return isCodexFilesystemRuleTable(access)
+      ? Object.entries(access).flatMap(([subpath, subAccess]) =>
+          subAccess === "deny" || subAccess === "none" ? [subpath] : [],
+        )
+      : [];
+  });
+}
+
+/** How many denied paths a warning lists before summarizing. */
+const DENY_WARNING_PATH_LIMIT = 10;
 
 /**
  * Warn, when generating on Windows, that a profile with a filesystem `deny`
@@ -634,26 +867,17 @@ function warnAboutWindowsFilesystemDeny({
   ) {
     return;
   }
-  const denied = Object.entries(filesystem).flatMap(([pattern, access]) => {
-    if (access === "deny") {
-      return [pattern];
-    }
-    return isCodexFilesystemRuleTable(access)
-      ? Object.entries(access).flatMap(([subpath, subAccess]) =>
-          subAccess === "deny" ? [subpath] : [],
-        )
-      : [];
-  });
+  const denied = listDeniedPaths(filesystem);
   if (denied.length === 0) {
     return;
   }
   const listed = denied
-    .slice(0, WINDOWS_DENY_WARNING_PATH_LIMIT)
+    .slice(0, DENY_WARNING_PATH_LIMIT)
     .map((pattern) => quoteValueForWarning(pattern))
     .join(", ");
   const more =
-    denied.length > WINDOWS_DENY_WARNING_PATH_LIMIT
-      ? ` and ${denied.length - WINDOWS_DENY_WARNING_PATH_LIMIT} more`
+    denied.length > DENY_WARNING_PATH_LIMIT
+      ? ` and ${denied.length - DENY_WARNING_PATH_LIMIT} more`
       : "";
   logger?.warn(
     `Codex CLI on Windows has been seen to hang indefinitely (\`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry, likely openai/codex#53537 (Codex waits for its filesystem sandbox helper with no timeout). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${listed}${more} (a path "ask", which Codex cannot prompt for, and a deny or ask in the all-tools "*" category are written as "deny" too). If Codex hangs, leave those denies out for Codex CLI only with a "codexcli.permission" block, or start Codex with \`-c 'default_permissions=":workspace"'\` (PowerShell quoting), which drops the whole "${RULESYNC_PROFILE_NAME}" profile, including the ".git" write carve-out and network domains. Either way the listed paths are no longer protected from Codex.`,
@@ -662,11 +886,13 @@ function warnAboutWindowsFilesystemDeny({
 
 function addCodexFilesystemRules({
   categoryRules,
+  hasBaseProfile,
   filesystem,
   workspaceRootFilesystem,
   logger,
 }: {
   categoryRules: Partial<Record<"read" | "edit" | "write", Record<string, PermissionAction>>>;
+  hasBaseProfile: boolean;
   filesystem: CodexFilesystem;
   workspaceRootFilesystem: CodexFilesystemRuleTable;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
@@ -681,6 +907,7 @@ function addCodexFilesystemRules({
   });
   for (const rule of mergeFilesystemCategoryRules({
     categoryRules: normalizedCategoryRules,
+    hasBaseProfile,
     logger,
   })) {
     const access = normalizeCodexFilesystemAccess({
@@ -722,6 +949,8 @@ function addCodexFilesystemRules({
 // - the baseline is `:read-only` — the carve-out would grant `.git` write
 //   access inside a sandbox the user explicitly chose to keep read-only, and
 //   git workflows that need it are not expected there; or
+// - the profile has no baseline ("none") — it is meant to hold only what the
+//   user listed, so `.git` write access has to be listed too; or
 // - the user authored a direct `":workspace_roots"` string rule — that is an
 //   explicit access decision for the whole workspace tree (e.g. a blanket
 //   deny), and injecting defaults would force the string rule to be replaced
@@ -766,7 +995,11 @@ function applyDefaultGitWriteRules({
   if (config.codexcli?.git_write_rules === false) {
     return;
   }
-  if (config.codexcli?.base_permission_profile === CODEX_READ_ONLY_BASELINE) {
+  const basePermissionProfile = config.codexcli?.base_permission_profile;
+  if (
+    basePermissionProfile === CODEX_READ_ONLY_BASELINE ||
+    basePermissionProfile === CODEX_NO_BASE_PERMISSION_PROFILE
+  ) {
     return;
   }
   if (typeof filesystem[CODEX_WORKSPACE_ROOTS_KEY] === "string") {
@@ -896,10 +1129,8 @@ function isRestrictedInWorkspaceRootTable({
 
 function convertCodexProfileToRulesync({
   profile,
-  domainsHadUnknown,
 }: {
   profile: CodexPermissionProfile | undefined;
-  domainsHadUnknown: boolean;
 }): PermissionsConfig {
   const permission: PermissionsConfig["permission"] = {};
 
@@ -931,9 +1162,11 @@ function convertCodexProfileToRulesync({
           // pattern/value pair is skipped — a customized value (e.g.
           // `".git/**" = "read"`) imports normally. So does the default pair
           // when the rest of the table restricts `.git`: generation would not
-          // re-add it there, so it must have been authored by the user.
+          // re-add it there, so it must have been authored by the user. The
+          // same goes for a profile without a baseline, which never gets it.
           if (
             pattern === CODEX_WORKSPACE_ROOTS_KEY &&
+            profile.extends !== undefined &&
             CODEX_GIT_WRITE_RULES[nestedPattern] === nestedAccess &&
             !isRestrictedInWorkspaceRootTable({ pattern: nestedPattern, table: access })
           ) {
@@ -951,10 +1184,10 @@ function convertCodexProfileToRulesync({
   }
 
   // Codex treats a missing `enabled` as restricted (same as false). Rulesync itself emits
-  // deny-only domain sets without `enabled`, so deny entries are imported even when `enabled`
-  // is absent, but allow entries are imported only when the network is explicitly enabled —
+  // deny-only domain sets without `enabled`, so deny entries are always imported, but allow
+  // entries are imported only when the network is explicitly enabled —
   // otherwise regeneration would add `enabled = true` and activate a grant Codex never had.
-  if (profile?.network && profile.network.enabled !== false) {
+  if (profile?.network) {
     const networkEnabled = profile.network.enabled === true;
     const domainEntries = profile.network.domains ? Object.entries(profile.network.domains) : [];
     const importedEntries = domainEntries.filter(([, value]) => value === "deny" || networkEnabled);
@@ -963,9 +1196,10 @@ function convertCodexProfileToRulesync({
       for (const [domain, value] of importedEntries) {
         permission.webfetch[domain] = value;
       }
-    } else if (networkEnabled && !domainsHadUnknown) {
-      permission.webfetch = { "*": "allow" };
     }
+    // `enabled = true` without an allow domain imports as
+    // `codexcli.network_enabled` (see extractProfileOptions), not as a
+    // `webfetch: { "*": "allow" }` that every other tool would receive.
   }
 
   return { permission };
@@ -1030,6 +1264,37 @@ function warnAboutPreservedProfileState({
       `Existing "network.domains" contained unrecognized values. These entries were skipped and will not be imported.`,
     );
   }
+}
+
+// The existing profile without an `enabled = true` that is not in force: when
+// `default_permissions` selects a built-in, the profile left beside it opens
+// nothing, but this generate selects it again, and preserving the switch would
+// open the network then.
+function withoutInactiveNetworkSwitch({
+  existingProfile,
+  newProfile,
+  defaultPermissions,
+  logger,
+}: {
+  existingProfile: CodexPermissionProfile | undefined;
+  newProfile: CodexPermissionProfile;
+  defaultPermissions: unknown;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): CodexPermissionProfile | undefined {
+  if (
+    existingProfile?.network?.enabled !== true ||
+    typeof defaultPermissions !== "string" ||
+    !CODEX_SELECTABLE_BASELINES.has(defaultPermissions)
+  ) {
+    return existingProfile;
+  }
+  if (newProfile.network?.enabled === undefined) {
+    logger?.warn(
+      `Not preserving "network.enabled = true" of the existing "${RULESYNC_PROFILE_NAME}" profile: default_permissions selected ${quoteValueForWarning(defaultPermissions)}, so it was not in force, and this generate selects the profile. Set "codexcli.network_enabled" to true to open the network.`,
+    );
+  }
+  const { enabled: _enabled, ...network } = existingProfile.network;
+  return { ...existingProfile, network };
 }
 
 // An allow domain in a profile's network table is the signature of
@@ -1107,6 +1372,73 @@ async function warnAboutUnenforcedNetworkDomains({
   );
 }
 
+/** How many inherited grants the user-level profile warning lists. */
+const INHERITED_GRANT_WARNING_LIMIT = 10;
+
+// The read and write entries of a user-level profile that stay in force in a
+// project profile of the same name, because the project does not set the same
+// key. Codex merges the two tables key by key, one level into a path's own
+// table (`":workspace_roots"`), and a value of the other kind replaces it.
+function listInheritedFilesystemGrants({
+  user,
+  project,
+}: {
+  user: CodexFilesystem;
+  project: CodexFilesystem;
+}): string[] {
+  const isGrant = (access: unknown) => access === "read" || access === "write";
+  return Object.entries(user).flatMap(([path, value]) => {
+    const own = project[path];
+    if (!isCodexFilesystemRuleTable(value)) {
+      return isGrant(value) && own === undefined
+        ? [`${quoteValueForWarning(path)} = "${String(value)}"`]
+        : [];
+    }
+    if (own !== undefined && !isCodexFilesystemRuleTable(own)) return [];
+    return Object.entries(value).flatMap(([subpath, access]) =>
+      isGrant(access) && own?.[subpath] === undefined
+        ? [`${quoteValueForWarning(path)}.${quoteValueForWarning(subpath)} = "${access}"`]
+        : [],
+    );
+  });
+}
+
+// Codex merges profiles of the same name across config layers, and a project
+// config cannot unset an inherited key: a user-level "rulesync" profile gives
+// its `extends` (which a `--global` generate writes by default) and its
+// filesystem grants back to a project profile meant to hold only what the
+// project lists.
+// https://learn.chatgpt.com/docs/permissions
+async function warnAboutGrantsFromUserConfig({
+  profile,
+  logger,
+}: {
+  profile: CodexPermissionProfile;
+  logger?: Logger;
+}): Promise<void> {
+  if (profile.extends !== undefined) return;
+  const userPermissions = toMutableTable((await readCodexUserConfig()).permissions);
+  const { profile: userProfile } = toCodexProfile(userPermissions[RULESYNC_PROFILE_NAME]);
+  const grants = listInheritedFilesystemGrants({
+    user: userProfile?.filesystem ?? {},
+    project: profile.filesystem ?? {},
+  });
+  if (grants.length > 0) {
+    const listed = grants.slice(0, INHERITED_GRANT_WARNING_LIMIT).join(", ");
+    const more =
+      grants.length > INHERITED_GRANT_WARNING_LIMIT
+        ? ` and ${grants.length - INHERITED_GRANT_WARNING_LIMIT} more`
+        : "";
+    logger?.warn(
+      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.`,
+    );
+  }
+  if (userProfile?.extends === undefined) return;
+  logger?.warn(
+    `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml extends ${quoteValueForWarning(userProfile.extends)}, and Codex merges it with the project's profile of the same name, so the project profile still gets that base although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove "extends" from the user-level profile, or generate it with the same setting.`,
+  );
+}
+
 // Surfaces what happens to an existing `network.enabled` on regeneration:
 // preserved (mirrors the condition in mergeWithExistingProfile) or replaced
 // by a managed `enabled = true` derived from a canonical allow domain.
@@ -1125,12 +1457,12 @@ function warnAboutNetworkEnabledState({
     !networkHasAllowDomain(existingProfile.network)
   ) {
     logger?.warn(
-      `Preserving existing "network.enabled" from config. Review this value manually as it may enable network access beyond the Rulesync-managed domain rules.`,
+      `Preserving existing "network.enabled" from config. Review this value manually as it may enable network access beyond the Rulesync-managed domain rules.${existingProfile.network.enabled ? ' To turn the network off, set "codexcli.network_enabled" to false.' : ""}`,
     );
   }
   if (existingProfile?.network?.enabled === false && newProfile.network?.enabled === true) {
     logger?.warn(
-      `Existing "network.enabled = false" will be replaced by Rulesync-managed "enabled = true" because the canonical model contains an allow domain.`,
+      `Existing "network.enabled = false" will be replaced by Rulesync-managed "enabled = true" because ${networkHasAllowDomain(newProfile.network) ? "the canonical model contains an allow domain" : '"codexcli.network_enabled" is true'}.`,
     );
   }
 }
@@ -1525,16 +1857,7 @@ function computeCodexcliOverridePatch({
   const patch: Record<string, unknown> = {};
   const allowed = new Set<string>(CODEXCLI_OVERRIDE_KEYS);
   for (const [key, value] of Object.entries(override ?? {})) {
-    // Consumed by convertRulesyncToCodexProfile (`base_permission_profile` as
-    // the managed profile's `extends` baseline, `git_write_rules` as the
-    // `.git` carve-out switch); they are not top-level config.toml keys.
-    // `bash_canonical_matching` is consumed by buildCodexBashRulesContent.
-    if (
-      key === "base_permission_profile" ||
-      key === "git_write_rules" ||
-      key === "bash_canonical_matching"
-    )
-      continue;
+    if (CODEXCLI_GENERATOR_OPTION_KEYS.has(key)) continue;
     if (!allowed.has(key)) {
       logger?.warn(
         `Codex CLI permission override key ${quoteValueForWarning(key)} is not managed and was skipped. "permissions"/"default_permissions" are owned by the canonical permission model and "mcp_servers" gating by the MCP feature.`,
@@ -1823,6 +2146,15 @@ type MergedCodexFilesystemRule = {
  *   `"write"` there would re-open reads the user denied. Only the most
  *   specific covering read rule counts: a narrower `read: allow` between the
  *   broad deny and the path keeps the path readable.
+ * - In a profile without a base (`codexcli.base_permission_profile: "none"`),
+ *   nothing is readable unless a rule says so, so a write-side non-allow
+ *   without a `read` rule → `"read"` only where a broader read or write allow
+ *   already makes the path readable: anywhere else `"read"` would turn a
+ *   restriction into a grant, so the path is emitted as `"deny"`, with a
+ *   warning. It is written even when no rule allows writing, because Codex
+ *   merges a user-level profile of the same name into a project's, and a write
+ *   grant there would otherwise still reach the path. The exception is a deny
+ *   that would hide a narrower read allow (see restrictWithoutReadGrant).
  * - A `read` non-allow on the same pattern → `"deny"` regardless of the
  *   write side; a contradictory write-side `allow` (unreadable but writable
  *   is not expressible in Codex) is warned about.
@@ -1842,22 +2174,21 @@ type MergedCodexFilesystemRule = {
  */
 function mergeFilesystemCategoryRules({
   categoryRules,
+  hasBaseProfile,
   logger,
 }: {
   categoryRules: Partial<Record<"read" | "edit" | "write", Record<string, PermissionAction>>>;
+  hasBaseProfile: boolean;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): MergedCodexFilesystemRule[] {
   const readRules = categoryRules.read ?? {};
-  const writeSideRules = collapseWriteSideRules(categoryRules);
+  const collapsedWriteSideRules = collapseWriteSideRules(categoryRules);
+  const writeSideRules = hasBaseProfile
+    ? collapsedWriteSideRules
+    : rootWorkspaceRestrictions(collapsedWriteSideRules);
 
-  const patterns: string[] = [];
-  const seen = new Set<string>();
-  for (const pattern of [...Object.keys(readRules), ...Object.keys(writeSideRules)]) {
-    if (!seen.has(pattern)) {
-      seen.add(pattern);
-      patterns.push(pattern);
-    }
-  }
+  // First-seen order, without repeats.
+  const patterns = new Set([...Object.keys(readRules), ...Object.keys(writeSideRules)]);
 
   const merged: MergedCodexFilesystemRule[] = [];
   for (const pattern of patterns) {
@@ -1894,6 +2225,19 @@ function mergeFilesystemCategoryRules({
       merged.push({ pattern, access: "deny" });
       continue;
     }
+    if (!hasBaseProfile && readUnspecified && writeRestriction !== undefined) {
+      const restricted = restrictWithoutReadGrant({
+        pattern,
+        writeRestriction,
+        readRules,
+        writeSideRules,
+        logger,
+      });
+      if (restricted !== undefined) {
+        merged.push(...restricted);
+        continue;
+      }
+    }
 
     merged.push({
       pattern,
@@ -1903,6 +2247,194 @@ function mergeFilesystemCategoryRules({
     });
   }
   return merged;
+}
+
+// In a profile without a base, a write-side deny or ask on the whole workspace
+// (`*`, `**`) goes on the workspace root. Codex expands a deny glob to every
+// file it matches, which would close the narrower paths the profile opens.
+function rootWorkspaceRestrictions(
+  rules: Record<string, PermissionAction>,
+): Record<string, PermissionAction> {
+  const result: Record<string, PermissionAction> = {};
+  for (const [pattern, action] of Object.entries(rules)) {
+    const key =
+      action !== "allow" && (pattern === "*" || pattern === "**")
+        ? CODEX_WORKSPACE_ROOT_SUBPATH
+        : pattern;
+    if (isStricterAction({ action, existing: result[key] })) {
+      result[key] = action;
+    }
+  }
+  return result;
+}
+
+// What a profile without a base writes for a write-side deny or ask when no
+// rule makes the path readable (see mergeFilesystemCategoryRules): a `"deny"`
+// entry, no entry (`[]`), or `undefined` when a rule does and `"read"`
+// therefore grants nothing new. `:minimal` always is readable, and Codex's
+// `"write"` level includes reading.
+//
+// On Linux, Codex reopens only writable paths below a denied one, so a `"deny"`
+// also hides every narrower read allow. When there is one and no write allow
+// can reach the path, the entry is left out: a path the profile does not list
+// has no access anyway.
+function restrictWithoutReadGrant({
+  pattern,
+  writeRestriction,
+  readRules,
+  writeSideRules,
+  logger,
+}: {
+  pattern: string;
+  writeRestriction: "ask" | "deny";
+  readRules: Record<string, PermissionAction>;
+  writeSideRules: Record<string, PermissionAction>;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): MergedCodexFilesystemRule[] | undefined {
+  const writeAllows = Object.fromEntries(
+    Object.entries(writeSideRules).filter(
+      ([path, action]) => action === "allow" && !isSkippedCodexGrant(path),
+    ),
+  );
+  // A write allow on another spelling of the same root would win over `"read"`.
+  const contradictsRootAllow =
+    isFilesystemRoot(pattern) && Object.keys(writeAllows).some((path) => isFilesystemRoot(path));
+  if (
+    pattern === CODEX_MINIMAL_KEY ||
+    (!contradictsRootAllow &&
+      findReadCoverage({ pattern, readRules: { ...writeAllows, ...readRules } }) === "allowed")
+  ) {
+    return undefined;
+  }
+
+  const quoted = quoteValueForWarning(pattern);
+  const reason = `Codex CLI maps a write-side ${writeRestriction} to read-only access, but the profile has no base ("codexcli.base_permission_profile": "${CODEX_NO_BASE_PERMISSION_PROFILE}") and no rule makes ${quoted} readable, so`;
+  const hidden = Object.entries(readRules)
+    .filter(([path, action]) => action === "allow" && writeAllows[path] === undefined)
+    .map(([path]) => path)
+    .concat(CODEX_MINIMAL_KEY)
+    .filter((path) => !isSkippedCodexGrant(path) && mayLieBelow({ path, parent: pattern }));
+  const hiddenList = hidden.map((path) => quoteValueForWarning(path)).join(", ");
+  if (
+    hidden.length > 0 &&
+    !Object.keys(writeAllows).some((path) => mayReach({ grant: path, target: pattern }))
+  ) {
+    logger?.warn(
+      `${reason} no entry is written for it. The profile itself gives it no access, while a "deny" would also hide ${hiddenList} on Linux, where Codex reopens only writable paths below a denied one.`,
+    );
+    return [];
+  }
+
+  const advice = hasUnsupportedCodexFilesystemGlob(pattern)
+    ? ""
+    : ` Add a read allow for ${quoted} to keep it readable.`;
+  logger?.warn(
+    `${reason} it is emitted as "deny" instead.${advice}${
+      hidden.length > 0
+        ? ` On Linux this also hides ${hiddenList}, because Codex reopens only writable paths below a denied one. If no write allow reaches ${quoted}, remove its rule: a path without one has no access.`
+        : ""
+    }`,
+  );
+  return [{ pattern: toSubtreePath(pattern), access: "deny" }];
+}
+
+// The system directories `":minimal" = "read"` opens on Linux.
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/linux-sandbox/src/bwrap.rs
+const CODEX_MINIMAL_LINUX_ROOTS = [
+  "/bin",
+  "/sbin",
+  "/usr",
+  "/etc",
+  "/lib",
+  "/lib64",
+  "/nix/store",
+  "/run/current-system/sw",
+];
+
+type CodexPathKind = "workspace" | "home" | "absolute" | "special";
+
+function codexPathKind(pattern: string): CodexPathKind {
+  if (pattern === CODEX_WORKSPACE_ROOTS_KEY || !canBeCodexFilesystemRoot(pattern)) {
+    return "workspace";
+  }
+  if (pattern.startsWith(":")) return "special";
+  return pattern.startsWith("~") ? "home" : "absolute";
+}
+
+// Whether a path names a home directory or something in one, where workspaces
+// usually live.
+function isHomeLikePath(pattern: string): boolean {
+  return /^(?:~|\/(?:home|Users|root)(?:\/|$)|[A-Za-z]:[\\/]Users(?:[\\/]|$))/i.test(pattern);
+}
+
+// Whether a path names a system temp directory or something in one.
+function isTempLikePath(pattern: string): boolean {
+  if (pattern === ":tmpdir" || pattern === ":slash_tmp") return true;
+  return /^\/(?:private\/)?(?:tmp|var)(?:\/|$)/.test(pattern);
+}
+
+// Whether a path names the whole file system.
+function isFilesystemRoot(pattern: string): boolean {
+  const root = toSubtreePath(pattern);
+  return root === "/" || root === ":root";
+}
+
+/**
+ * Whether a `"deny"` at `parent` would hide `path`. Paths of different kinds
+ * cannot be compared exactly (Codex resolves `~` and the workspace on the
+ * machine it runs on), so a home or temp directory is taken to contain
+ * workspaces. Below a denied file system root, Codex reopens read paths too.
+ */
+function mayLieBelow({ path, parent }: { path: string; parent: string }): boolean {
+  if (isFilesystemRoot(parent)) return false;
+  const root = toSubtreePath(parent);
+  if (path === CODEX_MINIMAL_KEY) {
+    return CODEX_MINIMAL_LINUX_ROOTS.some(
+      (systemRoot) => systemRoot === root || systemRoot.startsWith(`${root}/`),
+    );
+  }
+  const [pathKind, parentKind] = [codexPathKind(path), codexPathKind(parent)];
+  if (pathKind !== parentKind || pathKind === "special") {
+    const mayHoldWorkspace = isHomeLikePath(parent) || isTempLikePath(parent);
+    return (
+      (mayHoldWorkspace && pathKind === "workspace") ||
+      (isHomeLikePath(parent) && isHomeLikePath(path)) ||
+      (isTempLikePath(parent) && isTempLikePath(path))
+    );
+  }
+  if (!hasUnsupportedCodexFilesystemGlob(parent)) {
+    return findReadCoverage({ pattern: path, readRules: { [parent]: "deny" } }) === "restricted";
+  }
+  // A deny glob hides what is below any directory it matches.
+  const segments = toSubtreePath(normalizeCoverageKey(path)).split("/");
+  return segments.some((_, index) =>
+    matchesGlob(normalizeCoverageKey(parent), segments.slice(0, index + 1).join("/")),
+  );
+}
+
+/**
+ * Whether a write allow may open `target` for writing without a `"deny"`
+ * there. Only a clear no is a no: the caller already knows that no rule covers
+ * `target` in the form it is written, so what is left are globs, `.` / `..`
+ * segments and paths of different kinds. A special path (`:slash_tmp`,
+ * `:tmpdir`) is of a different kind than any other, since the workspace or the
+ * target may lie in it.
+ */
+function mayReach({ grant, target }: { grant: string; target: string }): boolean {
+  if (hasUnsupportedCodexFilesystemGlob(target)) return true;
+  return (
+    codexPathKind(grant) === "special" ||
+    codexPathKind(grant) !== codexPathKind(target) ||
+    hasDotPathSegment(grant) ||
+    hasDotPathSegment(target)
+  );
+}
+
+// The path a subtree pattern (`/etc/**`) starts at. Codex applies a path entry
+// to everything below it, while it expands a deny glob to the files it finds
+// and refuses to run any command when it cannot read one of the directories.
+function toSubtreePath(pattern: string): string {
+  return pattern.endsWith("/**") ? pattern.slice(0, -"/**".length) || "/" : pattern;
 }
 
 // Collapse edit/write onto Codex's single write side, restrictive-wins.
@@ -1943,13 +2475,22 @@ function collapseWriteSideRules(
 // know), other special paths such as `:tmpdir`, and non-trailing globs such as
 // `**/*.pem`, whose semantics could not be verified against Codex's resolver.
 // Ties between equally specific rules resolve to the restrictive action.
-function isCoveredByReadRestriction({
+function isCoveredByReadRestriction(params: {
+  pattern: string;
+  readRules: Record<string, PermissionAction>;
+}): boolean {
+  return findReadCoverage(params) === "restricted";
+}
+
+// What the most specific covering rule says about reading `pattern`, or
+// `undefined` when no rule covers it.
+function findReadCoverage({
   pattern,
   readRules,
 }: {
   pattern: string;
   readRules: Record<string, PermissionAction>;
-}): boolean {
+}): "allowed" | "restricted" | undefined {
   const key = normalizeCoverageKey(pattern);
   const isWorkspaceRelative = !canBeCodexFilesystemRoot(pattern);
   const keyHasDotSegment = hasDotPathSegment(pattern);
@@ -1984,7 +2525,8 @@ function isCoveredByReadRestriction({
       best = { specificity, restrictive };
     }
   }
-  return best?.restrictive ?? false;
+  if (best === undefined) return undefined;
+  return best.restrictive ? "restricted" : "allowed";
 }
 
 // How specifically `readPattern` covers the normalized `key`, or `undefined`

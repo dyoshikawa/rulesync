@@ -17,7 +17,12 @@ import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
 import { GitHubClient, GitHubClientError } from "./github-client.js";
-import { listDirectoryRecursive, resolveExecutablePaths, withSemaphore } from "./github-utils.js";
+import {
+  getListedFileContent,
+  listDirectoryRecursive,
+  resolveExecutablePaths,
+  withSemaphore,
+} from "./github-utils.js";
 import { redactSourceForLog, redactSourceInText } from "./source-credentials.js";
 import { findLockedCommitProblem } from "./source-lock-pin.js";
 import { parseSource } from "./source-parser.js";
@@ -833,7 +838,13 @@ export async function fetchFilesViaGithub(params: {
     ) {
       continue;
     }
-    const content = await client.getFileContent(parsed.owner, parsed.repo, entry.path, ref);
+    const content = await getListedFileContent({
+      client,
+      owner: parsed.owner,
+      repo: parsed.repo,
+      file: entry,
+      ref,
+    });
     preparedFiles.push({ name, content });
   }
   const fetchedFiles = await replaceCuratedFiles({

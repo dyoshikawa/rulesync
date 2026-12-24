@@ -220,6 +220,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        ".dsh/cordis.patch.yml": [
+          "hooks",
+          "mcp",
+        ],
         ".freehand/config.json": [
           "hooks",
           "mcp",
@@ -370,6 +374,10 @@ describe("shared-file write derivation", () => {
           "models",
           "permissions",
           "subagents",
+        ],
+        "cordis.patch.yml": [
+          "hooks",
+          "mcp",
         ],
         "crush.json": [
           "hooks",
