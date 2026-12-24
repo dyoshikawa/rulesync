@@ -339,8 +339,10 @@ describe("DshHooks", () => {
       expect(await uncovered("Edit, Write")).toEqual(["apply_patch"]);
       expect(await uncovered("write")).toEqual(["apply_patch"]);
       expect(await uncovered("Edit|apply_patch")).toEqual([]);
-      expect(await uncovered("Edit", "apply_patch")).toEqual([]);
-      expect(await uncovered("Edit", undefined)).toEqual([]);
+      expect(await uncovered("Edit", "apply_patch")).toEqual(["apply_patch"]);
+      // A hook for every tool, such as an audit log, does not make up for a guard's gap.
+      expect(await uncovered(undefined, "Edit|Write")).toEqual(["apply_patch"]);
+      expect(await uncovered(undefined, "*")).toEqual([]);
       expect(await uncovered("Bash|Read")).toEqual([]);
       vi.spyOn(process, "platform", "get").mockReturnValue("win32");
       expect(await uncovered("Bash|Read")).toEqual(["pwsh"]);

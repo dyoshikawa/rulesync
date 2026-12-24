@@ -479,25 +479,20 @@ function matcherSelects(matcher: string | undefined, subjects: readonly string[]
 }
 
 /**
- * Warn when the `preToolUse` hooks cover a tool but not another one dsh offers
- * for the same thing, since the model can then use that one to get past them:
- * `apply_patch` edits files beside `edit` and `write` in every shipped profile,
- * and on Windows `pwsh` takes the place of `bash`.
+ * Warn when a `preToolUse` matcher covers a tool but not another one dsh offers
+ * for the same thing, since the model can then use that one to get past the
+ * hook: `apply_patch` edits files beside `edit` and `write` in every shipped
+ * profile, and on Windows `pwsh` takes the place of `bash`. Each matcher is
+ * judged on its own: what another hook covers says nothing about this guard.
  */
-function warnUncoveredTools({
-  handlers,
-  logger,
-}: {
-  handlers: readonly DshHandler[];
-  logger?: Logger;
-}): void {
-  const covers = (...names: string[]) =>
-    handlers.some(({ matcher }) => matcherSelects(matcher, names));
+function warnUncoveredTools({ matcher, logger }: { matcher: string; logger?: Logger }): void {
+  const covers = (...names: string[]) => matcherSelects(matcher, names);
   const warn = (covered: string, uncovered: string) =>
     logger?.warn(
-      `The preToolUse matchers cover ${covered} but not "${uncovered}", which DeepSeek Harness ` +
-        `also offers the model, so a guard can be got around with it. Add "${uncovered}" to the ` +
-        `matcher; its input is not the one Claude Code's tool has.`,
+      `The preToolUse matcher ${quoteValueForWarning(matcher)} covers ${covered} but not ` +
+        `"${uncovered}", which DeepSeek Harness also offers the model, so a guard can be got ` +
+        `around with it. Add "${uncovered}" to the matcher; its input is not the one Claude ` +
+        `Code's tool has.`,
     );
   if ((covers("edit", "Edit") || covers("write", "Write")) && !covers("apply_patch")) {
     warn("Edit or Write", "apply_patch");
@@ -552,12 +547,12 @@ function collectHandlers({
         } else {
           handler.matcher = matcher;
           if (TOOL_MATCHER_EVENTS.has(event)) warnUnknownToolNames({ event, matcher, logger });
+          if (event === "preToolUse") warnUncoveredTools({ matcher, logger });
         }
       }
       if (event === "preToolUse" && failClosed !== undefined) handler.failClosed = failClosed;
       handlers.push(handler);
     }
-    if (event === "preToolUse") warnUncoveredTools({ handlers, logger });
     if (handlers.length > 0) table[event] = handlers;
   }
   return table;
