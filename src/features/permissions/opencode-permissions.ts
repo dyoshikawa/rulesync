@@ -585,36 +585,81 @@ export class OpencodePermissions extends ToolPermissions {
   }
 
   /**
-   * The subagent keys of the file, all of them, where the block has or gets one
-   * of them: beside a key of the block, generate writes the shared `agent`
-   * rules under the others (or, for the launch key, not at all), which the file
-   * says something else for.
+   * The keys of the file the import has to keep in the block because of what
+   * the existing document says:
+   *
+   * - all the subagent keys, where the block has or gets one of them: beside a
+   *   key of the block, generate writes the shared `agent` rules under the
+   *   others (or, for the launch key, not at all), which the file says something
+   *   else for;
+   * - a key taken for a copy of the wildcard-server MCP categories (see
+   *   `createIsWildcardServerCopy`) that the document states itself, or that
+   *   generate does not write beside the servers the document names.
    */
   override getOverrideValuesNotRead({
+    existing,
     existingBlock,
     importedBlock,
   }: {
+    existing: Record<string, unknown>;
     existingBlock: Record<string, unknown>;
     importedBlock: Record<string, unknown>;
   }): Record<string, unknown> {
     const { subagentKeys } = this.constructor as typeof OpencodePermissions;
     const { permission } = this.json;
-    if (subagentKeys.length === 1 || !isRecord(permission)) return {};
+    if (!isRecord(permission)) return {};
     const isInBlock = [existingBlock, importedBlock].some(
       ({ permission: block }) =>
         isRecord(block) && subagentKeys.some((key) => Object.hasOwn(block, key)),
     );
-    const stated = subagentKeys.filter((key) => Object.hasOwn(permission, key));
-    return !isInBlock || stated.length < 2
+    const subagents = subagentKeys.filter((key) => Object.hasOwn(permission, key));
+    const shared = toRecord(existing.permission);
+    const block = toRecord(existingBlock.permission);
+    const documentKeys = Object.keys({ ...shared, ...block });
+    const isSharedAlready = (key: string): boolean =>
+      !Object.hasOwn(block, key) &&
+      isDeepStrictEqual(lookupOwn({ record: shared, key }), permission[key]);
+    const isCopy = this.createIsWildcardServerCopy(permission);
+    const isCopyInDocument = this.createIsWildcardServerCopy(permission, documentKeys);
+    const kept = [
+      ...(isInBlock && subagents.length > 1 ? subagents : []),
+      ...Object.keys(permission).filter(
+        (key) => isCopy(key) && !isCopyInDocument(key) && !isSharedAlready(key),
+      ),
+    ];
+    return kept.length === 0
       ? {}
       : {
           permission: Object.fromEntries(
-            stated.map((key) => [key, raiseIfOverriddenByAllTools({ permission, key })]),
+            kept.map((key) => [key, raiseIfOverriddenByAllTools({ permission, key })]),
           ),
         };
   }
 
+  /** `createIsWildcardServerCopy` for this file and the keys of the document it is imported into. */
+  private createIsWildcardServerCopy(
+    permission: Record<string, OpencodePermission>,
+    documentKeys: readonly string[] = [],
+  ): (key: string) => boolean {
+    const mcpServerNames = getOpencodeMcpServerNames(this.json.mcp);
+    return createIsWildcardServerCopy({
+      permission,
+      categories: [
+        ...documentKeys,
+        ...this.generatedCategories,
+        ...Object.keys(permission).map(
+          (key) => fromOpencodeMcpPermissionKey(key, mcpServerNames) ?? key,
+        ),
+      ],
+      stated: documentKeys,
+      builtinKeys: (this.constructor as typeof OpencodePermissions).underscoredBuiltinKeys,
+    });
+  }
+
   private readonly json: OpencodePermissionsConfig;
+
+  /** The shared categories the file was generated for, where that is known. */
+  private generatedCategories: readonly string[] = [];
 
   constructor(params: AiFileParams) {
     super(params);
@@ -697,9 +742,11 @@ export class OpencodePermissions extends ToolPermissions {
    * A generated config keeps OpenCode V2's `permissions` array, which only
    * `fromFile` folds into the map `toRulesyncPermissions` reads.
    */
-  override toImportedRulesyncPermissions(): RulesyncPermissions {
+  override toImportedRulesyncPermissions({
+    categories = [],
+  }: { logger?: Logger; categories?: readonly string[] } = {}): RulesyncPermissions {
     const ctor = this.constructor as typeof OpencodePermissions;
-    return new ctor({
+    const imported = new ctor({
       outputRoot: this.getOutputRoot(),
       relativeDirPath: this.getRelativeDirPath(),
       relativeFilePath: this.getRelativeFilePath(),
@@ -709,7 +756,9 @@ export class OpencodePermissions extends ToolPermissions {
         2,
       ),
       validate: false,
-    }).toRulesyncPermissions();
+    });
+    imported.generatedCategories = categories;
+    return imported.toRulesyncPermissions();
   }
 
   /**
@@ -928,14 +977,10 @@ export class OpencodePermissions extends ToolPermissions {
     const shared: PermissionsConfig["permission"] = {};
     const overrideOnly: NonNullable<OpencodePermissionsOverride["permission"]> = {};
     const mcpServerNames = getOpencodeMcpServerNames(this.json.mcp);
-    const { layout, subagentKeys, underscoredBuiltinKeys } =
-      this.constructor as typeof OpencodePermissions;
+    const { layout, subagentKeys } = this.constructor as typeof OpencodePermissions;
     const isV2 = layout.configVersion === "v2";
     const subagent = readSubagentRules(rawPermission, subagentKeys);
-    const isWildcardServerCopy = createIsWildcardServerCopy({
-      permission: rawPermission,
-      builtinKeys: underscoredBuiltinKeys,
-    });
+    const isWildcardServerCopy = this.createIsWildcardServerCopy(rawPermission);
     for (const [category, value] of Object.entries(rawPermission)) {
       // Translate OpenCode's native permission keys back into canonical category
       // names (`task` → `agent`, `<server>_<tool>` of a server the config

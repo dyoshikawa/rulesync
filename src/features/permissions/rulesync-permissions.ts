@@ -663,6 +663,7 @@ const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new 
 
 /** The values of the tool's block to keep; see `ToolPermissions.getOverrideValuesNotRead`. */
 export type KeptBlock = (blocks: {
+  existing: Record<string, unknown>;
   existingBlock: Record<string, unknown>;
   importedBlock: Record<string, unknown>;
 }) => Record<string, unknown>;
@@ -1347,12 +1348,14 @@ function keepUnreadBlockValues({
   blockKey: string;
   keptBlock: KeptBlock | undefined;
 }): void {
-  const existingBlock = existing[blockKey];
-  if (keptBlock === undefined || !isRecord(existingBlock)) {
+  if (keptBlock === undefined) {
     return;
   }
+  const existingBlock = isRecord(existing[blockKey]) ? existing[blockKey] : {};
   const block: Record<string, unknown> = isRecord(merged[blockKey]) ? { ...merged[blockKey] } : {};
-  for (const [key, kept] of Object.entries(keptBlock({ existingBlock, importedBlock: block }))) {
+  for (const [key, kept] of Object.entries(
+    keptBlock({ existing, existingBlock, importedBlock: block }),
+  )) {
     const current = Object.hasOwn(block, key) ? block[key] : undefined;
     if (current === undefined) {
       block[key] = kept;

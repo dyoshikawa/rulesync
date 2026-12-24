@@ -2590,6 +2590,92 @@ describe("E2E: permissions (import)", () => {
     }
   });
 
+  // A key of the author's own can look like one generate writes for a
+  // wildcard-server MCP category: dropping it on import would loosen the config.
+  it.each([
+    {
+      name: "the block's *_*",
+      document: {
+        permission: { "*": { "*": "allow" }, "mcp__*": { "*": "deny" } },
+        opencodev1: { permission: { "*_*": "deny" } },
+      },
+      generatesFirst: true,
+      file: { read: { ".env": "deny" } },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+    {
+      name: "a hand-written *_* without a document",
+      file: { "*": "allow", "*_*": "deny", "mcp__*": "deny" },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+    {
+      name: "a hand-written server prefix key beside a server the document names",
+      document: {
+        permission: {
+          "*": { "*": "allow" },
+          "mcp__git_*": { "*": "deny" },
+          mcp__git__push: { "*": "ask" },
+        },
+      },
+      generatesFirst: true,
+      file: { "git_*_*": "deny" },
+      expected: { "git_*_*": "deny" },
+      denied: "git_create_branch",
+    },
+    {
+      name: "a *_* that has lost a built-in key generate wrote with it",
+      document: {
+        permission: {
+          "*": { "*": "ask" },
+          "mcp__*": { "*": "deny" },
+          mcp__git__push: { "*": "deny" },
+        },
+      },
+      file: {
+        "*": "ask",
+        "*_*": "deny",
+        doom_loop: "ask",
+        git_push: "deny",
+        "mcp__*": "deny",
+        "mcp__git_*": "ask",
+      },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+  ])("should keep $name when importing opencodev1 permissions", async (testCase) => {
+    const testDir = getTestDir();
+    const configPath = join(testDir, "opencode.jsonc");
+    if (testCase.document !== undefined) {
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify(testCase.document),
+      );
+    }
+    if (testCase.generatesFirst) {
+      await runGenerate({ target: "opencodev1", features: "permissions" });
+    }
+    const generated = testCase.generatesFirst
+      ? JSON.parse(await readFileContent(configPath)).permission
+      : {};
+    await writeFileContent(
+      configPath,
+      JSON.stringify({ permission: { ...generated, ...testCase.file } }),
+    );
+
+    await runImport({ target: "opencodev1", features: "permissions" });
+    await runGenerate({ target: "opencodev1", features: "permissions" });
+
+    const { permission } = JSON.parse(await readFileContent(configPath));
+    expect(permission).toMatchObject(testCase.expected);
+    // The last key that matches the tool decides.
+    const deciding = Object.keys(permission).findLast((key) =>
+      new RegExp(`^${key.replaceAll("*", ".*")}$`).test(testCase.denied),
+    );
+    expect(permission[deciding!]).toEqual("deny");
+  });
+
   it("should import opencode permissions into .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
 

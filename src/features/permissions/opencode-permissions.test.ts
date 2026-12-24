@@ -1033,6 +1033,54 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       expect(decide(overridden, "unnamed_tool", "*")).toBe("ask");
     });
 
+    it.each([
+      {
+        name: "after a key of the file's own",
+        file: [
+          ["*", "allow"],
+          ["gi*_*", "ask"],
+          ["git_*_*", "deny"],
+          ["mcp__gi*", "deny"],
+          ["mcp__git_*", "deny"],
+        ],
+        kept: { "gi*_*": { "*": "ask" }, "git_*_*": { "*": "deny" } },
+      },
+      {
+        name: "before a wider one",
+        file: [
+          ["*", "allow"],
+          ["git_*_*", "allow"],
+          ["gi*_*", "deny"],
+          ["mcp__gi*", "deny"],
+          ["mcp__git_*", "allow"],
+        ],
+        kept: { "git_*_*": { "*": "allow" }, "gi*_*": { "*": "deny" } },
+      },
+      {
+        name: "beside a category the file has no default for",
+        file: [
+          ["*", "allow"],
+          ["gi*_*", "deny"],
+          ["mcp__gi*", "deny"],
+          ["mcp__git_*", "allow"],
+        ],
+        kept: { "gi*_*": { "*": "deny" } },
+      },
+    ])("imports a default $name as the author's own", async ({ file, kept }) => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          permissions: file.map(([action, effect]) => ({ action, resource: "*", effect })),
+        }),
+      );
+      const imported = (await OpencodePermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(imported.opencode?.permission).toEqual(kept);
+      expect(decide(await generate(imported), "git_hub_search", "*")).toBe("deny");
+    });
+
     it("does not write a category that names a tool of every server, and says so", async () => {
       const logger = { warn: vi.fn() };
       const permission = {
@@ -1185,7 +1233,7 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       expect(decide(instance, "claude_ai_Gmail_delete_message", "*")).toBe(testCase.star);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          `Its rules looser than the all-tools "*" ${testCase.star} are not enforced, and those servers get the "*" rules. Name the servers ("mcp__<server>"), or set opencode.permission["claude_ai_*"].`,
+          `Its rules looser than the all-tools "*" ${testCase.star} are not enforced, and those servers get the "*" rules. Name the servers ("mcp__<server>").`,
         ),
       );
     });
@@ -1221,7 +1269,7 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
         expect(decide(instance, "git_create_branch", "*")).toBe("allow");
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining(
-            `Its rules are not enforced, since "git_*_*" would match the tools of "${named}" too.`,
+            `Its rules are not enforced, since "git_*_*" would match the tools of "${named}" too. Name the servers ("mcp__<server>").`,
           ),
         );
       },

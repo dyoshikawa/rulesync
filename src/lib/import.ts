@@ -430,15 +430,17 @@ async function settleAgainstReadBack({
     return merged;
   }
   let readBackScope: ((category: string) => PermissionCategoryScope) | undefined;
-  const readBack = (json: Record<string, unknown>) =>
+  const readBack = (json: Record<string, unknown>, withCategories = false) =>
     processor.readBackGenerated({
       rulesyncPermissions: withContent(JSON.stringify(json)),
+      withCategories,
       onCategoryScope: (scope) => {
         readBackScope = scope;
       },
     });
   const sharedReadBack = await readBack(
     RulesyncPermissions.withoutToolScopedPermission({ json: merged, toolTarget: tool }),
+    true,
   );
   const pruned =
     sharedReadBack === undefined

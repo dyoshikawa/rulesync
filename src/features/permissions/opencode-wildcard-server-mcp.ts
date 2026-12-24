@@ -94,15 +94,20 @@ export function isWildcardServerCategory(category: string): boolean {
 }
 
 /**
- * The key among `keys` that names a server whose tools a default would match
- * besides its own: `git_*_*` for `mcp__git_*` matches `git_create_branch` of
- * the server `git`.
+ * The first of `keys` that names a server whose tools a default would match
+ * besides its own, and that server's name as OpenCode writes it: `git_*_*` for
+ * `mcp__git_*` matches `git_create_branch` of the server `git`.
  */
-function findOtherServer(defaultKey: string, keys: readonly string[]): string | undefined {
-  return keys.find((named) => {
-    const server = /^mcp__([^*?]+?)(?:__.*)?$/.exec(named)?.[1] ?? /^([^*?]+)_\*$/.exec(named)?.[1];
-    return server !== undefined && defaultKey.startsWith(`${sanitizeNamePart(server)}_`);
-  });
+function findOtherServer(
+  defaultKey: string,
+  keys: readonly string[],
+): { named: string; server: string } | undefined {
+  for (const named of keys) {
+    const name = /^mcp__([^*?]+?)(?:__.*)?$/.exec(named)?.[1] ?? /^([^*?]+)_\*$/.exec(named)?.[1];
+    const server = name && sanitizeNamePart(name);
+    if (server && defaultKey.startsWith(`${server}_`)) return { named, server };
+  }
+  return undefined;
 }
 
 const covers = (broad: string, narrow: string): boolean =>
@@ -191,10 +196,18 @@ export function warnAboutWildcardServerCategories({
       const byServer = tool === "*" ? "mcp__<server>" : `mcp__<server>__${tool}`;
       return ` Its rules are not enforced. Write them per server ("${byServer}"), or set ${toolTarget}.permission["${key}"], which matches every tool with such a name, MCP or not.`;
     }
-    const nameServers = `Name the servers ("mcp__<server>"), or set ${toolTarget}.permission["${serverKey}"].`;
+    const isLooser =
+      catchAll !== undefined &&
+      actions.some((action) => isStricterAction({ action: catchAll, existing: action }));
     const other = isAllServers ? undefined : findOtherServer(key, keys);
     if (other !== undefined) {
-      return ` Its rules are not enforced, since "${key}" would match the tools of "${other}" too. ${nameServers}`;
+      // A native key would undo the `*` rules for every tool it matches, or is
+      // the other server's own.
+      const native =
+        isLooser || serverKey === `${other.server}_*`
+          ? ""
+          : `, or set ${toolTarget}.permission["${serverKey}"]`;
+      return ` Its rules are not enforced, since "${key}" would match the tools of "${other.named}" too. Name the servers ("mcp__<server>")${native}.`;
     }
     if (catchAll === undefined) {
       return actions.some((action) => action !== "allow")
@@ -206,11 +219,8 @@ export function warnAboutWildcardServerCategories({
         ? ` Its deny and ask rules were also written under "${key}" as a default for the MCP servers the config does not name; it also matches custom tools with a "_" in their name.`
         : "";
     }
-    const isLooser = actions.some((action) =>
-      isStricterAction({ action: catchAll, existing: action }),
-    );
     return isLooser
-      ? ` Its rules looser than the all-tools "*" ${catchAll} are not enforced, and those servers get the "*" rules. ${nameServers}`
+      ? ` Its rules looser than the all-tools "*" ${catchAll} are not enforced, and those servers get the "*" rules. Name the servers ("mcp__<server>").`
       : undefined;
   };
   for (const [category, value] of Object.entries(permission)) {
@@ -304,41 +314,75 @@ export function warnAboutBuiltinKeys({
 }
 
 /**
- * Which keys of an imported map generate writes for the wildcard-server MCP
- * categories beside them, so that the categories alone give them again. A
- * default the file says something else for is the author's own, and so is a
- * built-in key no such default of the file reaches.
+ * Which keys of an imported map generate wrote for the wildcard-server MCP
+ * categories beside them, so that the categories alone give them again. Any
+ * other key is the author's own, and dropping it could loosen the config, so a
+ * default is only taken for a copy when
+ *
+ * - it is where generate writes it, after the `*` key and the wider copies and
+ *   no other key, and the keys generate writes along with it are there too (a built-in
+ *   key with other rules is stated by the config, and imported as such);
+ * - `stated`, the keys the existing document has itself, does not have it; and
+ * - generate gives the same rules for the `categories` of the config.
+ *
+ * A built-in key is a copy only beside such a default that reaches it.
  */
 export function createIsWildcardServerCopy({
   permission,
+  categories,
+  stated = [],
   builtinKeys,
 }: {
   permission: Record<string, PermissionValue>;
+  categories: readonly string[];
+  stated?: readonly string[];
   builtinKeys: readonly string[];
 }): (key: string) => boolean {
+  const keys = Object.keys(permission);
   const defaultKeys = new Set(
-    Object.keys(permission).flatMap((category) => {
+    keys.flatMap((category) => {
       const { isDefault, key } = parseWildcardServerCategory(category) ?? {};
       return isDefault && key !== undefined ? [key] : [];
     }),
   );
-  const without = (isLeftOut: (key: string) => boolean): Record<string, PermissionValue> =>
-    Object.fromEntries(Object.entries(permission).filter(([key]) => !isLeftOut(key)));
-  const isCopyIn = (added: Record<string, PermissionValue>, key: string): boolean => {
-    const copy = lookupOwn({ record: added, key });
-    return copy !== undefined && haveSameRules(permission[key]!, copy);
+  /** Whether only the `*` key and `copies` come before the key, and all wider ones do. */
+  const isInPlace = (key: string, copies: readonly string[]): boolean => {
+    const before = keys.slice(0, keys.indexOf(key));
+    return (
+      before.includes(ALL_TOOLS_PERMISSION_CATEGORY) &&
+      before.every((other) => other === ALL_TOOLS_PERMISSION_CATEGORY || copies.includes(other)) &&
+      copies.every((other) => other === key || !covers(other, key) || before.includes(other))
+    );
   };
-  const isBuiltin = (key: string): boolean => builtinKeys.includes(key);
-  const first = toServerDefaults(without((key) => defaultKeys.has(key)));
-  // What generate adds beside the defaults the file changed.
-  const { added } = withServerDefaults({
-    permission: without((key) => isBuiltin(key) || (defaultKeys.has(key) && isCopyIn(first, key))),
-    builtinKeys,
-  });
-  const copiedDefaults = [...defaultKeys].filter(
-    (key) => Object.hasOwn(permission, key) && isCopyIn(added, key),
+  /** Those of `candidates` generate gives when the map has all other keys itself. */
+  const keepCopies = (candidates: readonly string[]): string[] => {
+    const others = Object.entries(permission).filter(([key]) => !candidates.includes(key));
+    const defaults = toServerDefaults(Object.fromEntries(others), categories);
+    if (Object.keys(defaults).some((key) => !keys.includes(key))) return [];
+    return candidates.filter((key) => {
+      const copy = lookupOwn({ record: defaults, key });
+      return (
+        copy !== undefined && haveSameRules(permission[key]!, copy) && isInPlace(key, candidates)
+      );
+    });
+  };
+  let copies = [...defaultKeys].filter(
+    (key) =>
+      keys.includes(key) &&
+      !stated.includes(key) &&
+      builtinKeys.every((builtin) => !covers(key, builtin) || keys.includes(builtin)),
   );
+  // A default that is no copy is a key of the config for the others, so again
+  // until none is left out.
+  for (let previous = -1; copies.length !== previous;) {
+    previous = copies.length;
+    copies = keepCopies(copies);
+  }
+  const star = toRules(lookupOwn({ record: permission, key: ALL_TOOLS_PERMISSION_CATEGORY }) ?? {});
   return (key) =>
-    copiedDefaults.includes(key) ||
-    (isBuiltin(key) && copiedDefaults.some((wide) => covers(wide, key)) && isCopyIn(added, key));
+    copies.includes(key) ||
+    (builtinKeys.includes(key) &&
+      !stated.includes(key) &&
+      copies.some((wide) => covers(wide, key)) &&
+      haveSameRules(permission[key]!, toBuiltinRules(key, star)));
 }
