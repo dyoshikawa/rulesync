@@ -275,8 +275,16 @@ export class RovodevCommand extends ToolCommand {
 
     const prompts = Array.isArray(existing.prompts)
       ? reconcilePromptsEntries({
-          existingPrompts: existing.prompts.map((entry) =>
-            relativizeContentFile({ entry, manifestDir: join(outputRoot, manifestDirPath) }),
+          existingPrompts: await Promise.all(
+            existing.prompts.map((entry) =>
+              relativizeContentFile({
+                entry,
+                manifestDir: join(outputRoot, manifestDirPath),
+                generatedContentFiles: new Set(
+                  generatedPrompts.map((prompt) => prompt.content_file),
+                ),
+              }),
+            ),
           ),
           generatedPrompts,
           displayName: this.displayName,

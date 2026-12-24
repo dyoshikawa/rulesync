@@ -24,14 +24,17 @@ export type RovodevBashCommand = {
 /** A canonical glob ending in this also matches the command without arguments. */
 const OPTIONAL_ARGUMENTS_GLOB = " *";
 
-function escapeRegexCharacter(character: string): string {
-  return character.replace(/[\\^$.|?*+()[\]{}]/, "\\$&");
+function escapeRegex(text: string): string {
+  return text.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
 }
 
 /**
  * The anchored regular expression a canonical glob stands for. A restriction
  * also matches across line breaks, which `.` does not, so that a multi-line
  * argument is no way around it.
+ *
+ * Each run of wildcards becomes its `?`s and one `*`: adjacent `[\s\S]*` name
+ * nothing more and make a backtracking engine try every split between them.
  */
 function globToCommandRegex({
   glob,
@@ -41,13 +44,16 @@ function globToCommandRegex({
   permission: PermissionAction;
 }): string {
   const any = permission === "allow" ? "." : "[\\s\\S]";
-  const hasOptionalArguments = glob.endsWith(OPTIONAL_ARGUMENTS_GLOB) && glob.trim() !== "*";
-  const body = hasOptionalArguments ? glob.slice(0, -OPTIONAL_ARGUMENTS_GLOB.length) : glob;
+  const reduced = glob.replace(/[*?]{2,}/g, (run) =>
+    run.includes("*") ? `${run.replaceAll("*", "")}*` : run,
+  );
+  const hasOptionalArguments = reduced.endsWith(OPTIONAL_ARGUMENTS_GLOB) && reduced.trim() !== "*";
+  const body = hasOptionalArguments ? reduced.slice(0, -OPTIONAL_ARGUMENTS_GLOB.length) : reduced;
   const source = [...body]
     .map((character) => {
       if (character === "*") return `${any}*`;
       if (character === "?") return any;
-      return escapeRegexCharacter(character);
+      return escapeRegex(character);
     })
     .join("");
   return `^${source}${hasOptionalArguments ? `( ${any}*)?` : ""}$`;
@@ -55,11 +61,13 @@ function globToCommandRegex({
 
 /**
  * Whether a pattern can be a regular expression at all: a quantifier needs
- * something to repeat, which globs such as `*foo` and `**` do not have. Not
- * asked of `RegExp`, whose dialect (no `(?i)`) need not be Rovo Dev's.
+ * something to repeat, which globs such as `*foo` and `**` do not have, while
+ * an escaped or bracketed character is something to repeat itself. Not asked
+ * of `RegExp`, whose dialect (no `(?i)`) need not be Rovo Dev's.
  */
 function canBeRegex(pattern: string): boolean {
-  return !/^[*+?]|[*+?]\*/.test(pattern);
+  const withoutLiterals = pattern.replace(/\\[\s\S]|\[\^?\]?(?:\\[\s\S]|[^\]\\])*\]/g, "x");
+  return !/^[*+?]|[*+?]\*/.test(withoutLiterals);
 }
 
 /**
@@ -91,8 +99,9 @@ function toCommands({
     return [converted];
   }
   // An anchored pattern is no glob of a shell command, and one whose only
-  // syntax is `.` and `.*` matches all that its glob reading does.
-  if (pattern.startsWith("^") || !/[\\^$|?+()[\]{}]|(?<!\.)\*/.test(pattern)) {
+  // syntax is `.` matches all that its glob reading does. With a `.*` it does
+  // not: `.` stops at a line break.
+  if (pattern.startsWith("^") || !/[\\^$|?*+()[\]{}]/.test(pattern)) {
     return [pattern];
   }
   // `rm *` as a regular expression is `rm` and spaces, which the glob covers.
@@ -163,20 +172,31 @@ export function toRovodevBashCommands(
 
 /**
  * The canonical pattern of a `bash.commands` entry: the glob it was converted
- * from, or the expression itself when rulesync did not write it (which
- * generates the same expression again).
+ * from, or the expression itself. The glob is returned only when generating it
+ * writes the entry again (a restriction possibly beside a second one), so a
+ * hand-written expression never comes back as another: `^cat a\|b$` is not
+ * `cat a|b`, which would be copied as an alternation.
  */
 export function fromRovodevBashCommand({ command, permission }: RovodevBashCommand): string {
   const anchored = command.match(/^\^([\s\S]*?)(\( (?:\.|\[\\s\\S\])\*\)\?)?\$$/);
   if (!anchored) {
     return command;
   }
-  const glob =
+  const read =
     (anchored[1] ?? "").replace(
       /\[\\s\\S\]\*|\.\*|\[\\s\\S\]|\.|\\([\s\S])/g,
       (token, escaped: string | undefined) => escaped ?? (token.endsWith("*") ? "*" : "?"),
     ) + (anchored[2] === undefined ? "" : OPTIONAL_ARGUMENTS_GLOB);
-  return glob !== CATCH_ALL_PATTERN && globToCommandRegex({ glob, permission }) === command
-    ? glob
-    : command;
+  // The canonical catch-all is `bash.default`; `**` is the pattern that says the
+  // same. An allow of everything is not handed to the other tools as a glob.
+  const glob = read === CATCH_ALL_PATTERN && permission !== "allow" ? "**" : read;
+  if (glob === CATCH_ALL_PATTERN) {
+    return command;
+  }
+  const written = toCommands({ pattern: glob, permission });
+  // A pattern without any syntax is written without the anchors, which Rovo
+  // Dev's whole-command match implies.
+  const isPlain = written.length === 1 && written[0] === glob && command === `^${glob}$`;
+  const isWritten = permission === "allow" ? written[0] === command : written.includes(command);
+  return isPlain || isWritten ? glob : command;
 }

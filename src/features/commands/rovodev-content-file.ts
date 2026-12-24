@@ -1,6 +1,11 @@
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { pathEscapesRoot, realpathOfNearestExisting, toPosixPath } from "../../utils/file.js";
+import {
+  fileExists,
+  pathEscapesRoot,
+  realpathOfNearestExisting,
+  toPosixPath,
+} from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 /**
@@ -8,15 +13,18 @@ import { isRecord } from "../../utils/type-guards.js";
  * way (an absolute path, `Prompts/` on a case-insensitive file system) spelled
  * relative to `prompts.yml`, as Rulesync writes it, so it is not taken for an
  * external file. Only the folder is resolved: a link outside `prompts/` to a
- * file inside it stays the external entry it is.
+ * file inside it stays the external entry it is, and so does one whose file is
+ * there and is not one of `generatedContentFiles`: it still works.
  */
-export function relativizeContentFile({
+export async function relativizeContentFile({
   entry,
   manifestDir,
+  generatedContentFiles,
 }: {
   entry: unknown;
   manifestDir: string;
-}): unknown {
+  generatedContentFiles: ReadonlySet<string>;
+}): Promise<unknown> {
   if (
     !isRecord(entry) ||
     typeof entry.content_file !== "string" ||
@@ -27,7 +35,11 @@ export function relativizeContentFile({
   const promptsDir = resolve(manifestDir, "prompts");
   const contentFile = resolve(manifestDir, entry.content_file.trim());
   let contentDirInPrompts = relative(promptsDir, dirname(contentFile));
-  if (pathEscapesRoot(contentDirInPrompts)) {
+  const isInsideAsSpelled = !pathEscapesRoot(contentDirInPrompts);
+  if (isInsideAsSpelled && !isAbsolute(entry.content_file.trim())) {
+    return entry;
+  }
+  if (!isInsideAsSpelled) {
     try {
       contentDirInPrompts = relative(
         realpathOfNearestExisting(promptsDir),
@@ -37,10 +49,13 @@ export function relativizeContentFile({
       return entry;
     }
   }
-  return pathEscapesRoot(contentDirInPrompts)
-    ? entry
-    : {
-        ...entry,
-        content_file: toPosixPath(join("prompts", contentDirInPrompts, basename(contentFile))),
-      };
+  if (pathEscapesRoot(contentDirInPrompts)) {
+    return entry;
+  }
+  const relativeContentFile = toPosixPath(
+    join("prompts", contentDirInPrompts, basename(contentFile)),
+  );
+  return generatedContentFiles.has(relativeContentFile) || !(await fileExists(contentFile))
+    ? { ...entry, content_file: relativeContentFile }
+    : entry;
 }

@@ -487,8 +487,12 @@ describe("RovodevCommand", () => {
       await ensureDir(promptsDir);
       // Stands for `Prompts/` on a case-insensitive file system.
       await symlink(promptsDir, join(testDir, ".rovodev", "Alias"), "junction");
+      await writeFileContent(join(promptsDir, "live.md"), "Mine");
       const external = [
         { name: "outside", content_file: join(testDir, "mine.md") },
+        // No generated command has these files, but they are there.
+        { name: "live", content_file: join(promptsDir, "live.md") },
+        { name: "live-alias", content_file: "Alias/live.md" },
         { name: "elsewhere", content_file: "Other/mine.md" },
       ];
 

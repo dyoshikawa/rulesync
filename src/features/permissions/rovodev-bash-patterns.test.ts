@@ -25,8 +25,14 @@ describe("toRovodevBashCommands", () => {
     ["git push*", ["^git push[\\s\\S]*$", "git push*"]],
     ["rm * /etc", ["^rm [\\s\\S]* /etc$", "rm * /etc"]],
     ["*secret*", ["^[\\s\\S]*secret[\\s\\S]*$"]],
+    ["rm -rf .*", ["^rm -rf \\.[\\s\\S]*$", "rm -rf .*"]],
+    // Escaped and bracketed characters can be repeated.
+    ["rm .*[?*].*", ["^rm \\.[\\s\\S]*\\[[\\s\\S][\\s\\S]*\\]\\.[\\s\\S]*$", "rm .*[?*].*"]],
+    ["echo \\**", ["^echo \\\\[\\s\\S]*$", "echo \\**"]],
+    // One `*` for a run of them.
+    ["rm **/*x", ["^rm [\\s\\S]*/[\\s\\S]*x$"]],
+    ["a*?**b", ["^a[\\s\\S][\\s\\S]*b$"]],
     // Reads as an expression that covers the glob.
-    ["rm -rf .*", ["rm -rf .*"]],
     ["cat .env", ["cat .env"]],
     ["^rm .*$", ["^rm .*$"]],
     ["(?i)rm .*", ["^\\([\\s\\S]i\\)rm \\.[\\s\\S]*$", "(?i)rm .*"]],
@@ -73,6 +79,7 @@ describe("toRovodevBashCommands", () => {
       ["cat .env", ["cat .env"]],
       ["rm * /etc", ["rm -rf /etc"]],
       ["r? -rf ?", ["rm -rf x"]],
+      ["rm -rf .*", ["rm -rf .", "rm -rf .a\nb"]],
     ];
     for (const [pattern, matched] of globs) {
       const written = commandsFor(pattern, "deny");
@@ -111,23 +118,61 @@ describe("toRovodevBashCommands", () => {
 });
 
 describe("fromRovodevBashCommand", () => {
-  it.each(["git status", "rm *", "rm*", "git push * --force", "a?b *", "ls (x) [y] *", "*x*"])(
-    "reads every command written for %j back as that pattern",
-    (pattern) => {
-      for (const permission of ["allow", "ask", "deny"] as const) {
-        const read = toRovodevBashCommands([[pattern, permission]]).map(fromRovodevBashCommand);
-        expect(new Set(read)).toEqual(new Set([pattern]));
-      }
-    },
-  );
+  it.each([
+    "git status",
+    "rm *",
+    "rm*",
+    "git push * --force",
+    "a?b *",
+    "ls (x) [y] *",
+    "*x*",
+    "cat .env.*",
+  ])("reads every command written for %j back as that pattern", (pattern) => {
+    for (const permission of ["allow", "ask", "deny"] as const) {
+      const read = toRovodevBashCommands([[pattern, permission]]).map(fromRovodevBashCommand);
+      expect(new Set(read)).toEqual(new Set([pattern]));
+    }
+  });
 
-  it.each(["ls.*", "^ls ", "^(rm|mv) .*$", "^rm \\*$", "^.*$", "^\\w+$", "^ls x{2}$"])(
-    "keeps the hand-written expression %j, which generates itself again",
-    (command) => {
-      const pattern = fromRovodevBashCommand({ command, permission: "allow" });
+  it.each([
+    "ls.*",
+    "^ls ",
+    "^(rm|mv) .*$",
+    "^rm \\*$",
+    "^.*$",
+    "^\\w+$",
+    "^ls x{2}$",
+    // As globs these would be copied as other expressions.
+    "^cat docs/README\\..*$",
+    "^ls src/\\[id\\]$",
+    "^cat a\\|b$",
+    "^echo \\(x\\)$",
+  ])("keeps the hand-written expression %j, which generates itself again", (command) => {
+    const pattern = fromRovodevBashCommand({ command, permission: "allow" });
 
-      expect(pattern).toBe(command);
-      expect(commandsFor(pattern, "allow")).toEqual([command]);
-    },
-  );
+    expect(pattern).toBe(command);
+    expect(commandsFor(pattern, "allow")).toEqual([command]);
+  });
+
+  it.each([
+    "^cat \\.env\\.[\\s\\S]*$",
+    "^cat docs/README\\..*$",
+    "^ls src/\\[id\\]$",
+    "^cat a\\|b$",
+    "^rm \\(x\\)( [\\s\\S]*)?$",
+    "^cat \\.env$",
+    "^[\\s\\S]*$",
+    "^pwd$",
+  ])("never narrows the hand-written restriction %j in a round trip", (command) => {
+    const written = commandsFor(fromRovodevBashCommand({ command, permission: "deny" }), "deny");
+
+    expect(written.includes(command) || written.includes("pwd")).toBe(true);
+  });
+
+  it("reads a restriction on everything back as a glob", () => {
+    const [command] = toRovodevBashCommands([["**", "deny"]]);
+
+    expect(command?.command).toBe("^[\\s\\S]*$");
+    expect(fromRovodevBashCommand(command!)).toBe("**");
+  });
 });

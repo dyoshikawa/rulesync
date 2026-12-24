@@ -265,6 +265,7 @@ describe("RovodevPermissions", () => {
       const bash = isRecord(tp.bash) ? tp.bash : {};
       expect(bash.default).toBe("ask");
       expect(bash.commands).toEqual([
+        { command: "^rm -rf \\.[\\s\\S]*$", permission: "deny" },
         { command: "rm -rf .*", permission: "deny" },
         { command: "git status", permission: "allow" },
       ]);
