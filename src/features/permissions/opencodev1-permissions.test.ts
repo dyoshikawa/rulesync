@@ -1123,33 +1123,40 @@ describe("Opencodev1Permissions", () => {
 
   // The project file is merged over the global one key by key.
   it.each([
-    { global: false, warned: true },
-    { global: true, warned: false },
-  ])("names the built-in keys it writes for an MCP default (global: $global)", async (testCase) => {
-    const logger = { warn: vi.fn() };
-    await Opencodev1Permissions.fromRulesyncPermissions({
-      outputRoot: testDir,
-      global: testCase.global,
-      rulesyncPermissions: new RulesyncPermissions({
+    { global: false, action: "allow", warned: true },
+    { global: false, action: "deny", warned: false },
+    { global: true, action: "allow", warned: false },
+  ])(
+    "names a built-in key it writes for an MCP default (global: $global, $action)",
+    async (testCase) => {
+      const logger = { warn: vi.fn() };
+      await Opencodev1Permissions.fromRulesyncPermissions({
         outputRoot: testDir,
-        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
-        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
-        fileContent: JSON.stringify({
-          permission: { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } },
-          opencodev1: { permission: { doom_loop: "ask" } },
+        global: testCase.global,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify({
+            permission: {
+              "*": { "*": testCase.action, x: "deny" },
+              "mcp__*": { "*": "ask", y: "deny" },
+            },
+            opencodev1: { permission: { doom_loop: "ask" } },
+          }),
         }),
-      }),
-      logger: logger as any,
-    });
+        logger: logger as any,
+      });
 
-    const messages = logger.warn.mock.calls.map(([message]) => String(message));
-    const named = messages.filter((message) => message.includes("built-in permission key(s)"));
-    expect(named.length).toBe(testCase.warned ? 1 : 0);
-    if (testCase.warned) {
-      expect(named[0]).toContain(
-        "key(s) external_directory, plan_enter, plan_exit, workflow_tool_approval were written",
-      );
-      expect(named[0]).toContain("state that rule under opencodev1.permission as well");
-    }
-  });
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      const named = messages.filter((message) => message.includes("over its global configuration"));
+      expect(named.length).toBe(testCase.warned ? 1 : 0);
+      if (testCase.warned) {
+        expect(named[0]).toContain(
+          'rules were also written under external_directory, which the "*_*" default',
+        );
+        expect(named[0]).toContain("state that rule under opencodev1.permission as well");
+      }
+    },
+  );
 });

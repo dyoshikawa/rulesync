@@ -1016,162 +1016,153 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       },
     );
 
-    it("lets a category that names a tool stop exactly that tool of every server", async () => {
-      const instance = await generate({
-        permission: {
-          "*": { "*": "ask" },
-          "mcp__github__*": { "*": "allow" },
-          "mcp__*__delete*": { "*": "deny" },
-        },
+    it("builds the default from the rules the other keys get, whatever the authored order", async () => {
+      const unsorted = await generate({
+        permission: { "*": { ".env": "deny", "*": "ask" }, "mcp__*": { "rm *": "deny" } },
       });
+      expect(decide(unsorted, "unnamed_tool", ".env")).toBe("deny");
+      expect(decide(unsorted, "unnamed_tool", "rm x")).toBe("deny");
+      expect(decide(unsorted, "unnamed_tool", "*")).toBe("ask");
 
-      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
-      expect(decide(instance, "slack_delete_post", "*")).toBe("deny");
-      expect(decide(instance, "github_search", "*")).toBe("allow");
-      expect(decide(instance, "slack_post", "*")).toBe("ask");
-      // Its key matches this built-in tool too, which is no MCP tool.
-      expect(decide(instance, "automation_delete", "*")).toBe("ask");
-
-      const block = await generate({
-        permission: { "*": { "*": "ask" }, "mcp__*__delete*": { "*": "deny" } },
-        opencode: { permission: { "github_*": "allow", automation_delete: "allow" } },
+      // The shared all-tools deny holds beside the block's own `*` key too.
+      const overridden = await generate({
+        permission: { "*": { ".env": "deny" }, "mcp__*": { "*": "ask" } },
+        opencode: { permission: { "*": "allow" } },
       });
-      expect(decide(block, "github_delete_repo", "*")).toBe("deny");
-      expect(decide(block, "github_search", "*")).toBe("allow");
-      expect(decide(block, "automation_delete", "*")).toBe("allow");
+      expect(decide(overridden, "unnamed_tool", ".env")).toBe("deny");
+      expect(decide(overridden, "unnamed_tool", "*")).toBe("ask");
     });
 
-    it("keeps an ask that names a tool an ask for the servers the config allows under an all-tools deny", async () => {
+    it("does not write a category that names a tool of every server, and says so", async () => {
       const logger = { warn: vi.fn() };
-      const instance = await generate(
-        {
-          permission: {
-            "*": { "*": "deny" },
-            "mcp__github__*": { "*": "allow" },
-            mcp__slack__search: { "*": "allow" },
-            "mcp__*__delete*": { "*": "ask" },
-          },
-          opencode: { permission: { "linear_*": "allow" } },
-        },
-        logger,
-      );
+      const permission = {
+        "*": { "*": "allow" },
+        "*_delete*": { "*": "deny" },
+        "mcp__*__delete*": { "*": "ask" },
+        "mcp__*__drop*": { "*": "deny" },
+      } as const;
+      const instance = await generate({ permission }, logger);
 
-      expect(decide(instance, "github_delete_repo", "*")).toBe("ask");
-      expect(decide(instance, "linear_delete_issue", "*")).toBe("ask");
-      expect(decide(instance, "github_search", "*")).toBe("allow");
-      expect(decide(instance, "slack_delete_post", "*")).toBe("deny");
-      expect(decide(instance, "my_delete_tool", "*")).toBe("deny");
-      expect(logger.warn).toHaveBeenCalledTimes(1);
-      expect(logger.warn).toHaveBeenCalledWith(
+      // The key the config states itself decides for all of these.
+      for (const tool of ["automation_delete", "my_delete_all", "github_delete_repo"]) {
+        expect([tool, decide(instance, tool, "*")]).toEqual([tool, "deny"]);
+      }
+      expect(decide(instance, "github_drop_table", "*")).toBe("allow");
+      expect(instance.getJson().permissions?.map(({ action }) => action)).toEqual([
+        "*",
+        "*_delete*",
+        "mcp__*__delete*",
+        "mcp__*__drop*",
+      ]);
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toEqual([
         expect.stringContaining(
-          'Its ask rules were also written under "github_delete*", "linear_delete*", for the servers the config allows; the all-tools "deny" covers the others.',
+          'Its rules are not enforced: the "*_delete*" key the config states decides there.',
         ),
-      );
-      expect(instance.toImportedRulesyncPermissions().getJson()).toEqual({
-        permission: {
-          "*": { "*": "deny" },
-          "mcp__*__delete*": { "*": "ask" },
-        },
-        opencode: {
-          permission: {
-            "github_*": { "*": "allow" },
-            slack_search: { "*": "allow" },
-            "linear_*": { "*": "allow" },
-          },
-        },
+        expect.stringContaining(
+          'the "mcp__*__drop*" category; it was written verbatim and matches no OpenCode tool. Its rules are not enforced. Write them per server ("mcp__<server>__drop*"), or set opencode.permission["*_drop*"]',
+        ),
+      ]);
+      expect(instance.toImportedRulesyncPermissions().getJson().permission).toMatchObject({
+        "mcp__*__delete*": { "*": "ask" },
+        "mcp__*__drop*": { "*": "deny" },
       });
     });
 
-    it("does not let such an ask loosen a server the all-tools deny came after", async () => {
-      const instance = await generate({
-        permission: {
-          mcp__github: { "*": "allow" },
-          "*": { "*": "deny" },
-          "mcp__*__delete*": { "*": "ask" },
-        },
-      });
-
-      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
-    });
-
-    it.each(["allow", "ask"] as const)(
-      "gives the tools an allow names the all-tools %s back beside a default deny",
-      async (action) => {
-        const permission = {
-          "*": { "*": action },
-          "mcp__*": { "*": "deny" },
-          "mcp__*__list*": { "*": "allow" },
-        } as const;
+    it.each(["shared", "tool"])(
+      "leaves a *_* key the config states in the %s block as it is",
+      async (block) => {
+        const own = { "*_*": { "*": "allow" } } as const;
         const instance = await generate({
-          permission: { ...permission, mcp__github: { "*": "allow" }, mcp__slack: { "*": "deny" } },
+          permission: {
+            "*": { "*": "ask" },
+            ...(block === "shared" ? own : {}),
+            "mcp__*": { "*": "deny" },
+          },
+          ...(block === "tool" ? { opencode: { permission: own } } : {}),
         });
 
-        expect(decide(instance, "linear_list_issues", "*")).toBe(action);
-        expect(decide(instance, "linear_search", "*")).toBe("deny");
-        expect(decide(instance, "github_list_repos", "*")).toBe("allow");
-        expect(decide(instance, "slack_list", "*")).toBe("deny");
-        expect(instance.toImportedRulesyncPermissions().getJson().permission).toMatchObject({
-          "mcp__*": { "*": "deny" },
-        });
+        expect(decide(instance, "github_search", "*")).toBe("allow");
+        expect(decide(instance, "automation_delete", "*")).toBe("allow");
+        expect(
+          instance
+            .getJson()
+            .permissions?.map(({ action }) => action)
+            .toSorted(),
+        ).toEqual(["*", "*_*", "mcp__*"]);
       },
     );
 
-    it("keeps the verbatim category, which matches no tool, out of the other keys", async () => {
+    it("writes a category that names servers by a prefix as a wildcard key", async () => {
+      const logger = { warn: vi.fn() };
+      const permission = {
+        "*": { "*": "allow" },
+        "mcp__*": { "*": "ask" },
+        "mcp__claude_ai_*": { "*": "allow" },
+        "mcp__linear*": { "*": "deny" },
+      } as const;
+      const instance = await generate(
+        { permission: { ...permission, mcp__claude_ai_Gmail__send: { "*": "deny" } } },
+        logger,
+      );
+
+      expect(decide(instance, "claude_ai_Gmail_search", "*")).toBe("allow");
+      expect(decide(instance, "claude_ai_Gmail_send", "*")).toBe("deny");
+      expect(decide(instance, "linear_search", "*")).toBe("deny");
+      expect(decide(instance, "github_search", "*")).toBe("ask");
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+
+      const plain = await generate({ permission });
+      expect(plain.toImportedRulesyncPermissions().getJson()).toEqual({ permission });
+    });
+
+    it("lets a key the config states decide where it and such a key restrict each other", async () => {
       const instance = await generate({
         permission: {
-          "*": { "*": "allow" },
-          "mcp__*": { "*": "deny" },
-          "mcp__*__delete*": { "*": "ask", x: "allow" },
+          "*_delete*": { "*": "ask", x: "deny" },
+          "mcp__git*": { "*": "allow", y: "deny" },
         },
       });
 
       expect(decide(instance, "github_delete_repo", "*")).toBe("ask");
-      expect(decide(instance, "github_search", "*")).toBe("deny");
+      expect(decide(instance, "github_search", "*")).toBe("allow");
     });
 
-    it("writes such an ask as a deny, and says so, where a looser key names no server", async () => {
-      const logger = { warn: vi.fn() };
-      const instance = await generate(
-        {
-          permission: { "*": { "*": "deny" }, "mcp__*__delete*": { "*": "ask" } },
-          opencode: { permission: { "*_repo": "allow" } },
-        },
-        logger,
-      );
-
-      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringMatching(
-          /its ask rules as "deny" since .* set opencode\.permission\["\*_delete\*"\]/,
-        ),
-      );
-    });
-
-    it("leaves a tool the config names exactly alone, unless it is one of a named server", async () => {
+    it.each([
+      {
+        name: "tools of a server the config names",
+        category: "mcp__git_*",
+        named: { mcp__git: { "*": "allow" } },
+        tool: "git_create_branch",
+        key: "git_*_*",
+      },
+      {
+        name: "a built-in tool",
+        category: "mcp__auto*",
+        named: {},
+        tool: "automation_delete",
+        key: "auto*_*",
+      },
+    ])("does not write it where it matches $name", async ({ category, named, tool, key }) => {
       const logger = { warn: vi.fn() };
       const instance = await generate(
         {
           permission: {
-            "*": { "*": "ask" },
-            my_delete_tool: { "*": "allow" },
-            mcp__github: { "*": "allow" },
-            github_delete_repo: { "*": "allow" },
-            "mcp__*__delete*": { "*": "deny" },
+            "*": { "*": "allow" },
+            "mcp__*": { "*": "ask" },
+            ...named,
+            [category]: { "*": "deny" },
           },
         },
         logger,
       );
 
-      expect(decide(instance, "my_delete_tool", "*")).toBe("allow");
-      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
+      expect(decide(instance, tool, "*")).toBe("allow");
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('set opencode.permission["*_delete*"] to decide otherwise.'),
+        expect.stringContaining(
+          `Its rules are not enforced. The "*_*" default applies there. Write them per server ("mcp__<server>"), or set opencode.permission["${key}"]`,
+        ),
       );
-      // The place of the synthesized and the verbatim key is nothing to act on.
-      for (const [message] of logger.warn.mock.calls) {
-        expect(message).not.toContain("(written after");
-        expect(message).not.toContain('"mcp__*__delete*" (from');
-      }
     });
 
     it("gives doom_loop the all-tools catch-all only, which its tool names decide by", async () => {
@@ -1187,24 +1178,10 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       expect(decide(instance, "generate_image", "openai/image")).toBe("allow");
     });
 
-    it("never lets an ask that names a tool override a deny of its server", async () => {
-      const instance = await generate({
-        permission: {
-          "*": { "*": "allow" },
-          mcp__github: { "*": "deny" },
-          "mcp__*__delete*": { "*": "ask" },
-        },
-      });
-
-      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
-      expect(decide(instance, "slack_delete_post", "*")).toBe("ask");
-    });
-
     it("imports them as the category alone, and a rule the file adds as its own", async () => {
       const permission = {
         "*": { "*": "allow", ".env": "deny" },
         "mcp__*": { "*": "ask", ".env": "deny" },
-        "mcp__*__delete*": { "*": "deny" },
       } as const;
       const instance = await generate({ permission });
       expect(instance.toImportedRulesyncPermissions().getJson()).toEqual({ permission });
@@ -1221,10 +1198,17 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
         }),
       );
       const changed = await OpencodePermissions.fromFile({ outputRoot: testDir });
-      expect(changed.toRulesyncPermissions().getJson().opencode?.permission).toEqual({
+      const imported = changed.toRulesyncPermissions().getJson();
+      // Generate writes no built-in keys beside a `*_*` key the config states,
+      // so those of the file are imported with it.
+      expect(imported.opencode?.permission).toMatchObject({
         "*_*": { "*": "ask", ".env": "deny", x: "deny" },
         machine_list: { ".env": "deny", "*": "deny" },
+        external_directory: { "*": "allow", ".env": "deny" },
       });
+      const again = await generate(imported);
+      expect(decide(again, "machine_list", "*")).toBe("deny");
+      expect(decide(again, "github_search", "x")).toBe("deny");
     });
 
     it.each([

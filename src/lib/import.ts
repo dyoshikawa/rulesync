@@ -11,6 +11,7 @@ import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import {
+  type KeptBlock,
   type PermissionCategoryScope,
   type PermissionsImportBaseline,
   RulesyncPermissions,
@@ -481,7 +482,7 @@ async function mergeIntoExistingPermissions({
   logger,
 }: {
   files: RulesyncFile[];
-  keptBlock: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
+  keptBlock: KeptBlock;
   addedRestrictions: Record<string, Record<string, PermissionAction>>;
   lastMatchKeyOrder: readonly string[] | undefined;
   categoryScope: ((category: string) => PermissionCategoryScope) | undefined;
@@ -796,11 +797,11 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
         paths: RulesyncPermissions.getSettablePaths(),
         sourceClass: RulesyncPermissions,
       }),
-      keptBlock: (existingBlock) =>
+      keptBlock: (blocks) =>
         Object.assign(
           {},
           ...toolFiles.map((file) =>
-            file instanceof ToolPermissions ? file.getOverrideValuesNotRead({ existingBlock }) : {},
+            file instanceof ToolPermissions ? file.getOverrideValuesNotRead(blocks) : {},
           ),
         ),
       addedRestrictions: Object.assign(

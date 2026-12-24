@@ -2059,7 +2059,7 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       existing: { permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp },
       imported: { permission: {} },
       toolTarget: "amp",
-      keptBlock: (existingBlock) => existingBlock,
+      keptBlock: ({ existingBlock }) => existingBlock,
     });
 
     expect(merged).toEqual({ permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp });

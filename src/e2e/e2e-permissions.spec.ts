@@ -2524,7 +2524,7 @@ describe("E2E: permissions (import)", () => {
       name: "both denied beside a block that has task",
       block: { task: "deny" },
       file: { read: "allow", actor: "deny", task: "deny" },
-      expected: { actor: { "*": "deny" }, task: { "*": "deny" } },
+      expected: { actor: "deny", task: "deny" },
     },
     {
       name: "both denied beside a block that has actor",
@@ -2546,10 +2546,17 @@ describe("E2E: permissions (import)", () => {
     },
     {
       name: "actor allowed beside a block that has task and a shared deny",
-      agent: { "*": "deny" },
+      shared: { agent: { "*": "deny" } },
       block: { task: "allow" },
       file: { read: "allow", actor: "allow", task: "deny" },
       expected: { actor: "allow", task: "deny" },
+    },
+    {
+      name: "both allowed beside a block that has task and a shared deny",
+      shared: { "*": { "*": "ask" }, agent: { "*": "deny" } },
+      block: { task: "allow" },
+      file: { "*": "ask", task: "allow", actor: "allow" },
+      expected: { actor: { "*": "allow" }, task: "allow" },
     },
     {
       name: "actor loosened beside a block that has it",
@@ -2564,10 +2571,7 @@ describe("E2E: permissions (import)", () => {
     await writeFileContent(
       sourcePath,
       JSON.stringify({
-        permission: {
-          read: { "*": "allow" },
-          ...("agent" in testCase && { agent: testCase.agent }),
-        },
+        permission: { read: { "*": "allow" }, ...("shared" in testCase && testCase.shared) },
         mimocode: { permission: testCase.block },
       }),
     );
@@ -2580,9 +2584,9 @@ describe("E2E: permissions (import)", () => {
     expect(permission).toMatchObject(testCase.expected);
     expect(Object.hasOwn(permission, "actor")).toBe(Object.hasOwn(testCase.file, "actor"));
     // What MiMo Code may start says nothing to the other tools.
-    if ("agent" in testCase) {
+    if ("shared" in testCase) {
       const source = JSON.parse(await readFileContent(sourcePath));
-      expect(source.permission.agent).toEqual(testCase.agent);
+      expect(source.permission.agent).toEqual({ "*": "deny" });
     }
   });
 

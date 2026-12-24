@@ -107,10 +107,12 @@ export abstract class ToolPermissions extends ToolFile {
    * The values of the tool's own block in `.rulesync/permissions.jsonc`
    * (`existingBlock`) this file gives no reading of, because what they are
    * generated into cannot be read back. An import keeps them instead of
-   * dropping them with the rest of the block. None by default.
+   * dropping them with the rest of the block. `importedBlock` is the block as
+   * the import leaves it. None by default.
    */
   getOverrideValuesNotRead(_params: {
     existingBlock: Record<string, unknown>;
+    importedBlock: Record<string, unknown>;
   }): Record<string, unknown> {
     return {};
   }

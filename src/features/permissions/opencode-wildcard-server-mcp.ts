@@ -1,7 +1,6 @@
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
-import { orderBroadKeysFirst } from "./all-tools-key-order.js";
 import { restateInKey } from "./last-match-restate.js";
 import {
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
@@ -9,7 +8,6 @@ import {
   type OpencodeFamilyPermissionValue as PermissionValue,
 } from "./opencode-family-action-only.js";
 import { createGlobsOverlap } from "./opencode-overlap-glob.js";
-import { restrictsMore } from "./partial-overlap-order.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
@@ -18,29 +16,34 @@ import {
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 
 /*
- * Canonical MCP categories whose server part is a wildcard (`mcp__*`), which
- * OpenCode and its forks cannot name: what is written for them besides, and
- * how it is read back.
+ * Canonical MCP categories whose server part is a wildcard. OpenCode and its
+ * forks name an MCP tool `<server>_<tool>`, like any other tool with a `_` in
+ * its name, so they have no key for such a category as it is. It is written
+ * verbatim, where it matches nothing but keeps its place on import, and
+ * besides:
  *
- * OpenCode names an MCP tool `<server>_<tool>`, so `*_*` matches every one of
- * them, and also the other tools with a `_` in their name. Two kinds of keys
- * follow from that:
- *
- * - A category that names servers only (`mcp__*`) is a default for them, as
- *   the `*` key is for all tools: its key is written right after `*`, holds
- *   the `*` rules too, and every key the config names comes later and decides
- *   as if it was not there. The built-in tools it would reach are given the
- *   `*` rules back, and so are the tools a `mcp__*__list*` allow names.
- * - A category that names a tool of every server (`mcp__*__delete*`) is a rule
- *   for that tool, and its key (`*_delete*`) an ordinary wildcard key. Under an
- *   all-tools catch-all `deny` an `ask` there would loosen it for custom tools
- *   too, so it is written for the servers the config names (`github_delete*`).
+ * - `mcp__*` is a default for the servers the config does not name, as the `*`
+ *   key is for all tools. It is written as `*_*` right after the `*` key, with
+ *   the `*` rules in it, so that every key the config names comes later and
+ *   decides as if it was not there. The built-in tools with a `_` it would
+ *   reach get the `*` rules back.
+ * - `mcp__<prefix>*` names servers by the start of their name. It is written as
+ *   `<prefix>*_*`, a wildcard key like any other, unless that is known to match
+ *   other tools too.
+ * - Anything else, such as one tool of every server (`mcp__*__delete*`), would
+ *   reach other tools of the same name, and is only reported.
  */
 
 type Rules = Record<string, PermissionAction>;
 
+/** The key that matches every MCP tool, and any other tool with a `_` in its name. */
+const ALL_SERVERS_KEY = "*_*";
+
 /** `artifact_publish` takes an `allow` as a grant of its own, which `*` never gives. */
 const EXPLICIT_ALLOW_KEYS: ReadonlySet<string> = new Set(["artifact_publish"]);
+
+/** The built-in keys a global configuration is likely to restrict; see `warnAboutBuiltinKeys`. */
+const COMMONLY_RESTRICTED_KEYS = ["external_directory", "bash_delete", "doom_loop"] as const;
 
 function toRules(value: PermissionValue): Rules {
   return typeof value === "string" ? { [CATCH_ALL_PATTERN]: value } : value;
@@ -56,268 +59,153 @@ function haveSameRules(left: PermissionValue, right: PermissionValue): boolean {
   );
 }
 
-/** The key for a wildcard-server category, and the tools it names, if any; `undefined` for another. */
-function toWildcardServerKey(
-  category: string,
-): { key: string; tool: string; namesTool: boolean } | undefined {
+type WildcardServerCategory = {
+  kind: "all-servers" | "server-prefix" | "other";
+  /** The key that matches the category's tools, among others. */
+  key: string;
+  /** The category's tool part, `*` for all of a server's tools. */
+  tool: string;
+};
+
+function sanitizeNamePart(part: string): string {
+  return part.replace(/[^a-zA-Z0-9_\-*?]/g, "_");
+}
+
+/** What a category with a wildcard server part names; `undefined` for another category. */
+function parseWildcardServerCategory(category: string): WildcardServerCategory | undefined {
   if (!category.startsWith(MCP_CATEGORY_PREFIX)) return undefined;
   const [server = "", ...rest] = category.slice(MCP_CATEGORY_PREFIX.length).split("__");
   if (!/[*?]/.test(server)) return undefined;
-  const sanitize = (part: string): string => part.replace(/[^a-zA-Z0-9_\-*?]/g, "_");
-  const tool = sanitize(rest.join("__")) || "*";
-  return { key: `${sanitize(server)}_${tool}`, tool, namesTool: !/^\*+$/.test(tool) };
+  const tool = rest.join("__") || "*";
+  const key = `${sanitizeNamePart(server)}_${sanitizeNamePart(tool)}`;
+  const namesWholeServers = /^\*+$/.test(tool);
+  if (namesWholeServers && /^\*+$/.test(server)) return { kind: "all-servers", key, tool };
+  return {
+    kind: namesWholeServers && /^[^*?]+\*+$/.test(server) ? "server-prefix" : "other",
+    key,
+    tool,
+  };
 }
 
-function mapActions(rules: Rules, action: PermissionAction): Rules {
-  return Object.fromEntries(Object.keys(rules).map((pattern) => [pattern, action]));
-}
-
-function mergeStricter(target: Rules, rules: Rules): Rules {
-  const merged = { ...target };
-  for (const [pattern, action] of Object.entries(rules)) {
-    const existing = lookupOwn({ record: merged, key: pattern });
-    if (isStricterAction({ action, existing })) merged[pattern] = action;
-  }
-  return sortRulesByActionPriority(merged);
-}
-
-/** Whether a category is a wildcard-server MCP one, which matches no tool as it is written. */
+/** Whether a category has a wildcard server part, so that it matches no tool as it is written. */
 export function isWildcardServerCategory(category: string): boolean {
-  return toWildcardServerKey(category) !== undefined;
+  return parseWildcardServerCategory(category) !== undefined;
 }
 
-/** A key the config names, as OpenCode reads it. */
-export type NamedKey = {
-  key: string;
-  value: PermissionValue;
-  /** The `<server>_` its tools start with, for a category that names an MCP server. */
-  serverPrefix: string | undefined;
-};
-
-/** A key such as `github_*`, which is how the tool's own block names an MCP server. */
-const SERVER_KEY = /^[^*?]+_(?=\*$)/;
-
 /**
- * The keys an `ask` of a wildcard-server category that names `tool` is written
- * under beside an all-tools catch-all `deny`: one for each server with a
- * looser rule that reaches it, since the `deny` covers the others already.
- * `undefined` when a looser key names no server, so that no such key is enough.
+ * The key a category that names servers by a prefix is written under besides,
+ * or `undefined` for another category, or where the key would reach further:
+ * it matches a built-in tool, or tools of a server `keys` names, as `git_*_*`
+ * for `mcp__git_*` matches `git_create_branch` of the server `git`.
  */
-function toServerAskKeys({
-  key,
-  tool,
-  asks,
-  namedKeys,
+export function toServerPrefixKey({
+  category,
+  keys,
+  builtinKeys,
 }: {
-  key: string;
-  tool: string;
-  asks: Rules;
-  namedKeys: readonly NamedKey[];
-}): string[] | undefined {
-  const globsOverlap = createGlobsOverlap();
-  const looser = namedKeys.filter(
-    (named) =>
-      globsOverlap(named.key, key) &&
-      restrictsMore({ value: asks, other: named.value, globsOverlap }),
-  );
-  const keys = new Set<string>();
-  for (const named of looser) {
-    const prefix = named.serverPrefix ?? SERVER_KEY.exec(named.key)?.[0];
-    if (prefix === undefined) {
-      if (/[*?]/.test(named.key)) return undefined;
-      continue;
-    }
-    const serverKey = `${prefix}${tool}`;
-    if (globsOverlap(named.key, serverKey)) keys.add(serverKey);
-  }
-  return [...keys];
+  category: string;
+  /** The categories and native keys of the config. */
+  keys: readonly string[];
+  builtinKeys: readonly string[];
+}): string | undefined {
+  const parsed = parseWildcardServerCategory(category);
+  if (parsed?.kind !== "server-prefix") return undefined;
+  const { key } = parsed;
+  const isAnotherServer = (named: string): boolean => {
+    const server = /^mcp__([^*?]+?)(?:__\*)?$/.exec(named)?.[1] ?? /^([^*?]+)_\*$/.exec(named)?.[1];
+    return server !== undefined && key.startsWith(`${sanitizeNamePart(server)}_`);
+  };
+  return keys.some(isAnotherServer) ||
+    builtinKeys.some((builtin) =>
+      opencodeWildcardCovers({ broad: key, narrow: builtin, ignoreCase: true }),
+    )
+    ? undefined
+    : key;
 }
 
-/** The rules written for the wildcard-server MCP categories of a config. */
-export type WildcardServerRules = {
-  /** By key, the ones that are defaults like the `*` key, broad keys first. */
-  defaults: Record<string, Rules>;
-  /** By key, the ones that name a tool. */
-  tools: Record<string, Rules>;
-  /** The categories whose `ask` rules are written as `deny`. */
-  askAsDeny: readonly string[];
-};
-
 /**
- * The rules for the wildcard-server MCP categories in `permission`. Only their
- * restrictions are written, since the keys match other tools as well, and an
- * `ask` (or a default at all) only beside an all-tools catch-all, since without
- * one the tools the keys reach have defaults of OpenCode's own, which cannot be
- * given back. Under a catch-all `deny` an `ask` that names a tool is written by
- * server (see {@link toServerAskKeys}), or as a `deny` where that is not
- * enough. A default that only says what the `*` key does is left out.
+ * The rules of the `*_*` key for a map as it is written: the `*` rules with the
+ * `deny` and `ask` rules of the all-servers categories restated in them.
+ * `undefined` when they say no more than the `*` key, or when that has no
+ * catch-all: the built-in tools the key reaches then have defaults of
+ * OpenCode's own, which differ per agent and cannot be given back.
  */
-function toWildcardServerRules({
-  permission,
-  allTools,
-  namedKeys,
-}: {
-  permission: Record<string, PermissionValue>;
-  /** The `*` key written: the override one, else the shared one. */
-  allTools: PermissionValue | undefined;
-  namedKeys: readonly NamedKey[];
-}): WildcardServerRules {
-  const globsOverlap = createGlobsOverlap();
-  const star = allTools === undefined ? {} : toRules(allTools);
-  const hasCatchAll = Object.hasOwn(star, CATCH_ALL_PATTERN);
-  const deniesAll = star[CATCH_ALL_PATTERN] === "deny";
-  const restrictions: Record<string, Rules> = {};
-  const tools: Record<string, Rules> = {};
-  const askAsDeny: string[] = [];
+function toAllServersRules(permission: Record<string, PermissionValue>): Rules | undefined {
+  const star = toRules(lookupOwn({ record: permission, key: ALL_TOOLS_PERMISSION_CATEGORY }) ?? {});
+  if (!Object.hasOwn(star, CATCH_ALL_PATTERN)) return undefined;
+  const restrictions: Rules = {};
   for (const [category, value] of Object.entries(permission)) {
-    const native = toWildcardServerKey(category);
-    if (native === undefined) continue;
-    const entries = Object.entries(toRules(value));
-    const denies = Object.fromEntries(entries.filter(([, action]) => action === "deny"));
-    const asks = Object.fromEntries(
-      entries.filter(([, action]) => action === "ask" && hasCatchAll),
-    );
-    const add = (target: Record<string, Rules>, key: string, rules: Rules): void => {
-      if (Object.keys(rules).length > 0) target[key] = mergeStricter(target[key] ?? {}, rules);
-    };
-    if (!native.namesTool) {
-      if (hasCatchAll) add(restrictions, native.key, { ...asks, ...denies });
-      continue;
-    }
-    add(tools, native.key, denies);
-    if (!deniesAll) {
-      add(tools, native.key, asks);
-      continue;
-    }
-    const serverKeys = toServerAskKeys({ ...native, asks, namedKeys });
-    if (serverKeys === undefined) {
-      add(tools, native.key, mapActions(asks, "deny"));
-      askAsDeny.push(category);
-    }
-    for (const key of serverKeys ?? []) add(tools, key, asks);
-  }
-  const defaults: Record<string, Rules> = {};
-  for (const key of orderBroadKeysFirst(Object.keys(restrictions)).orderedKeys) {
-    const applying = Object.entries(restrictions)
-      .filter(([other]) => globsOverlap(other, key))
-      .reduce<Rules>((merged, [, rules]) => mergeStricter(merged, rules), {});
-    const rules = restateInKey({
-      rules: star,
-      restrictions: Object.entries(applying),
-      globsOverlap,
-    });
-    if (!haveSameRules(rules, star)) defaults[key] = rules;
-  }
-  // An allow that names a tool is no part of the servers' default: it gets the
-  // `*` rules back, which is all an allow can give tools of any such name.
-  if (Object.keys(defaults).length > 0) {
-    for (const [category, value] of Object.entries(permission)) {
-      const native = toWildcardServerKey(category);
-      const isAllowed = native?.namesTool && toRules(value)[CATCH_ALL_PATTERN] === "allow";
-      if (isAllowed && !Object.hasOwn(tools, native.key)) defaults[native.key] = star;
+    if (parseWildcardServerCategory(category)?.kind !== "all-servers") continue;
+    for (const [pattern, action] of Object.entries(toRules(value))) {
+      const existing = lookupOwn({ record: restrictions, key: pattern });
+      if (action !== "allow" && isStricterAction({ action, existing })) {
+        restrictions[pattern] = action;
+      }
     }
   }
-  return { defaults, tools, askAsDeny };
+  const rules = restateInKey({
+    rules: star,
+    restrictions: Object.entries(sortRulesByActionPriority(restrictions)),
+    globsOverlap: createGlobsOverlap(),
+  });
+  return haveSameRules(rules, star) ? undefined : rules;
 }
 
-/**
- * {@link toWildcardServerRules} for a config, without the keys it states
- * itself in `<target>.permission` (and, for a default, in the shared block),
- * whose own rules say what OpenCode gets there. Every category is reported,
- * since it matches nothing itself.
- */
-export function collectWildcardServerRules({
+/** Reports every category of the config with a wildcard server that is not enforced as written. */
+export function warnAboutWildcardServerCategories({
   permission,
   override,
-  allTools,
-  namedKeys,
+  allTools = {},
+  added,
+  builtinKeys,
   toolTarget,
   logger,
 }: {
   permission: PermissionsConfig["permission"];
   override: Record<string, PermissionValue>;
+  /** The `*` key as written. */
   allTools: PermissionValue | undefined;
-  namedKeys: readonly NamedKey[];
+  /** The keys `withAllServersRules` added. */
+  added: Record<string, PermissionValue>;
+  builtinKeys: readonly string[];
   toolTarget: string;
   logger?: Logger | undefined;
-}): WildcardServerRules {
-  const all = toWildcardServerRules({ permission, allTools, namedKeys });
-  const written = {
-    ...all,
-    defaults: Object.fromEntries(
-      Object.entries(all.defaults).filter(
-        ([key]) => !Object.hasOwn(override, key) && !Object.hasOwn(permission, key),
-      ),
-    ),
-    tools: Object.fromEntries(
-      Object.entries(all.tools).filter(([key]) => !Object.hasOwn(override, key)),
-    ),
-  };
-  for (const [category, rules] of Object.entries(permission)) {
-    const effect = describeWrittenRules({ category, rules, allTools, written, toolTarget });
-    if (effect === undefined) continue;
-    logger?.warn(
-      `OpenCode names MCP tools "<server>_<tool>" and has no permission key for the "${category}" category; it was written verbatim and matches no OpenCode tool.${effect}`,
-    );
-  }
-  return written;
-}
-
-/** What was written for a wildcard-server category, for its warning; `undefined` for another. */
-function describeWrittenRules({
-  category,
-  rules,
-  allTools,
-  written,
-  toolTarget,
-}: {
-  category: string;
-  rules: Rules;
-  allTools: PermissionValue | undefined;
-  written: WildcardServerRules;
-  toolTarget: string;
-}): string | undefined {
-  const native = toWildcardServerKey(category);
-  if (native === undefined) return undefined;
-  const star = allTools === undefined ? {} : toRules(allTools);
-  const actions = new Set(Object.values(rules));
-  if (!native.namesTool) {
-    if (Object.hasOwn(written.defaults, native.key)) {
-      return ` Its deny and ask rules were also written under "${native.key}" as a default for the MCP servers the config does not name; it also matches custom tools with a "_" in their name.`;
+}): void {
+  const keys = Object.keys({ ...permission, ...override });
+  const hasAllToolsCatchAll = Object.hasOwn(toRules(allTools), CATCH_ALL_PATTERN);
+  const isAllServersKeyWritten = Object.hasOwn(added, ALL_SERVERS_KEY);
+  const describeEffect = (
+    { kind, key, tool }: WildcardServerCategory,
+    value: PermissionValue,
+  ): string => {
+    if (keys.includes(key))
+      return ` Its rules are not enforced: the "${key}" key the config states decides there.`;
+    if (kind !== "all-servers") {
+      const byServer = tool === "*" ? "mcp__<server>" : `mcp__<server>__${tool}`;
+      const applying = isAllServersKeyWritten
+        ? ` The "${ALL_SERVERS_KEY}" default applies there.`
+        : "";
+      return ` Its rules are not enforced.${applying} Write them per server ("${byServer}"), or set ${toolTarget}.permission["${key}"], which matches every tool with such a name, MCP or not.`;
     }
-    return !Object.hasOwn(star, CATCH_ALL_PATTERN) && (actions.has("ask") || actions.has("deny"))
+    if (isAllServersKeyWritten) {
+      return ` Its deny and ask rules were also written under "${ALL_SERVERS_KEY}" as a default for the MCP servers the config does not name; it also matches custom tools with a "_" in their name.`;
+    }
+    return !hasAllToolsCatchAll &&
+      Object.values(toRules(value)).some((action) => action !== "allow")
       ? ` To have its deny and ask rules written as a default for MCP tools, give ${toolTarget}.permission["*"] a "*" rule with the action the other tools should have, or name the servers.`
       : "";
-  }
-  const effects: string[] = [];
-  if (Object.hasOwn(written.defaults, native.key)) {
-    effects.push(
-      ` The all-tools "*" rules were written under "${native.key}", so that the default for MCP tools does not apply there.`,
+  };
+  for (const [category, value] of Object.entries(permission)) {
+    const parsed = parseWildcardServerCategory(category);
+    if (parsed === undefined) continue;
+    const isWritten =
+      !keys.includes(parsed.key) &&
+      toServerPrefixKey({ category, keys, builtinKeys }) !== undefined;
+    if (isWritten) continue;
+    logger?.warn(
+      `OpenCode names MCP tools "<server>_<tool>" and has no permission key for the "${category}" category; it was written verbatim and matches no OpenCode tool.${describeEffect(parsed, value)}`,
     );
   }
-  if (Object.hasOwn(written.tools, native.key)) {
-    const asDeny = written.askAsDeny.includes(category)
-      ? `, its ask rules as "deny" since an "ask" there would loosen the all-tools "deny" for every tool with such a name`
-      : "";
-    effects.push(
-      ` Its restrictions were also written under "${native.key}"${asDeny}. That matches every tool with such a name, MCP or not; set ${toolTarget}.permission["${native.key}"] to decide otherwise.`,
-    );
-  }
-  if (
-    star[CATCH_ALL_PATTERN] === "deny" &&
-    actions.has("ask") &&
-    !written.askAsDeny.includes(category)
-  ) {
-    const serverKeys = Object.keys(written.tools).filter(
-      (key) => key !== native.key && key.endsWith(`_${native.tool}`),
-    );
-    effects.push(
-      serverKeys.length === 0
-        ? ` The all-tools "deny" covers its ask rules, so OpenCode denies these tools; name the servers it should ask for.`
-        : ` Its ask rules were also written under ${serverKeys.map((key) => `"${key}"`).join(", ")}, for the servers the config allows; the all-tools "deny" covers the others.`,
-    );
-  }
-  return effects.join("");
 }
 
 /**
@@ -341,79 +229,65 @@ function toBuiltinRules(key: string, star: Rules): PermissionValue {
 }
 
 /**
- * The ordered permission map with the wildcard-server defaults right after its
- * `*` key, and the built-in keys the synthesized ones would reach, unless the
- * map has them, with the `*` rules: right after the defaults, or after the keys
- * that name a tool where one of those matches it and no other key of the config
- * does.
+ * The ordered permission map with the rules for all MCP servers right after its
+ * `*` key, followed by the built-in keys they would reach, unless the map has
+ * them, with the `*` rules. The map itself where there are none to write, or
+ * where it states the `*_*` key, whose rules then say what those servers get.
  */
-export function withWildcardServerDefaults({
+export function withAllServersRules({
   permission,
-  rules: { defaults, tools },
   builtinKeys,
 }: {
   permission: Record<string, PermissionValue>;
-  rules: WildcardServerRules;
   /** The tool's built-in keys with a `_` that are no MCP tools. */
   builtinKeys: readonly string[];
-}): { permission: Record<string, PermissionValue>; writtenBuiltins: string[] } {
-  const star = lookupOwn({ record: permission, key: ALL_TOOLS_PERMISSION_CATEGORY });
-  if (star === undefined || !Object.hasOwn(toRules(star), CATCH_ALL_PATTERN)) {
-    return { permission, writtenBuiltins: [] };
-  }
-  const covers = (broad: string, narrow: string): boolean =>
-    opencodeWildcardCovers({ broad, narrow, ignoreCase: true });
-  const matching = (record: Record<string, unknown>, builtin: string): boolean =>
-    Object.keys(record).some(
-      (key) => key !== ALL_TOOLS_PERMISSION_CATEGORY && covers(key, builtin),
-    );
-  const { [ALL_TOOLS_PERMISSION_CATEGORY]: _star, ...rest } = permission;
-  const authored = Object.fromEntries(
-    Object.entries(rest).filter(([key]) => !Object.hasOwn(tools, key)),
-  );
-  const first: Record<string, PermissionValue> = {};
-  const last: Record<string, PermissionValue> = {};
-  for (const key of builtinKeys) {
-    if (Object.hasOwn(permission, key)) continue;
-    const isToolKey = matching(tools, key) && !matching(authored, key);
-    if (!isToolKey && !matching(defaults, key)) continue;
-    (isToolKey ? last : first)[key] = toBuiltinRules(key, toRules(star));
-  }
-  return {
-    permission: {
-      [ALL_TOOLS_PERMISSION_CATEGORY]: star,
-      ...defaults,
-      ...first,
-      ...rest,
-      ...last,
-    },
-    writtenBuiltins: [...Object.keys(first), ...Object.keys(last)],
-  };
+}): {
+  permission: Record<string, PermissionValue>;
+  /** The keys added, `*_*` first; none when nothing was. */
+  added: Record<string, PermissionValue>;
+} {
+  const { [ALL_TOOLS_PERMISSION_CATEGORY]: star, ...rest } = permission;
+  const rules = Object.hasOwn(permission, ALL_SERVERS_KEY)
+    ? undefined
+    : toAllServersRules(permission);
+  if (rules === undefined || star === undefined) return { permission, added: {} };
+  const builtins = builtinKeys
+    .filter((key) => !Object.hasOwn(permission, key))
+    .map((key): [string, PermissionValue] => [key, toBuiltinRules(key, toRules(star))]);
+  const added = { [ALL_SERVERS_KEY]: rules, ...Object.fromEntries(builtins) };
+  return { permission: { [ALL_TOOLS_PERMISSION_CATEGORY]: star, ...added, ...rest }, added };
 }
 
 /**
- * Warns that the built-in keys written with the `*` rules replace the same
- * keys of the global configuration, for a tool that merges the project file
- * over it key by key: a `deny` there would be gone without a word.
+ * Warns that built-in keys written with the `*` rules replace the same keys of
+ * the global configuration, for a tool that merges the project file over it key
+ * by key: a `deny` there would be gone without a word. Only the keys a global
+ * configuration is likely to restrict are named.
  */
 export function warnAboutBuiltinKeys({
-  writtenBuiltins,
+  added,
   toolTarget,
   logger,
 }: {
-  writtenBuiltins: readonly string[];
+  /** The keys `withAllServersRules` added. */
+  added: Record<string, PermissionValue>;
   toolTarget: string;
   logger?: Logger | undefined;
 }): void {
-  if (writtenBuiltins.length === 0) return;
+  const loosening = COMMONLY_RESTRICTED_KEYS.filter((key) => {
+    const value = lookupOwn({ record: added, key });
+    return value !== undefined && Object.values(toRules(value)).some((action) => action !== "deny");
+  });
+  if (loosening.length === 0) return;
   logger?.warn(
-    `The built-in permission key(s) ${writtenBuiltins.join(", ")} were written with the all-tools "*" rules, since a key written for a wildcard MCP category matches them too. ${toolTarget} merges this project file over its global configuration key by key, so they replace the same keys there. If the global configuration denies or asks for one of them, state that rule under ${toolTarget}.permission as well.`,
+    `The all-tools "*" rules were also written under ${loosening.join(", ")}, which the "${ALL_SERVERS_KEY}" default for MCP tools matches too. ${toolTarget} merges this project file over its global configuration key by key, so they replace those keys there. If the global configuration restricts one of them, state that rule under ${toolTarget}.permission as well.`,
   );
 }
 
 /**
  * Which keys of an imported map generate writes for the wildcard-server MCP
- * categories beside them, so that the categories alone give them again.
+ * categories beside them, so that the categories alone give them again. The
+ * built-in keys are such copies only beside the `*_*` rules generate writes.
  */
 export function createIsWildcardServerCopy({
   permission,
@@ -422,48 +296,20 @@ export function createIsWildcardServerCopy({
   permission: Record<string, PermissionValue>;
   builtinKeys: readonly string[];
 }): (key: string) => boolean {
-  const star = lookupOwn({ record: permission, key: ALL_TOOLS_PERMISSION_CATEGORY });
-  const rules = toWildcardServerRules({ permission, allTools: star, namedKeys: [] });
-  // The servers a file names are not known here, but a key that only repeats
-  // the ask of the category for one server is generate's.
-  const askCategories = Object.entries(permission).flatMap(([category, value]) => {
-    const native = toWildcardServerKey(category);
-    return native?.namesTool ? [{ suffix: `_${native.tool}`, rules: toRules(value) }] : [];
-  });
-  const deniesAll = star !== undefined && toRules(star)[CATCH_ALL_PATTERN] === "deny";
-  const isGivenBy = (value: PermissionValue, given: Rules): boolean =>
-    Object.entries(toRules(value)).every(([pattern, action]) => {
-      const existing = lookupOwn({ record: given, key: pattern });
-      return existing !== undefined && !isStricterAction({ action, existing });
-    });
-  const withDefaults =
-    star === undefined
-      ? {}
-      : withWildcardServerDefaults({
-          permission: { [ALL_TOOLS_PERMISSION_CATEGORY]: star },
-          rules,
-          builtinKeys,
-        }).permission;
+  const copies: Record<string, PermissionValue> = {};
+  const keys = Object.keys(permission);
+  for (const [category, value] of Object.entries(permission)) {
+    const key = toServerPrefixKey({ category, keys, builtinKeys });
+    if (key !== undefined) copies[key] = value;
+  }
+  const { [ALL_TOOLS_PERMISSION_CATEGORY]: star, [ALL_SERVERS_KEY]: stated } = permission;
+  const rules = toAllServersRules(permission);
+  if (star !== undefined && stated !== undefined && rules && haveSameRules(stated, rules)) {
+    copies[ALL_SERVERS_KEY] = rules;
+    for (const key of builtinKeys) copies[key] = toBuiltinRules(key, toRules(star));
+  }
   return (key) => {
-    const value = permission[key]!;
-    if (Object.hasOwn(rules.tools, key)) return isGivenBy(value, rules.tools[key]!);
-    if (
-      deniesAll &&
-      !key.startsWith(MCP_CATEGORY_PREFIX) &&
-      askCategories.some(
-        (category) =>
-          key.endsWith(category.suffix) &&
-          !/[*?]/.test(key.slice(0, -category.suffix.length)) &&
-          isGivenBy(value, category.rules),
-      )
-    ) {
-      return true;
-    }
-    const generated = lookupOwn({ record: withDefaults, key });
-    return (
-      key !== ALL_TOOLS_PERMISSION_CATEGORY &&
-      generated !== undefined &&
-      haveSameRules(value, generated)
-    );
+    const copy = lookupOwn({ record: copies, key });
+    return copy !== undefined && haveSameRules(permission[key]!, copy);
   };
 }

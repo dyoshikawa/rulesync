@@ -213,7 +213,7 @@ export class RulesyncPermissions extends RulesyncFile {
      * (the translator's `getOverrideValuesNotRead`), given the existing block:
      * they are kept rather than dropped with the rest of the block.
      */
-    keptBlock?: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
+    keptBlock?: KeptBlock;
     baseline?: PermissionsImportBaseline | undefined;
     addedRestrictions?: Record<string, Record<string, PermissionAction>>;
     lastMatchKeyOrder?: readonly string[] | undefined;
@@ -660,6 +660,12 @@ const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new 
   // Same for `rovo`: it shares the `rovodev` block but imports `~/.rovo/`.
   "rovo",
 ]);
+
+/** The values of the tool's block to keep; see `ToolPermissions.getOverrideValuesNotRead`. */
+export type KeptBlock = (blocks: {
+  existingBlock: Record<string, unknown>;
+  importedBlock: Record<string, unknown>;
+}) => Record<string, unknown>;
 
 /**
  * What an import of the tool reads back from a generate of the existing
@@ -1339,14 +1345,14 @@ function keepUnreadBlockValues({
   merged: Record<string, unknown>;
   existing: Record<string, unknown>;
   blockKey: string;
-  keptBlock: ((existingBlock: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  keptBlock: KeptBlock | undefined;
 }): void {
   const existingBlock = existing[blockKey];
   if (keptBlock === undefined || !isRecord(existingBlock)) {
     return;
   }
   const block: Record<string, unknown> = isRecord(merged[blockKey]) ? { ...merged[blockKey] } : {};
-  for (const [key, kept] of Object.entries(keptBlock(existingBlock))) {
+  for (const [key, kept] of Object.entries(keptBlock({ existingBlock, importedBlock: block }))) {
     const current = Object.hasOwn(block, key) ? block[key] : undefined;
     if (current === undefined) {
       block[key] = kept;
