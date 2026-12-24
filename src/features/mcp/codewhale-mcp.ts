@@ -75,6 +75,17 @@ const RULESYNC_TO_CODEWHALE_TIMEOUT_FIELD_MAP = {
 
 const MILLISECONDS_PER_SECOND = 1000;
 
+/**
+ * Codewhale's rule for a server name in a user or project `mcp.json`
+ * (`mcp_server_name_is_valid`, v0.10.6+): 1-128 ASCII letters, digits, `.`,
+ * `_` or `-`, starting with a letter, digit or `_`, and without the `plugin-`
+ * prefix reserved for servers of reviewed plugins. One name outside it makes
+ * Codewhale refuse the whole file (`validate_config_server_names`), so such a
+ * server is skipped rather than written.
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.6/crates/engine/src/mcp/names.rs
+ */
+const CODEWHALE_SERVER_NAME = /^(?!plugin-)[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+
 function isTimeoutValue(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -170,7 +181,8 @@ function parseCodewhaleMcpConfig({
  *
  * A server Codewhale cannot start or reach — no transport, a remote transport
  * without a URL, a WebSocket server, or a stdio entry without a command — is
- * skipped with a warning.
+ * skipped with a warning. So is one whose name Codewhale refuses (see
+ * `CODEWHALE_SERVER_NAME`).
  * @see https://github.com/Hmbown/Codewhale/blob/main/docs/MCP.md
  */
 function convertToCodewhaleFormat(mcpServers: McpServers, logger?: Logger): CodewhaleMcpServers {
@@ -178,6 +190,17 @@ function convertToCodewhaleFormat(mcpServers: McpServers, logger?: Logger): Code
 
   for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
+
+    if (!CODEWHALE_SERVER_NAME.test(serverName)) {
+      warnAndSkipMcpServer({
+        toolName: "Codewhale",
+        serverName,
+        reason:
+          "a name for which Codewhale v0.10.6 or later refuses the whole file (use 1-128 letters, digits, dots, dashes or underscores, starting with a letter, digit or underscore, without the reserved plugin- prefix)",
+        logger,
+      });
+      continue;
+    }
 
     if (declaresNoTransport(serverConfig)) {
       warnAndSkipMcpServer({ toolName: "Codewhale", serverName, reason: "no transport", logger });

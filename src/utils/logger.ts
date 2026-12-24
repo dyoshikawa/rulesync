@@ -56,18 +56,24 @@ export type Logger = {
 const ignoreStreamError = (): void => {};
 
 /**
- * Prints a line to stderr whatever the logging flags say, for code no logger
- * reaches.
- *
- * The line is a courtesy, so a stderr that nobody reads any more must not end
- * the process with an unhandled `EPIPE`. The console alone does not see to
- * that: it ignores the error of the first failed write, not of the ones that
- * follow, hence the listener, which stays for the rest of the process.
+ * Keeps a stderr that nobody reads any more from ending the process with an
+ * unhandled `EPIPE`: what goes there is a courtesy next to the work itself.
+ * Call it before writing. The console alone does not see to that: it ignores
+ * the error of the first failed write, not of the ones that follow, hence the
+ * listener, which stays for the rest of the process.
  */
-export function printToStderr(line: string): void {
+function tolerateClosedStderr(): void {
   if (!process.stderr.listeners("error").includes(ignoreStreamError)) {
     process.stderr.on("error", ignoreStreamError);
   }
+}
+
+/**
+ * Prints a line to stderr whatever the logging flags say, for code no logger
+ * reaches.
+ */
+export function printToStderr(line: string): void {
+  tolerateClosedStderr();
   // oxlint-disable-next-line no-console
   console.error(line);
 }
@@ -241,6 +247,7 @@ export class ConsoleLogger extends BaseLogger implements Logger {
 
   warn(message: string, ...args: unknown[]): void {
     if (this.isSuppressed()) return;
+    tolerateClosedStderr();
     console.warn(message, ...args);
   }
 
@@ -248,6 +255,7 @@ export class ConsoleLogger extends BaseLogger implements Logger {
   error(message: string | Error, _code?: string, ...args: unknown[]): void {
     if (isEnvTest()) return;
     const errorMessage = message instanceof Error ? errorMessageForLog(message) : message;
+    tolerateClosedStderr();
     console.error(errorMessage, ...args);
   }
 
@@ -339,6 +347,7 @@ export class JsonLogger extends BaseLogger implements Logger {
     if (success) {
       console.log(jsonStr);
     } else {
+      tolerateClosedStderr();
       console.error(jsonStr);
     }
   }
@@ -407,6 +416,7 @@ export function warnOnConflictingFlags({
   jsonMode: boolean;
 }): void {
   if (!verbose || !silent || jsonMode || isEnvTest()) return;
+  tolerateClosedStderr();
   // oxlint-disable-next-line no-console
   console.warn("Both --verbose and --silent specified; --silent takes precedence");
 }

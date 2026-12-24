@@ -973,6 +973,20 @@ Check the PR diff and provide feedback.
     expect(manifest).toContain("description: Review a pull request");
     expect(manifest).toContain("content_file: prompts/review-pr.md");
     expect(await fileExists(join(homeDir, ".rovodev", "prompts.yml"))).toBe(false);
+
+    // A manifest that cannot be parsed is left alone, which is not up to date.
+    const broken = "prompts: [broken";
+    await writeFileContent(join(homeDir, ".rovo", "prompts.yml"), broken);
+    await expect(
+      runGenerate({
+        target: "rovo",
+        features: "commands",
+        global: true,
+        check: true,
+        env: { HOME_DIR: homeDir },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(await readFileContent(join(homeDir, ".rovo", "prompts.yml"))).toBe(broken);
   });
 
   it("should keep global copilot command skills through a shared ~/.copilot/skills sweep and import", async () => {

@@ -386,30 +386,42 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
  * nested shape the CLI stores. Only the keys the CLI config-dir reference and
  * changelog document are accepted: `enumeratePaths` (v1.0.108),
  * `seatbelt.extraMachLookups` (v1.0.115) and `network.extraCaCertificates`
- * (v1.0.117) come from the changelog. Managed-only keys
- * (`sandbox.failIfUnavailable`) are not modeled.
+ * (v1.0.117) come from the changelog, and `sandboxMcpServers`,
+ * `sandboxLspServers`, `allowDevToolAccess` and `addCurrentWorkingDirectory`
+ * are named in the managed `sandbox` row and set by users in `/sandbox`.
+ * Managed-only keys (`sandbox.failIfUnavailable`) are not modeled.
+ *
+ * The objects are loose: the CLI adds sandbox keys every few releases, and a
+ * strict object would fail the whole permissions file, for every target, on
+ * one of them. An unknown key fails the Copilot CLI target only (see
+ * `CopilotcliPermissions.describeSourceError`).
+ * `credentials` entries and `proxy` stay strict, since they name secrets.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
  */
-const CopilotcliSandboxSchema = v.strictObject({
+const CopilotcliSandboxSchema = v.looseObject({
   enabled: v.optional(v.boolean()),
   allowBypass: v.optional(v.boolean()),
+  sandboxMcpServers: v.optional(v.boolean()),
+  sandboxLspServers: v.optional(v.boolean()),
+  allowDevToolAccess: v.optional(v.boolean()),
+  addCurrentWorkingDirectory: v.optional(v.boolean()),
   auth: v.optional(
-    v.strictObject({
+    v.looseObject({
       git: v.optional(v.boolean()),
       gh: v.optional(v.boolean()),
     }),
   ),
   credentials: v.optional(
-    v.strictObject({
+    v.looseObject({
       envVars: v.optional(CopilotcliSandboxCredentialEnvVarsSchema),
     }),
   ),
   userPolicy: v.optional(
-    v.strictObject({
+    v.looseObject({
       network: v.optional(
-        v.strictObject({
+        v.looseObject({
           allowOutbound: v.optional(v.boolean()),
           allowLocalNetwork: v.optional(v.boolean()),
           proxy: v.optional(CopilotcliSandboxProxySchema),
@@ -419,7 +431,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       filesystem: v.optional(
-        v.strictObject({
+        v.looseObject({
           readonlyPaths: v.optional(v.array(v.string())),
           readwritePaths: v.optional(v.array(v.string())),
           deniedPaths: v.optional(v.array(v.string())),
@@ -427,7 +439,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       seatbelt: v.optional(
-        v.strictObject({
+        v.looseObject({
           keychainAccess: v.optional(v.boolean()),
           extraMachLookups: v.optional(v.array(v.string())),
         }),
@@ -1752,6 +1764,23 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
 >;
 
 /**
+ * Kiro's local command sandbox settings (`sandbox.json`). The values are
+ * checked because Kiro ignores a project file with an invalid one, which would
+ * leave commands unconfined; keys Kiro may add later pass through.
+ * @see https://kiro.dev/docs/sandbox/#keys
+ */
+export const KiroSandboxSchema = v.looseObject({
+  enabled: v.optional(v.boolean()),
+  networkAccess: v.optional(
+    v.picklist(["DEFAULT_BLOCKED", "COMMON_DEPENDENCIES", "DEFAULT_ALLOWED"]),
+  ),
+  fsMode: v.optional(v.picklist(["allow", "block"])),
+  mcpSandboxing: v.optional(v.boolean()),
+});
+
+export type KiroSandbox = v.InferOutput<typeof KiroSandboxSchema>;
+
+/**
  * Tool-scoped override block for Kiro. Kiro's agent config (`.kiro/agents/<name>.json`)
  * exposes per-tool `toolsSettings` knobs with no canonical allow/ask/deny
  * category: the shell auto-trust flags `shell.autoAllowReadonly` /
@@ -1771,13 +1800,18 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
  * and reconciling them with the canonical `mcp__*` model is a distinct design
  * question left out of scope.
  *
+ * `sandbox` is written to the separate `.kiro/settings/sandbox.json` by the
+ * `kiro-cli` and `kiro-ide` targets.
+ *
  * @example
  * { "toolsSettings": { "shell": { "autoAllowReadonly": true },
  *     "aws": { "allowedServices": ["s3"], "deniedServices": ["eks"] },
- *     "web_fetch": { "trusted": [".*github\\.com.*"] } } }
+ *     "web_fetch": { "trusted": [".*github\\.com.*"] } },
+ *   "sandbox": { "enabled": true, "networkAccess": "DEFAULT_BLOCKED" } }
  */
 const KiroPermissionsOverrideSchema = v.looseObject({
   permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(KiroSandboxSchema),
   toolsSettings: v.optional(
     v.looseObject({
       shell: v.optional(

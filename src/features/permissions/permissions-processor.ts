@@ -3,6 +3,7 @@ import { basename, dirname } from "node:path";
 import { RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
+import type { PermissionsConfig } from "../../types/permissions.js";
 import type { RulesyncFile } from "../../types/rulesync-file.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { permissionsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
@@ -94,6 +95,12 @@ type ToolPermissionsFactory = {
     getAuxiliaryFiles?(
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
+    /**
+     * What this tool alone cannot generate from the source, e.g. a Copilot CLI
+     * sandbox key Rulesync does not know. The target then writes nothing and
+     * the run fails, while every other target is still generated.
+     */
+    describeSourceError?(params: { config: PermissionsConfig }): string | undefined;
     /** See `ToolPermissions.importedCategoryScope`. */
     importedCategoryScope(category: string): PermissionCategoryScope;
   };
@@ -944,6 +951,17 @@ export class PermissionsProcessor extends FeatureProcessor {
       toolTarget: this.toolTarget,
       logger: this.logger,
     });
+
+    const sourceError = factory.class.describeSourceError?.({
+      config: effectivePermissions.getJson(),
+    });
+    if (sourceError !== undefined) {
+      this.reportRulesyncSourceLoadError({
+        message: `Failed to generate ${this.toolTarget} permissions, so none were written`,
+        error: new Error(sourceError),
+      });
+      return [];
+    }
 
     const toolPermissions = await factory.class.fromRulesyncPermissions({
       outputRoot: this.outputRoot,

@@ -142,9 +142,8 @@ export class QoderHooks extends SettingsJsonHooks {
     // https://docs.qoder.com/cli/hooks-reference
     const config = params.rulesyncHooks.getJson();
     const preModelSwitch = config.hooks?.preModelSwitch;
-    const overridden =
-      overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey })?.preModelSwitch !==
-      undefined;
+    const override = overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey });
+    const overridden = (override?.preModelSwitch ?? override?.PreModelSwitch) !== undefined;
     if (preModelSwitch && preModelSwitch.length > 0 && !overridden) {
       params.logger?.warn(
         "Qoder runs preModelSwitch hooks as notifications only: a blocking result does not stop the model switch.",

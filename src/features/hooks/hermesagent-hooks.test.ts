@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS } from "../../types/hooks.js";
 import { parseSharedConfig } from "../shared/shared-config-gateway.js";
 import { HermesagentHooks } from "./hermesagent-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -358,8 +359,12 @@ describe("HermesagentHooks", () => {
     it.each([
       { event: "transform_api_error_classification", command: "classify.sh" },
       // Added to VALID_HOOKS and SHELL_UNSUPPORTED_HOOKS together in v1.0.5 (#4354).
-      { event: "pre_background_review", command: "review.sh" },
-    ])("warns that $event is Python-plugin-only", async ({ event, command }) => {
+      {
+        event: "pre_background_review",
+        command: "review.sh",
+        since: " (since Hermes Agent v1.0.5)",
+      },
+    ])("warns that $event is Python-plugin-only", async ({ event, command, since = "" }) => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       const rulesyncHooks = rulesyncHooksFrom({
         version: 1,
@@ -381,7 +386,7 @@ describe("HermesagentHooks", () => {
       const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
       expect(config.hooks).toEqual({ [event]: [{ command }] });
       expect(warnSpy).toHaveBeenCalledWith(
-        `Hermes hook event "${event}" is Python-plugin-only; Hermes Agent refuses it for shell hooks, so the generated entry will never run.`,
+        `Hermes hook event "${event}" is Python-plugin-only${since}; Hermes Agent refuses it for shell hooks, so the generated entry will never run.`,
       );
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not documented"));
     });
@@ -553,6 +558,31 @@ hooks:
         outbound: [{ url: "https://ci.example.com/hermes-events" }],
       });
     });
+
+    it.each(HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS)(
+      "retracts and imports the shell-unsupported event %s",
+      async (event) => {
+        const fileContent = `hooks:\n  ${event}:\n    - command: stale.sh\n`;
+        const imported = new HermesagentHooks({ outputRoot: ".", fileContent }).toRulesyncHooks();
+        expect(imported.getJson().hermesagent?.hooks).toEqual({
+          [event]: [{ type: "command", command: "stale.sh" }],
+        });
+
+        const hooks = await HermesagentHooks.fromRulesyncHooks({
+          outputRoot: ".",
+          rulesyncHooks: rulesyncHooksFrom({ version: 1, hooks: {} }),
+        });
+        // An entry of any shape under a documented event name is a hook, not a registry.
+        for (const existing of [fileContent, `hooks:\n  ${event}:\n    - matcher: x\n`]) {
+          hooks.setFileContent(existing);
+          const config = parseSharedConfig({
+            format: "yaml",
+            fileContent: hooks.getFileContent(),
+          });
+          expect(config.hooks).toEqual({});
+        }
+      },
+    );
 
     it("retracts an undocumented event key it wrote through the override block", async () => {
       // Written by an earlier generate from `hermesagent.hooks`, which emits

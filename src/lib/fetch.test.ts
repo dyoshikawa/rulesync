@@ -114,7 +114,7 @@ function mockMixedFeatureRepository(): { rulePath: string; skillPath: string } {
             path: rulePath,
             type: "file",
             sha: "abc",
-            size: 200,
+            size: 1,
             download_url: "https://example.com",
           },
         ]);
@@ -138,7 +138,7 @@ function mockMixedFeatureRepository(): { rulePath: string; skillPath: string } {
             path: skillPath,
             type: "file",
             sha: "ghi",
-            size: 150,
+            size: 1,
             download_url: "https://example.com",
           },
         ]);
@@ -435,7 +435,7 @@ describe("fetchFiles", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -459,7 +459,7 @@ describe("fetchFiles", () => {
               path: "skills/test-skill/SKILL.md",
               type: "file",
               sha: "ghi",
-              size: 150,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -471,7 +471,7 @@ describe("fetchFiles", () => {
               path: "mcp.json",
               type: "file",
               sha: "jkl",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -533,7 +533,7 @@ describe("fetchFiles", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -545,7 +545,7 @@ describe("fetchFiles", () => {
               path: "commands/test.md",
               type: "file",
               sha: "def",
-              size: 150,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -581,7 +581,7 @@ describe("fetchFiles", () => {
               path: remotePath,
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -671,7 +671,7 @@ describe("fetchFiles", () => {
               path: "rules/existing.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -679,7 +679,7 @@ describe("fetchFiles", () => {
               path: "rules/new.md",
               type: "file",
               sha: "def",
-              size: 150,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -721,7 +721,7 @@ describe("fetchFiles", () => {
                 path: name,
                 type: "file",
                 sha: name,
-                size: 20,
+                size: 1,
                 download_url: "https://example.com",
               })),
             );
@@ -878,7 +878,7 @@ describe("fetchFiles", () => {
               path: "rules/existing.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -916,7 +916,7 @@ describe("fetchFiles", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -982,7 +982,7 @@ describe("fetchFiles", () => {
               path: "packages/shared/rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1024,7 +1024,7 @@ describe("fetchFiles", () => {
               path: `${path}/overview.md`,
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1036,7 +1036,7 @@ describe("fetchFiles", () => {
               path: `${path}/mcp.json`,
               type: "file",
               sha: "def",
-              size: 50,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1076,7 +1076,7 @@ describe("fetchFiles", () => {
               path: "rules/../../../etc/passwd",
               type: "file",
               sha: "def",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1220,7 +1220,7 @@ describe("fetchFiles", () => {
                 path: "rules/a.md",
                 type: "file",
                 sha: "a",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
               {
@@ -1228,7 +1228,7 @@ describe("fetchFiles", () => {
                 path: "rules/b.md",
                 type: "file",
                 sha: "b",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
               {
@@ -1236,7 +1236,7 @@ describe("fetchFiles", () => {
                 path: "rules/c.md",
                 type: "file",
                 sha: "c",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -1298,7 +1298,7 @@ describe("fetchFiles", () => {
                 path: "rules/a.md",
                 type: "file",
                 sha: "a",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
               {
@@ -1306,7 +1306,7 @@ describe("fetchFiles", () => {
                 path: "rules/b.md",
                 type: "file",
                 sha: "b",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -1370,7 +1370,7 @@ describe("fetchFiles", () => {
                 path: "rules/dir1/a.md",
                 type: "file",
                 sha: "a",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -1382,7 +1382,7 @@ describe("fetchFiles", () => {
                 path: "rules/dir2/b.md",
                 type: "file",
                 sha: "b",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -1418,7 +1418,7 @@ const treeFile = (path: string) => ({
   path,
   type: "file",
   sha: path,
-  size: 20,
+  size: 1,
   download_url: "https://example.com",
 });
 const treeDir = (path: string) => ({
@@ -1603,7 +1603,7 @@ describe("fetchFiles with skill selection", () => {
               path: "skills/skill-a/SKILL.md",
               type: "file",
               sha: "ccc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1615,7 +1615,7 @@ describe("fetchFiles with skill selection", () => {
               path: "skills/skill-b/SKILL.md",
               type: "file",
               sha: "ddd",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1660,7 +1660,7 @@ describe("fetchFiles with skill selection", () => {
               path: `${path}/SKILL.md`,
               type: "file",
               sha: "eee",
-              size: 40,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1720,7 +1720,7 @@ describe("fetchFiles with skill selection", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "eee",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -1845,7 +1845,7 @@ describe("fetchFiles with skill selection", () => {
                 path: "skills/README.md",
                 type: "file",
                 sha: "fff",
-                size: 50,
+                size: 1,
                 download_url: "https://example.com",
               },
             ],
@@ -2824,7 +2824,7 @@ describe("fetchFiles with target option", () => {
               path: "rules/team.md",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -2884,7 +2884,7 @@ describe("fetchFiles with target option", () => {
               path: "checks/a.json",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -2928,7 +2928,7 @@ describe("fetchFiles with target option", () => {
                 path: ".mcp.json",
                 type: "file",
                 sha: "abc",
-                size: 100,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -3020,7 +3020,7 @@ describe("fetchFiles with target option", () => {
                 path: "hooks.json",
                 type: "file",
                 sha: "abc",
-                size: 100,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -3078,7 +3078,7 @@ describe("fetchFiles with target option", () => {
               path: "hooks.json",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3124,7 +3124,7 @@ describe("fetchFiles with target option", () => {
               path: "workflows/audit.js",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3160,7 +3160,7 @@ describe("fetchFiles with target option", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3201,7 +3201,7 @@ describe("fetchFiles with target option", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3239,7 +3239,7 @@ describe("fetchFiles with target option", () => {
               path: "rules/coding-guidelines.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3288,7 +3288,7 @@ Follow these guidelines for TypeScript development.
                 path: "rules/coding-guidelines.md",
                 type: "file",
                 sha: "abc",
-                size: 200,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -3362,7 +3362,7 @@ Follow these guidelines for TypeScript development.
               path: "rules/test.md",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3406,7 +3406,7 @@ Follow these guidelines for TypeScript development.
               path: "commands/review.md",
               type: "file",
               sha: "def",
-              size: 150,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3449,7 +3449,7 @@ Review the current changes and provide feedback.
               path: "rules/overview.md",
               type: "file",
               sha: "abc",
-              size: 200,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3461,7 +3461,7 @@ Review the current changes and provide feedback.
               path: "commands/test.md",
               type: "file",
               sha: "def",
-              size: 150,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3506,7 +3506,7 @@ Review the current changes and provide feedback.
               path: ".aiignore",
               type: "file",
               sha: "abc",
-              size: 50,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -3514,7 +3514,7 @@ Review the current changes and provide feedback.
               path: "mcp.json",
               type: "file",
               sha: "def",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -3522,7 +3522,7 @@ Review the current changes and provide feedback.
               path: "hooks.json",
               type: "file",
               sha: "ghi",
-              size: 75,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3574,7 +3574,7 @@ Review the current changes and provide feedback.
               path: "mcp.json",
               type: "file",
               sha: "abc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3586,7 +3586,7 @@ Review the current changes and provide feedback.
               path: "subdir/.aiignore",
               type: "file",
               sha: "def",
-              size: 50,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3677,7 +3677,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/SKILL.md",
               type: "file",
               sha: "ccc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3689,7 +3689,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-b/SKILL.md",
               type: "file",
               sha: "ddd",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3730,7 +3730,7 @@ describe("fetchFiles skill pruning", () => {
               path: `skills/${name}/SKILL.md`,
               type: "file",
               sha: "bbb",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3844,7 +3844,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/scripts/run.sh",
               type: "file",
               sha: "ccc",
-              size: 10,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -3890,7 +3890,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/SKILL.md",
               type: "file",
               sha: "ccc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
             // An entry kind the walk cannot fetch, so the listing it produces is
@@ -4010,7 +4010,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/SKILL.md",
               type: "file",
               sha: "bbb",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -4018,7 +4018,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/notes\\draft.md",
               type: "file",
               sha: "ccc",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -4069,7 +4069,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/skill-a/SKILL.md",
               type: "file",
               sha: "bbb",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -4077,7 +4077,7 @@ describe("fetchFiles skill pruning", () => {
               path: entryPath,
               type: entry.type,
               sha: "ccc",
-              size: entry.type === "file" ? 100 : 0,
+              size: entry.type === "file" ? 1 : 0,
               download_url: entry.type === "file" ? "https://example.com" : null,
             },
           ]);
@@ -4089,7 +4089,7 @@ describe("fetchFiles skill pruning", () => {
               path: `${entryPath}/run.sh`,
               type: "file",
               sha: "ddd",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -4227,7 +4227,7 @@ describe("fetchFiles skill pruning", () => {
               path: "skills/../nul",
               type: "file",
               sha: "aaa",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -4256,7 +4256,7 @@ describe("fetchFiles skill pruning", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "aaa",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
             {
@@ -4264,7 +4264,7 @@ describe("fetchFiles skill pruning", () => {
               path: "rules/con.md",
               type: "file",
               sha: "bbb",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
@@ -4340,7 +4340,7 @@ describe("fetchFiles skill pruning", () => {
                 path: "skills/skill-a/scripts/run.py",
                 type: "file",
                 sha: "ccc",
-                size: 10,
+                size: 1,
                 download_url: "https://example.com",
               },
             ]);
@@ -4680,7 +4680,7 @@ describe("fetchFiles skill pruning", () => {
               path: "rules/overview.md",
               type: "file",
               sha: "eee",
-              size: 100,
+              size: 1,
               download_url: "https://example.com",
             },
           ]);
