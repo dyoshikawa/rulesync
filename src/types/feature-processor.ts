@@ -26,6 +26,7 @@ import {
   firstLinkBelowRoot,
   getHomeDirectory,
   isFileNotFoundError,
+  isPathAbsent,
   isSameFileOnDisk,
   isSymlink,
   landingEntersVcsMetadata,
@@ -703,6 +704,11 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         refusedDirs.set(cacheKey, refused);
       }
       if (refused) {
+        continue;
+      }
+      // A feature with one fixed output path (a hooks plugin, `.mcp.json`)
+      // lists it without looking, so it may never have been generated.
+      if (await isPathAbsent(filePath)) {
         continue;
       }
       // The path is an on-disk name rulesync did not choose, so it is stripped
