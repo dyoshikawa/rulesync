@@ -117,7 +117,7 @@ describe("installGh", () => {
               name: "SKILL.md",
               path: `skills/${skillName}/SKILL.md`,
               type: "file",
-              size: 50,
+              size: 1,
             },
           ];
         }
@@ -126,7 +126,7 @@ describe("installGh", () => {
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) => {
       if (p === `skills/${skillName}/SKILL.md`) {
-        return { name: "SKILL.md", path: p, type: "file", size: 50 };
+        return { name: "SKILL.md", path: p, type: "file", size: 1 };
       }
       return null;
     });
@@ -235,13 +235,13 @@ describe("installGh", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockResolvedValue("# original\n");
 
@@ -347,16 +347,16 @@ describe("installGh", () => {
           ];
         }
         if (p === "skills/wanted") {
-          return [{ name: "SKILL.md", path: "skills/wanted/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/wanted/SKILL.md", type: "file", size: 1 }];
         }
         if (p === "skills/ignored") {
-          return [{ name: "SKILL.md", path: "skills/ignored/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/ignored/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p.endsWith("/SKILL.md") ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p.endsWith("/SKILL.md") ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockResolvedValue("# x\n");
 
@@ -516,7 +516,9 @@ describe("installGh", () => {
     });
 
     expect(result.failedSourceCount).toBe(1);
-    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/could not be checked/));
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/GitHub could not compare it with "v1\.0\.0".*--update/),
+    );
     expect(await fileExists(join(testDir, ".agents/skills/s/SKILL.md"))).toBe(true);
     expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
   });
@@ -535,22 +537,117 @@ describe("installGh", () => {
         options: { frozen: true },
         logger,
       }),
-    ).rejects.toThrow(/not in the ref's history \(diverged\)/);
+    ).rejects.toThrow(/not in the history of "v1\.0\.0" \(diverged\)/);
 
     expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
       owner: "owner",
       repo: "repo",
-      base: VALID_SHA,
-      head: "v1.0.0",
+      base: "v1.0.0",
+      head: VALID_SHA,
     });
     expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["the comparison", "compareCommits"],
+    ["the default branch", "getDefaultBranch"],
+    ["the release", "getReleaseByTag"],
+  ] as const)(
+    "does not point to --update when GitHub does not answer about %s",
+    async (_name, method) => {
+      setupSingleSkill("s");
+      const sources = [source({ source: "owner/repo" })];
+      await installGh({ projectRoot: testDir, sources, logger });
+      const lockBefore = await readGhLock(testDir);
+      mockClientInstance[method].mockRejectedValue(
+        Object.assign(new Error("API rate limit exceeded"), { statusCode: 403 }),
+      );
+
+      const result = await installGh({ projectRoot: testDir, sources, logger });
+
+      expect(result.failedSourceCount).toBe(1);
+      const errors = vi.mocked(logger.error).mock.calls.map(([text]) => String(text));
+      expect(errors.join("\n")).toContain("API rate limit exceeded");
+      expect(errors.join("\n")).not.toContain("--update");
+      expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
+    },
+  );
+
+  it("names the source of a GitHub error under --frozen, without pointing to --update", async () => {
+    setupSingleSkill("s");
+    const sources = [source({ source: "owner/repo" })];
+    await installGh({ projectRoot: testDir, sources, logger });
+    const { GitHubClientError } = await import("../github-client.js");
+    mockClientInstance.getDefaultBranch.mockRejectedValue(new GitHubClientError("Not found", 404));
+
+    const error: unknown = await installGh({
+      projectRoot: testDir,
+      sources,
+      options: { frozen: true },
+      logger,
+    }).catch((caught: unknown) => caught);
+    expect(String(error)).toMatch(/Failed to install gh source "owner\/repo": .*Not found$/);
+  });
+
+  it("requires the locked commit to be the one a source declares", async () => {
+    setupSingleSkill("s");
+    const sources = [source({ source: "owner/repo", ref: VALID_SHA })];
+    await installGh({ projectRoot: testDir, sources, logger });
+    // Compared with itself, which also shows that the repository is readable.
+    mockClientInstance.compareCommits.mockResolvedValue("identical");
+    await installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger });
+    expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+      owner: "owner",
+      repo: "repo",
+      base: VALID_SHA,
+      head: VALID_SHA,
+    });
+    mockClientInstance.compareCommits.mockClear();
+
+    const lock = await readGhLock(testDir);
+    if (!lock?.installations[0]) throw new Error("expected a lock entry");
+    lock.installations[0].resolved_commit = SECOND_SHA;
+    await writeGhLock({ projectRoot: testDir, lock });
+
+    // An ancestor of the declared commit, for all GitHub would say.
+    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    await expect(
+      installGh({ projectRoot: testDir, sources, options: { frozen: true }, logger }),
+    ).rejects.toThrow(`to ${SECOND_SHA} (ref ${VALID_SHA}), but the source declares the commit`);
+    expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+  });
+
+  it.each([{ frozen: false }, { frozen: true }])(
+    "fails and keeps the files when the repository answers 404 for a declared commit (frozen: $frozen)",
+    async ({ frozen }) => {
+      setupSingleSkill("s");
+      const sources = [source({ source: "owner/repo", ref: VALID_SHA })];
+      await installGh({ projectRoot: testDir, sources, logger });
+      const lockBefore = await readGhLock(testDir);
+      // Deleted, made private, or read with an expired token.
+      const { GitHubClientError } = await import("../github-client.js");
+      const notFound = new GitHubClientError("Not Found", 404);
+      for (const method of ["compareCommits", "listDirectory", "getFileInfo", "getFileContent"]) {
+        mockClientInstance[method].mockRejectedValue(notFound);
+      }
+
+      const run = installGh({ projectRoot: testDir, sources, options: { frozen }, logger });
+      if (frozen) {
+        await expect(run).rejects.toThrow("GitHub could not compare it with");
+      } else {
+        expect((await run).failedSourceCount).toBe(1);
+      }
+
+      expect(await fileExists(join(testDir, ".agents/skills/s/SKILL.md"))).toBe(true);
+      expect((await readGhLock(testDir))?.installations).toEqual(lockBefore?.installations);
+    },
+  );
 
   it("refuses a locked commit that a rewound ref no longer contains", async () => {
     setupSingleSkill("s");
     await installGh({ projectRoot: testDir, sources: [source({ source: "owner/repo" })], logger });
 
-    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    mockClientInstance.compareCommits.mockResolvedValue("ahead");
     const result = await installGh({
       projectRoot: testDir,
       sources: [source({ source: "owner/repo" })],
@@ -558,7 +655,7 @@ describe("installGh", () => {
     });
 
     expect(result.failedSourceCount).toBe(1);
-    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/\(behind\)/));
+    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/\(ahead\)/));
   });
 
   describe("does not let the lock vouch for its own pin", () => {
@@ -633,8 +730,8 @@ describe("installGh", () => {
       expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
         owner: "owner",
         repo: "repo",
-        base: VALID_SHA,
-        head: "main",
+        base: "main",
+        head: VALID_SHA,
       });
     });
   });
@@ -705,13 +802,13 @@ describe("installGh", () => {
           ];
         }
         if (p === "skills/a" || p === "skills/b") {
-          return [{ name: "SKILL.md", path: `${p}/SKILL.md`, type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: `${p}/SKILL.md`, type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p.endsWith("/SKILL.md") ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p.endsWith("/SKILL.md") ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockResolvedValue("# x\n");
     await installGh({ projectRoot: testDir, sources: [source({ source: "owner/repo" })], logger });
@@ -742,15 +839,15 @@ describe("installGh", () => {
         }
         if (p === "skills/s") {
           return [
-            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 },
-            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 10 },
+            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 },
+            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 1 },
           ];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `content of ${p}`,
@@ -771,7 +868,7 @@ describe("installGh", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
@@ -831,15 +928,15 @@ describe("installGh", () => {
           }
           if (path === "skills/s") {
             return [
-              { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 },
-              { name: "config", path: "skills/s/config", type: "file", size: 10 },
+              { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 },
+              { name: "config", path: "skills/s/config", type: "file", size: 1 },
             ];
           }
           throw makeNotFound();
         },
       );
       mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-        p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+        p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
       );
       mockClientInstance.getFileContent.mockResolvedValue("planted\n");
       const gitConfig = join(testDir, ".git", "config");
@@ -890,15 +987,15 @@ describe("installGh", () => {
           }
           if (path === "skills/s") {
             return [
-              { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 },
-              { name: "z.md", path: "skills/s/z.md", type: "file", size: 10 },
+              { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 },
+              { name: "z.md", path: "skills/s/z.md", type: "file", size: 1 },
             ];
           }
           throw makeNotFound();
         },
       );
       mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-        p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+        p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
       );
       mockClientInstance.getFileContent.mockImplementation(
         async (_o: string, _r: string, p: string) => `content of ${p}\n`,
@@ -1257,7 +1354,7 @@ describe("installGh", () => {
           }
           const name = /^skills\/([ab])$/.exec(path)?.[1];
           if (name !== undefined) {
-            return [{ name: "SKILL.md", path: `${path}/SKILL.md`, type: "file", size: 50 }];
+            return [{ name: "SKILL.md", path: `${path}/SKILL.md`, type: "file", size: 1 }];
           }
           throw makeNotFound();
         },
@@ -1267,7 +1364,7 @@ describe("installGh", () => {
           name: "SKILL.md",
           path,
           type: "file",
-          size: 50,
+          size: 1,
         }),
       );
       mockClientInstance.getFileContent.mockImplementation(

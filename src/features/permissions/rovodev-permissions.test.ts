@@ -265,9 +265,78 @@ describe("RovodevPermissions", () => {
       const bash = isRecord(tp.bash) ? tp.bash : {};
       expect(bash.default).toBe("ask");
       expect(bash.commands).toEqual([
-        { command: "git status", permission: "allow" },
+        { command: "^rm -rf \\.[\\s\\S]*$", permission: "deny" },
         { command: "rm -rf .*", permission: "deny" },
+        { command: "git status", permission: "allow" },
       ]);
+    });
+
+    it("replaces the unconverted globs an earlier version wrote", async () => {
+      await writeFileContent(
+        join(testDir, ".rovodev", "config.yml"),
+        dump({
+          toolPermissions: {
+            bash: {
+              commands: [
+                { command: "git *", permission: "allow" },
+                { command: "curl.*", permission: "allow" },
+                { command: "rm *", permission: "deny" },
+              ],
+            },
+          },
+        }),
+      );
+      const perms = await RovodevPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({ bash: { "git *": "allow", "rm *": "deny" } }),
+        global: true,
+      });
+
+      const { bash } = toolPermissionsOf(perms.getFileContent());
+      expect(bash).toEqual({
+        commands: [
+          { command: "^rm( [\\s\\S]*)?$", permission: "deny" },
+          { command: "^git( .*)?$", permission: "allow" },
+        ],
+      });
+    });
+
+    it("reads converted patterns back as the globs they came from", async () => {
+      const bash = {
+        "*": "ask",
+        "git push --force*": "deny",
+        "git push *": "ask",
+        "git *": "allow",
+        "ls.*": "allow",
+      } as const;
+      const generated = await RovodevPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({ bash }),
+        global: true,
+      });
+
+      expect(generated.toRulesyncPermissions().getJson().permission).toEqual({ bash });
+    });
+
+    it("keeps the stricter level when two entries import as one pattern", async () => {
+      await writeFileContent(
+        join(testDir, ".rovodev", "config.yml"),
+        dump({
+          toolPermissions: {
+            bash: {
+              commands: [
+                { command: "^rm( [\\s\\S]*)?$", permission: "deny" },
+                { command: "rm *", permission: "allow" },
+              ],
+            },
+          },
+        }),
+      );
+
+      const perms = await RovodevPermissions.fromFile({ outputRoot: testDir, global: true });
+      expect(perms.toRulesyncPermissions().getJson().permission).toEqual({
+        bash: { "rm *": "deny" },
+      });
     });
 
     it("carries an all-tools deny into bash.commands, withholding the allow it covers", async () => {
@@ -283,8 +352,8 @@ describe("RovodevPermissions", () => {
       const tp = toolPermissionsOf(perms.getFileContent());
       const bash = isRecord(tp.bash) ? tp.bash : {};
       expect(bash.commands).toEqual([
-        { command: "git *", permission: "allow" },
-        { command: "rm *", permission: "deny" },
+        { command: "^rm( [\\s\\S]*)?$", permission: "deny" },
+        { command: "^git( .*)?$", permission: "allow" },
       ]);
     });
 
@@ -303,7 +372,7 @@ describe("RovodevPermissions", () => {
       const tp = toolPermissionsOf(perms.getFileContent());
       const bash = isRecord(tp.bash) ? tp.bash : {};
       expect(bash.commands).toEqual(
-        expect.arrayContaining([{ command: "rm *", permission: "ask" }]),
+        expect.arrayContaining([{ command: "^rm( [\\s\\S]*)?$", permission: "ask" }]),
       );
     });
 

@@ -1,4 +1,5 @@
 import { DSH_DIR } from "../../constants/dsh-paths.js";
+import { getDshRelativeDirPath } from "../../utils/dsh.js";
 import { NestedAgentsmdRule, NestedAgentsmdRuleFamily } from "./nested-agentsmd-rule.js";
 import { ToolRule, ToolRuleBuildLocalRootFileParams } from "./tool-rule.js";
 
@@ -11,7 +12,7 @@ import { ToolRule, ToolRuleBuildLocalRootFileParams } from "./tool-rule.js";
  * applies only while working under that directory. A `localRoot` rule goes to
  * the project-root `AGENTS.local.md`, the additive local overlay the project
  * chain loads beside each `AGENTS.md`. Global scope writes the user-global
- * `~/.dsh/AGENTS.md` (`$DSH_HOME` default), which the harness reads as a single
+ * `~/.dsh/AGENTS.md` (or `$DSH_HOME/AGENTS.md`), which the harness reads as a single
  * root file with no `.local.md` overlay, so non-root rules fold into it. The
  * harness also reads a shared `~/.agents/AGENTS.md` (`$DSH_AGENTS_HOME`) after
  * it, which rulesync never writes.
@@ -45,6 +46,9 @@ export class DshRule extends NestedAgentsmdRule {
   }
 
   protected static getFamily(): NestedAgentsmdRuleFamily {
-    return { globalDir: DSH_DIR, toolTarget: "dsh" };
+    return {
+      globalDir: getDshRelativeDirPath({ global: true, relativeDirPath: DSH_DIR }),
+      toolTarget: "dsh",
+    };
   }
 }

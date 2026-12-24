@@ -774,6 +774,7 @@ export class RulesyncMcp extends RulesyncFile {
               "dshOauth",
               "copilotcliOauthPublicClient",
               "copilotcliOauthGrantType",
+              "copilotcliOauthRedirectPath",
               "oauthPublicClient",
               "oauthGrantType",
               "copilotcliOidc",

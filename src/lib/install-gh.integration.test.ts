@@ -103,7 +103,7 @@ describe("installCommand --mode gh (happy path)", () => {
               name: "SKILL.md",
               path: "skills/git-commit/SKILL.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -115,7 +115,7 @@ describe("installCommand --mode gh (happy path)", () => {
     mockClientInstance.getFileInfo.mockImplementation(
       async (_owner: string, _repo: string, path: string) =>
         path === "skills/git-commit/SKILL.md"
-          ? { name: "SKILL.md", path, type: "file", size: 100 }
+          ? { name: "SKILL.md", path, type: "file", size: 1 }
           : null,
     );
     mockClientInstance.getFileContent.mockImplementation(

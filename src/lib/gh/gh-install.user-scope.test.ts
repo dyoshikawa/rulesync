@@ -138,7 +138,7 @@ describe("installGh — user scope", () => {
             // values; honor any name shaped like a relative path here.
             path: f.name.includes("..") ? f.name : `skills/${skillName}/${f.name}`,
             type: "file",
-            size: f.size ?? 10,
+            size: f.size ?? 1,
           }));
         }
         throw makeNotFound();
@@ -146,7 +146,7 @@ describe("installGh — user scope", () => {
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
       p === `skills/${skillName}/SKILL.md`
-        ? { name: "SKILL.md", path: p, type: "file", size: 10 }
+        ? { name: "SKILL.md", path: p, type: "file", size: 1 }
         : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
@@ -189,14 +189,14 @@ describe("installGh — user scope", () => {
           name,
           path: `${p}/${name}`,
           type,
-          size: type === "dir" ? 0 : 10,
+          size: type === "dir" ? 0 : 1,
         }));
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) => {
       const { files, rest } = locate(p);
       return rest === "SKILL.md" && files?.[rest] !== undefined
-        ? { name: rest, path: p, type: "file", size: 10 }
+        ? { name: rest, path: p, type: "file", size: 1 }
         : null;
     });
     mockClientInstance.getFileContent.mockImplementation(
@@ -333,16 +333,16 @@ describe("installGh — user scope", () => {
         }
         if (p === "skills/evil") {
           return [
-            { name: "SKILL.md", path: "skills/evil/SKILL.md", type: "file", size: 10 },
+            { name: "SKILL.md", path: "skills/evil/SKILL.md", type: "file", size: 1 },
             // Attacker-controlled path: would resolve to <home>/escape.md.
-            { name: "escape.md", path: "../../../../escape.md", type: "file", size: 10 },
+            { name: "escape.md", path: "../../../../escape.md", type: "file", size: 1 },
           ];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/evil/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/evil/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockResolvedValue("payload\n");
 
@@ -372,15 +372,15 @@ describe("installGh — user scope", () => {
         }
         if (p === "skills/s") {
           return [
-            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 },
-            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 10 },
+            { name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 },
+            { name: "extra.md", path: "skills/s/extra.md", type: "file", size: 1 },
           ];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `content of ${p}\n`,
@@ -402,7 +402,7 @@ describe("installGh — user scope", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
@@ -437,13 +437,13 @@ describe("installGh — user scope", () => {
           return [{ name: "s", path: "skills/s", type: "dir", size: 0 }];
         }
         if (p === "skills/s") {
-          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 10 }];
+          return [{ name: "SKILL.md", path: "skills/s/SKILL.md", type: "file", size: 1 }];
         }
         throw makeNotFound();
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) =>
-      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 10 } : null,
+      p === "skills/s/SKILL.md" ? { name: "SKILL.md", path: p, type: "file", size: 1 } : null,
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `content of ${p}\n`,
@@ -637,7 +637,7 @@ describe("installGh — user scope", () => {
         // GitHub's compare resolves any other head the test names to it.
         mockClientInstance.compareCommits.mockImplementation(
           async ({ base, head }: { base: string; head: string }) =>
-            base === forgedCommit && (head === "main" || head === featureTip)
+            head === forgedCommit && (base === "main" || base === featureTip)
               ? "diverged"
               : "identical",
         );
@@ -1065,8 +1065,8 @@ describe("installGh — user scope", () => {
         async ({ ref }: { ref: string }) => tagCommits[ref],
       );
       // `old-branch` was deleted since it was installed.
-      mockClientInstance.compareCommits.mockImplementation(async ({ head }: { head: string }) => {
-        if (head === "old-branch") {
+      mockClientInstance.compareCommits.mockImplementation(async ({ base }: { base: string }) => {
+        if (base === "old-branch") {
           throw makeNotFound();
         }
         return "identical";
@@ -1099,14 +1099,14 @@ describe("installGh — user scope", () => {
     const sha2 = "b2".repeat(20);
     it.each([
       // Checked as rulesync resolved it: against the release it used.
-      { change: "none -> main", from: undefined, to: "main", head: "v1.0.0" },
+      { change: "none -> main", from: undefined, to: "main", base: "v1.0.0" },
       // Tags of the repository: against the commit each tag points to.
-      { change: "v1 -> v2", from: "v1", to: "v2", head: "1".repeat(40) },
-      { change: "2024 -> 2025", from: "2024", to: "2025", head: "4".repeat(40) },
+      { change: "v1 -> v2", from: "v1", to: "v2", base: "1".repeat(40) },
+      { change: "2024 -> 2025", from: "2024", to: "2025", base: "4".repeat(40) },
       // Not refs of the repository: against its default branch.
-      { change: "<sha1> -> <sha2>", from: sha1, to: sha2, head: "main" },
-      { change: "deleted old-branch -> main", from: "old-branch", to: "main", head: "main" },
-    ])("still cleans up after the declared ref changed ($change)", async ({ from, to, head }) => {
+      { change: "<sha1> -> <sha2>", from: sha1, to: sha2, base: "main" },
+      { change: "deleted old-branch -> main", from: "old-branch", to: "main", base: "main" },
+    ])("still cleans up after the declared ref changed ($change)", async ({ from, to, base }) => {
       const localLogger = await updateDroppingExtraFiles({
         skills: ["s"],
         sources: [userSource(from === undefined ? {} : { ref: from })],
@@ -1118,9 +1118,35 @@ describe("installGh — user scope", () => {
       expect(localLogger.warn).not.toHaveBeenCalled();
       // The old pin was checked against the repository.
       expect(mockClientInstance.compareCommits).toHaveBeenCalledWith(
-        expect.objectContaining({ base: from === undefined ? VALID_SHA : commitOf(from), head }),
+        expect.objectContaining({ base, head: from === undefined ? VALID_SHA : commitOf(from) }),
       );
     });
+  });
+
+  it("keeps a dropped file when the repository cannot be asked about a ref no longer declared", async () => {
+    setupSkillTree("s", { "SKILL.md": "# s\n", "extra.md": "extra\n" });
+    await installGh({
+      projectRoot: projectDir,
+      sources: [{ ...claudeUserSource, ref: "v1" }],
+      logger,
+    });
+    setupSkillTree("s", { "SKILL.md": "# s\n" });
+    mockClientInstance.getRefCommitSha.mockRejectedValue(new Error("fetch failed"));
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [{ ...claudeUserSource, ref: "v2" }],
+      logger: localLogger,
+    });
+
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(true);
+    expect(messages(localLogger.debug)).toContainEqual(
+      expect.stringMatching(/\(ref "v1"\), but the repository could not be asked: .*fetch failed/),
+    );
+    expect(messages(localLogger.warn)).toContainEqual(
+      expect.stringContaining("the repository did not confirm the pin"),
+    );
   });
 
   it.skipIf(process.platform === "win32")(

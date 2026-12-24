@@ -5,6 +5,7 @@ import {
   buildGeneratePlanFromResult,
   buildRefusedWrites,
   countRefusedFiles,
+  describeRefusedWrites,
   type GeneratePlan,
   type RefusedWrite,
 } from "../../lib/generate-plan.js";
@@ -58,6 +59,26 @@ class SourceLoadFailedError extends CLIError {
       ...(plan === undefined ? {} : { plan }),
     });
     this.name = "SourceLoadFailedError";
+  }
+}
+
+/**
+ * Reports a run that finished but left files out of date because their write
+ * was refused. Its own type because watch mode keeps running on it too: the
+ * reason (a held lock, a rule being edited) can be gone by the next change.
+ */
+class RefusedWriteError extends CLIError {
+  constructor({
+    message,
+    refused,
+    plan,
+  }: {
+    message: string;
+    refused: readonly RefusedWrite[];
+    plan: GeneratePlan;
+  }) {
+    super(message, ErrorCodes.GENERATION_FAILED, 1, { plan, refused });
+    this.name = "RefusedWriteError";
   }
 }
 
@@ -280,8 +301,46 @@ async function generateOnce(
     modePrefix,
   });
 
+  failOnIncompleteRun({
+    strictFailureMessage,
+    strictFailureDetails,
+    refused: isPreview ? [] : refused,
+    plan,
+    silent: logger.silent,
+  });
+}
+
+/**
+ * Fail a run that wrote what it could but left something out: a target skipped
+ * under `--strict`, or a file whose write was refused. As with a source that
+ * failed to load, a caller that only sees the exit code must not take a file
+ * that was left out of date for a current one.
+ */
+function failOnIncompleteRun({
+  strictFailureMessage,
+  strictFailureDetails,
+  refused,
+  plan,
+  silent,
+}: {
+  strictFailureMessage: string | undefined;
+  strictFailureDetails: Record<string, unknown>;
+  refused: readonly RefusedWrite[];
+  plan: GeneratePlan;
+  silent: boolean;
+}): void {
+  const refusedMessage =
+    refused.length > 0 ? describeRefusedWrites({ refused, silent }) : undefined;
   if (strictFailureMessage !== undefined) {
-    throw new CLIError(strictFailureMessage, ErrorCodes.GENERATION_FAILED, 1, strictFailureDetails);
+    throw new CLIError(
+      [strictFailureMessage, refusedMessage].filter((message) => message !== undefined).join("\n"),
+      ErrorCodes.GENERATION_FAILED,
+      1,
+      strictFailureDetails,
+    );
+  }
+  if (refusedMessage !== undefined) {
+    throw new RefusedWriteError({ message: refusedMessage, refused, plan });
   }
 }
 
@@ -290,8 +349,9 @@ const FAILED_REMOVAL_SENTENCE =
 
 /**
  * The closing line of a `generate` run that is not `--check`: what was (or
- * would be) written or deleted, or that everything is up to date, and the
- * files whose write was refused.
+ * would be) written or deleted, or that everything is up to date, and in a
+ * preview the files whose write would be refused. A real run fails on those,
+ * and the error names them.
  */
 function logGenerateSummary({
   logger,
@@ -318,14 +378,9 @@ function logGenerateSummary({
   // checks for AGENTS.md) refuse it, and not called "unchanged": another
   // feature may still write its own part of the same file.
   const refusedCount = countRefusedFiles(refused);
-  const refusedMessage =
-    refusedCount === 0
-      ? undefined
-      : isPreview
-        ? `${modePrefix} Would refuse to write ${refusedCount} file(s), which would stay out of date (see the warnings above)`
-        : `Refused to write ${refusedCount} file(s), which stay out of date (see the warnings above)`;
+  const refusedMessage = `${modePrefix} Would refuse to write ${refusedCount} file(s), which would stay out of date (see the warnings above)`;
   const logRefused = (): void => {
-    if (refusedMessage === undefined) return;
+    if (refusedCount === 0 || !isPreview) return;
     // Under `--json`, `data.refused` already lists the files, and each one's
     // own warning is in `warnings`: a summary there would read as one more.
     if (logger.jsonMode) {
@@ -387,7 +442,7 @@ function logGenerateSummary({
     logRefused();
     return;
   }
-  if (refusedMessage !== undefined) {
+  if (refusedCount > 0) {
     logRefused();
     return;
   }
@@ -466,10 +521,11 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     await generateOnce(logger, options, { resolvedConfig: config });
   } catch (error) {
     // A source file that cannot be read is a bad edit, not a broken setup, and
-    // saving the fix is exactly what the watcher is here for. Report it and
+    // saving the fix is exactly what the watcher is here for. A refused write
+    // leaves everything else written. Report either and
     // keep going, the same way the scheduler's `onError` does for every later
     // run. Anything else still fails fast.
-    if (!(error instanceof SourceLoadFailedError)) {
+    if (!(error instanceof SourceLoadFailedError || error instanceof RefusedWriteError)) {
       throw error;
     }
     logger.error(`Generation failed: ${formatError(error)}`);

@@ -244,6 +244,25 @@ export function formatStrictFailure({
   return sections.length > 0 ? sections.join("\n") : undefined;
 }
 
+/**
+ * The deletion candidates no writer of this run claims, plus the files whose
+ * removal takes out only their own feature's part
+ * ({@link AiFile.removesOnlyOwnPart}): another writer of the same file has no
+ * say in that part.
+ */
+async function rejectClaimedFiles({
+  sweepPlan,
+  files,
+}: {
+  sweepPlan: OrphanSweepPlan;
+  files: AiFile[];
+}): Promise<AiFile[]> {
+  const unclaimed = new Set(
+    await sweepPlan.rejectClaimed({ items: files, getPath: (f) => f.getFilePath() }),
+  );
+  return files.filter((f) => unclaimed.has(f) || f.removesOnlyOwnPart?.() === true);
+}
+
 async function processFeatureGeneration<T extends AiFile>(params: {
   config: Config;
   processor: FeatureProcessor;
@@ -293,10 +312,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
         // equivalent today, because a path this run claims is a path that
         // processor also lists in `generatedFiles`.
         const orphanCount = await processor.removeOrphanAiFiles(
-          await sweepPlan.rejectClaimed({
-            items: existingToolFiles,
-            getPath: (f) => f.getFilePath(),
-          }),
+          await rejectClaimedFiles({ sweepPlan, files: existingToolFiles }),
           toolFiles,
         );
         // A file that could not be deleted is not in the count, and is still
@@ -531,10 +547,7 @@ async function processEmptyFeatureGeneration(params: {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
 
         const filesToDelete = (
-          await sweepPlan.rejectClaimed({
-            items: existingToolFiles,
-            getPath: (f) => f.getFilePath(),
-          })
+          await rejectClaimedFiles({ sweepPlan, files: existingToolFiles })
         ).filter((f) => !skipFilePaths?.has(f.getRelativePathFromCwd()));
 
         const orphanCount = await processor.removeOrphanAiFiles(filesToDelete, []);
@@ -1639,9 +1652,10 @@ async function loadConfigFileSkills({
  * its own output. Every condition leans toward keeping that target's own
  * copy, since a dropped copy loses the rule for it:
  *
- * - claudecode generates rules in this run, so the files are written now (a
- *   claudecode target of the configuration file alone does not count:
- *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - claudecode generates rules in this run, so the files are written now. When
+ *   only the configuration file has it (`--targets amp`), `.claude/rules/` may
+ *   not exist, e.g. in a fresh clone that ignores it, so a rule counts only
+ *   when its file is there and up to date (`onlyFilesOnDisk`).
  * - The output root is the project root: Amp reads `.claude/rules/` at the
  *   workspace root only.
  * - No other target that writes the same root file or non-root directory
@@ -1671,11 +1685,13 @@ function getClaudecodeRulesCoTarget({
   const writesIntoOutputRoot = (target: ToolTarget): boolean =>
     config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
   const claudecode: ToolTarget = "claudecode";
-  if (
-    !config.getTargets().includes(claudecode) ||
-    !config.getFeatures(claudecode).includes("rules") ||
-    !writesIntoOutputRoot(claudecode)
-  ) {
+  const runsWithClaudecode =
+    config.getTargets().includes(claudecode) && config.getFeatures(claudecode).includes("rules");
+  const isConfiguredWithClaudecode =
+    !config.getTargets().includes(claudecode) &&
+    config.getConfigFileTargets().includes(claudecode) &&
+    config.getConfigFileFeatures(claudecode).includes("rules");
+  if (!(runsWithClaudecode || isConfiguredWithClaudecode) || !writesIntoOutputRoot(claudecode)) {
     return undefined;
   }
   const otherRuleTargets = new Set<ToolTarget>([
@@ -1693,7 +1709,38 @@ function getClaudecodeRulesCoTarget({
       return undefined;
     }
   }
-  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
+  return runsWithClaudecode
+    ? { featureOptions: getRulesFeatureOptions(config, claudecode) }
+    : {
+        featureOptions: config.getConfigFileFeatureOptions(claudecode, "rules"),
+        onlyFilesOnDisk: true,
+      };
+}
+
+/**
+ * Whether `amp` generates project rules into `outputRoot` as well, in this run
+ * or in a run over the configuration file's targets, so a narrowed run writes
+ * the same content as a full one.
+ */
+function sharesOutputRootWithAmp({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): boolean {
+  const amp: ToolTarget = "amp";
+  if (config.getGlobal() || toolTarget === amp) return false;
+  const generatesRules =
+    (config.getTargets().includes(amp) && config.getFeatures(amp).includes("rules")) ||
+    (config.getConfigFileTargets().includes(amp) &&
+      config.getConfigFileFeatures(amp).includes("rules"));
+  return (
+    generatesRules &&
+    config.getOutputRoots(amp).some((root) => resolve(root) === resolve(outputRoot))
+  );
 }
 
 async function generateRulesCore(params: {
@@ -1759,6 +1806,7 @@ async function generateRulesCore(params: {
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
       claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
+      sharesOutputRootWithAmp: sharesOutputRootWithAmp({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });

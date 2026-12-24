@@ -131,6 +131,35 @@ describe("CodewhaleMcp", () => {
       });
     });
 
+    it("should skip servers whose name makes Codewhale refuse the file, with a warning", async () => {
+      const logger = createMockLogger();
+      const valid = ["github", "_private", "0", "server.v2-x", "plugin", "a".repeat(128)];
+      const invalid = [
+        "my server",
+        "-dash",
+        ".dot",
+        "",
+        "日本",
+        "plugin-x",
+        "a".repeat(129),
+        "a\n",
+      ];
+      const mcp = await CodewhaleMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp(
+          Object.fromEntries([...valid, ...invalid].map((name) => [name, { command: "npx" }])),
+        ),
+        logger,
+      });
+
+      expect(Object.keys(mcp.getJson().servers as object).toSorted()).toEqual(valid.toSorted());
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(invalid.length);
+      for (const warning of warnings) {
+        expect(warning).toContain("refuses the whole file");
+      }
+    });
+
     it("should drop a negative or zero timeout with a warning", async () => {
       const logger = createMockLogger();
       const mcp = await CodewhaleMcp.fromRulesyncMcp({

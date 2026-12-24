@@ -5,7 +5,7 @@ import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { readGitignoreFiles, searchFiles } from "./file-search.js";
+import { LINKED_WALK_LIMITS, readGitignoreFiles, searchFiles } from "./file-search.js";
 import { toByteString } from "./gitignore-rules.js";
 
 const isWindows = process.platform === "win32";
@@ -185,6 +185,34 @@ describe("file-search", () => {
         symlinkSync(".", join(testDir, "a", name));
       }
       expect(search(testDir, "**/*.md")).toEqual(["a/b/x.md"]);
+    });
+
+    it.skipIf(isWindows)("should fail when links multiply the entries to read", () => {
+      write(`${"d/".repeat(8)}x.md`);
+      for (let level = 0; level < 8; level++) {
+        symlinkSync("d", join(testDir, "d/".repeat(level), "l"));
+      }
+      const { maxLinkedEntries } = LINKED_WALK_LIMITS;
+      try {
+        // 2 ** n - 1 routes of n names, `d` or `l` each, hold at least one `l`.
+        // They lead to two entries each, and the 255 of eight names to one.
+        LINKED_WALK_LIMITS.maxLinkedEntries = 2 * (2 ** 8 - 2 - 7) + 255;
+        expect(search(testDir, "**/*.md")).toHaveLength(2 ** 8);
+        LINKED_WALK_LIMITS.maxLinkedEntries--;
+        expect(() => search(testDir, "**/*.md")).toThrow(
+          "its symbolic links lead to more than 748 files and directories",
+        );
+        expect(search(testDir, "**/*.md", { followSymbolicLinks: false })).toHaveLength(1);
+      } finally {
+        LINKED_WALK_LIMITS.maxLinkedEntries = maxLinkedEntries;
+      }
+    });
+
+    it.skipIf(isWindows)("should fail on a tree nested too deeply to follow links in", () => {
+      write(`a/${"d/".repeat(LINKED_WALK_LIMITS.maxDepth)}x.md`);
+      expect(search(join(testDir, "a"), "**/*.md")).toHaveLength(1);
+      expect(() => search(testDir, "**/*.md")).toThrow("nested more than 200 directories deep");
+      expect(search(testDir, "**/*.md", { followSymbolicLinks: false })).toHaveLength(1);
     });
   });
 
