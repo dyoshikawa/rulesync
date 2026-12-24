@@ -14,6 +14,7 @@ import {
   getFreehandRelativeDirPath,
   getFreehandRulesyncOutputRoot,
   getFreehandSharedConfigWritePaths,
+  warnOnReadableLinkedFreehandConfig,
   warnOnReplacedFreehandConfigKey,
 } from "../../utils/freehand.js";
 import type { Logger } from "../../utils/logger.js";
@@ -271,6 +272,7 @@ export class FreehandMcp extends ToolMcp {
     }
 
     const generated = undefinedWhenEmpty(servers);
+    await warnOnReadableLinkedFreehandConfig({ filePath, logger });
     warnOnReplacedFreehandConfigKey({
       existingContent,
       fileKey,

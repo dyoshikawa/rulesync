@@ -21,6 +21,7 @@ import {
   getFreehandRelativeDirPath,
   getFreehandRulesyncOutputRoot,
   getFreehandSharedConfigWritePaths,
+  warnOnReadableLinkedFreehandConfig,
   warnOnReplacedFreehandConfigKey,
 } from "../../utils/freehand.js";
 import type { Logger } from "../../utils/logger.js";
@@ -303,6 +304,7 @@ export class FreehandHooks extends ToolHooks {
     const hooks = canonicalToFreehandHooks({ config: rulesyncHooks.getJson(), logger });
     const fileKey = getFreehandConfigSharedFileKey({ global });
     const generated = Object.keys(hooks).length > 0 ? hooks : undefined;
+    await warnOnReadableLinkedFreehandConfig({ filePath, logger });
     warnOnReplacedFreehandConfigKey({
       existingContent,
       fileKey,

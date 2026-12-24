@@ -2,11 +2,11 @@ import { basename } from "node:path";
 
 import { FREEHAND_COMMANDS_DIR_NAME } from "../../constants/freehand-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { getFreehandRelativeDirPath } from "../../utils/freehand.js";
+import { getFreehandRelativeDirPath, getFreehandRulesyncOutputRoot } from "../../utils/freehand.js";
 import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
-import type { ToolCommandSettablePaths } from "./tool-command.js";
+import type { ToolCommandFromFileParams, ToolCommandSettablePaths } from "./tool-command.js";
 
 /**
  * Freehand's own commands are Markdown files directly under
@@ -88,6 +88,29 @@ export class FreehandCommand extends FrontmatterMarkdownToolCommand<FreehandComm
 
   protected static override getFrontmatterSchema() {
     return FreehandCommandFrontmatterSchema;
+  }
+
+  /** Keeps the scope on the instance, for {@link getRulesyncOutputRoot}. */
+  static override async fromFile(params: ToolCommandFromFileParams): Promise<FreehandCommand> {
+    const command = await super.fromFile(params);
+    return new FreehandCommand({
+      outputRoot: command.getOutputRoot(),
+      relativeDirPath: command.getRelativeDirPath(),
+      relativeFilePath: command.getRelativeFilePath(),
+      frontmatter: command.getFrontmatter(),
+      body: command.getBody(),
+      validate: params.validate ?? true,
+      global: params.global ?? false,
+    });
+  }
+
+  /**
+   * A global import from `FREEHAND_HOME` writes the `.rulesync/` command under
+   * the rulesync home, not under Freehand's own directory.
+   */
+  protected override getRulesyncOutputRoot(): string {
+    if (!this.global) return super.getRulesyncOutputRoot();
+    return getFreehandRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot, global: true });
   }
 
   /**

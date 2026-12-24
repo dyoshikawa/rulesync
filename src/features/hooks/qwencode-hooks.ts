@@ -1127,6 +1127,11 @@ export class QwencodeHooks extends ToolHooks {
       global,
       logger,
     });
+    if (otherFields.enabled === false && Object.keys(generatedHooks).length > 0) {
+      logger?.warn(
+        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it, or set "qwencode.disableAllHooks" to say whether hooks run.`,
+      );
+    }
     // `generate` rewrites the whole `hooks` object, so the reserved settings
     // fields are written back into it explicitly (first, as Qwen Code's docs
     // place the disable list).

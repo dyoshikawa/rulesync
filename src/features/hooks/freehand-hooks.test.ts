@@ -1,4 +1,4 @@
-import { chmod, stat } from "node:fs/promises";
+import { chmod, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { writeFileContent } from "../../utils/file.js";
+import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { resetRunWarningState } from "../../utils/warned-once.js";
 import { FreehandHooks } from "./freehand-hooks.js";
 import { HooksProcessor } from "./hooks-processor.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -303,6 +304,41 @@ describe("FreehandHooks", () => {
       await chmod(filePath, 0o644);
       expect((await generate()).count).toBe(0);
       expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "should leave the mode of a linked config.json alone and warn when others can read it",
+    async () => {
+      const target = join(testDir, "dotfiles", "freehand.json");
+      const filePath = join(testDir, ".freehand", "config.json");
+      await writeFileContent(target, "{}");
+      await ensureDir(join(testDir, ".freehand"));
+      await symlink(target, filePath);
+      const run = async (mode: number) => {
+        await chmod(target, mode);
+        resetRunWarningState();
+        const logger = createMockLogger();
+        const hooks = await FreehandHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "notify.sh" }] } }),
+          global: true,
+          logger,
+        });
+        await new HooksProcessor({
+          outputRoot: testDir,
+          toolTarget: "freehand",
+          global: true,
+          logger,
+        }).writeAiFiles([hooks]);
+        expect((await stat(target)).mode & 0o777).toBe(mode);
+        return logger.warn.mock.calls.filter(([message]) =>
+          String(message).includes("is a symbolic link to a file that other users"),
+        );
+      };
+
+      expect(await run(0o644)).toHaveLength(1);
+      expect(await run(0o600)).toHaveLength(0);
     },
   );
 

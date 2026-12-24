@@ -1993,9 +1993,21 @@ describe("QwencodeHooks", () => {
           disabled: ["audit"],
           Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
         });
-        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Kept "hooks.enabled": false'),
+        );
       },
     );
+
+    it("should not warn about a kept hooks.enabled that switches nothing off", async () => {
+      const source = { hooks: { stop: [{ command: "echo stop" }] } };
+
+      await writeSettings({ hooks: { enabled: true } });
+      expect((await generate({ source })).logger.warn).not.toHaveBeenCalled();
+      await writeSettings({ hooks: { enabled: false } });
+      expect((await generate({ source: { hooks: {} } })).logger.warn).not.toHaveBeenCalled();
+    });
 
     it("should keep a malformed existing hooks.disabled value as found", async () => {
       await writeSettings({ hooks: { disabled: "audit" } });
