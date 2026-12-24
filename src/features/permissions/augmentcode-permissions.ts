@@ -505,7 +505,7 @@ export class AugmentcodePermissions extends ToolPermissions {
 
     // Preservation policy (fail-closed) for basic entries:
     // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace),
-    //   except the copies of the rows this generate writes.
+    //   except the copies of the rows this generate writes (generated or authored in the override).
     // - Entries with managed toolNames AND `permission.type === "deny"`: preserved so user-added
     //   denies cannot be silently dropped by regeneration. This applies to ALL managed tools
     //   (launch-process / view / str-replace-editor / save-file / web-fetch / web-search, or the
@@ -514,19 +514,20 @@ export class AugmentcodePermissions extends ToolPermissions {
     //   the same row.
     // - Existing managed-tool `allow` / `ask-user` entries: replaced (rulesync owns the
     //   permissive surface for managed namespaces).
-    // Keyed by the spelling actually emitted: an existing row is a duplicate when a generated
+    // Keyed by the spelling actually emitted: an existing row is a duplicate when a written
     // row re-emits it under its own spelling or under the legacy spelling rulesync manages. A
     // passed-through current name (a canonical `terminal` category is emitted verbatim) must
     // not retire an existing legacy-named deny, which is the spelling the shipped CLI honours.
-    const generatedKeys = new Set(
-      generated.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
+    const writtenBasics = [...generated, ...authoredBasics];
+    const writtenKeys = new Set(
+      writtenBasics.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
     );
 
-    // The namespace rulesync does not own is kept, but a row equal to a generated one is the
-    // previous generate's own (a passed-through category such as `github_*` or `read*`): keeping
-    // it too would add one more copy on every generate.
-    const isGenerated = (entry: AugmentToolPermission): boolean =>
-      generated.some((candidate) => isDeepStrictEqual(candidate, entry));
+    // The namespace rulesync does not own is kept, but a row equal to a written one is the
+    // previous generate's own (a passed-through category such as `github_*` or `read*`, or a basic
+    // row of the override): keeping it too would add one more copy on every generate.
+    const isWritten = (entry: AugmentToolPermission): boolean =>
+      writtenBasics.some((candidate) => isDeepStrictEqual(candidate, entry));
 
     const preservedBasicEntries = basicExistingEntries.filter((entry) => {
       // Older rulesync versions emitted the canonical all-tools category as this literal tool
@@ -536,16 +537,16 @@ export class AugmentcodePermissions extends ToolPermissions {
       // Keep all entries whose toolName is unmanaged. A current alias (`terminal`, `read`, ...)
       // names the same tool as the legacy name rulesync emits, so it is managed too.
       const legacyToolName = toLegacyAugmentToolName(entry.toolName);
-      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return !isGenerated(entry);
+      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return !isWritten(entry);
 
       // For ANY managed tool: keep existing `deny` entries (fail-closed) unless they are
-      // duplicated by a generated entry (which would be re-emitted with the same shape under
+      // duplicated by a written entry (which would be re-emitted with the same shape under
       // the legacy name).
       if (entry.permission.type === "deny") {
         const suffix = `|${entry.shellInputRegex ?? ""}|${entry.permission.type}`;
         return (
-          !generatedKeys.has(`${entry.toolName}${suffix}`) &&
-          !generatedKeys.has(`${legacyToolName}${suffix}`)
+          !writtenKeys.has(`${entry.toolName}${suffix}`) &&
+          !writtenKeys.has(`${legacyToolName}${suffix}`)
         );
       }
 
