@@ -156,11 +156,11 @@ describe("FxPermissions", () => {
     };
     await ensureDir(join(testDir, ".fx"));
     await writeFileContent(join(testDir, ".fx", "settings.json"), JSON.stringify({ workspaces }));
-    const warningsFor = async (read: Rules): Promise<string[]> => {
+    const warningsFor = async (read: Rules, allTools: Rules = {}): Promise<string[]> => {
       const logger = createMockLogger();
       await FxPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
-        rulesyncPermissions: rulesyncPermissionsFrom({ permission: { read } }),
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission: { "*": allTools, read } }),
         global: true,
         logger,
       });
@@ -175,6 +175,10 @@ describe("FxPermissions", () => {
     expect(warnings[0]).toContain("(deny)");
     // A catch-all of the same key reaches the workspace's files too.
     expect(await warningsFor({ "*": "deny", "~/.config/**": "ask" })).toEqual([]);
+    // And so does one of the all-tools key, unless it is looser.
+    const read: Rules = { "~/.config/**": "deny" };
+    expect(await warningsFor(read, { "*": "deny" })).toEqual([]);
+    expect(await warningsFor(read, { "*": "ask" })).toHaveLength(1);
   });
 
   it("should apply the fx tool-scoped block over the shared one", async () => {
@@ -432,6 +436,8 @@ describe("FxPermissions", () => {
         `mcp_${"a".repeat(60)}_send_message`,
         `mcp_${"a".repeat(43)}_c4f370ec0522d66d`,
       ],
+      // fx may call the first tool mcp_f_r_p_<16 hex>.
+      ["an MCP tool and a wildcard that can match its hashed alias", "mcp_f_r_p", "mcp_f_r_p_*"],
     ])("should restate a deny between %s", (_, restricted, allowed) => {
       for (const keys of [
         { [restricted]: "deny", [allowed]: "allow" },
@@ -456,7 +462,12 @@ describe("FxPermissions", () => {
         "web_*": { "*": "allow" },
         "mcp_[a]_*": { "*": "allow" },
         mcp_a_read: { "*": "deny" },
-      } as const;
+        // Hex digits only, so `x` starts no alias of `mcp_a_read`.
+        "mcp_a_read_x*": { "*": "allow" },
+        // Aliases of two tools, though both could be cut from one name.
+        [`mcp_${"a".repeat(43)}_1ab767d02ee36b6a`]: { "*": "deny" },
+        [`mcp_${"a".repeat(43)}_c4f370ec0522d66d`]: { "*": "allow" },
+      } satisfies Record<string, Rules>;
 
       expect(convertToFxPermission({ permission, home: HOME })).toEqual(permission);
     });

@@ -18,6 +18,7 @@ import { toStringArray } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import {
   describeVibeConfigFragmentsSettingKeys,
+  readVibeConfigFragments,
   readVibeConfigFragmentsForWarning,
   VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH,
   type VibeConfigFragment,
@@ -271,7 +272,9 @@ export class VibePermissions extends ToolPermissions {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const configContent = (await readFileContentOrNull(filePath)) ?? smolToml.stringify({});
-    const fragments = global ? await readVibeConfigFragmentsForWarning({ outputRoot, logger }) : [];
+    // A fragment that cannot be read fails the import, as it does for the MCP
+    // servers: going on without its denies could loosen the rulesync source.
+    const fragments = global ? await readVibeConfigFragments({ outputRoot }) : [];
     warnOnImportedVibePermissionFragments({ fragments, logger });
     const fileContent = withFragmentRestrictions({ configContent, fragments });
 
@@ -667,9 +670,9 @@ export class VibePermissions extends ToolPermissions {
 }
 
 /**
- * The top-level keys an import takes from the fragments too: each only narrows
- * what Vibe allows, so reading one never imports a permission Vibe does not
- * grant, while leaving it out would hand a looser rule to the other tools.
+ * The top-level keys an import takes a deny from in the fragments too: leaving
+ * it out would hand a looser rule to the other tools. Anything else they can
+ * say is not imported (see `withFragmentRestrictions`).
  */
 const VIBE_FRAGMENT_RESTRICTION_KEYS = [
   "disabled_tools",
@@ -681,10 +684,13 @@ const VIBE_FRAGMENT_RESTRICTION_KEYS = [
 const VIBE_CONFIG_ONLY_PERMISSION_KEYS = ["tools", "enabled_tools"] as const;
 
 /**
- * `config.toml` with the restrictions of the user config fragments, the way
- * Vibe v3.2.4+ merges the fragments (`~/.vibe/config.d/*.toml`) below it: the
+ * `config.toml` with the denies of the user config fragments, the way Vibe
+ * v3.2.4+ merges the fragments (`~/.vibe/config.d/*.toml`) below it: the
  * `disabled_tools` lists are concatenated, and the last file that sets another
- * key decides it. `[tools.*]` and `enabled_tools` are left to `config.toml`:
+ * key decides it. A key a fragment decides is taken only when it denies
+ * (`enable_subagents = false`, `outside_workdir = "deny"`): an `ask` is Vibe's
+ * default, and importing it would replace a deny of the rulesync source or of
+ * a legacy `[tools.external_directory]` table. `[tools.*]` and `enabled_tools` are left to `config.toml`:
  * reproducing Vibe's merge of those (`allowlist_extra`, the `web_fetch`
  * policy) would risk importing a permission Vibe does not grant.
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/config/layers/fragments.py
@@ -710,10 +716,12 @@ function withFragmentRestrictions({
   if (disabledTools.length > 0) {
     merged.disabled_tools = [...new Set(disabledTools)];
   }
-  for (const key of ["enable_subagents", "outside_workdir"] as const) {
-    const value = layers.findLast((layer) => Object.hasOwn(layer, key))?.[key];
-    if (value !== undefined) {
-      merged[key] = value;
+  for (const [key, deny] of [
+    ["enable_subagents", false],
+    ["outside_workdir", "deny"],
+  ] as const) {
+    if (layers.findLast((layer) => Object.hasOwn(layer, key))?.[key] === deny) {
+      merged[key] = deny;
     }
   }
   return smolToml.stringify(merged);
@@ -733,8 +741,8 @@ function warnOnImportedVibePermissionFragments({
   });
   if (imported.length > 0) {
     logger?.warn(
-      `${where} that only restrict: ${imported.join(", ")}. They are imported as Vibe merges ` +
-        "them; the fragments keep applying in Vibe whatever rulesync generates later.",
+      `${where}: ${imported.join(", ")}. What they deny is imported, merged as Vibe merges it; ` +
+        "the fragments keep applying in Vibe whatever rulesync generates later.",
     );
   }
   const skipped = describeVibeConfigFragmentsSettingKeys({

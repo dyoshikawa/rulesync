@@ -4387,7 +4387,7 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
     });
     const warnings = logger.warn.mock.calls.map(([message]) => String(message));
     expect(warnings).toEqual([
-      expect.stringContaining('that only restrict: "10-perms.toml" (disabled_tools).'),
+      expect.stringContaining('permission keys: "10-perms.toml" (disabled_tools). What they deny'),
       expect.stringContaining('"10-perms.toml" (tools). They are not imported'),
     ]);
   });
@@ -4423,6 +4423,30 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
       edit: { "*": "deny" },
       external_directory: { "*": "ask" },
     });
+
+    // An ask that only a fragment sets is Vibe's default, so it is left out
+    // rather than put over a deny.
+    await writeFragment("50-ask.toml", ['outside_workdir = "ask"']);
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ["[tools.external_directory]", 'permission = "never"'].join("\n"),
+    );
+    expect(await importPermissions()).toEqual({
+      websearch: { "*": "deny" },
+      write: { "*": "deny" },
+      external_directory: { "*": "deny" },
+    });
+  });
+
+  it("fails the import on a fragment it cannot read, without quoting it", async () => {
+    await writeFragment("30-bad.toml", ['disabled_tools = ["bash"', "secret-token"]);
+
+    const error = await VibePermissions.fromFile({ outputRoot: testDir, global: true }).catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(String(error)).toContain("30-bad.toml");
+    expect(String(error)).not.toContain("secret-token");
   });
 
   it("warns on global generate that fragment permission keys still apply", async () => {

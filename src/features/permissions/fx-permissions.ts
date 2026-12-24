@@ -438,13 +438,42 @@ function keyCovers(broad: string, narrow: string): boolean {
 /**
  * Whether `alias` is a hashed MCP alias that keeps only the start of the tool's
  * name, and `key` can name that tool: which name it was cut from is not known.
+ * Another hashed alias is another tool's.
  */
 function cutAliasOverlaps({ alias, key }: { alias: string; key: string }): boolean {
   const start = FX_HASHED_ALIAS_PATTERN.exec(alias)?.[1];
   return (
+    !FX_HASHED_ALIAS_PATTERN.test(key) &&
     start !== undefined &&
     start.length >= FX_HASHED_ALIAS_START_LENGTH &&
     globsIntersect(toLiteralBracketGlob(key), `${start}*`)
+  );
+}
+
+/**
+ * Whether the wildcard key can match the hashed alias of the MCP tool the
+ * literal key names (`mcp_f_read_*` and `mcp_f_read`): whether fx gives the
+ * tool one depends on the other servers.
+ */
+function matchesHashedAliasOf({
+  wildcardKey,
+  literalKey,
+}: {
+  wildcardKey: string;
+  literalKey: string;
+}): boolean {
+  if (
+    !hasWildcard(wildcardKey) ||
+    hasWildcard(literalKey) ||
+    !literalKey.startsWith("mcp_") ||
+    FX_HASHED_ALIAS_PATTERN.test(literalKey)
+  ) {
+    return false;
+  }
+  const start = literalKey.slice(0, FX_HASHED_ALIAS_START_LENGTH);
+  return globsIntersect(
+    toLiteralBracketGlob(wildcardKey),
+    `${toLiteralBracketGlob(start)}_${"[0-9a-f]".repeat(16)}`,
   );
 }
 
@@ -460,7 +489,9 @@ function keysOverlap(left: string, right: string): boolean {
   }
   if (
     cutAliasOverlaps({ alias: left, key: right }) ||
-    cutAliasOverlaps({ alias: right, key: left })
+    cutAliasOverlaps({ alias: right, key: left }) ||
+    matchesHashedAliasOf({ wildcardKey: left, literalKey: right }) ||
+    matchesHashedAliasOf({ wildcardKey: right, literalKey: left })
   ) {
     return true;
   }
@@ -1120,6 +1151,7 @@ function warnAboutWorkspacesInRestrictedFolders({
   permission: Record<string, Rules>;
   logger?: Logger;
 }): void {
+  const allToolsCatchAll = permission[ALL_TOOLS_PERMISSION_CATEGORY]?.[CATCH_ALL_PATTERN];
   const restrictions = Object.entries(permission).flatMap(([key, rules]) =>
     FX_PATH_KEYS.has(key) || key === ALL_TOOLS_PERMISSION_CATEGORY
       ? Object.entries(rules)
@@ -1127,8 +1159,10 @@ function warnAboutWorkspacesInRestrictedFolders({
             ([pattern, action]) =>
               action !== "allow" &&
               pattern.startsWith("/") &&
-              // A catch-all as strict reaches the workspace's files already.
-              isStricterAction({ action, existing: rules[CATCH_ALL_PATTERN] }),
+              // A catch-all as strict, of the key or of the `*` key (restated
+              // where the key is looser), reaches the workspace's files already.
+              isStricterAction({ action, existing: rules[CATCH_ALL_PATTERN] }) &&
+              isStricterAction({ action, existing: allToolsCatchAll }),
           )
           .map(([pattern, action]) => ({ key, pattern, action }))
       : [],

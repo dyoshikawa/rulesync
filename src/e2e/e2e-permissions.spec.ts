@@ -5264,6 +5264,37 @@ describe("E2E: permissions (global mode)", () => {
     await generate(true);
   });
 
+  it("should not loosen the source when importing Vibe config.d fragments", async () => {
+    const homeDir = getHomeDir();
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const fragment = join(homeDir, ".vibe", "config.d", "10-a.toml");
+    const run = {
+      target: "vibe",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    } as const;
+    const source = {
+      permission: { external_directory: { "*": "deny" }, bash: { "*": "deny" } },
+    };
+    await writeFileContent(sourcePath, JSON.stringify(source));
+    await writeFileContent(
+      join(homeDir, ".vibe", "config.toml"),
+      '[tools.bash]\npermission = "always"\n',
+    );
+
+    // The fragment's ask is no reason to drop the source's deny, and its
+    // disabled bash keeps the deny the config.toml alone would loosen.
+    await writeFileContent(fragment, 'outside_workdir = "ask"\ndisabled_tools = ["bash"]\n');
+    await runImport(run);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+
+    // Without a fragment it can read, the import does not go on without it.
+    await writeFileContent(fragment, "disabled_tools = [");
+    await runImport(run).catch(() => undefined);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+  });
+
   it("should not freeze the rules fx generation restated when importing an edited fx file", async () => {
     const homeDir = getHomeDir();
     // A global import writes the user-level source, so generate reads it too.
