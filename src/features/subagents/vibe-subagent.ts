@@ -356,11 +356,13 @@ export function warnOnVibeAgentThinking({
  * unresolvable id raises and the agent is dropped at discovery. The id must
  * therefore stay a bare slug with no path separators. Letters of any script are
  * kept: replacing them would give `検証` and `設計` the same id, so one
- * subagent would run with the other's prompt.
+ * subagent would run with the other's prompt. The id is NFC because Git on macOS
+ * commits names as NFC by default: an NFD id would not find its prompt on Linux.
  */
 function promptSlug(relativeFilePath: string): string {
   return basename(relativeFilePath)
     .replace(/\.(md|toml)$/, "")
+    .normalize("NFC")
     .replace(/[^\p{L}\p{M}\p{N}_-]/gu, "_");
 }
 
