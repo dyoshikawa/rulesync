@@ -11,18 +11,22 @@ import type { ToolHooksSettablePaths } from "./tool-hooks.js";
 
 const CODEBUDDY_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(CODEBUDDY_NO_MATCHER_HOOK_EVENTS);
 
-// `$CODEBUDDY_PROJECT_DIR` is the documented project-root variable for hook
-// commands, so dot-relative scripts are anchored to it the way Claude Code
-// anchors them to `$CLAUDE_PROJECT_DIR`. `timeout` is in seconds (canonical
-// unit). The hook reference and plugins reference document the `command`,
-// `http`, `prompt` and `agent` types, and prompt hooks take an optional
-// `continueOnBlock` flag.
+// Commands are written as-is, although `$CODEBUDDY_PROJECT_DIR` is documented:
+// the WorkBuddy Code IDE on Windows leaves the variable unexpanded, so an
+// anchored script never starts and its `PreToolUse` hook denies every tool
+// (#4422). CodeBuddy Code gains nothing from the anchor: it runs a hook in the
+// session's workspace, the directory it sets the variable to (checked in
+// @tencent-ai/codebuddy-code 2.191.6). The variable is still stripped on
+// import, since earlier rulesync releases wrote it. `timeout` is in seconds
+// (canonical unit). The hook reference and plugins reference document the
+// `command`, `http`, `prompt` and `agent` types, and prompt hooks take an
+// optional `continueOnBlock` flag.
 const CODEBUDDY_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: CODEBUDDY_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
   toolToCanonicalEventNames: CODEBUDDY_TO_CANONICAL_EVENT_NAMES,
   projectDirVar: "$CODEBUDDY_PROJECT_DIR",
-  prefixDotRelativeCommandsOnly: true,
+  stripsProjectDirVarOnImportOnly: true,
   noMatcherEvents: CODEBUDDY_NO_MATCHER_EVENTS,
   supportedHookTypes: new Set(["command", "http", "prompt", "agent"]),
   booleanPassthroughFields: [{ canonical: "continueOnBlock", tool: "continueOnBlock" }],
