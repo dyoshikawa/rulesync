@@ -1,5 +1,6 @@
 import { ConfigResolver, ConfigResolverResolveParams } from "../../config/config-resolver.js";
-import { convertFromTool } from "../../lib/convert.js";
+import { buildConvertRefusedWrites, convertFromTool } from "../../lib/convert.js";
+import { countRefusedFiles, describeRefusedWrites } from "../../lib/generate-plan.js";
 import type { RulesyncFeatures } from "../../types/features.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
 import { resolveToolTargetAlias } from "../../types/tool-target-aliases.js";
@@ -67,29 +68,49 @@ export async function convertCommand(logger: Logger, options: ConvertOptions): P
   const result = await convertFromTool({ config, fromTool, toTools, logger });
 
   const totalConverted = calculateTotalCount(result);
+  const refused = buildConvertRefusedWrites(result);
+  const data = {
+    from: fromTool,
+    to: toTools,
+    dryRun: isPreview,
+    features: featureCountsByFeature(result),
+    totalFiles: totalConverted,
+    refused,
+  };
+
+  if (logger.jsonMode) {
+    for (const [key, value] of Object.entries(data)) logger.captureData(key, value);
+  }
 
   if (totalConverted === 0) {
     const enabledFeatures = config.getFeatures(fromTool).join(", ");
     logger.warn(`No files converted for enabled features: ${enabledFeatures}`);
+  } else {
+    const parts = buildFeatureCountSummaryParts(result);
+    const verbPhrase = isPreview ? "Would convert" : "Converted";
+    const summary = `${modePrefix}${verbPhrase} ${totalConverted} file(s) total from ${fromTool} to ${toTools.join(", ")} (${parts.join(" + ")})`;
+    if (isPreview) {
+      logger.info(summary);
+    } else {
+      logger.success(summary);
+    }
+  }
+
+  if (refused.length === 0) return;
+  if (isPreview) {
+    // `data.refused` lists them under `--json`, where this would read as one
+    // more warning.
+    if (!logger.jsonMode) {
+      logger.warn(`${modePrefix}Would refuse to write ${countRefusedFiles(refused)} file(s)`);
+    }
     return;
   }
-
-  if (logger.jsonMode) {
-    logger.captureData("from", fromTool);
-    logger.captureData("to", toTools);
-    logger.captureData("dryRun", isPreview);
-    logger.captureData("features", featureCountsByFeature(result));
-    logger.captureData("totalFiles", totalConverted);
-  }
-
-  const parts = buildFeatureCountSummaryParts(result);
-
-  const verbPhrase = isPreview ? "Would convert" : "Converted";
-  const summary = `${modePrefix}${verbPhrase} ${totalConverted} file(s) total from ${fromTool} to ${toTools.join(", ")} (${parts.join(" + ")})`;
-
-  if (isPreview) {
-    logger.info(summary);
-  } else {
-    logger.success(summary);
-  }
+  // Once everything else is written, as `generate` does. A failing command's
+  // document carries no `data`, so it rides on `error.details`.
+  throw new CLIError(
+    describeRefusedWrites({ refused, silent: logger.silent }),
+    ErrorCodes.CONVERT_FAILED,
+    1,
+    data,
+  );
 }

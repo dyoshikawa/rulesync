@@ -3,6 +3,7 @@ import { basename, dirname } from "node:path";
 import { RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
+import type { PermissionsConfig } from "../../types/permissions.js";
 import type { RulesyncFile } from "../../types/rulesync-file.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { permissionsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
@@ -94,6 +95,12 @@ type ToolPermissionsFactory = {
     getAuxiliaryFiles?(
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
+    /**
+     * What this tool alone cannot generate from the source, e.g. a Copilot CLI
+     * sandbox key Rulesync does not know. The target then writes nothing and
+     * the run fails, while every other target is still generated.
+     */
+    describeSourceError?(params: { config: PermissionsConfig }): string | undefined;
     /** See `ToolPermissions.importedCategoryScope`. */
     importedCategoryScope(category: string): PermissionCategoryScope;
   };
@@ -945,6 +952,17 @@ export class PermissionsProcessor extends FeatureProcessor {
       logger: this.logger,
     });
 
+    const sourceError = factory.class.describeSourceError?.({
+      config: effectivePermissions.getJson(),
+    });
+    if (sourceError !== undefined) {
+      this.reportRulesyncSourceLoadError({
+        message: `Failed to generate ${this.toolTarget} permissions, so none were written`,
+        error: new Error(sourceError),
+      });
+      return [];
+    }
+
     const toolPermissions = await factory.class.fromRulesyncPermissions({
       outputRoot: this.outputRoot,
       rulesyncPermissions: effectivePermissions,
@@ -972,12 +990,20 @@ export class PermissionsProcessor extends FeatureProcessor {
    * memory: the tool's file is built as generate builds it, under an empty
    * temporary root, so rules written natively in the tool's current files are
    * not part of it, and converted back, with every warning of both steps
-   * silenced. `undefined` when either step fails.
+   * silenced. `undefined` when either step fails. `onCategoryScope` is given
+   * how the generated file names the categories it gives (see
+   * `ToolPermissions.getImportedCategoryScope`). An import of the tool's file
+   * does not know what the file was generated for; `withCategories` tells the
+   * conversion, so that no key generate added on its own is read as the config's.
    */
   async readBackGenerated({
     rulesyncPermissions,
+    withCategories = false,
+    onCategoryScope,
   }: {
     rulesyncPermissions: RulesyncPermissions;
+    withCategories?: boolean;
+    onCategoryScope?: (categoryScope: (category: string) => PermissionCategoryScope) => void;
   }): Promise<Record<string, unknown> | undefined> {
     const factory = toolPermissionsFactories.get(this.toolTarget);
     if (!factory) return undefined;
@@ -998,8 +1024,16 @@ export class PermissionsProcessor extends FeatureProcessor {
             logger: silent,
             global: this.global,
           });
+          onCategoryScope?.((category) => generated.getImportedCategoryScope(category));
           const json: unknown = JSON.parse(
-            generated.toImportedRulesyncPermissions({ logger: silent }).getFileContent(),
+            generated
+              .toImportedRulesyncPermissions({
+                logger: silent,
+                ...(withCategories && {
+                  categories: Object.keys(rulesyncPermissions.getJson().permission ?? {}),
+                }),
+              })
+              .getFileContent(),
           );
           return isRecord(json) ? json : undefined;
         },

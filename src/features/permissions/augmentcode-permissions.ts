@@ -504,7 +504,8 @@ export class AugmentcodePermissions extends ToolPermissions {
     const basicExistingEntries = existingEntries.filter((entry) => !isSpecialEntry(entry));
 
     // Preservation policy (fail-closed) for basic entries:
-    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace).
+    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace),
+    //   except the copies of the rows this generate writes.
     // - Entries with managed toolNames AND `permission.type === "deny"`: preserved so user-added
     //   denies cannot be silently dropped by regeneration. This applies to ALL managed tools
     //   (launch-process / view / str-replace-editor / save-file / web-fetch / web-search, or the
@@ -521,6 +522,12 @@ export class AugmentcodePermissions extends ToolPermissions {
       generated.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
     );
 
+    // The namespace rulesync does not own is kept, but a row equal to a generated one is the
+    // previous generate's own (a passed-through category such as `github_*` or `read*`): keeping
+    // it too would add one more copy on every generate.
+    const isGenerated = (entry: AugmentToolPermission): boolean =>
+      generated.some((candidate) => isDeepStrictEqual(candidate, entry));
+
     const preservedBasicEntries = basicExistingEntries.filter((entry) => {
       // Older rulesync versions emitted the canonical all-tools category as this literal tool
       // name, but AugmentCode only matches exact tool names. Remove that known-inert legacy row.
@@ -529,7 +536,7 @@ export class AugmentcodePermissions extends ToolPermissions {
       // Keep all entries whose toolName is unmanaged. A current alias (`terminal`, `read`, ...)
       // names the same tool as the legacy name rulesync emits, so it is managed too.
       const legacyToolName = toLegacyAugmentToolName(entry.toolName);
-      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return true;
+      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return !isGenerated(entry);
 
       // For ANY managed tool: keep existing `deny` entries (fail-closed) unless they are
       // duplicated by a generated entry (which would be re-emitted with the same shape under

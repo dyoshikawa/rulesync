@@ -1,8 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { lstat, open, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
-import { ensureDir } from "./file.js";
+import { ensureDir, isSameInode } from "./file.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -28,6 +30,8 @@ export type AdvisoryLockHelperSpec = {
   readonly command: string;
   readonly args: (lockPath: string) => string[];
   readonly sendReadinessProbe: boolean;
+  /** Whether an environment variable is kept from the helper. */
+  readonly dropsEnv?: (name: string) => boolean;
 };
 
 export type AdvisoryLockHandle = {
@@ -47,6 +51,12 @@ const perlArgs = (lockPath: string): string[] => [
   lockPath,
 ];
 
+/**
+ * `PERL5OPT`, `PERL5LIB`, `PERL_USE_UNSAFE_INC` and the like make perl load
+ * code or change how it runs. The counterpart of python's `-I -S`.
+ */
+const isPerlVariable = (name: string): boolean => /^PERL/i.test(name);
+
 export const ADVISORY_LOCK_HELPERS = {
   flock: {
     name: "flock",
@@ -54,7 +64,13 @@ export const ADVISORY_LOCK_HELPERS = {
     args: (lockPath: string) => ["-x", "--", lockPath, "cat"],
     sendReadinessProbe: true,
   },
-  perl: { name: "perl", command: "perl", args: perlArgs, sendReadinessProbe: false },
+  perl: {
+    name: "perl",
+    command: "perl",
+    args: perlArgs,
+    sendReadinessProbe: false,
+    dropsEnv: isPerlVariable,
+  },
   python3: {
     name: "python3",
     command: "python3",
@@ -130,12 +146,7 @@ function resolveLockHelpers(platform: NodeJS.Platform): readonly AdvisoryLockHel
     // Xcode CLT; `/usr/bin/perl` ships with the OS and calls `flock(2)` via Fcntl.
     return [
       ADVISORY_LOCK_HELPERS.perl,
-      {
-        name: "/usr/bin/perl",
-        command: "/usr/bin/perl",
-        args: perlArgs,
-        sendReadinessProbe: false,
-      },
+      { ...ADVISORY_LOCK_HELPERS.perl, name: "/usr/bin/perl", command: "/usr/bin/perl" },
     ];
   }
   return [ADVISORY_LOCK_HELPERS.flock, ADVISORY_LOCK_HELPERS.perl, ADVISORY_LOCK_HELPERS.python3];
@@ -220,6 +231,9 @@ async function acquireWithHelper(params: {
   const detached = process.platform !== "win32";
   const child = spawn(helper.command, helper.args(lockPath), {
     cwd: dirname(lockPath),
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => helper.dropsEnv?.(name) !== true),
+    ),
     stdio: ["pipe", "pipe", "pipe"],
     detached,
     windowsHide: true,
@@ -335,6 +349,37 @@ async function acquireWithHelper(params: {
   });
 }
 
+/**
+ * As root, create the lock file for the owner of its directory, so that `sudo
+ * rulesync` does not lock that user's own tool out of it. Whoever owns the
+ * directory can replace it, or anything in it, at any moment, so only a file
+ * this call created is handed over, through the descriptor it was created with:
+ * one that is there already keeps its owner whatever it is. What remains is an
+ * empty new file in another directory, for a user who swaps the directory in
+ * and out between these steps; a swap that is still in place is noticed.
+ */
+async function createLockFileForDirectoryOwner(lockPath: string): Promise<void> {
+  try {
+    const directory = await stat(dirname(lockPath));
+    const file = await open(
+      lockPath,
+      constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o644,
+    );
+    try {
+      const created = await file.stat();
+      const [directoryNow, atPath] = await Promise.all([stat(dirname(lockPath)), lstat(lockPath)]);
+      if (isSameInode(directory, directoryNow) && isSameInode(created, atPath)) {
+        await file.chown(directory.uid, directory.gid);
+      }
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // It exists already, or the helper creates it, or says why it cannot.
+  }
+}
+
 async function runUnlockedOrThrow<T>(params: {
   lockPath: string;
   helpers: readonly string[];
@@ -398,6 +443,7 @@ export async function withAdvisoryLock<T>(params: {
   await ensureDir(dirname(resolvedLockPath));
   const candidates = helpers ?? resolveLockHelpers(platform);
   const deadline = Date.now() + Math.max(1, timeoutMs);
+  if (process.getuid?.() === 0) await createLockFileForDirectoryOwner(resolvedLockPath);
 
   let acquired: { handle: AdvisoryLockHandle; release: () => Promise<void> } | undefined;
   for (const helper of candidates) {

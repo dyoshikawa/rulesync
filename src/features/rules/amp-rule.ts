@@ -4,7 +4,8 @@ import { AMP_AGENTS_DIR, AMP_GLOBAL_DIR, AMP_RULE_FILE_NAME } from "../../consta
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { readFileContent } from "../../utils/file.js";
-import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { parseAmpGlobsGate } from "./amp-globs-gate.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -14,42 +15,6 @@ import {
   ToolRuleSettablePaths,
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
-
-/** Amp `globs:` frontmatter: accepted only as a list of strings. */
-function parseAmpGlobs(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.every((glob): glob is string => typeof glob === "string")
-    ? value
-    : undefined;
-}
-
-/**
- * Read a memories file's `globs:` gate. The gate is the ONLY thing treated as
- * frontmatter: a leading `---` block without a valid `globs` list — a markdown
- * horizontal rule, a hand-written block of something else, or YAML that does
- * not parse at all — is rule content and is returned untouched, because
- * stripping it would silently destroy the body on import.
- */
-function parseAmpRuleFile(
-  fileContent: string,
-  filePath: string,
-): { globs?: string[]; description?: string; body: string } {
-  try {
-    const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
-    const globs = parseAmpGlobs(frontmatter.globs);
-    if (globs === undefined) {
-      return { body: fileContent };
-    }
-    return {
-      globs,
-      ...(typeof frontmatter.description === "string" && {
-        description: frontmatter.description,
-      }),
-      body: body.trim(),
-    };
-  } catch {
-    return { body: fileContent };
-  }
-}
 
 export type AmpRuleSettablePaths = ToolRuleSettablePaths & {
   root: {
@@ -142,7 +107,7 @@ export class AmpRule extends ToolRule {
     // conditional-loading gate); restore it into the canonical globs so the
     // round-trip keeps the condition instead of flattening it into an
     // always-loaded rule. A file without the gate parses as-is.
-    const parsed = parseAmpRuleFile(fileContent, join(outputRoot, relativePath));
+    const parsed = parseAmpGlobsGate({ fileContent, filePath: join(outputRoot, relativePath) });
     return new AmpRule({
       outputRoot,
       relativeDirPath: paths.nonRoot.relativeDirPath,
@@ -190,7 +155,10 @@ export class AmpRule extends ToolRule {
     // gate, not rule content: strip it from the body and restore it into the
     // canonical globs so the condition round-trips. A leading `---` block that
     // is not the gate stays in the body untouched.
-    const parsed = parseAmpRuleFile(this.getFileContent(), this.getFilePath());
+    const parsed = parseAmpGlobsGate({
+      fileContent: this.getFileContent(),
+      filePath: this.getFilePath(),
+    });
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,

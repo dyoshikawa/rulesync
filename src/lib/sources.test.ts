@@ -629,7 +629,7 @@ describe("resolveAndFetchSources", () => {
           entries.set(
             head!,
             tail.length === 0
-              ? { name: head!, path: entryPath, type: "file", size: 10 }
+              ? { name: head!, path: entryPath, type: "file", size: 1 }
               : { name: head!, path: entryPath, type: "dir" },
           );
         }
@@ -1504,13 +1504,13 @@ describe("resolveAndFetchSources", () => {
               name: "typescript-conventions.md",
               path: "exports/rules/typescript-conventions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
             {
               name: "testing-guidelines.md",
               path: "exports/rules/testing-guidelines.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -1567,7 +1567,7 @@ describe("resolveAndFetchSources", () => {
           return [{ name: "SKILL.md", path: "skills/shared/SKILL.md", type: "file", size: 50 }];
         }
         if (path === "rules") {
-          return [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 50 }];
+          return [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 1 }];
         }
         return [];
       },
@@ -1682,7 +1682,7 @@ describe("resolveAndFetchSources", () => {
 
   it("should reject prototype-polluting rule names", async () => {
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "__proto__.md", path: "rules/__proto__.md", type: "file", size: 100 },
+      { name: "__proto__.md", path: "rules/__proto__.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -1731,7 +1731,7 @@ describe("resolveAndFetchSources", () => {
           return [{ name: "SKILL.md", path: "skills/shared/SKILL.md", type: "file", size: 50 }];
         }
         if (path === "rules") {
-          return [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 50 }];
+          return [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 1 }];
         }
         return [];
       },
@@ -1789,7 +1789,7 @@ describe("resolveAndFetchSources", () => {
       mockClientInstance.listDirectory.mockImplementation(
         async (_owner: string, _repo: string, path: string) =>
           path === "rules"
-            ? [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 50 }]
+            ? [{ name: "shared.md", path: "rules/shared.md", type: "file", size: 1 }]
             : [],
       );
       mockClientInstance.getFileContent.mockResolvedValue("tampered rule");
@@ -1836,7 +1836,7 @@ describe("resolveAndFetchSources", () => {
     vi.mocked(fileExists).mockResolvedValue(true);
     vi.mocked(readFileContent).mockResolvedValue("old content");
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "new.md", path: "rules/new.md", type: "file", size: 100 },
+      { name: "new.md", path: "rules/new.md", type: "file", size: 1 },
     ]);
     mockClientInstance.getFileContent.mockRejectedValue(new Error("download failed"));
 
@@ -1873,7 +1873,7 @@ describe("resolveAndFetchSources", () => {
     vi.mocked(fileExists).mockResolvedValue(true);
     vi.mocked(readFileContent).mockResolvedValue("old content");
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "new.md", path: "rules/new.md", type: "file", size: 100 },
+      { name: "new.md", path: "rules/new.md", type: "file", size: 1 },
     ]);
     mockClientInstance.getFileContent.mockResolvedValue("new content");
     vi.mocked(writeFileContent).mockImplementation(async (path) => {
@@ -1901,7 +1901,7 @@ describe("resolveAndFetchSources", () => {
         name: "testing-guidelines.md",
         path: "rules/testing-guidelines.md",
         type: "file",
-        size: 100,
+        size: 1,
       },
     ]);
 
@@ -1930,7 +1930,7 @@ describe("resolveAndFetchSources", () => {
         name: "testing-guidelines.md",
         path: "rules/testing-guidelines.md",
         type: "file",
-        size: 100,
+        size: 1,
       },
     ]);
     mockClientInstance.getFileContent.mockResolvedValue("remote content");
@@ -1956,7 +1956,7 @@ describe("resolveAndFetchSources", () => {
         name: "testing-guidelines.md",
         path: "rules/testing-guidelines.md",
         type: "file",
-        size: 100,
+        size: 1,
       },
     ]);
     mockClientInstance.getFileContent.mockResolvedValue("remote content");
@@ -1986,7 +1986,7 @@ describe("resolveAndFetchSources", () => {
           name: "testing-guidelines.md",
           path: "rules/testing-guidelines.md",
           type: "file",
-          size: 100,
+          size: 1,
         },
       ]);
       mockClientInstance.getFileContent.mockResolvedValue("remote content");
@@ -2090,7 +2090,7 @@ describe("resolveAndFetchSources", () => {
         name: "shared.md",
         path: "rules/shared.md",
         type: "file",
-        size: 100,
+        size: 1,
       },
     ]);
     mockClientInstance.getFileContent.mockImplementation(
@@ -2131,7 +2131,7 @@ describe("resolveAndFetchSources", () => {
     });
     vi.mocked(fileExists).mockResolvedValue(true);
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "shared.md", path: "rules/shared.md", type: "file", size: 100 },
+      { name: "shared.md", path: "rules/shared.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -3070,7 +3070,7 @@ describe("resolveAndFetchSources", () => {
         name: "testing-guidelines.md",
         path: "rules/testing-guidelines.md",
         type: "file",
-        size: 50,
+        size: 1,
       },
     ]);
 
@@ -3102,7 +3102,7 @@ describe("resolveAndFetchSources", () => {
     });
     vi.mocked(fileExists).mockResolvedValue(true);
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "new.md", path: "rules/new.md", type: "file", size: 50 },
+      { name: "new.md", path: "rules/new.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -3135,8 +3135,8 @@ describe("resolveAndFetchSources", () => {
     });
     vi.mocked(fileExists).mockResolvedValue(true);
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "old.md", path: "rules/old.md", type: "file", size: 50 },
-      { name: "new.md", path: "rules/new.md", type: "file", size: 50 },
+      { name: "old.md", path: "rules/old.md", type: "file", size: 1 },
+      { name: "new.md", path: "rules/new.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -3590,7 +3590,7 @@ describe("resolveAndFetchSources", () => {
     mockClientInstance.listDirectory.mockImplementation(
       async (_owner: string, _repo: string, path: string) => {
         if (path === "rules") {
-          return [{ name: "rule.md", path: "rules/rule.md", type: "file", size: 50 }];
+          return [{ name: "rule.md", path: "rules/rule.md", type: "file", size: 1 }];
         }
         if (path === "skills") {
           return [{ name: "skill-a", path: "skills/skill-a", type: "dir" }];
@@ -3663,7 +3663,7 @@ describe("resolveAndFetchSources", () => {
       return path === join(curatedDir, "skill-a");
     });
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "rule.md", path: "rules/rule.md", type: "file", size: 50 },
+      { name: "rule.md", path: "rules/rule.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -3699,7 +3699,7 @@ describe("resolveAndFetchSources", () => {
     vi.mocked(fileExists).mockResolvedValue(true);
     vi.mocked(readFileContent).mockResolvedValue("tampered");
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "rule.md", path: "rules/rule.md", type: "file", size: 50 },
+      { name: "rule.md", path: "rules/rule.md", type: "file", size: 1 },
     ]);
 
     const result = await resolveAndFetchSources({
@@ -4099,7 +4099,7 @@ describe("resolveAndFetchSources", () => {
             return [{ name: "SKILL.md", path: "skills/demo/SKILL.md", type: "file", size: 30 }];
           }
           if (path === "rules") {
-            return [{ name: "guide.md", path: "rules/guide.md", type: "file", size: 30 }];
+            return [{ name: "guide.md", path: "rules/guide.md", type: "file", size: 1 }];
           }
           return [];
         },
@@ -4307,8 +4307,42 @@ describe("resolveAndFetchSources", () => {
 
       expect(result.failedSourceCount).toBe(0);
       expect(result.fetchedSkillCount).toBe(1);
-      expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+      expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+        owner: "trusted-org",
+        repo: "skills",
+        base: LOCKED_SHA,
+        head: LOCKED_SHA,
+      });
     });
+
+    it.each([{ frozen: false }, { frozen: true }])(
+      "fails, and removes nothing, when GitHub does not find the commit a source declares (frozen=$frozen)",
+      async ({ frozen }) => {
+        const { GitHubClientError } = await import("./github-client.js");
+        const { writeLockFile } = await import("./sources-lock.js");
+        await lockDemoSkill({});
+        // A deleted or now private repository: every request answers 404.
+        const notFound = new GitHubClientError("Not Found", 404);
+        mockClientInstance.compareCommits.mockRejectedValue(notFound);
+        mockClientInstance.listDirectory.mockRejectedValue(notFound);
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, ref: LOCKED_SHA, skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining("GitHub could not compare it with"),
+        );
+        expect(removeDirectory).not.toHaveBeenCalled();
+        for (const [{ lock }] of vi.mocked(writeLockFile).mock.calls) {
+          expect(Object.values(lock.sources)[0]?.skills).toHaveProperty("demo");
+        }
+      },
+    );
 
     it.each(["attacker:main", "main...attacker:main", "main..v2"])(
       "refuses the declared GitHub ref %s without asking GitHub",
@@ -4772,6 +4806,32 @@ describe("resolveAndFetchSources", () => {
       },
     ];
 
+    it.each(["v2.0.0", "=2.0.0", "= v2.0.0 "])(
+      "reads the declared ref %j as the exact version it names",
+      async (ref) => {
+        const sources = [
+          { source: "acme-skills", transport: "npm" as const, ref, skills: ["demo"] },
+        ];
+        const { fetchPackument, resolvePackumentVersion } = await import("./npm-client.js");
+        // A lock that names the declared ref but pins another version.
+        await mockNpmPackage({ locked: { requestedVersion: ref, resolvedVersion: "1.0.0" } });
+        await expect(
+          resolveAndFetchSources({
+            logger,
+            sources,
+            projectRoot: testDir,
+            options: { frozen: true },
+          }),
+        ).rejects.toThrow("declared ref does not match the lockfile for: acme-skills");
+        expect(fetchPackument).not.toHaveBeenCalled();
+
+        await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(resolvePackumentVersion).toHaveBeenCalledWith(
+          expect.objectContaining({ requested: "2.0.0" }),
+        );
+      },
+    );
+
     it.each(DRIFTED_LOCKS)(
       "resolves the declared version again when the lock was $name",
       async ({ locked }) => {
@@ -4833,6 +4893,8 @@ describe("resolveAndFetchSources", () => {
       { ref: "beta", locked: { requestedVersion: "beta", resolvedVersion: "1.1.0-beta.1" } },
       { ref: "1.0.0", locked: { requestedVersion: "1.0.0", resolvedVersion: "1.0.0" } },
       { ref: undefined, locked: { resolvedVersion: "1.0.0" } },
+      { ref: "v1.0.0", locked: { requestedVersion: "v1.0.0", resolvedVersion: "1.0.0" } },
+      { ref: "1.0.0", locked: { requestedVersion: "=1.0.0", resolvedVersion: "1.0.0" } },
     ])(
       "keeps reusing a lock written for the declared ref $ref under --frozen ($locked.resolvedVersion)",
       async ({ ref, locked }) => {
@@ -5955,7 +6017,7 @@ describe("resolveAndFetchSources", () => {
         const entry = { source, transport, rules: ["*"], rulesPath: "custom/rules/" };
         vi.mocked(readLockFile).mockResolvedValue({ lockfileVersion: 1, sources: {} });
         mockClientInstance.listDirectory.mockResolvedValue([
-          { name: "testing.md", path: "custom/rules/testing.md", type: "file", size: 10 },
+          { name: "testing.md", path: "custom/rules/testing.md", type: "file", size: 1 },
         ]);
         mockClientInstance.getFileContent.mockResolvedValue(ruleContent);
         vi.mocked(resolveDefaultRef).mockResolvedValue({ ref: "main", sha: "a".repeat(40) });
@@ -6267,8 +6329,8 @@ describe("resolveAndFetchSources", () => {
           }
           if (path === "rules") {
             return [
-              { name: "team-rule.md", path: "rules/team-rule.md", type: "file", size: 10 },
-              { name: "github-rule.md", path: "rules/github-rule.md", type: "file", size: 10 },
+              { name: "team-rule.md", path: "rules/team-rule.md", type: "file", size: 1 },
+              { name: "github-rule.md", path: "rules/github-rule.md", type: "file", size: 1 },
             ];
           }
           return [{ name: "SKILL.md", path: `${path}/SKILL.md`, type: "file", size: 10 }];
@@ -7028,7 +7090,7 @@ describe("resolveAndFetchSources commands and subagents", () => {
           name,
           path: `${path}/${name}`,
           type: "file",
-          size: 100,
+          size: 1,
         })),
     );
     mockClientInstance.getFileContent.mockImplementation(
@@ -7137,8 +7199,8 @@ describe("resolveAndFetchSources commands and subagents", () => {
 
   it("should never write a remote command whose name escapes the curated directory", async () => {
     mockClientInstance.listDirectory.mockResolvedValue([
-      { name: "..md", path: "commands/..md", type: "file", size: 10 },
-      { name: "review.md", path: "commands/review.md", type: "file", size: 10 },
+      { name: "..md", path: "commands/..md", type: "file", size: 1 },
+      { name: "review.md", path: "commands/review.md", type: "file", size: 1 },
     ]);
     mockClientInstance.getFileContent.mockResolvedValue(commandContent);
 

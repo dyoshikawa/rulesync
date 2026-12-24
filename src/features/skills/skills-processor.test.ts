@@ -3358,25 +3358,33 @@ Content that would fail parsing`;
       expect(roots).toEqual([join(".agents", "skills"), join(".rovodev", "skills")]);
     });
 
-    it("should never list ~/.agents/skills for deletion in global rovodev mode", async () => {
-      const processor = new SkillsProcessor({
-        logger: createMockLogger(),
-        outputRoot: testDir,
-        toolTarget: "rovodev",
-        global: true,
-      });
-      const rovoDir = join(testDir, ".rovodev", "skills", "orphan-skill");
-      const agentsDir = join(testDir, ".agents", "skills", "user-skill");
-      await ensureDir(rovoDir);
-      await ensureDir(agentsDir);
-      await writeFileContent(join(rovoDir, "SKILL.md"), "x");
-      await writeFileContent(join(agentsDir, "SKILL.md"), "y");
+    it.each([
+      ["rovodev", ".rovodev"],
+      ["augmentcode", ".augment"],
+    ] as const)(
+      "should never list ~/.agents/skills for deletion in global %s mode",
+      async (toolTarget, configDir) => {
+        const processor = new SkillsProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget,
+          global: true,
+        });
+        const ownDir = join(testDir, configDir, "skills", "orphan-skill");
+        const agentsDir = join(testDir, ".agents", "skills", "user-skill");
+        await ensureDir(ownDir);
+        await ensureDir(agentsDir);
+        await writeFileContent(join(ownDir, "SKILL.md"), "x");
+        await writeFileContent(join(agentsDir, "SKILL.md"), "y");
 
-      const dirsToDelete = await processor.loadToolDirsToDelete();
+        const dirsToDelete = await processor.loadToolDirsToDelete();
 
-      expect(dirsToDelete.map((d) => d.getRelativeDirPath())).toEqual([join(".rovodev", "skills")]);
-      expect(dirsToDelete.map((d) => d.getDirName())).toEqual(["orphan-skill"]);
-    });
+        expect(dirsToDelete.map((d) => d.getRelativeDirPath())).toEqual([
+          join(configDir, "skills"),
+        ]);
+        expect(dirsToDelete.map((d) => d.getDirName())).toEqual(["orphan-skill"]);
+      },
+    );
 
     it("should not delete the shared takt facet root when no takt skill is generated", async () => {
       // Regression test for #2777. `TaktSkill` emits flat files under

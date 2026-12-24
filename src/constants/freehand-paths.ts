@@ -46,3 +46,9 @@ export const FREEHAND_SKILLS_DIR_PATH = join(FREEHAND_DIR, FREEHAND_SKILLS_DIR_N
 // provider, interface settings and folder trust.
 // @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
 export const FREEHAND_CONFIG_FILE_NAME = "config.json";
+
+// `config.json` can hold MCP secrets (`env`, `headers`). Freehand keeps its home
+// at 0700 and tightens a wider one when it starts, but a generate can create the
+// directory with the default umask before Freehand has ever run.
+// @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/runtime/auth.py
+export const FREEHAND_CONFIG_FILE_MODE = 0o600;

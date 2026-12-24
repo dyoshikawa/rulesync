@@ -92,7 +92,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | ZCode plugin              | zcode-plugin       |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zero                      | zero               | ✅ 🌏 |        |  ✅ 🌏   |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |           |
 | Pool (Poolside)           | pool               | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
-| DeepSeek Harness          | dsh                | ✅ 🌏 |        |    🌏    |        |          |           | ✅ 🌏  |       |             |        |           |
+| DeepSeek Harness          | dsh                | ✅ 🌏 |        |    🌏    |        |          |           | ✅ 🌏  |  🌏   |             |        |           |
 | DeepCode                  | deepcode           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |  🌏   |    ✅ 🌏    |        |           |
 
 <!-- SUPPORTED_TOOLS_DOCS:END -->

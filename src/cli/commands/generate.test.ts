@@ -77,6 +77,8 @@ describe("generateCommand", () => {
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getPreservedSkillNames: vi.fn().mockReturnValue([]),
       isNamedRequest: vi.fn().mockReturnValue(true),
+      isNamedTarget: vi.fn().mockReturnValue(true),
+      getUnknownFeatures: vi.fn().mockReturnValue([]),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDryRun: vi.fn().mockReturnValue(false),
       getCheck: vi.fn().mockReturnValue(false),
@@ -1683,41 +1685,79 @@ describe("generateCommand", () => {
         });
       };
 
-      it.each([
-        [false, "Refused to write 1 file(s), which stay out of date (see the warnings above)"],
-        [
-          true,
-          "[DRY RUN] Would refuse to write 1 file(s), which would stay out of date (see the warnings above)",
-        ],
-      ])("is reported instead of 'up to date' (dryRun: %s)", async (dryRun, message) => {
+      it("is reported instead of 'up to date' by a dry run, which still succeeds", async () => {
         setUpRefusal();
-        mockConfig.getDryRun.mockReturnValue(dryRun);
-        mockConfig.isPreviewMode.mockReturnValue(dryRun);
+        mockConfig.getDryRun.mockReturnValue(true);
+        mockConfig.isPreviewMode.mockReturnValue(true);
 
         await generateCommand(mockLogger, {});
 
-        expect(mockLogger.warn).toHaveBeenCalledWith(message);
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          "[DRY RUN] Would refuse to write 1 file(s), which would stay out of date (see the warnings above)",
+        );
         expect(mockLogger.info).not.toHaveBeenCalledWith(
           expect.stringContaining("All files are up to date"),
         );
       });
 
-      it("leaves the summary out of the JSON warnings, which data.refused already covers", async () => {
+      it("fails a real run with the refused file in the error details", async () => {
         setUpRefusal();
+
+        await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
+          message:
+            "Refused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)",
+          code: ErrorCodes.GENERATION_FAILED,
+          exitCode: 1,
+          details: {
+            plan: { version: 4, operations: [] },
+            refused: [{ feature: "rules", path: "AGENTS.md" }],
+          },
+        });
+        expect(mockLogger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("All files are up to date"),
+        );
+      });
+
+      it("names the refused file and no warnings under --silent", async () => {
+        setUpRefusal();
+        mockLogger = { ...mockLogger, silent: true };
+
+        await expect(generateCommand(mockLogger, {})).rejects.toThrow(
+          "Refused to write 1 file(s), which stay out of date: AGENTS.md. Run without --silent to see why.",
+        );
+      });
+
+      it("leaves the summary of a dry run out of the JSON warnings, which data.refused already covers", async () => {
+        setUpRefusal();
+        mockConfig.getDryRun.mockReturnValue(true);
+        mockConfig.isPreviewMode.mockReturnValue(true);
         mockLogger = { ...mockLogger, jsonMode: true };
 
         await generateCommand(mockLogger, {});
 
         expect(mockLogger.warn).not.toHaveBeenCalledWith(
-          expect.stringContaining("Refused to write"),
-        );
-        expect(mockLogger.info).toHaveBeenCalledWith(
-          "Refused to write 1 file(s), which stay out of date (see the warnings above)",
+          expect.stringContaining("refuse to write"),
         );
         expect(mockLogger.captureData).toHaveBeenCalledWith("hasDiff", true);
         expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [
           { feature: "rules", path: "AGENTS.md" },
         ]);
+      });
+
+      it("does not keep watch mode from starting", async () => {
+        setUpRefusal();
+        mockConfig.getConfigFilePath = vi.fn().mockReturnValue("/test/project/rulesync.jsonc");
+        vi.mocked(watchTargets).mockImplementation(() => {
+          setTimeout(() => process.emit("SIGINT"), 0);
+          return { close: async () => {}, ready: Promise.resolve() };
+        });
+
+        await generateCommand(mockLogger, { watch: true });
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+          expect.stringContaining("Refused to write 1 file(s), which stay out of date"),
+        );
+        expect(mockLogger.info).toHaveBeenCalledWith("Still watching for changes...");
       });
 
       it("fails --check and carries the refused file in the error details", async () => {

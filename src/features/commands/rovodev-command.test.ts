@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { dump, load } from "js-yaml";
@@ -5,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { CommandsProcessor } from "./commands-processor.js";
 import { RovodevCommand } from "./rovodev-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import { ToolCommand } from "./tool-command.js";
@@ -23,6 +25,79 @@ describe("RovodevCommand", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  describe("removeOrphanAiFiles", () => {
+    async function sweep({
+      toolTarget,
+      global,
+      dryRun = false,
+      logger = createMockLogger(),
+    }: {
+      toolTarget: "rovo" | "rovodev";
+      global: boolean;
+      dryRun?: boolean;
+      logger?: ReturnType<typeof createMockLogger>;
+    }) {
+      const processor = new CommandsProcessor({
+        outputRoot: testDir,
+        toolTarget,
+        global,
+        dryRun,
+        logger,
+      });
+      const existingFiles = await processor.loadToolFiles({ forDeletion: true });
+      await processor.removeOrphanAiFiles(existingFiles, []);
+      return processor.getSweepWrites().paths;
+    }
+
+    it.each([
+      { toolTarget: "rovo", global: true },
+      { toolTarget: "rovodev", global: true },
+      { toolTarget: "rovodev", global: false },
+    ] as const)(
+      "prunes the last $toolTarget prompt after deletion (global: $global)",
+      async ({ toolTarget, global }) => {
+        const dir = join(testDir, `.${toolTarget}`);
+        const path = join(dir, "prompts.yml");
+        const body = join(dir, "prompts", "review.md");
+        const keep = [
+          { name: "external", content_file: "prompts/../custom/mine.md" },
+          { name: "inline", content: "custom" },
+          { name: "missing", content_file: "prompts/missing.md" },
+          { name: "other", content_file: "prompts/extra.txt" },
+        ];
+        const original = dump({
+          setting: true,
+          prompts: [{ name: "review", content_file: "./prompts/review.md" }, ...keep],
+        });
+        await writeFileContent(path, original);
+        await writeFileContent(body, "body");
+
+        const writes = [`.${toolTarget}/prompts.yml`];
+        expect(await sweep({ toolTarget, global, dryRun: true })).toEqual(writes);
+        expect(await readFileContent(path)).toBe(original);
+        expect(await readFileContent(body)).toBe("body");
+
+        const logger = createMockLogger();
+        expect(await sweep({ toolTarget, global, logger })).toEqual(writes);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"review"'));
+        expect(await fileExists(body)).toBe(false);
+        expect(load(await readFileContent(path))).toEqual({ setting: true, prompts: keep });
+        expect(await sweep({ toolTarget, global, dryRun: true })).toEqual([]);
+      },
+    );
+
+    it.each(["invalid: [", "prompts: {}\n", "# mine\nprompts: []\n"])(
+      "leaves unrelated or malformed YAML unchanged: %s",
+      async (content) => {
+        const path = join(testDir, ".rovo", "prompts.yml");
+        await writeFileContent(path, content);
+        await writeFileContent(join(testDir, ".rovo", "prompts", "removed.md"), "body");
+        expect(await sweep({ toolTarget: "rovo", global: true })).toEqual([]);
+        expect(await readFileContent(path)).toBe(content);
+      },
+    );
   });
 
   describe("constructor", () => {
@@ -428,6 +503,84 @@ describe("RovodevCommand", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"dot-stale"'));
     });
 
+    // The refused write is what makes `--check` report the file.
+    function expectRefusedManifest(
+      auxiliaryFiles: Awaited<ReturnType<typeof RovodevCommand.getAuxiliaryFiles>>,
+    ) {
+      expect(auxiliaryFiles).toHaveLength(1);
+      expect(auxiliaryFiles[0]?.getRelativeFilePath()).toBe("prompts.yml");
+      expect(
+        auxiliaryFiles[0]?.describeWriteRefusal({ existingContent: "", generatedContent: "" }),
+      ).toContain("not indexed");
+    }
+
+    async function reconcile(prompts: unknown[]) {
+      const logger = createMockLogger();
+      await writeFileContent(join(testDir, ".rovodev", "prompts.yml"), dump({ prompts }));
+      const auxiliaryFiles = await RovodevCommand.getAuxiliaryFiles({
+        toolCommands: [
+          new RovodevCommand({
+            outputRoot: testDir,
+            relativeDirPath: join(".rovodev", "prompts"),
+            relativeFilePath: "review-pr.md",
+            name: "review-pr",
+            description: "Review a pull request",
+            body: "Body",
+          }),
+        ],
+        outputRoot: testDir,
+        logger,
+      });
+      const manifest = load(auxiliaryFiles[0]?.getFileContent() ?? "");
+      return {
+        prompts: isRecord(manifest) ? manifest.prompts : undefined,
+        warnings: vi.mocked(logger.warn).mock.calls.map(([message]) => message),
+      };
+    }
+
+    const generatedEntry = {
+      name: "review-pr",
+      description: "Review a pull request",
+      content_file: "prompts/review-pr.md",
+    };
+
+    it("should replace an entry silently only when its name and content_file are both generated", async () => {
+      const own = await reconcile([generatedEntry]);
+      const renamed = await reconcile([{ ...generatedEntry, name: "My review" }]);
+      const otherFile = await reconcile([{ ...generatedEntry, content_file: "prompts/mine.md" }]);
+
+      expect(own).toEqual({ prompts: [generatedEntry], warnings: [] });
+      expect(renamed.prompts).toEqual([generatedEntry]);
+      expect(renamed.warnings).toEqual([expect.stringContaining('content_file: "My review"')]);
+      expect(otherFile.prompts).toEqual([generatedEntry]);
+      expect(otherFile.warnings).toEqual([expect.stringContaining('content_file: "review-pr"')]);
+    });
+
+    it("should recognize a content_file under prompts/ that is spelled another way", async () => {
+      const promptsDir = join(testDir, ".rovodev", "prompts");
+      await ensureDir(promptsDir);
+      // Stands for `Prompts/` on a case-insensitive file system.
+      await symlink(promptsDir, join(testDir, ".rovodev", "Alias"), "junction");
+      await writeFileContent(join(promptsDir, "live.md"), "Mine");
+      const external = [
+        { name: "outside", content_file: join(testDir, "mine.md") },
+        // No generated command has these files, but they are there.
+        { name: "live", content_file: join(promptsDir, "live.md") },
+        { name: "live-alias", content_file: "Alias/live.md" },
+        { name: "elsewhere", content_file: "Other/mine.md" },
+      ];
+
+      const { prompts, warnings } = await reconcile([
+        { name: "absolute", content_file: join(promptsDir, "gone.md") },
+        { name: "alias", content_file: "Alias/gone.md" },
+        { ...generatedEntry, content_file: join(promptsDir, "review-pr.md") },
+        ...external,
+      ]);
+
+      expect(prompts).toEqual([generatedEntry, ...external]);
+      expect(warnings).toEqual([expect.stringContaining('"absolute", "alias"')]);
+    });
+
     it("should leave an unparseable manifest unchanged and warn without leaking its content", async () => {
       const logger = createMockLogger();
       await ensureDir(join(testDir, ".rovodev"));
@@ -448,7 +601,7 @@ describe("RovodevCommand", () => {
         logger,
       });
 
-      expect(auxiliaryFiles).toEqual([]);
+      expectRefusedManifest(auxiliaryFiles);
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("cannot be parsed"));
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("tok"));
@@ -473,7 +626,7 @@ describe("RovodevCommand", () => {
           outputRoot: testDir,
           logger,
         });
-        expect(auxiliaryFiles).toEqual([]);
+        expectRefusedManifest(auxiliaryFiles);
         expect(logger.warn).toHaveBeenCalledTimes(1);
       }
     });

@@ -20,6 +20,7 @@ import {
   readsBackCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
+import { parseGeneratedAmpGlobsGate } from "./amp-globs-gate.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import {
   describeRuleManagedBlockGuess,
@@ -722,6 +723,11 @@ export abstract class ToolRule extends ToolFile {
   }): RulesyncRule {
     const slug = subprojectPath.replaceAll("/", "-");
     const derivedName = `${slug}.md`;
+    const { globs, body } = parseGeneratedAmpGlobsGate({
+      fileContent: this.getFileContent(),
+      filePath: this.getFilePath(),
+      subprojectPath,
+    });
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
@@ -733,16 +739,19 @@ export abstract class ToolRule extends ToolFile {
         root: false,
         targets: ["*"],
         description: this.getDescription(),
-        globs: [`${subprojectPath}/**/*`],
+        globs: globs ?? [`${subprojectPath}/**/*`],
         agentsmd: { subprojectPath },
       },
-      body: this.getFileContent(),
+      body,
     });
   }
 
   abstract toRulesyncRule(): RulesyncRule;
 
-  protected toRulesyncRuleDefault({ body }: { body?: string } = {}): RulesyncRule {
+  protected toRulesyncRuleDefault({
+    body,
+    globs,
+  }: { body?: string; globs?: string[] } = {}): RulesyncRule {
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
@@ -751,7 +760,7 @@ export abstract class ToolRule extends ToolFile {
         root: this.isRoot(),
         targets: ["*"],
         description: this.description,
-        globs: this.globs ?? (this.isRoot() ? ["**/*"] : []),
+        globs: this.globs ?? globs ?? (this.isRoot() ? ["**/*"] : []),
       },
       body: body ?? this.getFileContent(),
     });
