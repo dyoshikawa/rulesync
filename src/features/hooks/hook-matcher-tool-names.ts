@@ -1,3 +1,11 @@
+/**
+ * A matcher Claude Code reads as exact names separated by `|` or `,`, with
+ * optional spaces around them, rather than as a regular expression.
+ *
+ * @see https://code.claude.com/docs/en/hooks#matcher-patterns
+ */
+export const EXACT_NAMES_MATCHER_PATTERN = /^[A-Za-z0-9_\-, |]+$/;
+
 // Splits a matcher regex into escapes (`\S`, `\b`), character classes
 // (`[A-Z]`) and whole names. A name is not part of a longer identifier (so
 // `mcp__srv__Read` is untouched) but may follow an escape, as in `\bRead\b`.

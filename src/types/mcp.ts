@@ -219,6 +219,15 @@ export const McpServerSchema = v.looseObject({
       v.check((value) => value.trim() !== "", "copilotcliOauthGrantType must not be blank"),
     ),
   ),
+  // GitHub Copilot CLI-specific: the OAuth callback path of a remote server
+  // (`auth.redirectPath`, v1.0.129), handled like `copilotcliOauthGrantType`.
+  // https://github.com/github/copilot-cli/blob/main/changelog.md
+  copilotcliOauthRedirectPath: v.optional(
+    v.pipe(
+      v.string(),
+      v.check((value) => value.trim() !== "", "copilotcliOauthRedirectPath must not be blank"),
+    ),
+  ),
   // GitHub Copilot CLI-specific: `oidc`, which enables OIDC token injection.
   // When `true`, Copilot CLI sends the token as a `Bearer` `Authorization`
   // header to a remote server, or fills in the

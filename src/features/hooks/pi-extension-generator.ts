@@ -1,6 +1,7 @@
 import { HooksConfig } from "../../types/hooks.js";
 import { buildBlockReasonSanitizerLines } from "./hook-block-reason.js";
 import { sanitizeMatcherRegex } from "./hook-matcher-regex.js";
+import { buildNodeRunHelperLines, buildToBlockReasonLines } from "./hook-node-runner.js";
 import { hookTimingOf } from "./opencode-style-generator.js";
 
 /**
@@ -770,95 +771,6 @@ const TOOL_DECISION_HELPER_LINES = [
 ];
 
 /**
- * Runs a hook command through the platform shell with `input` as its stdin
- * (empty when the event has no payload, so a command that reads stdin never
- * waits on Pi's own), bounded by the hook's `timeout` in seconds (Claude
- * Code's default of 600 when unset, as in the OpenCode-style plugin). A stdin
- * the command never reads is not an error.
- *
- * The command runs in its own process group (except on Windows), so a command
- * past its timeout is killed together with everything it started, and the
- * call rejects with a `HookTimeoutError` right away rather than waiting for a
- * descendant still holding its output open. Like `promisify(exec)`, which
- * earlier versions used, a non-zero exit rejects with an error carrying
- * `code`, `stdout` and `stderr`, and more than 1 MiB on either stream rejects
- * and kills the command.
- *
- * A detached group does not get the terminal's Ctrl+C, so the extension
- * kills every command still running on `session_shutdown`, after the other
- * handlers (including a `sessionEnd` hook's) have run: Pi awaits them in
- * registration order. A Pi process killed outright never fires it, and since
- * the timeout timer lives in that process too, its commands then keep running
- * with no deadline until they exit on their own.
- */
-const RUN_HELPER_LINES = [
-  "const MAX_HOOK_OUTPUT_LENGTH = 1024 * 1024;",
-  "",
-  "class HookTimeoutError extends Error {}",
-  "",
-  "// Kills of the commands still running, for `session_shutdown`.",
-  "const runningHookCommands = new Set<() => void>();",
-  "",
-  "function run(",
-  "  command: string,",
-  '  { input = "", seconds }: { input?: string; seconds: number },',
-  "): Promise<{ stdout: string; stderr: string }> {",
-  "  return new Promise((resolve, reject) => {",
-  '    const detached = process.platform !== "win32";',
-  "    const child = spawn(command, { shell: true, detached, windowsHide: true });",
-  '    const output = { stdout: "", stderr: "" };',
-  "    let settled = false;",
-  "    const finish = (error?: Error) => {",
-  "      if (settled) return;",
-  "      settled = true;",
-  "      clearTimeout(timer);",
-  "      runningHookCommands.delete(killTree);",
-  "      if (error) reject(error);",
-  "      else resolve(output);",
-  "    };",
-  "    const killTree = () => {",
-  "      try {",
-  '        if (detached && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");',
-  '        else child.kill("SIGKILL");',
-  "      } catch {",
-  "        // Already gone.",
-  "      }",
-  "      child.stdout?.destroy();",
-  "      child.stderr?.destroy();",
-  "    };",
-  "    runningHookCommands.add(killTree);",
-  "    const timer = setTimeout(() => {",
-  "      killTree();",
-  "      finish(new HookTimeoutError(`Hook command timed out after ${seconds} seconds.`));",
-  "    }, seconds * 1000);",
-  '    for (const stream of ["stdout", "stderr"] as const) {',
-  '      child[stream]?.setEncoding("utf8");',
-  '      child[stream]?.on("data", (chunk: string) => {',
-  "        output[stream] += chunk;",
-  "        if (output[stream].length <= MAX_HOOK_OUTPUT_LENGTH) return;",
-  "        killTree();",
-  "        finish(new Error(`Hook command wrote more than 1 MiB to ${stream}.`));",
-  "      });",
-  "    }",
-  '    child.on("error", (error) => finish(error));',
-  '    child.on("close", (code, signal) => {',
-  "      if (code === 0) return finish();",
-  "      finish(",
-  "        Object.assign(new Error(`Command failed: ${command}`), {",
-  "          code,",
-  "          signal,",
-  "          stdout: output.stdout,",
-  "          stderr: output.stderr,",
-  "        }),",
-  "      );",
-  "    });",
-  '    child.stdin?.on("error", () => {});',
-  "    child.stdin?.end(input);",
-  "  });",
-  "}",
-];
-
-/**
  * Helper emitted alongside blocking handlers. `run` rejects on a
  * non-zero exit with an error carrying `stdout` / `stderr` / `code`, so the
  * reason is derived from the rejection rather than from a resolved exit code.
@@ -875,20 +787,7 @@ const RUN_HELPER_LINES = [
 const BLOCK_REASON_HELPER_LINES = [
   ...buildBlockReasonSanitizerLines({ typed: true }),
   "",
-  "function toBlockReason(error: unknown): string {",
-  "  const result = error as { stdout?: unknown; stderr?: unknown; code?: unknown } | null;",
-  '  const stderr = String(result?.stderr ?? "").trim();',
-  '  const stdout = String(result?.stdout ?? "").trim();',
-  "  const raw =",
-  "    stderr ||",
-  "    stdout ||",
-  "    (result?.code !== undefined",
-  "      ? `Hook command failed with exit code ${result.code}.`",
-  "      : error instanceof Error",
-  "        ? error.message",
-  "        : String(error));",
-  '  return sanitizeBlockReason(raw) || "Hook command failed.";',
-  "}",
+  ...buildToBlockReasonLines({ typed: true }),
 ];
 
 /**
@@ -1353,7 +1252,7 @@ export function generatePiExtensionCode({
   lines.push(`import type { ${importedTypes} } from ${JSON.stringify(dialect.typesPackage)};`);
   lines.push("");
   const helperBlocks: ReadonlyArray<readonly [boolean, readonly string[]]> = [
-    [true, RUN_HELPER_LINES],
+    [true, buildNodeRunHelperLines({ typed: true })],
     [needsBlockReasonHelper, BLOCK_REASON_HELPER_LINES],
     [hasToolGate, TOOL_DECISION_HELPER_LINES],
     [

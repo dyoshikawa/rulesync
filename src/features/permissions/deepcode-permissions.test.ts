@@ -857,6 +857,41 @@ describe("DeepCode permissions never widen a canonical restriction", () => {
 });
 
 describe("convertFromDeepcodePermissions", () => {
+  it("should warn about apply_patch and code rules that generate carries there itself", () => {
+    const warn = vi.fn();
+    const generated = convertToDeepcodePermissions({
+      permission: { edit: { "secrets/**": "deny" }, bash: { "*": "ask" } },
+    });
+    const { toolScoped } = convertFromDeepcodePermissions({
+      permissions: generated,
+      logger: { warn } as never,
+    });
+
+    expect(toolScoped).toEqual({ apply_patch: { "secrets/**": "deny" }, code: { "*": "ask" } });
+    const messages = warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/apply_patch rule\(s\) for "secrets\/\*\*" match the write\/edit/),
+        expect.stringMatching(/code rule\(s\) for "\*" match the bash ask\/deny rules/),
+      ]),
+    );
+  });
+
+  it("should not warn about tool-scoped rules generate would not write", () => {
+    const warn = vi.fn();
+    convertFromDeepcodePermissions({
+      permissions: {
+        edit: { "secrets/**": "deny" },
+        bash: { "*": "allow" },
+        apply_patch: { "vendor/**": "deny" },
+        code: { "*": "deny" },
+      },
+      logger: { warn } as never,
+    });
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("should read plain strings as catch-alls and order patterns as DeepCode evaluates them", () => {
     const { shared, toolScoped } = convertFromDeepcodePermissions({
       permissions: {

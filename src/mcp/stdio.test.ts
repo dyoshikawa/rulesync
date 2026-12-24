@@ -3,7 +3,7 @@ import { PassThrough, Writable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { JsonRpcResponse } from "./protocol.js";
-import { MAX_MESSAGE_BYTES, serveStdio } from "./stdio.js";
+import { MAX_MESSAGE_BYTES, MAX_UNREAD_OUTPUT_BYTES, serveStdio } from "./stdio.js";
 
 const handleMessage = vi.fn<(message: unknown) => Promise<JsonRpcResponse | undefined>>();
 
@@ -170,6 +170,35 @@ describe("serveStdio", () => {
     running.resolve(response(2));
 
     await expect(closed).resolves.toBeUndefined();
+  });
+
+  it("gives up on a client that stops reading, once the running calls ended", async () => {
+    const running = Promise.withResolvers<JsonRpcResponse>();
+    const text = "a".repeat(MAX_UNREAD_OUTPUT_BYTES / 2);
+    handleMessage
+      .mockImplementation(async (id) => ({ jsonrpc: "2.0", id: Number(id), result: { text } }))
+      .mockReturnValueOnce(running.promise);
+    let writes = 0;
+    const { input, closed } = start(
+      new Writable({
+        write() {
+          // Never done: nobody reads the pipe behind it.
+          writes++;
+        },
+      }),
+    );
+    input.write("0\n1\n2\n3\n4\n");
+    await new Promise((resolve) => input.once("close", resolve));
+    let isClosed = false;
+    void closed.catch(() => {
+      isClosed = true;
+    });
+    await new Promise(setImmediate);
+    expect(isClosed).toBe(false);
+    running.resolve(response(0));
+
+    await expect(closed).rejects.toThrow("left more than 67108864 bytes of output unread");
+    expect(writes).toBe(1);
   });
 
   it("ends when reading the input fails", async () => {

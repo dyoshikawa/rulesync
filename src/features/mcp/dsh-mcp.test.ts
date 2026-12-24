@@ -67,6 +67,35 @@ describe("DshMcp", () => {
     });
   });
 
+  it("targets the root of DSH_HOME when that is set, creating no file for no server", async () => {
+    vi.stubEnv("DSH_HOME", join(testDir, "harness"));
+    try {
+      const mcp = await DshMcp.fromRulesyncMcp({
+        outputRoot: join(testDir, "harness"),
+        rulesyncMcp: createRulesyncMcp(testDir, {}),
+        global: true,
+      });
+      expect(mcp.getRelativePathFromCwd()).toBe("cordis.patch.yml");
+      expect(mcp.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the row of the hooks feature when it replaces or removes its own", async () => {
+    const hooksRow = "    - id: rulesync-hooks\n      name: ./plugins/rulesync-hooks.mjs\n";
+    await writeFileContent(
+      join(testDir, ...PATCH_PATH),
+      `- insert:\n${hooksRow}    - id: mcp-old\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: old\n`,
+    );
+    const dshMcp = await DshMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: createRulesyncMcp(testDir, {}),
+      global: true,
+    });
+    expect(dshMcp.getFileContent()).toBe(`- insert:\n${hooksRow}`);
+  });
+
   it("is global-only", async () => {
     const rulesyncMcp = createRulesyncMcp(testDir, {});
     await expect(DshMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp })).rejects.toThrow(
