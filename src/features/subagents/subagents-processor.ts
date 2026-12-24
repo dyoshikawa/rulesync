@@ -37,6 +37,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
 import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
 import { AmpSubagent } from "./amp-subagent.js";
@@ -1841,22 +1842,6 @@ export class SubagentsProcessor extends FeatureProcessor {
   }
 
   /**
-   * Whether the `--delete` orphan sweep must leave the tool's directory alone:
-   * a `committedOutput` target is not swept at project scope, because nothing
-   * on disk tells a hand-written subagent there apart from one rulesync
-   * generated.
-   */
-  private skipsOrphanSweep({
-    factory,
-    forDeletion,
-  }: {
-    factory: ToolSubagentFactory;
-    forDeletion: boolean;
-  }): boolean {
-    return forDeletion && factory.meta.committedOutput === true && !this.global;
-  }
-
-  /**
    * Implementation of abstract method from Processor
    * Load tool-specific subagent configurations and parse them into ToolSubagent instances
    */
@@ -1866,7 +1851,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
-    if (this.skipsOrphanSweep({ factory, forDeletion })) {
+    if (skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion })) {
       return [];
     }
     const paths = factory.class.getSettablePaths({ global: this.global });

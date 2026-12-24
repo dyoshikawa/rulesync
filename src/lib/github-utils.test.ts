@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { GitHubFileEntry } from "../types/fetch.js";
 import { Semaphore } from "../utils/concurrency.js";
 import type { GitHubClient } from "./github-client.js";
-import { listDirectoryRecursive, MAX_RECURSION_DEPTH, withSemaphore } from "./github-utils.js";
+import {
+  getListedFileContent,
+  listDirectoryRecursive,
+  MAX_RECURSION_DEPTH,
+  withSemaphore,
+} from "./github-utils.js";
 
 function fileEntry(path: string): GitHubFileEntry {
   return {
@@ -233,5 +238,33 @@ describe("listDirectoryRecursive", () => {
         semaphore: new Semaphore(4),
       }),
     ).rejects.toThrow(/Maximum recursion depth/);
+  });
+});
+
+describe("getListedFileContent", () => {
+  const read = (content: string, size: number) =>
+    getListedFileContent({
+      client: { getFileContent: async () => content } as unknown as GitHubClient,
+      owner: "owner",
+      repo: "repo",
+      file: { path: "rules/a.md", size },
+    });
+
+  it.each([
+    ["an empty file", "", 0],
+    ["text of the listed size", "日本", 6],
+    ["text without its byte order mark", "abc", 6],
+    ["text longer than its bytes", "\uFFFD\uFFFD", 2],
+  ])("returns %s", async (_name, content, size) => {
+    await expect(read(content, size)).resolves.toBe(content);
+  });
+
+  it.each([
+    ["an empty body for a file that is not", "", 1],
+    ["a body cut short", "abc", 7],
+  ])("refuses %s", async (_name, content, size) => {
+    await expect(read(content, size)).rejects.toThrow(
+      `Incomplete download of "rules/a.md": expected ${size} bytes, received ${content.length}`,
+    );
   });
 });

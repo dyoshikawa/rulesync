@@ -1,6 +1,7 @@
 import { DSH_SKILLS_DIR_PATH } from "../../constants/dsh-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { getDshRelativeDirPath } from "../../utils/dsh.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -55,7 +56,7 @@ export type DshSkillParams = {
  * Represents a DeepSeek Harness skill directory.
  *
  * The harness scans `<projectRoot>/.dsh/skills` (project) and
- * `~/.dsh/skills` (global, the `$DSH_HOME` default) — plus the `.agents/skills`
+ * `~/.dsh/skills` (global, or `$DSH_HOME/skills`) — plus the `.agents/skills`
  * roots the `agentsskills` target already writes — and discovers only the
  * top-level entries of each root: a `<name>/SKILL.md` bundle or a flat
  * `<name>.md` file. Nested `SKILL.md` files below a bundle are deliberately
@@ -97,14 +98,14 @@ export class DshSkill extends ToolSkill {
   }
 
   static getSettablePaths({
-    global: _global = false,
+    global = false,
   }: {
     global?: boolean;
   } = {}): ToolSkillSettablePaths {
-    // The same relative path serves both scopes; the processor supplies the
-    // home directory as outputRoot in global mode (`~/.dsh/skills`).
+    // The processor supplies the home directory as outputRoot in global mode
+    // (`~/.dsh/skills`), or `$DSH_HOME` when that is set (`$DSH_HOME/skills`).
     return {
-      relativeDirPath: DSH_SKILLS_DIR_PATH,
+      relativeDirPath: getDshRelativeDirPath({ global, relativeDirPath: DSH_SKILLS_DIR_PATH }),
     };
   }
 

@@ -386,30 +386,42 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
  * nested shape the CLI stores. Only the keys the CLI config-dir reference and
  * changelog document are accepted: `enumeratePaths` (v1.0.108),
  * `seatbelt.extraMachLookups` (v1.0.115) and `network.extraCaCertificates`
- * (v1.0.117) come from the changelog. Managed-only keys
- * (`sandbox.failIfUnavailable`) are not modeled.
+ * (v1.0.117) come from the changelog, and `sandboxMcpServers`,
+ * `sandboxLspServers`, `allowDevToolAccess` and `addCurrentWorkingDirectory`
+ * are named in the managed `sandbox` row and set by users in `/sandbox`.
+ * Managed-only keys (`sandbox.failIfUnavailable`) are not modeled.
+ *
+ * The objects are loose: the CLI adds sandbox keys every few releases, and a
+ * strict object would fail the whole permissions file, for every target, on
+ * one of them. An unknown key fails the Copilot CLI target only (see
+ * `CopilotcliPermissions.describeSourceError`).
+ * `credentials` entries and `proxy` stay strict, since they name secrets.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
  */
-const CopilotcliSandboxSchema = v.strictObject({
+const CopilotcliSandboxSchema = v.looseObject({
   enabled: v.optional(v.boolean()),
   allowBypass: v.optional(v.boolean()),
+  sandboxMcpServers: v.optional(v.boolean()),
+  sandboxLspServers: v.optional(v.boolean()),
+  allowDevToolAccess: v.optional(v.boolean()),
+  addCurrentWorkingDirectory: v.optional(v.boolean()),
   auth: v.optional(
-    v.strictObject({
+    v.looseObject({
       git: v.optional(v.boolean()),
       gh: v.optional(v.boolean()),
     }),
   ),
   credentials: v.optional(
-    v.strictObject({
+    v.looseObject({
       envVars: v.optional(CopilotcliSandboxCredentialEnvVarsSchema),
     }),
   ),
   userPolicy: v.optional(
-    v.strictObject({
+    v.looseObject({
       network: v.optional(
-        v.strictObject({
+        v.looseObject({
           allowOutbound: v.optional(v.boolean()),
           allowLocalNetwork: v.optional(v.boolean()),
           proxy: v.optional(CopilotcliSandboxProxySchema),
@@ -419,7 +431,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       filesystem: v.optional(
-        v.strictObject({
+        v.looseObject({
           readonlyPaths: v.optional(v.array(v.string())),
           readwritePaths: v.optional(v.array(v.string())),
           deniedPaths: v.optional(v.array(v.string())),
@@ -427,7 +439,7 @@ const CopilotcliSandboxSchema = v.strictObject({
         }),
       ),
       seatbelt: v.optional(
-        v.strictObject({
+        v.looseObject({
           keychainAccess: v.optional(v.boolean()),
           extraMachLookups: v.optional(v.array(v.string())),
         }),
@@ -1752,6 +1764,23 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
 >;
 
 /**
+ * Kiro's local command sandbox settings (`sandbox.json`). The values are
+ * checked because Kiro ignores a project file with an invalid one, which would
+ * leave commands unconfined; keys Kiro may add later pass through.
+ * @see https://kiro.dev/docs/sandbox/#keys
+ */
+export const KiroSandboxSchema = v.looseObject({
+  enabled: v.optional(v.boolean()),
+  networkAccess: v.optional(
+    v.picklist(["DEFAULT_BLOCKED", "COMMON_DEPENDENCIES", "DEFAULT_ALLOWED"]),
+  ),
+  fsMode: v.optional(v.picklist(["allow", "block"])),
+  mcpSandboxing: v.optional(v.boolean()),
+});
+
+export type KiroSandbox = v.InferOutput<typeof KiroSandboxSchema>;
+
+/**
  * Tool-scoped override block for Kiro. Kiro's agent config (`.kiro/agents/<name>.json`)
  * exposes per-tool `toolsSettings` knobs with no canonical allow/ask/deny
  * category: the shell auto-trust flags `shell.autoAllowReadonly` /
@@ -1771,13 +1800,18 @@ export type AugmentcodePermissionsOverride = v.InferOutput<
  * and reconciling them with the canonical `mcp__*` model is a distinct design
  * question left out of scope.
  *
+ * `sandbox` is written to the separate `.kiro/settings/sandbox.json` by the
+ * `kiro-cli` and `kiro-ide` targets.
+ *
  * @example
  * { "toolsSettings": { "shell": { "autoAllowReadonly": true },
  *     "aws": { "allowedServices": ["s3"], "deniedServices": ["eks"] },
- *     "web_fetch": { "trusted": [".*github\\.com.*"] } } }
+ *     "web_fetch": { "trusted": [".*github\\.com.*"] } },
+ *   "sandbox": { "enabled": true, "networkAccess": "DEFAULT_BLOCKED" } }
  */
 const KiroPermissionsOverrideSchema = v.looseObject({
   permission: v.optional(ToolScopedPermissionSchema),
+  sandbox: v.optional(KiroSandboxSchema),
   toolsSettings: v.optional(
     v.looseObject({
       shell: v.optional(
@@ -1855,6 +1889,14 @@ const CodexApprovalsReviewerSchema = v.picklist(["user", "auto_review", "guardia
 export const CODEX_EXTENDABLE_BASELINE_PROFILES = [":read-only", ":workspace"] as const;
 
 /**
+ * The `codexcli.base_permission_profile` value for a managed profile without
+ * `extends`. Codex starts such a profile from no access, so only the
+ * `:minimal` platform paths and the listed rules apply. It is not a Codex
+ * profile name (built-ins start with a colon).
+ */
+export const CODEX_NO_BASE_PERMISSION_PROFILE = "none";
+
+/**
  * All accepted `codexcli.base_permission_profile` values. `:danger-full-access`
  * cannot be an `extends` parent, so selecting it makes rulesync emit
  * `default_permissions = ":danger-full-access"` directly and skip the managed
@@ -1864,6 +1906,7 @@ export const CODEX_EXTENDABLE_BASELINE_PROFILES = [":read-only", ":workspace"] a
 const CODEX_BASE_PERMISSION_PROFILES = [
   ...CODEX_EXTENDABLE_BASELINE_PROFILES,
   ":danger-full-access",
+  CODEX_NO_BASE_PERMISSION_PROFILE,
 ] as const;
 const CodexBasePermissionProfileSchema = v.picklist(CODEX_BASE_PERMISSION_PROFILES);
 
@@ -1877,12 +1920,14 @@ const CodexBasePermissionProfileSchema = v.picklist(CODEX_BASE_PERMISSION_PROFIL
  * keys (the override wins per key; existing sibling keys the user set directly
  * are preserved):
  * - `base_permission_profile` — the built-in baseline profile (`:read-only` |
- *   `:workspace` | `:danger-full-access`). Unlike the other keys it is not a
+ *   `:workspace` | `:danger-full-access`) or `none`. Unlike the other keys it is not a
  *   top-level config key: the extendable baselines are emitted as the managed
  *   `[permissions.rulesync]` profile's `extends` value, while
  *   `:danger-full-access` (which Codex rejects as an `extends` parent) is
  *   selected directly via `default_permissions` and skips the managed profile
  *   entirely — canonical filesystem/network rules are ignored in that mode.
+ *   `none` leaves `extends` out, so the profile grants only `:minimal` read
+ *   and the listed paths (no whole-disk read, no `.git` carve-out).
  *   Defaults to `:workspace` when unspecified.
  * - `approval_policy` — `on-request` (deprecated alias `on-failure`) |
  *   `never`, or a `{ granular = { … } }` table (kept verbatim; the granular
@@ -1927,6 +1972,14 @@ const CodexBasePermissionProfileSchema = v.picklist(CODEX_BASE_PERMISSION_PROFIL
  *   `true`; only an explicit `false` suppresses it. Like
  *   `base_permission_profile` it is consumed by the profile builder, not
  *   written as a top-level config key.
+ * - `glob_scan_max_depth` — how many levels deep Codex looks for files that
+ *   match a deny glob before it starts a sandboxed command, at least `1`.
+ *   Written into the managed profile's `filesystem` table. Without it,
+ *   rulesync writes `8` when a workspace-relative rule holds `**`.
+ * - `network_enabled` — the managed profile's `network.enabled`. `true` lets
+ *   sandboxed commands reach the network without a `webfetch` rule (generate
+ *   and import warn about it), `false` keeps the network off even with
+ *   `webfetch` allows. Unset, it follows the `webfetch` rules.
  * - `bash_canonical_matching` — when `true`, the `forbidden` (deny) and
  *   `prompt` (ask) rules generated from `permission.bash` into
  *   `.codex/rules/rulesync.rules` carry `canonical_matching = True`, so Codex
@@ -1944,8 +1997,8 @@ const CodexBasePermissionProfileSchema = v.picklist(CODEX_BASE_PERMISSION_PROFIL
  * `project_doc_fallback_filenames`, `mcp_oauth_callback_port`,
  * `mcp_oauth_callback_url`) are emitted, and
  * `computeCodexcliOverridePatch` skips anything else with a warning.
- * `base_permission_profile`, `git_write_rules` and `bash_canonical_matching`
- * are consumed by the generators rather than written, as described above, and `permission` is the
+ * `base_permission_profile`, `git_write_rules`, `glob_scan_max_depth`,
+ * `network_enabled` and `bash_canonical_matching` are consumed by the generators rather than written, as described above, and `permission` is the
  * tool-scoped canonical block, which `RulesyncPermissions.forTarget` strips out
  * of the override before it ever reaches the patch. The allowlist is what keeps
  * the override from clobbering a feature-owned key: `mcp_servers.*` per-MCP
@@ -2114,6 +2167,8 @@ const CodexcliPermissionsOverrideSchema = v.looseObject({
     ),
   ),
   git_write_rules: v.optional(v.boolean()),
+  glob_scan_max_depth: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  network_enabled: v.optional(v.boolean()),
   bash_canonical_matching: v.optional(v.boolean()),
 });
 

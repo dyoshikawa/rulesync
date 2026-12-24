@@ -50,7 +50,7 @@ vi.mock("../lib/github-client.js", () => ({
             path: REMOTE_RULE_PATH,
             type: "file",
             sha: "rule-sha",
-            size: 20,
+            size: 1,
             download_url: "https://example.com/rules/overview.md",
           },
         ]);
@@ -74,7 +74,7 @@ vi.mock("../lib/github-client.js", () => ({
             path: REMOTE_SKILL_PATH,
             type: "file",
             sha: "skill-file-sha",
-            size: 30,
+            size: 1,
             download_url: `https://example.com/skills/test-skill/${SKILL_FILE_NAME}`,
           },
         ]);

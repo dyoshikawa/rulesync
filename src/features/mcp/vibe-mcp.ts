@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import * as smolToml from "smol-toml";
 
@@ -176,7 +177,11 @@ export class VibeMcp extends ToolMcp {
     const unmanagedServers = existingServers.filter((server) => !managedNames.has(server.name));
     const servers = [...mcpServers, ...unmanagedServers];
     if (global) {
-      await warnOnFragmentServers({ outputRoot, managedNames, logger });
+      await warnOnFragmentServers({
+        outputRoot,
+        managedServers: new Map(mcpServers.map((server) => [server.name, server])),
+        logger,
+      });
     }
 
     return new VibeMcp({
@@ -325,21 +330,33 @@ function warnOnImportedFragmentServers({
  * stays active, and removing it from the rulesync sources cannot turn it off;
  * one it does declare is replaced whole by the `config.toml` entry, so an
  * edit to the fragment's entry (`disabled`, `disabled_tools`, a new URL) has
- * no effect.
+ * no effect. An entry equal to the one written is not reported: replacing it
+ * changes nothing until one of the two is edited.
  */
 async function warnOnFragmentServers({
   outputRoot,
-  managedNames,
+  managedServers,
   logger,
 }: {
   outputRoot: string;
-  managedNames: ReadonlySet<string>;
+  managedServers: ReadonlyMap<string, VibeMcpServer>;
   logger?: Logger;
 }): Promise<void> {
   const fragments = await readVibeConfigFragmentsForWarning({ outputRoot, logger });
   const sources = [...fragmentServerSources(fragments)];
-  const unmanaged = new Map(sources.filter(([name]) => !managedNames.has(name)));
-  const shadowed = new Map(sources.filter(([name]) => managedNames.has(name)));
+  const effective = new Map(
+    mergeVibeMcpServerLayers(fragments.map((fragment) => fragment.config.mcp_servers)).map(
+      (server) => [server.name, server],
+    ),
+  );
+  const unmanaged = new Map(sources.filter(([name]) => !managedServers.has(name)));
+  const shadowed = new Map(
+    sources.filter(
+      ([name]) =>
+        managedServers.has(name) &&
+        !isDeepStrictEqual({ ...effective.get(name) }, { ...managedServers.get(name) }),
+    ),
+  );
   if (unmanaged.size > 0) {
     logger?.warn(
       `Vibe MCP servers ${describeFragmentServers(unmanaged)} in ` +

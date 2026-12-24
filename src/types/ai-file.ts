@@ -238,6 +238,18 @@ export abstract class AiFile {
   }
 
   /**
+   * Whether removing this file takes out only the part this feature writes, a
+   * part no other target or feature writes. The `--delete` sweep leaves a path
+   * alone when anything in the run generated it, which would also keep the
+   * orphaned part of a shared file another feature still writes; for a file
+   * that answers `true` it asks {@link composeContentAfterRemoval} instead. Only
+   * meaningful together with {@link keepsContentOnRemoval}.
+   */
+  removesOnlyOwnPart(): boolean {
+    return false;
+  }
+
+  /**
    * POSIX mode to apply after writing, or `undefined` to leave the default
    * alone. Override in subclasses whose output the tool executes directly
    * (e.g. Cline's hook scripts, which are spawned by path and therefore need

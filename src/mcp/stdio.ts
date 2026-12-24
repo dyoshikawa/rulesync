@@ -5,6 +5,13 @@ import { INTERNAL_ERROR, type JsonRpcResponse, type McpServer } from "./protocol
 /** The longest message accepted, which also bounds the memory a line can take. */
 export const MAX_MESSAGE_BYTES = 10 * 1024 * 1024; // 10MB
 
+/**
+ * How much output may wait for the client to read it before the server takes
+ * the client for stuck and stops. A response is always accepted while less than
+ * this is waiting, whatever its own size.
+ */
+export const MAX_UNREAD_OUTPUT_BYTES = 64 * 1024 * 1024; // 64MB
+
 const LINE_FEED = 0x0a;
 const INITIAL_BUFFER_BYTES = 1024;
 
@@ -83,7 +90,8 @@ function serializeResponse(response: JsonRpcResponse): string {
  * Requests run concurrently and are answered as they finish. Resolves once the
  * client has closed either stream and the calls still running have ended, so no
  * call is cut off while it writes files. Rejects, also after those calls, when
- * the client sends a message over `MAX_MESSAGE_BYTES`.
+ * the client sends a message over `MAX_MESSAGE_BYTES` or leaves more than
+ * `MAX_UNREAD_OUTPUT_BYTES` unread.
  */
 export async function serveStdio({
   server,
@@ -96,6 +104,10 @@ export async function serveStdio({
 }): Promise<void> {
   const pending = new Set<Promise<void>>();
   let outputFailed = false;
+  let fatalError: unknown;
+  // Resolves when the server gives up on the client: what it has not read by
+  // then is not waited for.
+  const abandoned = Promise.withResolvers<void>();
 
   // The client is gone (EPIPE): there is nobody left to serve. The listener
   // stays on, because an error without one would crash the process.
@@ -105,13 +117,25 @@ export async function serveStdio({
   });
 
   // The stream queues what the client is not ready to read. Pausing the input
-  // meanwhile could deadlock with a client that writes before it reads.
+  // meanwhile could deadlock with a client that writes before it reads, so the
+  // queue has a limit instead.
   const send = async (line: string): Promise<void> => {
-    await new Promise<void>((resolve) => {
+    if (output.writableLength > MAX_UNREAD_OUTPUT_BYTES) {
+      fatalError ??= new Error(
+        `The MCP client left more than ${MAX_UNREAD_OUTPUT_BYTES} bytes of output unread`,
+      );
+      outputFailed = true;
+      input.destroy();
+      output.destroy();
+      abandoned.resolve();
+      return;
+    }
+    const written = new Promise<void>((resolve) => {
       output.write(line, () => {
         resolve();
       });
     });
+    await Promise.race([written, abandoned.promise]);
   };
 
   // Never rejects: `handleMessage`, `serializeResponse` and `send` do not.
@@ -121,7 +145,6 @@ export async function serveStdio({
   };
 
   const splitter = new LineSplitter();
-  let fatalError: unknown;
 
   const readChunk = (chunk: Buffer): void => {
     try {

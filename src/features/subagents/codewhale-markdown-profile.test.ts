@@ -129,6 +129,30 @@ describe("parseCodewhaleMarkdownProfile", () => {
     expect(profile?.problems).toEqual([]);
   });
 
+  it("should read a quoted scalar as YAML", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      [
+        "---",
+        "name: 'reviewer' # the id",
+        String.raw`description: "Run \"deploy\" first"`,
+        "model: 'it''s'",
+        // Not valid YAML: only the surrounding quotes are dropped.
+        String.raw`color: "C:\dir"`,
+        "---",
+        "body",
+      ].join("\n"),
+    );
+
+    // The first three match Codewhale's own
+    // `quoted_scalars_follow_yaml_escapes_and_trailing_comments` test (v0.10.6).
+    expect(Object.fromEntries(profile?.metadata ?? [])).toEqual({
+      name: "reviewer",
+      description: 'Run "deploy" first',
+      model: "it's",
+      color: String.raw`C:\dir`,
+    });
+  });
+
   it("should keep a quoted flow item whole, commas and all", () => {
     // The same list as Codewhale's own `flow_list_parsed` test (v0.10.5).
     const profile = parseCodewhaleMarkdownProfile(

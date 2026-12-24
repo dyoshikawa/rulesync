@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { writeVibeConfigFragment } from "../../test-utils/vibe-config-fragment.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import { VibeMcp } from "./vibe-mcp.js";
@@ -415,10 +416,8 @@ describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () =>
   let testDir: string;
   let cleanup: () => Promise<void>;
 
-  const writeFragment = async (fileName: string, lines: string[]): Promise<void> => {
-    await ensureDir(join(testDir, ".vibe", "config.d"));
-    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), lines.join("\n"));
-  };
+  const writeFragment = (fileName: string, lines: string[]): Promise<void> =>
+    writeVibeConfigFragment({ homeDir: testDir, fileName, lines });
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
@@ -469,6 +468,33 @@ describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () =>
     expect(message).toContain('"fragment" ("20-late.toml")');
     // config.toml's own `shared` is the one imported, so it is not reported.
     expect(message).not.toContain('"shared"');
+  });
+
+  it("imports fragment servers when there is no config.toml", async () => {
+    await writeFragment("10-a.toml", ["[[mcp_servers]]", 'name = "fragment"', 'command = "x"']);
+
+    const vibeMcp = await VibeMcp.fromFile({ outputRoot: testDir, global: true });
+
+    expect(Object.keys(vibeMcp.toRulesyncMcp().getMcpServers())).toEqual(["fragment"]);
+  });
+
+  it("does not warn about a fragment entry equal to the one generated", async () => {
+    await writeFragment("10-a.toml", [
+      "[[mcp_servers]]",
+      'name = "managed"',
+      'command = "same"',
+      'transport = "stdio"',
+    ]);
+    const logger = createMockLogger();
+
+    await VibeMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({ testDir, servers: { managed: { command: "same" } } }),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("does not read fragments in project mode", async () => {
