@@ -80,6 +80,7 @@ const mockGenerateResult: GenerateResult = {
   sourceLoadFailed: false,
   sourceLoadFailedFeatures: [],
   skippedTargets: [],
+  unknownFeatures: [],
   hasFailedRemoval: false,
   deletedPathsByFeature: {},
   keyOperationsByFeature: {},
