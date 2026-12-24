@@ -1107,6 +1107,33 @@ describe("AmpPermissions", () => {
       }
     });
 
+    it("tests every reject before any ask, so a line it cannot read in full is refused, not asked about", async () => {
+      // Such a line counts as a match for every reject and ask rule, so the
+      // refusal below depends on that order, for shared and authored rules.
+      const line = `doas /usr/bin/stdbuf -oL${"&>a".repeat(3300)} cat`;
+      const ask = { "make *": "ask", "*": "allow" } as const;
+      for (const config of [
+        { permission: { bash: { ...ask, "stdbuf -oL*": "deny" } } },
+        {
+          permission: { bash: ask },
+          amp: {
+            permissions: [
+              { tool: "Bash", action: "ask", matches: { cmd: "npm *" } },
+              { tool: "Bash", action: "reject", matches: { cmd: "stdbuf -oL*" } },
+            ],
+          },
+        },
+      ] as const) {
+        const handler = await loadHandler(config as never);
+        const confirming = ctxWith(() => Promise.resolve(true));
+
+        await expect(handler(shellCall(line), confirming)).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+        expect(confirming.ui.confirm).not.toHaveBeenCalled();
+      }
+    });
+
     it("refuses as too long a padded option-bearing wrapper whose form is past the limit (issue #4338)", async () => {
       // Each "&>a" reads as its own word, so the form as written from the
       // first stdbuf, setsid or ionice on is past the limit while the line is

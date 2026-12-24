@@ -1163,6 +1163,15 @@ targets: ["amp"]
     expect(agentsMd).not.toContain("ts.md");
 
     await runGenerate({ target: "amp,claudecode", features: "rules", check: true });
+
+    // A run narrowed to amp goes by claudecode's files on disk.
+    await runGenerate({ target: "amp", features: "rules", check: true });
+    await removeFile(join(testDir, ".claude", "rules", "ts.md"));
+    await expect(
+      runGenerate({ target: "amp", features: "rules", check: true }),
+    ).rejects.toMatchObject({ code: 1 });
+    await runGenerate({ target: "amp", features: "rules" });
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
   });
 
   // agentsmd writes the same AGENTS.md and .agents/memories/ files as amp, so
@@ -1209,6 +1218,17 @@ globs: ["**/*.ts"]
     await runGenerate({ target: "amp", features: "rules", deleteFiles: true });
     expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
     await runGenerate({ target: "amp", features: "rules", check: true });
+
+    // Both write the file with amp's gate, in any order and on their own.
+    for (const target of ["amp,agentsmd,claudecode", "agentsmd"]) {
+      await runGenerate({ target, features: "rules" });
+      expect(await readFileContent(join(testDir, ".agents", "memories", "ts.md"))).toContain(
+        "globs:",
+      );
+    }
+    // So a full run settles, though the runs above wrote AGENTS.md their way.
+    await runGenerate({ target: "agentsmd,amp,claudecode", features: "rules" });
+    await runGenerate({ target: "agentsmd,amp,claudecode", features: "rules", check: true });
   });
 
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {

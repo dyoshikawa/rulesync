@@ -17,6 +17,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import {
+  addTrailingNewline,
   ensureDir,
   fileExists,
   findFilesByGlobs,
@@ -4227,6 +4228,59 @@ globs: ["packages/api/**/*"]
       });
     });
 
+    describe("agentsmd with amp writing the same files", () => {
+      const convert = async (toolTarget: "agentsmd" | "amp", sharesOutputRootWithAmp: boolean) => {
+        const rule = (relativeFilePath: string, frontmatter: RulesyncRuleFrontmatter) =>
+          new RulesyncRule({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath,
+            frontmatter,
+            body: `# ${relativeFilePath}`,
+          });
+        const files = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget,
+          sharesOutputRootWithAmp,
+        }).convertRulesyncFilesToToolFiles([
+          rule("overview.md", { root: true, targets: ["*"] }),
+          rule("ts.md", { root: false, targets: ["*"], globs: ["**/*.ts"] }),
+          rule("always.md", { root: false, targets: ["*"] }),
+          rule("api.md", {
+            root: false,
+            targets: ["*"],
+            globs: ["api/**"],
+            agentsmd: { subprojectPath: "api" },
+          }),
+          rule("not-amp.md", { root: false, targets: ["agentsmd"], globs: ["**/*.go"] }),
+        ]);
+        return Object.fromEntries(
+          files.map((file) => [toPosixPath(file.getRelativePathFromCwd()), file.getFileContent()]),
+        );
+      };
+
+      it("should give a file both write the content amp gives it", async () => {
+        const { "AGENTS.md": _root, ...amp } = await convert("amp", false);
+        const agentsmd = await convert("agentsmd", true);
+
+        expect(Object.keys(amp).toSorted()).toEqual([
+          ".agents/memories/always.md",
+          ".agents/memories/ts.md",
+          "api/AGENTS.md",
+        ]);
+        expect(agentsmd).toMatchObject(amp);
+        expect(agentsmd[".agents/memories/ts.md"]).toContain("globs:");
+        expect(agentsmd[".agents/memories/not-amp.md"]).toBe("# not-amp.md");
+      });
+
+      it("should keep the plain content without amp", async () => {
+        const agentsmd = await convert("agentsmd", false);
+
+        expect(agentsmd[".agents/memories/ts.md"]).toBe("# ts.md");
+      });
+    });
+
     describe("amp with claudecode writing .claude/rules/ into the same output root", () => {
       // Amp also reads `.claude/rules/` at the workspace root, so a rule the
       // claudecode target writes there must not be referenced a second time.
@@ -4286,6 +4340,29 @@ globs: ["packages/api/**/*"]
             "amp also reads the claudecode target's .claude/rules/, so 2 non-root rule(s)",
           ),
         );
+      });
+
+      it("should go by the files on disk when claudecode is not part of the run", async () => {
+        const claudecodeFiles = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "claudecode",
+        }).convertRulesyncFilesToToolFiles(buildRules());
+        const ts = claudecodeFiles.find((file) => file.getRelativeFilePath() === "ts.md");
+        await writeFileContent(ts!.getFilePath(), addTrailingNewline(ts!.getFileContent()));
+        // Another content than claudecode would write now, so Amp cannot rely on it.
+        await writeFileContent(join(testDir, ".claude", "rules", "always.md"), "# Old\n");
+
+        const result = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: { onlyFilesOnDisk: true },
+        }).convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).not.toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "always.md"));
+        expect(rootContent(result)).toContain("@.agents/memories/always.md");
       });
 
       it("should keep a rule claudecode's include option leaves out", async () => {
