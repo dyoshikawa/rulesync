@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import {
+  capitalizedMatcherNames,
+  normalizeExactNamesMatcher,
+  replaceMatcherNames,
+} from "./hook-matcher-tool-names.js";
 
 const NAMES = { Bash: "RunCommand", Read: "read" };
 
@@ -25,6 +29,24 @@ describe("replaceMatcherNames", () => {
   it("should not match inherited object keys", () => {
     expect(replaceMatcherNames("toString|constructor", NAMES)).toBe("toString|constructor");
   });
+});
+
+describe("normalizeExactNamesMatcher", () => {
+  it.each([
+    ["Edit, Write", "Edit|Write"],
+    ["Edit | Write", "Edit|Write"],
+    [" Edit ,mcp__my-server__run| ", "Edit|mcp__my-server__run"],
+    ["Edit|Write", "Edit|Write"],
+  ])("should join the names of %j with |", (matcher, expected) => {
+    expect(normalizeExactNamesMatcher(matcher)).toBe(expected);
+  });
+
+  it.each(["*", "^Edit$", "a{1,2}", "Edit, Write.*", ", |"])(
+    "should return %j as written",
+    (matcher) => {
+      expect(normalizeExactNamesMatcher(matcher)).toBe(matcher);
+    },
+  );
 });
 
 describe("capitalizedMatcherNames", () => {
