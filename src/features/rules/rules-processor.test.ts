@@ -4274,6 +4274,71 @@ globs: ["packages/api/**/*"]
         expect(agentsmd[".agents/memories/not-amp.md"]).toBe("# not-amp.md");
       });
 
+      it.each(["agentsmd", "codexcli", "opencode", "warp"] as const)(
+        "should still compose the rules %s writes to one subproject file",
+        async (toolTarget) => {
+          const rule = (relativeFilePath: string, frontmatter: RulesyncRuleFrontmatter) =>
+            new RulesyncRule({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+              relativeFilePath,
+              frontmatter,
+              body: `# ${relativeFilePath}`,
+            });
+          const api = { root: false, targets: ["*"], agentsmd: { subprojectPath: "api" } } as const;
+          const files = await new RulesProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget,
+            sharesOutputRootWithAmp: true,
+          }).convertRulesyncFilesToToolFiles([
+            rule("overview.md", { root: true, targets: ["*"] }),
+            rule("one.md", { ...api, targets: ["*"], globs: ["api/one/**"] }),
+            rule("two.md", { ...api, targets: ["*"], globs: ["api/two/**"] }),
+          ]);
+
+          const nested = files.filter(
+            (file) => toPosixPath(file.getRelativePathFromCwd()) === "api/AGENTS.md",
+          );
+          expect(nested).toHaveLength(1);
+          expect(nested[0]?.getFileContent()).toContain("# one.md");
+          expect(nested[0]?.getFileContent()).toContain("# two.md");
+          expect(nested[0]?.getFileContent()).not.toContain("globs:");
+        },
+      );
+
+      it.each(["agentsmd", "codexcli"] as const)(
+        "should read amp's gate back into globs when %s imports the file",
+        async (toolTarget) => {
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root\n");
+          await writeFileContent(
+            join(testDir, "api", "AGENTS.md"),
+            '---\nglobs:\n  - "api/**/*.ts"\n---\n# API\n',
+          );
+          await writeFileContent(
+            join(testDir, ".agents", "memories", "ts.md"),
+            '---\nglobs:\n  - "**/*.ts"\n---\n# TS\n',
+          );
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const imported = await processor.convertToolFilesToRulesyncFiles(
+            await processor.loadToolFiles(),
+          );
+          const gates = Object.fromEntries(
+            imported
+              .filter((file): file is RulesyncRule => file instanceof RulesyncRule)
+              .map((file) => [
+                file.getRelativeFilePath(),
+                { globs: file.getFrontmatter().globs, body: file.getBody().trim() },
+              ]),
+          );
+
+          expect(gates["api.md"]).toEqual({ globs: ["api/**/*.ts"], body: "# API" });
+          if (toolTarget === "agentsmd") {
+            expect(gates["ts.md"]).toEqual({ globs: ["**/*.ts"], body: "# TS" });
+          }
+        },
+      );
+
       it("should keep the plain content without amp", async () => {
         const agentsmd = await convert("agentsmd", false);
 

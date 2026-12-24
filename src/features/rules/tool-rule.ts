@@ -20,6 +20,7 @@ import {
   readsBackCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
+import { parseAmpGlobsGate } from "./amp-globs-gate.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import {
   describeRuleManagedBlockGuess,
@@ -722,6 +723,10 @@ export abstract class ToolRule extends ToolFile {
   }): RulesyncRule {
     const slug = subprojectPath.replaceAll("/", "-");
     const derivedName = `${slug}.md`;
+    const { globs, description, body } = parseAmpGlobsGate({
+      fileContent: this.getFileContent(),
+      filePath: this.getFilePath(),
+    });
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
@@ -732,17 +737,21 @@ export abstract class ToolRule extends ToolFile {
       frontmatter: {
         root: false,
         targets: ["*"],
-        description: this.getDescription(),
-        globs: [`${subprojectPath}/**/*`],
+        description: this.getDescription() ?? description,
+        globs: globs ?? [`${subprojectPath}/**/*`],
         agentsmd: { subprojectPath },
       },
-      body: this.getFileContent(),
+      body,
     });
   }
 
   abstract toRulesyncRule(): RulesyncRule;
 
-  protected toRulesyncRuleDefault({ body }: { body?: string } = {}): RulesyncRule {
+  protected toRulesyncRuleDefault({
+    body,
+    globs,
+    description,
+  }: { body?: string; globs?: string[]; description?: string } = {}): RulesyncRule {
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
@@ -750,8 +759,8 @@ export abstract class ToolRule extends ToolFile {
       frontmatter: {
         root: this.isRoot(),
         targets: ["*"],
-        description: this.description,
-        globs: this.globs ?? (this.isRoot() ? ["**/*"] : []),
+        description: this.description ?? description,
+        globs: this.globs ?? globs ?? (this.isRoot() ? ["**/*"] : []),
       },
       body: body ?? this.getFileContent(),
     });

@@ -244,6 +244,16 @@ type RuleConversion = {
   rulesyncRule: RulesyncRule;
 };
 
+/** How many of the rules each output path holds, before any are composed. */
+const countOutputPaths = (convertedRules: readonly RuleConversion[]): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const { toolRule } of convertedRules) {
+    const path = toolRule.getFilePath();
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  return counts;
+};
+
 const allToolTargetKeys = [...toolRuleFactories.keys()];
 
 const rulesProcessorToolTargets: ToolTarget[] = allToolTargetKeys.filter((target) => {
@@ -687,7 +697,6 @@ export class RulesProcessor extends FeatureProcessor {
           validate: true,
           global: this.global,
         });
-        this.useAmpContentForSharedFile({ toolRule, rulesyncRule });
         return { toolRule, rulesyncRule };
       })
       .filter((rule): rule is RuleConversion => rule !== null);
@@ -696,10 +705,18 @@ export class RulesProcessor extends FeatureProcessor {
       factory,
     });
 
+    const outputPathCounts = countOutputPaths(convertedRules);
     this.mergeRulesByOutputPath({
       convertedRules,
       collisionPolicy: meta.collisionPolicy ?? "preserve",
     });
+    // Only now: the frontmatter would keep rules that share a path from being
+    // composed. Amp has one gate per file, so a composed file gets none.
+    for (const conversion of convertedRules) {
+      if (outputPathCounts.get(conversion.toolRule.getFilePath()) === 1) {
+        this.useAmpContentForSharedFile(conversion);
+      }
+    }
     const toolRules = convertedRules.map(({ toolRule }) => toolRule);
 
     this.applyLocalRootRules({ toolRules, localRootRules, factory });
@@ -740,18 +757,12 @@ export class RulesProcessor extends FeatureProcessor {
    * generate, never pass `--check`, and lose the gate when that target comes
    * last. A tool that reads the plain file only sees the globs above it.
    */
-  private useAmpContentForSharedFile({
-    toolRule,
-    rulesyncRule,
-  }: {
-    toolRule: ToolRule;
-    rulesyncRule: RulesyncRule;
-  }): void {
+  private useAmpContentForSharedFile({ toolRule, rulesyncRule }: RuleConversion): void {
     if (
       !this.sharesOutputRootWithAmp ||
       this.global ||
       toolRule.isRoot() ||
-      toolRule.getFileContent() !== rulesyncRule.getBody() ||
+      toolRule.getFileContent().trim() !== rulesyncRule.getBody().trim() ||
       !AmpRule.isTargetedByRulesyncRule(rulesyncRule)
     ) {
       return;
