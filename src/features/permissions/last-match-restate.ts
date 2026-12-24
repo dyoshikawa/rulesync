@@ -10,6 +10,7 @@ import {
   keyCovers,
   orderAllToolsKeyFirst,
   orderBroadKeysFirst,
+  raiseToAtLeast,
 } from "./all-tools-key-order.js";
 import {
   canRestrictActionOnlyKey,
@@ -17,6 +18,7 @@ import {
   type OpencodeFamilyPermissionValue as PermissionValue,
 } from "./opencode-family-action-only.js";
 import { createGlobsOverlap } from "./opencode-overlap-glob.js";
+import { orderLastMatchKeys, restrictsMore } from "./partial-overlap-order.js";
 import { ALL_TOOLS_PERMISSION_CATEGORY, CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 
@@ -73,21 +75,22 @@ import { isStricterAction, sortRulesByActionPriority } from "./single-action-col
  * Other wildcard keys are handled like the `*` key (see `orderBroadKeysFirst`):
  * each is written before the keys it covers, and its deny and ask rules as
  * written, its catch-all included, are restated at the end of each of them.
- * Two keys that only partly overlap keep their order where they can. The
- * earlier one's deny rules are restated at the end of the later one where that
- * holds a looser rule they overlap (`{"github_*": {"*": "deny"}, "*_search":
- * {"*": "allow"}}` would allow `github_search`), which reaches the later key's
- * other tools too (see `restatePartialDenies`). Its ask rules are not: at the
- * end of a key an ask could override a deny another key gives one of those
- * tools, so an overridden ask is only warned about, as is a deny when both
- * keys are in `<target>.permission`, whose order the author chose. Where one
- * had to be moved before the other, all its rules are restated into it. A
- * restated ask never decides an input more loosely than the deny it could
- * override there for one of the key's tools: it is restated as a deny where
- * the `*` key's catch-all denies the tools of the key the source key does not
- * match, or where a key whose asks are not restated denies some of its inputs.
- * Every key whose rules this changes, other than through the `*` key's own
- * rules, is named in a warning.
+ * Of two keys that only partly overlap, the one that restricts the other is
+ * written last, so it decides the tools both match and no others (see
+ * `orderLastMatchKeys`). Where each restricts the other, the earlier one's
+ * deny rules are restated at the end of the later one where that holds a
+ * looser rule they overlap, which reaches the later key's other tools too (see
+ * `restatePartialDenies`). Its ask rules are not: at the end of a key an ask
+ * could override a deny another key gives one of those tools, so an overridden
+ * ask is only warned about, as is a deny when both keys are in
+ * `<target>.permission`, whose order the author chose. Where one cannot follow
+ * the other as it should, because of the keys it covers, all its rules are
+ * restated into it. A restated ask never decides an input more loosely than
+ * the deny it could override there for one of the key's tools: it is restated
+ * as a deny where the `*` key's catch-all denies the tools of the key the
+ * source key does not match, or where a key whose asks are not restated denies
+ * some of its inputs. Every key whose rules this changes, other than through
+ * the `*` key's own rules, is named in a warning.
  *
  * `<target>.permission` (`overridePermission`) replaces the keys it names
  * before this step, so their rules are restated too, and its `*` key's
@@ -142,7 +145,21 @@ export function orderLastMatchPermission({
   };
   const keys = Object.keys(permission);
   const { keysBeforeAllTools } = orderAllToolsKeyFirst(keys);
-  const { orderedKeys, movedBefore } = orderBroadKeysFirst(keys, matchedName);
+  const catchAll = allToolsCatchAllRestriction(overrideAllTools ?? sharedAllTools);
+  const { movedBefore } = orderBroadKeysFirst(keys, matchedName);
+  const { orderedKeys, isForced } = orderLastMatchKeys({
+    permission,
+    valueOf: (key) => {
+      const value = permission[key]!;
+      // A key before the `*` key yielded to its catch-all.
+      return catchAll !== undefined && keysBeforeAllTools.includes(key)
+        ? raiseToAtLeast(value, catchAll)
+        : value;
+    },
+    keepsOrder: (earlier, later) => writtenInOrder(overridePermission, earlier, later),
+    matchedName,
+    globsOverlap,
+  });
   const keysOverlap = (left: string, right: string): boolean =>
     globsOverlap(matchedName(left), matchedName(right));
   const coversExactly = (broad: string, narrow: string): boolean =>
@@ -151,7 +168,6 @@ export function orderLastMatchPermission({
       narrow: matchedName(narrow),
       ignoreCase: false,
     });
-  const catchAll = allToolsCatchAllRestriction(overrideAllTools ?? sharedAllTools);
   const written: RestrictionSource[] = [];
   const restatedFrom: RestatedKey[] = [];
   const partialOverlaps: PartialOverlap[] = [];
@@ -172,9 +188,7 @@ export function orderLastMatchPermission({
     const value = permission[key]!;
     const earlier = written.filter((other) => keysOverlap(other.key, key));
     const sources = earlier.filter(
-      (other) =>
-        keyCovers(matchedName(other.key), matchedName(key)) ||
-        keys.indexOf(other.key) > keys.indexOf(key),
+      (other) => keyCovers(matchedName(other.key), matchedName(key)) || isForced(other.key, key),
     );
     const partlyOverlapping = earlier.filter((other) => !sources.includes(other));
     const restate = (from: readonly RestrictionSource[], others: readonly RestrictionSource[]) =>
@@ -270,11 +284,19 @@ export function orderLastMatchPermission({
       }),
     );
   }
+  // A `*` key with nothing looser than those keys' rules decides the same
+  // first, its catch-all restated: an import writes that order itself.
+  const allTools = overrideAllTools ?? sharedAllTools;
+  const isAllToolsMoveNotable = keysBeforeAllTools.some(
+    (key) =>
+      allTools !== undefined &&
+      restrictsMore({ value: permission[key]!, other: allTools, globsOverlap }),
+  );
   warnAboutReordering({
     toolTarget,
-    keysBeforeAllTools,
+    keysBeforeAllTools: isAllToolsMoveNotable ? keysBeforeAllTools : [],
     movedBefore,
-    allTools: overrideAllTools ?? sharedAllTools,
+    allTools,
     sharedHasAllTools: sharedAllTools !== undefined,
     catchAll,
     movedInKey,
@@ -667,13 +689,13 @@ function warnAboutReordering({
   const partlyRestated = describePartial(({ restated }) => restated);
   if (partlyRestated !== "") {
     logger?.warn(
-      `${toolTarget} applies the last matching rule across keys, so a looser rule of a later permission key would override the deny rules of an earlier one for the tools both match. These deny patterns were restated at the end of the later key, where they deny its other tools too: ${partlyRestated}. Write the stricter key last to restrict only the tools it matches, or narrow the two keys so they no longer overlap.`,
+      `${toolTarget} applies the last matching rule across keys, so a looser rule of a later permission key would override the deny rules of an earlier one for the tools both match. These deny patterns were restated at the end of the later key, where they deny its other tools too: ${partlyRestated}. Narrow the two keys so that they no longer overlap, or so that only one of them restricts the other.`,
     );
   }
   const partlyOverridden = describePartial(({ overridden }) => overridden);
   if (partlyOverridden !== "") {
     logger?.warn(
-      `${toolTarget} applies the last matching rule across keys, so for the tools both keys match, a looser rule of a later permission key overrides these deny/ask patterns of an earlier one: ${partlyOverridden}. Write the stricter key last, or narrow the two keys so they no longer overlap.`,
+      `${toolTarget} applies the last matching rule across keys, so for the tools both keys match, a looser rule of a later permission key overrides these deny/ask patterns of an earlier one: ${partlyOverridden}. Narrow the two keys so that they no longer overlap, or, in ${toolTarget}.permission, write the stricter one last.`,
     );
   }
   if (keysBeforeAllTools.length > 0) {

@@ -64,7 +64,9 @@ describe("keepLastMatchOrder", () => {
     );
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('the patterns of "bash" and "read" were moved before the catch-all'),
+      expect.stringContaining(
+        'the import moved the patterns of "bash" and "read" before the catch-all',
+      ),
     );
   });
 
@@ -116,6 +118,27 @@ describe("keepLastMatchOrder", () => {
         toolTarget: "opencodev1",
       }),
     ).toBe(document);
+  });
+
+  it("moves a write category the file has as edit", () => {
+    const { text } = keep({
+      document: {
+        permission: {
+          "*": { "*": "deny" },
+          write: { "*": "ask", "docs/*": "allow" },
+        },
+      },
+      imported: { edit: { "docs/*": "allow", "*": "ask" }, "*": { "*": "deny" } },
+    });
+
+    expect(text).toBe(
+      JSON.stringify({
+        permission: {
+          write: { "docs/*": "allow", "*": "ask" },
+          "*": { "*": "deny" },
+        },
+      }),
+    );
   });
 
   it("raises a key only the tool's block has to the shared catch-all that overrides it", () => {

@@ -1,21 +1,19 @@
-import { isPermissionAction, type PermissionAction } from "../../types/permissions.js";
+import type { PermissionAction } from "../../types/permissions.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { allToolsCatchAllRestriction, keyCovers, raiseToAtLeast } from "./all-tools-key-order.js";
-import type { OpencodeFamilyPermissionValue as PermissionValue } from "./opencode-family-action-only.js";
 import { createGlobsOverlap } from "./opencode-overlap-glob.js";
+import { isPermissionValue, restrictsMore } from "./partial-overlap-order.js";
 import type { PermissionCategoryScope } from "./rulesync-permissions.js";
 import { ALL_TOOLS_PERMISSION_CATEGORY, CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
 
-function isPermissionValue(value: unknown): value is PermissionValue {
-  return (
-    isPermissionAction(value) || (isRecord(value) && Object.values(value).every(isPermissionAction))
-  );
-}
+/** The key OpenCode asks for on every file change, which a canonical `write` is written under. */
+const FILE_EDIT_KEY = "edit";
+const FILE_WRITE_CATEGORY = "write";
 
 /** The catch-all deny or ask of a category's rules, if they are rules at all. */
 function catchAllRestriction(value: unknown): PermissionAction | undefined {
@@ -125,27 +123,6 @@ function keepOverriddenPatternsFirst({
   );
 }
 
-/** Whether `value` has a rule stricter than one of `other`'s that it overlaps. */
-function restrictsMore({
-  value,
-  other,
-  globsOverlap,
-}: {
-  value: unknown;
-  other: unknown;
-  globsOverlap: (left: string, right: string) => boolean;
-}): boolean {
-  if (!isPermissionValue(value) || !isPermissionValue(other)) return false;
-  const rulesOf = (rules: PermissionValue): Array<[string, PermissionAction]> =>
-    Object.entries(typeof rules === "string" ? { [CATCH_ALL_PATTERN]: rules } : rules);
-  return rulesOf(value).some(([pattern, action]) =>
-    rulesOf(other).some(
-      ([otherPattern, existing]) =>
-        isStricterAction({ action, existing }) && globsOverlap(pattern, otherPattern),
-    ),
-  );
-}
-
 /**
  * The keys of the tool's own block in the order the document has them, with
  * two exceptions. A key the catch-all deny or ask of a later `*` key
@@ -172,6 +149,15 @@ function orderBlockKeys({
   const isWildcard = (key: string): boolean => /[*?]/.test(key);
   const allToolsRestrict =
     catchAllRestriction(permission[ALL_TOOLS_PERMISSION_CATEGORY]) !== undefined;
+  const isStricterLast = (earlier: string, later: string): boolean => {
+    const [first, second] = [permission[earlier], permission[later]];
+    return (
+      isPermissionValue(first) &&
+      isPermissionValue(second) &&
+      restrictsMore({ value: second, other: first, globsOverlap }) &&
+      !restrictsMore({ value: first, other: second, globsOverlap })
+    );
+  };
   const ordered = orderKeys(keys, (earlier, later) => {
     if (earlier === ALL_TOOLS_PERMISSION_CATEGORY) return false;
     if (later === ALL_TOOLS_PERMISSION_CATEGORY) {
@@ -184,8 +170,7 @@ function orderBlockKeys({
       globsOverlap(earlier, later) &&
       !keyCovers(earlier, later) &&
       !keyCovers(later, earlier) &&
-      restrictsMore({ value: permission[later], other: permission[earlier], globsOverlap }) &&
-      !restrictsMore({ value: permission[earlier], other: permission[later], globsOverlap })
+      isStricterLast(earlier, later)
     );
   });
   return inOrder(permission, ordered);
@@ -253,14 +238,19 @@ export function keepLastMatchOrder({
   let scoped = permissionOf(block);
   const moved: string[] = [];
 
-  for (const [category, imported] of Object.entries(importedPermission)) {
+  const importedRules = Object.entries(importedPermission).flatMap(([category, rules]) =>
+    category === FILE_EDIT_KEY
+      ? [FILE_EDIT_KEY, FILE_WRITE_CATEGORY].map((name) => [name, category, rules] as const)
+      : [[category, category, rules] as const],
+  );
+  for (const [category, readFrom, imported] of importedRules) {
     if (!Object.hasOwn(shared, category)) continue;
     if (Object.hasOwn(scoped, categoryScope(category).overrideKey)) continue;
     const rules = keepOverriddenPatternsFirst({
       rules: shared[category],
       imported,
       restrictions: (pattern) => pattern === CATCH_ALL_PATTERN,
-      known: isRecord(baseline?.full) ? baseline.full[category] : undefined,
+      known: isRecord(baseline?.full) ? baseline.full[readFrom] : undefined,
     });
     if (rules === shared[category]) continue;
     shared = { ...shared, [category]: rules };
@@ -303,7 +293,11 @@ export function keepLastMatchOrder({
     const overridden = new Set(
       nativeKeys
         .slice(0, Math.max(nativeKeys.indexOf(ALL_TOOLS_PERMISSION_CATEGORY), 0))
-        .flatMap((key) => [key, ...categoryScope(key).foldedKeys]),
+        .flatMap((key) => [
+          key,
+          ...categoryScope(key).foldedKeys,
+          ...(key === FILE_EDIT_KEY ? [FILE_WRITE_CATEGORY] : []),
+        ]),
     );
     const categories = Object.keys(shared);
     const precedes = createPrecedes(categories);
@@ -338,7 +332,7 @@ export function keepLastMatchOrder({
   if (moved.length > 0) {
     warnWithFallback(
       logger,
-      `Import from ${toolTarget}: the tool applies the last matching rule, so ${moved.join(" and ")} were moved before the catch-all "*" deny or ask that overrides them in its file. Comments inside a reordered block of .rulesync/permissions.jsonc are not kept.`,
+      `Import from ${toolTarget}: the tool applies the last matching rule, so the import moved ${moved.join(" and ")} before the catch-all "*" deny or ask that overrides them in its file. Comments inside a reordered block of .rulesync/permissions.jsonc are not kept.`,
     );
   }
   const result: Record<string, unknown> = { ...document, permission: shared };

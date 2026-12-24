@@ -41,7 +41,8 @@ export function keyCovers(broad: string, narrow: string): boolean {
   return opencodeWildcardCovers({ broad, narrow, ignoreCase: true });
 }
 
-function strictlyCovers(broad: string, narrow: string): boolean {
+/** Whether `broad` names more tools than `narrow`, all of `narrow`'s included. */
+export function strictlyCovers(broad: string, narrow: string): boolean {
   if (broad === narrow || narrow === ALL_TOOLS_PERMISSION_CATEGORY) return false;
   return (
     broad === ALL_TOOLS_PERMISSION_CATEGORY ||
