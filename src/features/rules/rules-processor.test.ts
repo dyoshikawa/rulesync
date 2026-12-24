@@ -4339,6 +4339,35 @@ globs: ["packages/api/**/*"]
         },
       );
 
+      it.each([
+        ["a glob outside the folder", 'globs:\n  - "**/*.ts"'],
+        ["a glob that leaves the folder", 'globs:\n  - "api/../**/*.ts"'],
+        ["another key", 'globs:\n  - "api/**/*.ts"\nowner: team-a'],
+        ["no glob", "globs: []"],
+      ])("should import hand-written frontmatter with %s as content", async (_, frontmatter) => {
+        const content = `---\n${frontmatter}\n---\n# API\n`;
+        await writeFileContent(join(testDir, "AGENTS.md"), "# Root\n");
+        await writeFileContent(join(testDir, "api", "AGENTS.md"), content);
+        await writeFileContent(join(testDir, ".agents", "memories", "ts.md"), content);
+        const isOwnGate = frontmatter.startsWith("globs:\n") && !frontmatter.includes("owner");
+
+        for (const toolTarget of ["agentsmd", "codexcli"] as const) {
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const imported = (
+            await processor.convertToolFilesToRulesyncFiles(await processor.loadToolFiles())
+          ).filter((file): file is RulesyncRule => file instanceof RulesyncRule);
+          const rule = (name: string) =>
+            imported.find((file) => file.getRelativeFilePath() === name);
+
+          expect(rule("api.md")?.getFrontmatter().globs).toEqual(["api/**/*"]);
+          expect(rule("api.md")?.getBody().trim()).toBe(content.trim());
+          if (toolTarget === "agentsmd" && !isOwnGate) {
+            expect(rule("ts.md")?.getFrontmatter().globs).toEqual([]);
+            expect(rule("ts.md")?.getBody().trim()).toBe(content.trim());
+          }
+        }
+      });
+
       it("should keep the plain content without amp", async () => {
         const agentsmd = await convert("agentsmd", false);
 

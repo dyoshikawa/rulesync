@@ -8,10 +8,8 @@ function parseAmpGlobs(value: unknown): string[] | undefined {
 }
 
 /**
- * Read a rule file's `globs:` gate, the frontmatter by which Amp decides when
- * to load it. Other targets that write the same file as Amp (`agentsmd`, the
- * nested `AGENTS.md` of `codexcli`) write the gate too, so their import reads
- * it the same way. The gate is the ONLY thing treated as frontmatter: a leading
+ * Read the `globs:` gate of one of Amp's own rule files, the frontmatter by
+ * which Amp decides when to load it. The gate is the ONLY thing treated as frontmatter: a leading
  * `---` block without a valid `globs` list — a markdown horizontal rule, a
  * hand-written block of something else, or YAML that does not parse at all —
  * is rule content and is returned untouched, because stripping it would
@@ -39,5 +37,41 @@ export function parseAmpGlobsGate({
     };
   } catch {
     return { body: fileContent };
+  }
+}
+
+/**
+ * The gate of a file that Amp shares with another target (`agentsmd`, the
+ * nested `AGENTS.md` of `codexcli`), for the import of that target. Generate
+ * writes it there when `amp` is enabled too, but such a file may as well be
+ * hand-written, so only the form generate writes is read as the gate: a block
+ * of nothing but a non-empty `globs` list, and for a nested file globs that
+ * stay below its folder, since any other would let the rule apply outside it.
+ * Everything else is content.
+ */
+export function parseGeneratedAmpGlobsGate({
+  fileContent,
+  filePath,
+  subprojectPath,
+}: {
+  fileContent: string;
+  filePath: string;
+  subprojectPath?: string;
+}): { globs?: string[]; body: string } {
+  const content = { body: fileContent };
+  try {
+    const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
+    const globs = parseAmpGlobs(frontmatter.globs);
+    if (globs === undefined || globs.length === 0 || Object.keys(frontmatter).length !== 1) {
+      return content;
+    }
+    const isBelowSubproject = (glob: string): boolean =>
+      glob.startsWith(`${subprojectPath}/`) && !glob.split("/").includes("..");
+    if (subprojectPath !== undefined && !globs.every(isBelowSubproject)) {
+      return content;
+    }
+    return { globs, body: body.trim() };
+  } catch {
+    return content;
   }
 }
