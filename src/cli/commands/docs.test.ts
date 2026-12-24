@@ -64,6 +64,20 @@ describe("docsCommand", () => {
     ).rejects.toThrow(/No documents match/);
   });
 
+  it("keeps control characters out of the errors", async () => {
+    const dirty = "zzzz\u001B\u202Ezzzz\u009Bzzzz";
+
+    await expect(
+      docsCommand(createMockLogger(), undefined, { search: `${dirty} ` }),
+    ).rejects.toThrow("No documents match 'zzzzzzzzzzzz'.");
+    await expect(docsCommand(createMockLogger(), dirty, {})).rejects.toThrow(
+      "Unknown document 'zzzzzzzzzzzz'.",
+    );
+    await expect(docsCommand(createMockLogger(), `/${dirty}`, {})).rejects.toThrow(
+      "Invalid document identifier: '/zzzzzzzzzzzz'.",
+    );
+  });
+
   it("throws when a document argument and --search are combined", async () => {
     await expect(docsCommand(createMockLogger(), "faq", { search: "x" })).rejects.toThrow(
       /not both/,

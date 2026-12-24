@@ -4,6 +4,7 @@ import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gate
 import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
 import {
   type AdvisoryLockHandle,
+  AdvisoryLockUnavailableError,
   isAdvisoryLockError,
   withAdvisoryLock,
 } from "../utils/advisory-lock.js";
@@ -19,6 +20,7 @@ import { formatError } from "../utils/error.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  createFileContent,
   displayPath,
   fileExistsStrict,
   firstLinkBelowRoot,
@@ -53,6 +55,16 @@ import { ToolTarget } from "./tool-targets.js";
 function orderedKeyPathsOf(aiFile: AiFile): OrderedKeyPaths {
   return aiFile.getOrderedKeyPaths?.() ?? [];
 }
+
+/**
+ * The mode of a file created under an advisory lock (or without one, see
+ * `createWithoutLock`): the tool's own user settings, which can hold a secret
+ * in the `env` or `headers` of an MCP server.
+ */
+const LOCKED_NEW_FILE_MODE = 0o600;
+
+/** `createOnly`: no lock is held, and the write must not replace a file. */
+type WriteLock = AdvisoryLockHandle & { readonly createOnly?: boolean };
 
 export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
@@ -129,7 +141,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     lockHandle,
   }: {
     aiFile: AiFile;
-    lockHandle: AdvisoryLockHandle | undefined;
+    lockHandle: WriteLock | undefined;
   }): Promise<string | undefined | null> {
     if (lockHandle !== undefined) return undefined;
     const lockPath = await aiFile.getAdvisoryLockPath?.();
@@ -179,15 +191,21 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * A lock that cannot be held (no `flock(2)` helper, Windows without the
    * unlocked opt-out, a timeout, or a helper that died before the rename)
    * leaves the file as it is: the failure is reported for this file alone and
-   * it is listed in `refusedPaths`, so the rest of the run still finishes and
-   * `--check` still fails.
+   * it is listed in `refusedPaths`, so the rest of the run still finishes
+   * before it fails.
+   *
+   * On a host that has no way to lock, a file that does not exist yet is
+   * created all the same: there is nothing in it to lose, and a file that
+   * appears in the meantime is not overwritten.
    */
   private async writeUnderAdvisoryLock({
     aiFile,
     lockPath,
+    isNewFile,
   }: {
     aiFile: AiFile;
     lockPath: string;
+    isNewFile: boolean;
   }): Promise<WriteResult> {
     // Only a write about to happen is worth a warning about where it lands.
     await warnIfWriteFollowsLink({
@@ -204,10 +222,39 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     } catch (error) {
       if (!isAdvisoryLockError(error)) throw error;
       const shownPath = displayPath({ filePath: aiFile.getFilePath() });
-      this.logger.error(
-        `Did not write ${stripControlCharacters(shownPath)}: ${formatError(error)}`,
-      );
+      if (isNewFile && error instanceof AdvisoryLockUnavailableError) {
+        const created = await this.createWithoutLock({ aiFile });
+        if (created !== undefined) {
+          if (created.count > 0) {
+            this.logger.info(
+              `Created ${stripControlCharacters(shownPath)} without its advisory lock, which this system cannot take: there was no file to overwrite.`,
+            );
+          }
+          return created;
+        }
+      }
+      // A warning like that of any other refused write: the command fails on
+      // them once everything else is written, and `--json` and MCP results
+      // carry warnings while a second error would be lost there.
+      this.logger.warn(`Did not write ${stripControlCharacters(shownPath)}: ${formatError(error)}`);
       return { count: 0, paths: [], refusedPaths: [shownPath] };
+    }
+  }
+
+  /** Write a file that does not exist yet, or `undefined` when it does by now. */
+  private async createWithoutLock({
+    aiFile,
+  }: {
+    aiFile: AiFile;
+  }): Promise<WriteResult | undefined> {
+    try {
+      return await this.writeAiFilesBatch({
+        aiFiles: [aiFile],
+        lockHandle: { locked: false, assertHeld: () => {}, createOnly: true },
+      });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST") return undefined;
+      throw error;
     }
   }
 
@@ -215,7 +262,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     filePath: string;
     content: string;
     fileMode: number | undefined;
-    lockHandle?: AdvisoryLockHandle;
+    isNewFile: boolean;
+    lockHandle?: WriteLock;
   }): Promise<void> {
     if (this.dryRun) {
       this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(params.filePath)}`);
@@ -228,9 +276,23 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     if (params.lockHandle?.locked === true) {
       await writeFileContentAtomic(params.filePath, params.content, {
         beforeRename: params.lockHandle.assertHeld,
+        // The lock keeps every other run from writing the file, so a temp file
+        // beside it is one that a killed run left there.
+        removeStaleTempFiles: true,
+        newFileMode: LOCKED_NEW_FILE_MODE,
+        logger: this.logger,
+      });
+    } else if (params.lockHandle?.createOnly === true) {
+      await createFileContent({
+        filePath: params.filePath,
+        content: params.content,
+        mode: LOCKED_NEW_FILE_MODE,
       });
     } else {
       await writeFileContent(params.filePath, params.content);
+      if (params.lockHandle !== undefined && params.isNewFile) {
+        await applyFileMode(params.filePath, LOCKED_NEW_FILE_MODE);
+      }
     }
     if (params.fileMode !== undefined) await applyFileMode(params.filePath, params.fileMode);
   }
@@ -240,7 +302,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     lockHandle,
   }: {
     aiFiles: AiFile[];
-    lockHandle?: AdvisoryLockHandle;
+    lockHandle?: WriteLock;
   }): Promise<WriteResult> {
     let changedCount = 0;
     const changedPaths: string[] = [];
@@ -308,7 +370,11 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         orderedKeyPaths,
       });
       if (lockPath !== undefined) {
-        const locked = await this.writeUnderAdvisoryLock({ aiFile, lockPath });
+        const locked = await this.writeUnderAdvisoryLock({
+          aiFile,
+          lockPath,
+          isNewFile: existingContent === null,
+        });
         changedCount += absorbWriteResult({
           result: locked,
           into: { changedPaths, deletedPaths, refusedPaths, keyOperations },
@@ -363,6 +429,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         filePath,
         content: contentWithNewline,
         fileMode,
+        isNewFile: existingContent === null,
         lockHandle,
       });
       changedCount++;

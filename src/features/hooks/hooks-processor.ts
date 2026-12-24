@@ -131,7 +131,11 @@ import { QwencodeHooks } from "./qwencode-hooks.js";
 import { ReasonixHooks } from "./reasonix-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { TabnineHooks } from "./tabnine-hooks.js";
-import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
+import {
+  canonicalizeOverrideEventNames,
+  isUnsupportedCanonicalOverrideEvent,
+  type ToolHooksConverterConfig,
+} from "./tool-hooks-converter.js";
 import type {
   ToolHooksForDeletionParams,
   ToolHooksFromFileParams,
@@ -211,13 +215,14 @@ type ToolHooksFactory = {
   /**
    * The tool's native event names mapped to their canonical events, for an
    * adapter built on the shared hooks converter (see
-   * {@link converterCapabilities}). Such an adapter writes every override-block
-   * key verbatim with its `matcher`, so the "Skipped matcher hook(s)" check
-   * reads a native name listed here as its canonical event (an ignored matcher
-   * on `UserPromptSubmit` is still reported), and leaves out any other key
-   * outside `supportedEvents` and `overrideOnlyEvents`: its matcher rules are
-   * the tool's, not the target's. An adapter that also sets
-   * `dropsUnknownOverrideEvents` emits no such key.
+   * {@link converterCapabilities}). Such an adapter writes a native
+   * override-block key Rulesync does not know verbatim with its `matcher`, so
+   * the "Skipped matcher hook(s)" check reads a native name listed here as its
+   * canonical event (an ignored matcher on `UserPromptSubmit` is still
+   * reported), and leaves out any other key outside `supportedEvents` and
+   * `overrideOnlyEvents`: its matcher rules are the tool's, not the target's.
+   * It drops a canonical name of an event the tool does not have. An adapter
+   * that also sets `dropsUnknownOverrideEvents` emits no such key at all.
    */
   toolToCanonicalEventNames?: Readonly<Record<string, string>>;
   /**
@@ -251,6 +256,8 @@ type ToolHooksFactory = {
   supportsPerHookEnabled?: boolean;
   /** Whether the target's hooks format carries the Kiro `confirm` prompt. */
   supportsPerHookConfirm?: boolean;
+  /** Whether the target's hooks format can select the session types a session hook runs in. */
+  supportsPerHookSessionTypes?: boolean;
   /**
    * Whether the target forwards the per-hook `if` condition. Every other
    * target skips a definition carrying one (with a warning) instead of
@@ -276,10 +283,12 @@ type ToolHooksFactory = {
 /**
  * Event names present in the config that the target's adapter cannot emit.
  *
- * Shared (`hooks`) keys are always checked. Override-block keys are only
- * checked when the factory declares `dropsUnknownOverrideEvents`; otherwise
- * the adapter either emits them verbatim or reports its own drops, and a
- * generic "not supported" warning would be wrong or duplicated.
+ * Shared (`hooks`) keys are always checked. Override-block keys are checked
+ * when the factory declares `dropsUnknownOverrideEvents`, and for an adapter
+ * built on the shared converter when they are canonical names the tool does
+ * not have (see `isUnsupportedCanonicalOverrideEvent`); otherwise the adapter
+ * either emits them verbatim or reports its own drops, and a generic "not
+ * supported" warning would be wrong or duplicated.
  */
 function unsupportedEventNames(params: {
   factory: ToolHooksFactory;
@@ -291,9 +300,21 @@ function unsupportedEventNames(params: {
     ...factory.supportedEvents,
     ...(factory.overrideOnlyEvents ?? []),
   ]);
+  const { toolToCanonicalEventNames } = factory;
   const eventNames = factory.dropsUnknownOverrideEvents
     ? Object.keys(effectiveHooks)
-    : Object.keys(sharedHooks);
+    : [
+        ...Object.keys(sharedHooks),
+        ...(toolToCanonicalEventNames === undefined
+          ? []
+          : Object.keys(effectiveHooks).filter((eventName) =>
+              isUnsupportedCanonicalOverrideEvent({
+                eventName,
+                supportedEvents,
+                toolToCanonicalEventNames,
+              }),
+            )),
+      ];
   return [...new Set(eventNames)].filter((e) => !supportedEvents.has(e));
 }
 
@@ -384,6 +405,11 @@ function unsupportedMatcherEventNames({
  * (`PERMISSION_OVERRIDE_KEY_ALIASES`) features for the files they share.
  */
 export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
+  // A Claude Code plugin's hooks are Claude Code hooks, so it reads the
+  // `claudecode` block; likewise for an Antigravity plugin, whose adapter
+  // builds on the IDE's.
+  "claudecode-plugin": "claudecode",
+  "antigravity-plugin": "antigravity-ide",
   // Auggie plugin components are written in the `augmentcode` format, so the
   // packaging target reads the `augmentcode` block like its other features do.
   "augmentcode-plugin": "augmentcode",
@@ -409,15 +435,10 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
 };
 
 /**
- * Targets whose own-name hooks block is read by nothing because they read
- * another target's block (see {@link HOOKS_OVERRIDE_KEY_ALIASES}), and that
- * warn about it here. The Kiro targets warn about theirs in their adapter.
- */
-const WARN_IGNORED_ALIAS_SOURCE_TARGETS: ReadonlySet<ToolTarget> = new Set<ToolTarget>(["qodercn"]);
-
-/**
  * Warn about a hooks block authored under an alias SOURCE name (e.g.
- * `qodercn` instead of `qoder`) instead of silently ignoring it.
+ * `qodercn` instead of `qoder`, see {@link HOOKS_OVERRIDE_KEY_ALIASES}), which
+ * nothing reads, instead of silently ignoring it. The Kiro targets warn about
+ * theirs in their adapter.
  */
 function warnIgnoredAliasSourceBlock({
   config,
@@ -431,7 +452,7 @@ function warnIgnoredAliasSourceBlock({
   const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[toolTarget];
   if (
     overrideKey === undefined ||
-    !WARN_IGNORED_ALIAS_SOURCE_TARGETS.has(toolTarget) ||
+    overrideKey === KIRO_HOOKS_OVERRIDE_KEY ||
     !isRecord(config[toolTarget])
   ) {
     return;
@@ -469,9 +490,10 @@ function overrideHooksOf({
  * The hooks that reach the target's file, for the warnings about what in them
  * the target cannot express. An event the target skips altogether is left out:
  * it is already reported as skipped and produces no output, so warning about
- * its hooks again would repeat or contradict that message. Without
- * `dropsUnknownOverrideEvents` only the shared block's events are skipped, so
- * an override key of the same name is still emitted and still checked.
+ * its hooks again would repeat or contradict that message. An adapter that is
+ * not built on the shared converter and does not declare
+ * `dropsUnknownOverrideEvents` skips only the shared block's events, so an
+ * override key of the same name is still emitted and still checked.
  *
  * `effective` holds every emitted event with the definitions written for it
  * (an override key replaces the shared one). `canonical` holds only the
@@ -492,7 +514,10 @@ function emittedHooksOf(params: {
   );
   const isOverridden = (event: string): boolean => Object.hasOwn(overrideHooks, event);
   const isEmitted = (event: string): boolean =>
-    !skippedEvents.has(event) || (!factory.dropsUnknownOverrideEvents && isOverridden(event));
+    !skippedEvents.has(event) ||
+    (!factory.dropsUnknownOverrideEvents &&
+      factory.toolToCanonicalEventNames === undefined &&
+      isOverridden(event));
   return {
     effective: Object.fromEntries(
       Object.entries(effectiveHooks)
@@ -564,6 +589,7 @@ function converterCapabilities(
   | "supportsPerHookWhen"
   | "supportsCommandRegex"
   | "toolToCanonicalEventNames"
+  | "normalizeOverrideHooks"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -587,9 +613,12 @@ function converterCapabilities(
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
-    // `canonicalToToolHooks` writes every override key under its own name,
-    // with its matcher.
+    // `canonicalToToolHooks` reads a native name of a supported event as its
+    // canonical event, and writes any other native override key under its own
+    // name, with its matcher.
     toolToCanonicalEventNames: config.toolToCanonicalEventNames,
+    normalizeOverrideHooks: (overrideHooks) =>
+      canonicalizeOverrideEventNames({ overrideHooks, converterConfig: config }),
   };
 }
 
@@ -699,9 +728,6 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(ANTIGRAVITY_CONVERTER_CONFIG),
       supportsMatcher: true,
-      // The adapter only emits its own native events; unknown override-block
-      // keys are dropped, so report them.
-      dropsUnknownOverrideEvents: true,
       unsupportedEventNotes: {
         beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
       },
@@ -745,9 +771,6 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(ClaudecodePluginHooks.getConverterConfig()),
       supportsMatcher: true,
-      // The adapter only emits its own native events; unknown override-block
-      // keys are dropped, so report them.
-      dropsUnknownOverrideEvents: true,
     },
   ],
   [
@@ -1370,6 +1393,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       supportsPerHookEnabled: true,
       supportsPerHookConfirm: true,
+      supportsPerHookSessionTypes: true,
       // Triggers with no canonical event (PostFileSave, PreTaskExec, …)
       // supplied via the shared `kiro` override block are emitted verbatim.
     },
@@ -1394,6 +1418,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       supportsPerHookEnabled: true,
       supportsPerHookConfirm: true,
+      supportsPerHookSessionTypes: true,
       // IDE-only triggers (PostFileSave, PreTaskExec, …) supplied via the
       // shared `kiro` override block are emitted verbatim.
     },
@@ -1843,6 +1868,7 @@ function targetsSupporting(
   capability:
     | "supportsPerHookEnabled"
     | "supportsPerHookConfirm"
+    | "supportsPerHookSessionTypes"
     | "supportsPerHookIf"
     | "supportsPerHookWhen"
     | "supportsCommandRegex",
@@ -2303,6 +2329,21 @@ export class HooksProcessor extends FeatureProcessor {
       if (eventsWithConfirmHooks.length > 0) {
         this.logger.warn(
           `Emitting hook(s) without their "confirm" prompt for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookConfirm")} hooks formats support it): ${eventsWithConfirmHooks.join(", ")}`,
+        );
+      }
+    }
+
+    // The Kiro `sessionTypes` select the sessions a session hook runs in; any
+    // other target runs it in its own sessions, a subagent-only hook included.
+    // The deprecated `kiro` adapter skips or reports such hooks itself.
+    if (!factory.supportsPerHookSessionTypes && this.toolTarget !== "kiro") {
+      const eventsWithSessionTypes = emittedEventsWithHook({
+        canonicalHooks,
+        predicate: (def) => def.sessionTypes !== undefined,
+      });
+      if (eventsWithSessionTypes.length > 0) {
+        this.logger.warn(
+          `Emitting hook(s) without their "sessionTypes" for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookSessionTypes")} hooks formats support them): ${eventsWithSessionTypes.join(", ")}`,
         );
       }
     }

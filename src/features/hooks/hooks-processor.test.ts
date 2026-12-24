@@ -93,6 +93,7 @@ import {
   QODER_TO_CANONICAL_EVENT_NAMES,
   TRAE_TO_CANONICAL_EVENT_NAMES,
   ZCODE_TO_CANONICAL_EVENT_NAMES,
+  HOOK_EVENTS,
 } from "../../types/hooks.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE } from "./antigravity-plugin-hooks.js";
@@ -513,11 +514,11 @@ describe("HooksProcessor", () => {
     );
 
     it.each([
-      { toolTarget: "qoder", nativeEvent: "UserPromptSubmit" },
-      { toolTarget: "codebuddy", nativeEvent: "Stop" },
+      { toolTarget: "qoder", nativeEvent: "UserPromptSubmit", event: "beforeSubmitPrompt" },
+      { toolTarget: "codebuddy", nativeEvent: "Stop", event: "stop" },
     ] as const)(
       "should still report a matcher on a matcher-less event written under its native name ($toolTarget)",
-      async ({ toolTarget, nativeEvent }) => {
+      async ({ toolTarget, nativeEvent, event }) => {
         const rulesyncHooks = new RulesyncHooks({
           outputRoot: testDir,
           relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
@@ -536,7 +537,7 @@ describe("HooksProcessor", () => {
         await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
 
         expect(logger.warn).toHaveBeenCalledWith(
-          `Skipped matcher hook(s) for ${toolTarget} (not supported): ${nativeEvent}`,
+          `Skipped matcher hook(s) for ${toolTarget} (not supported): ${event}`,
         );
       },
     );
@@ -567,6 +568,33 @@ describe("HooksProcessor", () => {
       expect(JSON.parse(file?.getFileContent() ?? "{}").hooks.FutureEvent).toEqual([
         { matcher: "x", hooks: [{ type: "command", command: "future.sh" }] },
       ]);
+    });
+
+    it("should replace the shared event with an override written under its native name", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { preToolUse: [{ command: "shared.sh", enabled: false }] },
+          grokbuild: { hooks: { PreToolUse: [{ command: "grok.sh", failClosed: true }] } },
+        }),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "grokbuild",
+      });
+      const [file] = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(JSON.parse(file?.getFileContent() ?? "{}").hooks).toEqual({
+        PreToolUse: [{ hooks: [{ type: "command", command: "grok.sh", failClosed: true }] }],
+      });
+      // The replaced shared hook is not written, so nothing is said about its `enabled`.
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("should skip queryEnd with the usual warning for targets other than Qoder", async () => {
@@ -651,10 +679,22 @@ describe("HooksProcessor", () => {
     // drops it; the generic "not supported" warning must fire exactly when the
     // key is dropped without the adapter reporting the drop itself. This pins
     // `dropsUnknownOverrideEvents` to what each adapter really does.
-    it.each([...toolHooksFactories])(
-      "should warn about an unknown override-block event for %s only when it is dropped",
-      async (toolTarget, factory) => {
-        const nativeEvent = "zzzNativeEvent";
+    // The same goes for a canonical name of an event the target does not have,
+    // which the targets on the shared converter drop.
+    it.each(
+      [...toolHooksFactories].flatMap(([toolTarget, factory]) => {
+        const canonical = HOOK_EVENTS.find(
+          (event) =>
+            !factory.supportedEvents.includes(event) &&
+            !Object.hasOwn(factory.overrideOptIn?.events ?? {}, event),
+        );
+        return ["zzzNativeEvent", ...(canonical === undefined ? [] : [canonical])].map(
+          (nativeEvent) => ({ toolTarget, factory, nativeEvent }),
+        );
+      }),
+    )(
+      "should warn about an unknown $nativeEvent override-block event for $toolTarget only when it is dropped",
+      async ({ toolTarget, factory, nativeEvent }) => {
         const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
         const config = {
           version: 1,
@@ -693,6 +733,84 @@ describe("HooksProcessor", () => {
         }
       },
     );
+
+    describe("native event names in the override block", () => {
+      const convert = async ({
+        toolTarget,
+        config,
+      }: {
+        toolTarget: string;
+        config: Record<string, unknown>;
+      }) => {
+        const factory = toolHooksFactories.get(toolTarget as never)!;
+        const runLogger = createMockLogger();
+        const processor = new HooksProcessor({
+          logger: runLogger,
+          outputRoot: testDir,
+          toolTarget: toolTarget as never,
+          global: !factory.meta.supportsProject,
+        });
+        const files = await processor.convertRulesyncFilesToToolFiles([
+          new RulesyncHooks({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({ version: 1, hooks: {}, ...config }),
+            validate: false,
+          }),
+        ]);
+        return {
+          contents: files.map((file) => file.getFileContent()),
+          warnings: runLogger.warn.mock.calls.map(([message]) => String(message)),
+        };
+      };
+      const mappedTargets = [...toolHooksFactories].flatMap(([toolTarget, factory]) =>
+        factory.toolToCanonicalEventNames === undefined
+          ? []
+          : [{ toolTarget, nativeNames: factory.toolToCanonicalEventNames }],
+      );
+
+      it.each(mappedTargets)(
+        "should be written like the canonical name for $toolTarget",
+        async ({ toolTarget, nativeNames }) => {
+          const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
+          const supported = toolHooksFactories.get(toolTarget)!.supportedEvents;
+          const pairs = Object.entries(nativeNames).filter(([, canonical]) =>
+            (supported as readonly string[]).includes(canonical),
+          );
+          expect(pairs.length).toBeGreaterThan(0);
+          for (const [native, canonical] of pairs) {
+            const run = (event: string) =>
+              convert({
+                toolTarget,
+                config: { [overrideKey]: { hooks: { [event]: [{ command: "guard.sh" }] } } },
+              });
+            const viaNative = await run(native);
+            expect(viaNative.contents.some((content) => content.includes("guard.sh"))).toBe(true);
+            // A second native name of an event keeps its own spelling in the file.
+            const viaCanonical = await run(canonical);
+            if (viaCanonical.contents.some((content) => content.includes(`"${native}"`))) {
+              expect(viaNative.contents).toEqual(viaCanonical.contents);
+            }
+          }
+        },
+      );
+
+      // Nothing reads the block of a target that shares another target's one.
+      it.each(mappedTargets.filter(({ toolTarget }) => toolTarget in HOOKS_OVERRIDE_KEY_ALIASES))(
+        "should be reported in the unread block of $toolTarget",
+        async ({ toolTarget, nativeNames }) => {
+          for (const event of Object.entries(nativeNames)[0] ?? []) {
+            const { contents, warnings } = await convert({
+              toolTarget,
+              config: { [toolTarget]: { hooks: { [event]: [{ command: "guard.sh" }] } } },
+            });
+            expect(contents.some((content) => content.includes("guard.sh"))).toBe(false);
+            expect(warnings).toEqual([expect.stringContaining(`The "${toolTarget}.hooks" block`)]);
+          }
+        },
+      );
+    });
 
     it("should log warning when prompt-type hooks exist and target does not support them", async () => {
       const config = {
@@ -1083,6 +1201,30 @@ describe("HooksProcessor", () => {
       const droid = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "factorydroid" });
       await droid.convertRulesyncFilesToToolFiles([rulesyncHooks]);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"commandRegex"'));
+    });
+
+    it("should warn that sessionTypes are dropped outside kiro-cli / kiro-ide", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { sessionStart: [{ command: "start.sh", sessionTypes: ["subagent"] }] },
+        }),
+        validate: false,
+      });
+
+      const claude = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await claude.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Emitting hook(s) without their "sessionTypes" for claudecode (only the kiro-cli / kiro-ide hooks formats support them): sessionStart',
+      );
+
+      logger.warn.mockClear();
+      const kiro = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "kiro-cli" });
+      await kiro.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("should warn that a disabled hook is emitted as active outside kiro-ide", async () => {
@@ -2088,7 +2230,6 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        dropsUnknownOverrideEvents: true,
         toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
         unsupportedEventNotes: { beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE },
       },
@@ -2121,7 +2262,6 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "mcp_tool", "agent"],
         supportsMatcher: true,
         supportsPerHookIf: true,
-        dropsUnknownOverrideEvents: true,
         toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
@@ -2461,6 +2601,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookEnabled: true,
         supportsPerHookConfirm: true,
+        supportsPerHookSessionTypes: true,
       },
     ],
     [
@@ -2472,6 +2613,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookEnabled: true,
         supportsPerHookConfirm: true,
+        supportsPerHookSessionTypes: true,
       },
     ],
     [
@@ -2825,6 +2967,12 @@ describe("toolHooksFactories capability table", () => {
 
   it.each([...expected.entries()])("pins the capabilities of %s", (target, capabilities) => {
     const { class: _class, ...actual } = toolHooksFactories.get(target as never)!;
-    expect(actual).toStrictEqual(capabilities);
+    expect(actual).toStrictEqual({
+      ...capabilities,
+      // Every target on the shared converter reads native override keys as canonical ones.
+      ...(Object.hasOwn(capabilities as object, "toolToCanonicalEventNames") && {
+        normalizeOverrideHooks: expect.any(Function),
+      }),
+    });
   });
 });

@@ -74,8 +74,8 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // dedicated .trae/hooks.json in both scopes.
   trae: { sessionStart: "SessionStart", stop: "Stop" },
   // CodeBuddy Code stores Claude-style PascalCase events under the `hooks`
-  // key of .codebuddy/settings.json in both scopes; dot-relative commands are
-  // anchored with $CODEBUDDY_PROJECT_DIR.
+  // key of .codebuddy/settings.json in both scopes; commands are written
+  // verbatim.
   codebuddy: { sessionStart: "SessionStart", stop: "Stop" },
   // fx reads Claude-style PascalCase events from the `hooks` key of
   // .fx/hooks.json in both scopes; dot-relative commands are anchored with

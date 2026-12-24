@@ -16,6 +16,7 @@ import { formatParseErrorSafely } from "../../utils/parse-error.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
+import { relativizeContentFile } from "./rovodev-content-file.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -212,7 +213,8 @@ export class RovodevCommand extends ToolCommand {
    * their name (in which case the generated entry wins with a warning); any
    * other top-level key is preserved. If an existing manifest cannot be
    * parsed, is not a YAML mapping, or has a non-list `prompts` key, it is left
-   * unchanged with a warning.
+   * unchanged with a warning, and its write counts as refused, so `--check`
+   * does not call it up to date.
    */
   static async getAuxiliaryFiles({
     toolCommands,
@@ -251,7 +253,16 @@ export class RovodevCommand extends ToolCommand {
       logger,
     });
     if (existing === null) {
-      return [];
+      return [
+        new RovodevPromptsManifest({
+          outputRoot,
+          relativeDirPath: manifestDirPath,
+          relativeFilePath: ROVODEV_PROMPTS_FILE_NAME,
+          fileContent: existingContent ?? "",
+          global,
+          writeRefusal: "the prompts generated in this run are not indexed in it.",
+        }),
+      ];
     }
 
     const generatedPrompts = rovodevCommands
@@ -264,7 +275,17 @@ export class RovodevCommand extends ToolCommand {
 
     const prompts = Array.isArray(existing.prompts)
       ? reconcilePromptsEntries({
-          existingPrompts: existing.prompts,
+          existingPrompts: await Promise.all(
+            existing.prompts.map((entry) =>
+              relativizeContentFile({
+                entry,
+                manifestDir: join(outputRoot, manifestDirPath),
+                generatedContentFiles: new Set(
+                  generatedPrompts.map((prompt) => prompt.content_file),
+                ),
+              }),
+            ),
+          ),
           generatedPrompts,
           displayName: this.displayName,
           manifestLabel,
@@ -379,7 +400,7 @@ function reconcilePromptsEntries({
   const generatedContentFiles = new Set(generatedPrompts.map((prompt) => prompt.content_file));
   const preserved: unknown[] = [];
   const droppedLabels = new Set<string>();
-  const replacedExternalLabels = new Set<string>();
+  const replacedLabels = new Set<string>();
 
   for (const entry of existingPrompts) {
     if (isRecord(entry) && isInsidePromptsDir(entry.content_file)) {
@@ -391,23 +412,31 @@ function reconcilePromptsEntries({
         (typeof entry.name === "string" && generatedNames.has(entry.name));
       if (!matchesGenerated) {
         droppedLabels.add(formatDroppedPromptLabel(entry));
+      } else if (
+        !generatedPrompts.some(
+          (prompt) => prompt.name === entry.name && prompt.content_file === normalizedContentFile,
+        )
+      ) {
+        // Rulesync writes both together, so an entry that shares only one of
+        // them was written or renamed by hand.
+        replacedLabels.add(formatDroppedPromptLabel(entry));
       }
       continue;
     }
 
     if (isRecord(entry) && typeof entry.name === "string" && generatedNames.has(entry.name)) {
-      replacedExternalLabels.add(quoteValueForWarning(entry.name));
+      replacedLabels.add(quoteValueForWarning(entry.name));
       continue;
     }
 
     preserved.push(entry);
   }
 
-  if (replacedExternalLabels.size > 0) {
-    const noun = replacedExternalLabels.size === 1 ? "entry" : "entries";
+  if (replacedLabels.size > 0) {
+    const noun = replacedLabels.size === 1 ? "entry" : "entries";
     warnWithFallback(
       logger,
-      `${displayName}: replacing hand-written ${manifestLabel} ${noun} with generated command(s) of the same name: ${[...replacedExternalLabels].join(", ")}.`,
+      `${displayName}: replacing hand-written ${manifestLabel} ${noun} with generated command(s) of the same name or content_file: ${[...replacedLabels].join(", ")}.`,
     );
   }
 
@@ -469,6 +498,17 @@ async function lookupPromptDescription({
  * discovered) alongside the per-prompt content files it references.
  */
 class RovodevPromptsManifest extends ToolFile {
+  private readonly writeRefusal: string | undefined;
+
+  constructor({ writeRefusal, ...params }: AiFileParams & { writeRefusal?: string }) {
+    super(params);
+    this.writeRefusal = writeRefusal;
+  }
+
+  override describeWriteRefusal(): string | undefined {
+    return this.writeRefusal;
+  }
+
   override isDeletable(): boolean {
     return false;
   }

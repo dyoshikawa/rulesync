@@ -20,14 +20,13 @@ const SHORT_ESCAPES = new Map([
 ]);
 
 function escapeText(text: string): string {
-  return text.replace(/[\\"\p{Cc}]/gu, (char) => {
-    const short = SHORT_ESCAPES.get(char);
-    if (short !== undefined) {
-      return short;
-    }
-    // Only the C0 range is escaped; DEL and the C1 range stay literal.
-    return char < " " ? `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}` : char;
-  });
+  // DEL, the C1 range and the line and paragraph separators may stay literal in
+  // TOON, but some readers end a line at NEL, U+2028 or U+2029 and would see
+  // rows that are not there.
+  return text.replace(
+    /[\\"\p{Cc}\u2028\u2029]/gu,
+    (char) => SHORT_ESCAPES.get(char) ?? `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 function encodeText(text: string): string {

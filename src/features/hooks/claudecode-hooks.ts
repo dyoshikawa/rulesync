@@ -125,7 +125,10 @@ const CLAUDE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // Claude Code v2.1.295+ spells the canonical `failClosed` as
   // `onFailure: "block"` on `command` and `http` hooks (and on `mcp_tool`
   // hooks since v2.1.328), making a hook that cannot start, errors, times out
-  // or returns invalid output act like exit code 2. `"continue"` is the default, so `false` is omitted. The field has
+  // or returns invalid output act like exit code 2. An explicit `false` is
+  // written as `"continue"`, because a hook without the field can block too: an
+  // `mcp_tool` hook that lost its server (v2.1.353), and a shell-form command
+  // hook on Windows without Git Bash. The field has
   // no effect on Stop, SubagentStop, TaskCompleted and TeammateIdle hooks, so
   // a `true` there is dropped with a warning; the same goes for background
   // command hooks that set `async` or `asyncRewake`.
@@ -136,6 +139,7 @@ const CLAUDE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
       tool: "onFailure",
       trueValue: "block",
       falseValue: "continue",
+      writesFalseValue: true,
       hookTypes: new Set(["command", "http", "mcp_tool"]),
       ignoredEvents: CLAUDE_ON_FAILURE_IGNORED_EVENTS,
       ignoredWhenFlags: ["async", "asyncRewake"],

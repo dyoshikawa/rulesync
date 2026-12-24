@@ -1,4 +1,5 @@
 import { listDocuments, readDocument, searchDocuments } from "../../lib/docs.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import type { Logger } from "../../utils/logger.js";
 
 export type DocsOptions = {
@@ -58,7 +59,7 @@ export async function docsCommand(
     const matches = searchDocuments(options.search);
     if (matches.length === 0) {
       throw new Error(
-        `No documents match '${options.search.trim()}'. Run 'rulesync docs' to list documents.`,
+        `No documents match '${stripControlCharacters(options.search).trim()}'. Run 'rulesync docs' to list documents.`,
       );
     }
     for (const match of matches) {
