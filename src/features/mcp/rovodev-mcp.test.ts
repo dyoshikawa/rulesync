@@ -1570,7 +1570,9 @@ describe("RovodevMcp", () => {
       });
       expect(auxiliary[0]!.getFileContent()).not.toContain("- managed");
       expect(
-        logger.warn.mock.calls.some(([message]) => String(message).includes("re-enabling managed")),
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes('re-enabling "managed"'),
+        ),
       ).toBe(true);
     });
 
