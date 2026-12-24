@@ -393,7 +393,8 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
  *
  * The objects are loose: the CLI adds sandbox keys every few releases, and a
  * strict object would fail the whole permissions file, for every target, on
- * one of them. The generator does not write an unknown key and warns about it.
+ * one of them. An unknown key fails the Copilot CLI target only (see
+ * `CopilotcliPermissions.describeSourceError`).
  * `credentials` entries and `proxy` stay strict, since they name secrets.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference

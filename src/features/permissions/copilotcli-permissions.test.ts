@@ -664,66 +664,60 @@ describe("CopilotcliPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"copilotcli.sandbox"'));
     });
 
-    it("skips unknown sandbox keys at any depth with one warning and writes the others", async () => {
-      const logger = createMockLogger();
-
-      const permissions = await generate({
-        logger,
-        copilotcli: {
-          sandbox: {
-            enabled: true,
-            computerUseBypass: true,
-            userPolicy: {
-              filesystem: { deniedPath: [".env"], deniedPaths: ["secrets/"] },
-              newSection: { on: true },
-            },
-          },
-        },
+    it.each([
+      ["a new top-level key", { computerUseBypass: true }, "copilotcli.sandbox.computerUseBypass"],
+      [
+        "a misspelled restriction",
+        { userPolicy: { filesystem: { deniedPath: ["~/.ssh"] } } },
+        "copilotcli.sandbox.userPolicy.filesystem.deniedPath",
+      ],
+      [
+        "a new section",
+        { userPolicy: { other: { on: 1 } } },
+        "copilotcli.sandbox.userPolicy.other",
+      ],
+    ])("names %s as something it cannot generate", (_label, sandbox, path) => {
+      const problem = CopilotcliPermissions.describeSourceError({
+        config: { permission: {}, copilotcli: { sandbox: { enabled: true, ...sandbox } } },
       });
 
-      expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({
-        enabled: true,
-        userPolicy: { filesystem: { deniedPaths: ["secrets/"] } },
-      });
-      expect(logger.warn).toHaveBeenCalledTimes(1);
-      const message = String(logger.warn.mock.calls[0]?.[0]);
-      expect(message).toContain(
-        '"sandbox.computerUseBypass", "sandbox.userPolicy.filesystem.deniedPath", "sandbox.userPolicy.newSection" are not known',
-      );
-      expect(message).toContain("NOT written");
-      expect(message).toContain("nothing enforces them");
+      expect(problem).toContain(`does not know "${path}"`);
+      expect(problem).toContain("by hand");
     });
 
-    it("adds no sandbox block when only unknown keys are authored", async () => {
-      const logger = createMockLogger();
+    it.each(["failIfUnavailable", "learningMode"])(
+      "names %s as administrator-only, without advice to set it by hand",
+      (key) => {
+        const problem = CopilotcliPermissions.describeSourceError({
+          config: { permission: {}, copilotcli: { sandbox: { [key]: true } } },
+        });
 
-      const permissions = await generate({ logger, copilotcli: { sandbox: { enable: true } } });
+        expect(problem).toContain(`"copilotcli.sandbox.${key}" is administrator-only`);
+        expect(problem).not.toContain("by hand");
+      },
+    );
 
-      expect(JSON.parse(permissions.getFileContent())).not.toHaveProperty("sandbox");
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"sandbox.enable" is not'));
+    it("finds nothing wrong with a sandbox of known keys, or with none", () => {
+      const sandbox = {
+        enabled: true,
+        credentials: { envVars: { NPM_TOKEN: { injectHosts: ["registry.npmjs.org"] } } },
+        userPolicy: { network: { proxy: { url: "http://proxy.example:8080" } } },
+      };
+      for (const copilotcli of [undefined, {}, { sandbox: {} }, { sandbox }]) {
+        const config = { permission: {}, copilotcli };
+        expect(CopilotcliPermissions.describeSourceError({ config })).toBeUndefined();
+      }
     });
 
-    it("keeps an unknown sandbox key set by hand, quietly when it holds the authored value", async () => {
-      await writeSettings({
-        testDir,
-        relativeDirPath: GLOBAL_DIR,
-        settings: { sandbox: { enabled: true, futureKey: { strict: true } } },
-      });
-      const same = createMockLogger();
-      const other = createMockLogger();
+    it("refuses to import over a sandbox key it does not know", async () => {
+      const file = await CopilotcliPermissions.fromFile({ outputRoot: testDir, global: true });
 
-      const permissions = await generate({
-        logger: same,
-        copilotcli: { sandbox: { futureKey: { strict: true } } },
-      });
-      await generate({ logger: other, copilotcli: { sandbox: { futureKey: { strict: false } } } });
-
-      expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({
-        enabled: true,
-        futureKey: { strict: true },
-      });
-      expect(same.warn).not.toHaveBeenCalled();
-      expect(other.warn).toHaveBeenCalledWith(expect.stringContaining('"sandbox.futureKey"'));
+      expect(() =>
+        file.getOverrideValuesNotRead({ existingBlock: { sandbox: { deniedPath: [".env"] } } }),
+      ).toThrow('"copilotcli.sandbox.deniedPath"');
+      expect(
+        file.getOverrideValuesNotRead({ existingBlock: { sandbox: { enabled: true } } }),
+      ).toEqual({});
     });
 
     it("still rejects a known sandbox key of the wrong type and an unknown proxy key", () => {

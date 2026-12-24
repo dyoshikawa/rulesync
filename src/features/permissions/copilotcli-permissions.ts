@@ -390,35 +390,44 @@ function findUnknownSandboxPaths(
   });
 }
 
+/** `sandbox` keys only an administrator can set, and where Copilot CLI reads them. */
+const ADMINISTRATOR_ONLY_SANDBOX_KEYS: Readonly<Record<string, string>> = {
+  failIfUnavailable: "enterprise managed settings",
+  learningMode: "native MDM settings (Windows)",
+};
+
 /**
- * An unknown `copilotcli.sandbox` key is not written: whether it is a new CLI
- * key or a misspelled one, its effect is unknown. The author may have meant it
- * as a restriction, so the warning says that nothing enforces it. A value the
- * file already holds is in effect and stays, so it is not reported.
+ * Why a `copilotcli.sandbox` with a key Rulesync does not know cannot be
+ * generated, or `undefined` when every key is known. Whether the key is new or
+ * misspelled, it may have been meant as a restriction. Writing the rest without
+ * it would leave the sandbox looser than authored, so the target fails.
  */
-function warnOnUnknownSandboxKeys({
-  sandbox,
-  existing,
-  relativeFilePath,
-  logger,
-}: {
-  sandbox: CopilotcliSandbox;
-  existing: Record<string, unknown>;
-  relativeFilePath: string;
-  logger?: Logger;
-}): void {
-  const skipped = findUnknownSandboxPaths(sandbox).filter(
-    (path) =>
-      !isDeepStrictEqual(
-        readSandboxPath({ sandbox: existing, path }),
-        readSandboxPath({ sandbox, path }),
-      ),
-  );
-  if (skipped.length === 0) return;
-  const one = skipped.length === 1;
-  logger?.warn(
-    `Copilot CLI permissions: ${skipped.map((path) => JSON.stringify(["sandbox", ...path].join("."))).join(", ")} ${one ? "is" : "are"} not known to this Rulesync version, so ${one ? "it was" : "they were"} NOT written to ${relativeFilePath}. If ${one ? "it restricts" : "they restrict"} the sandbox, nothing enforces ${one ? "it" : "them"}. Check the spelling, or set ${one ? "it" : "them"} in ${relativeFilePath} by hand, where Rulesync keeps ${one ? "it" : "them"}.`,
-  );
+function describeUnknownSandboxKeys(
+  sandbox: Record<string, unknown> | undefined,
+): string | undefined {
+  if (sandbox === undefined) return undefined;
+  const administratorOnly: string[] = [];
+  const unknown: string[] = [];
+  for (const path of findUnknownSandboxPaths(sandbox)) {
+    const label = JSON.stringify(["copilotcli", SANDBOX_KEY, ...path].join("."));
+    const [key = ""] = path;
+    if (path.length === 1 && Object.hasOwn(ADMINISTRATOR_ONLY_SANDBOX_KEYS, key)) {
+      administratorOnly.push(
+        `${label} is administrator-only: Copilot CLI reads it from ${ADMINISTRATOR_ONLY_SANDBOX_KEYS[key]}, so remove it.`,
+      );
+    } else {
+      unknown.push(label);
+    }
+  }
+  const messages = [
+    ...administratorOnly,
+    ...(unknown.length > 0
+      ? [
+          `This Rulesync version does not know ${unknown.join(", ")}. Fix the spelling, or remove the key here and set it in ~/.copilot/settings.json by hand, where Rulesync keeps it.`,
+        ]
+      : []),
+  ];
+  return messages.length > 0 ? messages.join(" ") : undefined;
 }
 
 /**
@@ -626,7 +635,6 @@ function buildSandboxPatch({
   }
   const existingSandboxValue = existingSettings()[SANDBOX_KEY];
   const existingSandbox = isPlainObject(existingSandboxValue) ? existingSandboxValue : {};
-  warnOnUnknownSandboxKeys({ sandbox, existing: existingSandbox, relativeFilePath, logger });
   const { merged: mergedSandbox, droppedProxyCredentials } = mergeSandbox({
     existing: existingSandbox,
     authored: sandbox,
@@ -675,8 +683,6 @@ function buildSandboxPatch({
     logger,
   });
   warnOnWildcardInjectHosts({ envVars, relativeFilePath, logger });
-  // Nothing but unknown keys was authored: do not add an empty block.
-  if (existingSandboxValue === undefined && Object.keys(mergedSandbox).length === 0) return {};
   return { [SANDBOX_KEY]: mergedSandbox };
 }
 
@@ -783,6 +789,28 @@ export class CopilotcliPermissions extends ToolPermissions {
           relativeDirPath: COPILOTCLI_PROJECT_SETTINGS_DIR_PATH,
           relativeFilePath: COPILOTCLI_SETTINGS_FILE_NAME,
         };
+  }
+
+  static describeSourceError({ config }: { config: PermissionsConfig }): string | undefined {
+    return describeUnknownSandboxKeys(config.copilotcli?.sandbox);
+  }
+
+  /**
+   * An import rebuilds the `copilotcli` block from the settings file, which
+   * cannot hold a key generate refuses. Dropping that key here would hide the
+   * error, so the import fails until it is fixed.
+   */
+  override getOverrideValuesNotRead({
+    existingBlock,
+  }: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    const { sandbox } = existingBlock;
+    const problem = describeUnknownSandboxKeys(isPlainObject(sandbox) ? sandbox : undefined);
+    if (problem !== undefined) {
+      throw new Error(`Cannot merge the imported Copilot CLI permissions. ${problem}`);
+    }
+    return {};
   }
 
   static async fromFile({

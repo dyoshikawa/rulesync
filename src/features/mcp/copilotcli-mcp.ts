@@ -597,6 +597,8 @@ export function dropOidcImportedFromOtherTools({
  * (see `COPILOTCLI_ONLY_FIELDS`), so they do not reach other tools. A value of
  * the wrong type keeps its Copilot CLI spelling, which `getMcpServers()` strips
  * as well, so it reaches no other tool either; the next generate reports it.
+ * The exception is a malformed `auth.redirectPath`: it stays in `auth`, a key
+ * Rulesync passes through to every target as authored.
  */
 function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string, unknown> {
   const { oauthClientId, oauthScopes, auth, oauth: legacyOauth, ...rest } = server;
