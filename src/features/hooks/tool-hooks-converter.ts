@@ -105,7 +105,7 @@ export type ToolHooksConverterConfig = {
    * Per-hook boolean fields a tool spells as a keyword rather than a boolean
    * (Goose's `on_failure: "block"` for the canonical `failClosed`). `true` is
    * emitted as `trueValue`; `false` and an absent field emit nothing, because
-   * the tool's default is the `false` behavior. On import `trueValue` reads
+   * the tool's default is the `false` behavior (unless `writesFalseValue`). On import `trueValue` reads
    * back as `true`, `falseValue` (when given) as `false`, and any other value
    * is dropped with a warning. `events` lists the canonical events the tool
    * honours the field on: a `true` authored on another event is dropped with a
@@ -116,6 +116,11 @@ export type ToolHooksConverterConfig = {
     readonly tool: string;
     readonly trueValue: string;
     readonly falseValue?: string;
+    /**
+     * Emit `falseValue` for an explicit `false`, for a tool whose default is
+     * not always the `false` behavior.
+     */
+    readonly writesFalseValue?: boolean;
     /** Emit only on `command` hooks, for a field the tool documents there only. */
     readonly commandOnly?: boolean;
     /**
@@ -1595,7 +1600,8 @@ function isKeywordFieldApplicable({
 
 /**
  * Emit the keyword passthrough fields: a canonical `true` becomes the tool's
- * keyword, while `false` is omitted as the tool's own default. A `true` the
+ * keyword, while `false` is omitted as the tool's own default (unless the spec
+ * sets `writesFalseValue`). A `true` the
  * tool would not honour on this hook is warned about, like the other kinds;
  * a `false` there is dropped silently, since omitting it changes nothing.
  */
@@ -1615,7 +1621,13 @@ export function emitKeywordFields({
   const emitted: Record<string, string> = {};
   for (const spec of fields) {
     const value = def[spec.canonical];
-    if (value !== true) {
+    const keyword =
+      value === false && spec.writesFalseValue === true
+        ? spec.falseValue
+        : value === true
+          ? spec.trueValue
+          : undefined;
+    if (keyword === undefined) {
       continue;
     }
     if (
@@ -1625,10 +1637,10 @@ export function emitKeywordFields({
         eventName,
         flags: def,
         direction: "generated",
-        warn,
+        warn: value === true ? warn : undefined,
       })
     ) {
-      emitted[spec.tool] = spec.trueValue;
+      emitted[spec.tool] = keyword;
     }
   }
   return emitted;
