@@ -740,8 +740,14 @@ export async function writeFileContent(filepath: string, content: string): Promi
  *
  * The replaced file keeps its owner and group, which a rename alone would hand
  * to the user running the process (`sudo`). A file root creates goes to the
- * owner of its directory. Where the owner cannot be kept, a warning says so. A
- * hard link to the old file keeps the old content.
+ * owner of its directory. Where the owner cannot be kept, a warning says so, and
+ * a group that cannot be kept takes its permissions with it. A hard link to the
+ * old file keeps the old content.
+ *
+ * Whoever owns the directory can swap it for a link to another one while root
+ * writes. A swap found right after the temp file was opened stops the write;
+ * one that happens after that, or is undone by then, is not noticed. Node.js
+ * has no call that opens a file relative to an open directory.
  *
  * With `options.removeStaleTempFiles`, the temp files that killed runs left
  * beside the file are removed first. Pass it only when nothing else can be
@@ -755,13 +761,20 @@ export async function writeFileContent(filepath: string, content: string): Promi
 export async function writeFileContentAtomic(
   filepath: string,
   content: string,
-  options?: { beforeRename?: () => void; removeStaleTempFiles?: boolean; logger?: Logger },
+  options?: {
+    beforeRename?: () => void;
+    removeStaleTempFiles?: boolean;
+    /** The mode of a file that does not exist yet; without it, the umask decides. */
+    newFileMode?: number;
+    logger?: Logger;
+  },
 ): Promise<void> {
   const { targetPath, existing } = await resolveAtomicTarget(filepath);
   const existingMode = existing && existing.mode & 0o777;
   const dir = dirname(targetPath);
   await ensureDir(dir);
-  const owner = existing ?? (process.getuid?.() === 0 ? await stat(dir) : undefined);
+  const directory = await stat(dir);
+  const owner = existing ?? (process.getuid?.() === 0 ? directory : undefined);
   const tmpPrefix = `.${basename(targetPath)}.rulesync-`;
   if (options?.removeStaleTempFiles === true) {
     await removeStaleTempFiles({ dir, prefix: tmpPrefix });
@@ -772,15 +785,20 @@ export async function writeFileContentAtomic(
     const fh = await open(
       tmpPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      existingMode ?? 0o666,
+      existingMode ?? options?.newFileMode ?? 0o666,
     );
     created = true;
     try {
-      await fh.writeFile(content, "utf-8");
-      if (owner !== undefined) {
-        await keepOwner({ fh, owner, filePath: targetPath, logger: options?.logger });
+      if (!isSameInode(directory, await stat(dir))) {
+        throw new Error(`Refusing to write ${targetPath}: its directory was just replaced.`);
       }
-      if (existingMode !== undefined) await fh.chmod(existingMode);
+      await fh.writeFile(content, "utf-8");
+      const keepsGroup =
+        owner === undefined ||
+        (await keepOwner({ fh, owner, filePath: targetPath, logger: options?.logger }));
+      if (existingMode !== undefined) {
+        await fh.chmod(keepsGroup ? existingMode : existingMode & ~0o070);
+      }
       await fh.sync();
     } finally {
       await fh.close();
@@ -821,7 +839,16 @@ async function resolveAtomicTarget(
 
 type FileOwner = { uid: number; gid: number };
 
-/** Give the new file behind `fh` the owner of the one it replaces, or warn that it lost it. */
+/** Whether two results of `stat` are about one file or directory. */
+export function isSameInode(a: Pick<Stats, "dev" | "ino">, b: Pick<Stats, "dev" | "ino">): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+/**
+ * Give the new file behind `fh` the owner and group of the one it replaces, or
+ * at least the group, and warn about what it lost. Returns whether it has the
+ * group.
+ */
 async function keepOwner({
   fh,
   owner,
@@ -832,17 +859,26 @@ async function keepOwner({
   owner: FileOwner;
   filePath: string;
   logger: Logger | undefined;
-}): Promise<void> {
+}): Promise<boolean> {
   const { uid, gid } = await fh.stat();
-  if (uid === owner.uid && gid === owner.gid) return;
+  if (uid === owner.uid && gid === owner.gid) return true;
   try {
     await fh.chown(owner.uid, owner.gid);
+    return true;
   } catch (error) {
+    const keepsGroup =
+      gid === owner.gid ||
+      (await fh.chown(uid, owner.gid).then(
+        () => true,
+        () => false,
+      ));
     warnOnceWithFallback(
       logger,
-      `${quoteForLog(filePath)} changes its owner from ${owner.uid}:${owner.gid} to ${uid}:${gid} ` +
-        `with this write, because the old one could not be kept: ${formatError(error)}`,
+      `${quoteForLog(filePath)} changes its owner from ${owner.uid}:${owner.gid} to ` +
+        `${uid}:${keepsGroup ? owner.gid : gid} with this write, because the old one could not be ` +
+        `kept: ${formatError(error)}`,
     );
+    return keepsGroup;
   }
 }
 
@@ -854,13 +890,15 @@ async function removeStaleTempFiles({
   dir: string;
   prefix: string;
 }): Promise<void> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  // Best effort all the way: a file that stays is clutter, not a reason to fail
+  // the write.
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
     if (
       entry.isFile() &&
       entry.name.startsWith(prefix) &&
       /^\d+-[0-9a-f]{12}\.tmp$/.test(entry.name.slice(prefix.length))
     ) {
-      // Best effort: one that stays is clutter, not a reason to fail the write.
       await rm(join(dir, entry.name), { force: true }).catch(() => {});
     }
   }
@@ -868,11 +906,28 @@ async function removeStaleTempFiles({
 
 /**
  * Write a file that does not exist yet; fails with `EEXIST` when it does, also
- * when it appeared a moment ago, so nothing is ever overwritten.
+ * when it appeared a moment ago, so nothing is ever overwritten. A write that
+ * fails halfway leaves no file behind.
  */
-export async function createFileContent(filepath: string, content: string): Promise<void> {
-  await ensureDir(dirname(filepath));
-  await writeFile(filepath, content, { encoding: "utf-8", flag: "wx" });
+export async function createFileContent({
+  filePath,
+  content,
+  mode,
+}: {
+  filePath: string;
+  content: string;
+  mode: number;
+}): Promise<void> {
+  await ensureDir(dirname(filePath));
+  const file = await open(filePath, "wx", mode);
+  try {
+    await file.writeFile(content, "utf-8");
+  } catch (error) {
+    await rm(filePath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await file.close();
+  }
 }
 
 /**

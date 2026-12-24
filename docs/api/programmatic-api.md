@@ -145,7 +145,7 @@ Imports existing tool configurations into `.rulesync/` directory.
 
 ## `convertFromTool(options)`
 
-Converts configuration files between AI tools without writing intermediate `.rulesync/` files to disk. The result holds the number of files per feature, and in `refusedPaths` the files whose write was refused with a warning: they are left as they are, which the CLI exits 1 on.
+Converts configuration files between AI tools without writing intermediate `.rulesync/` files to disk. The result holds the number of files per feature, and in `refusedPathsByFeature` the files whose write was refused with a warning, per feature as in the result of `generate()`: they are left as they are, which the CLI exits 1 on.
 
 | Option       | Type           | Default       | Description                                                                                 |
 | ------------ | -------------- | ------------- | ------------------------------------------------------------------------------------------- |

@@ -56,6 +56,13 @@ function orderedKeyPathsOf(aiFile: AiFile): OrderedKeyPaths {
   return aiFile.getOrderedKeyPaths?.() ?? [];
 }
 
+/**
+ * The mode of a file created under an advisory lock (or without one, see
+ * `createWithoutLock`): the tool's own user settings, which can hold a secret
+ * in the `env` or `headers` of an MCP server.
+ */
+const LOCKED_NEW_FILE_MODE = 0o600;
+
 /** `createOnly`: no lock is held, and the write must not replace a file. */
 type WriteLock = AdvisoryLockHandle & { readonly createOnly?: boolean };
 
@@ -255,6 +262,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     filePath: string;
     content: string;
     fileMode: number | undefined;
+    isNewFile: boolean;
     lockHandle?: WriteLock;
   }): Promise<void> {
     if (this.dryRun) {
@@ -271,12 +279,20 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         // The lock keeps every other run from writing the file, so a temp file
         // beside it is one that a killed run left there.
         removeStaleTempFiles: true,
+        newFileMode: LOCKED_NEW_FILE_MODE,
         logger: this.logger,
       });
     } else if (params.lockHandle?.createOnly === true) {
-      await createFileContent(params.filePath, params.content);
+      await createFileContent({
+        filePath: params.filePath,
+        content: params.content,
+        mode: LOCKED_NEW_FILE_MODE,
+      });
     } else {
       await writeFileContent(params.filePath, params.content);
+      if (params.lockHandle !== undefined && params.isNewFile) {
+        await applyFileMode(params.filePath, LOCKED_NEW_FILE_MODE);
+      }
     }
     if (params.fileMode !== undefined) await applyFileMode(params.filePath, params.fileMode);
   }
@@ -413,6 +429,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         filePath,
         content: contentWithNewline,
         fileMode,
+        isNewFile: existingContent === null,
         lockHandle,
       });
       changedCount++;

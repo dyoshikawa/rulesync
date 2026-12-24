@@ -1,6 +1,7 @@
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
-import { convertFromTool, type ConvertResult } from "../lib/convert.js";
+import { buildConvertRefusedWrites, convertFromTool, type ConvertResult } from "../lib/convert.js";
+import type { RefusedWrite } from "../lib/generate-plan.js";
 import { type RulesyncFeatures } from "../types/features.js";
 import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../types/tool-targets.js";
@@ -42,7 +43,7 @@ export type McpConvertResult = {
     dryRun: boolean;
   };
   /** Files left as they are because their write was refused. */
-  refused?: readonly string[];
+  refused?: RefusedWrite[];
   error?: string;
 } & McpWarnings;
 
@@ -140,6 +141,7 @@ function buildSuccessResponse(params: {
   const { convertResult, config, fromTool, toTools, logger } = params;
 
   const totalCount = calculateTotalCount(convertResult);
+  const refused = buildConvertRefusedWrites(convertResult);
 
   return {
     success: true,
@@ -154,7 +156,7 @@ function buildSuccessResponse(params: {
       global: config.getGlobal(),
       dryRun: config.isPreviewMode(),
     },
-    ...(convertResult.refusedPaths.length > 0 && { refused: convertResult.refusedPaths }),
+    ...(refused.length > 0 && { refused }),
     ...warningsField(logger),
   };
 }

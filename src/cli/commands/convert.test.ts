@@ -198,10 +198,17 @@ describe("convertCommand", () => {
       await expect(
         convertCommand(mockLogger, { from: "cursor", to: ["claudecode", "copilot"] }),
       ).rejects.toMatchObject({
-        message: "Refused to write 1 file(s) (see the warnings above)",
+        message:
+          "Refused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)",
         code: "CONVERT_FAILED",
         exitCode: 1,
-        details: { refused: ["AGENTS.md"] },
+        details: {
+          from: "cursor",
+          to: ["claudecode", "copilot"],
+          features: expect.objectContaining({ rules: { count: 2 * count } }),
+          totalFiles: 2 * count,
+          refused: [{ feature: "rules", path: "AGENTS.md" }],
+        },
       });
       expect(mockLogger.success).toHaveBeenCalledTimes(count);
     });
@@ -211,6 +218,17 @@ describe("convertCommand", () => {
       mockConfig.isPreviewMode.mockReturnValue(true);
       await convertCommand(mockLogger, { from: "cursor", to: ["claudecode"] });
       expect(mockLogger.warn).toHaveBeenCalledWith("[DRY RUN] Would refuse to write 1 file(s)");
+    });
+
+    it("should list it in the data, not in a warning, in a dry run with --json", async () => {
+      refuse(1);
+      mockConfig.isPreviewMode.mockReturnValue(true);
+      mockLogger = { ...mockLogger, jsonMode: true };
+      await convertCommand(mockLogger, { from: "cursor", to: ["claudecode"] });
+      expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [
+        { feature: "rules", path: "AGENTS.md" },
+      ]);
+      expect(mockLogger.warn).not.toHaveBeenCalled();
     });
   });
 

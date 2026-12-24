@@ -876,6 +876,9 @@ describe("MusecodeMcp", () => {
           schema_version: 1,
           mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
         });
+        if (process.platform !== "win32") {
+          expect((await lstat(settingsPath())).mode & 0o777).toBe(0o600);
+        }
         // The second write would replace it, so it needs the lock.
         const second = await prepareWrite({ settings: { schema_version: 1 } });
         expect((await second.processor.writeAiFiles(second.toolFiles)).refusedPaths).toHaveLength(
@@ -913,6 +916,25 @@ describe("MusecodeMcp", () => {
         expect(await fileExists(target)).toBe(false);
       });
     });
+
+    skipOnWindows.each([{ optOut: "" }, { optOut: "1" }])(
+      "should create settings.json readable by its owner only (unlocked opt-out: '$optOut')",
+      async ({ optOut }) => {
+        if (optOut !== "") {
+          const emptyBin = join(testDir, "empty-bin");
+          await mkdir(emptyBin, { recursive: true });
+          vi.stubEnv("PATH", emptyBin);
+          vi.stubEnv(ALLOW_UNLOCKED_WRITES_ENV, optOut);
+        }
+        try {
+          const { processor, toolFiles } = await prepareWrite();
+          expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+          expect((await lstat(settingsPath())).mode & 0o777).toBe(0o600);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
 
     skipOnWindows("should remove the temp files a killed run left behind", async () => {
       const { processor, toolFiles } = await prepareWrite({ settings: { schema_version: 1 } });

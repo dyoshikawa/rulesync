@@ -16,18 +16,28 @@ import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
-import type { FeatureCounts, WriteResult } from "../utils/result.js";
+import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
+import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
 export type ConvertResult = FeatureCounts & {
   /**
-   * The files whose write was refused (see `WriteResult.refusedPaths`), sorted:
-   * they are left as they are, and were warned about.
+   * The files whose write was refused (see `WriteResult.refusedPaths`) per
+   * feature: they are left as they are, and were warned about. A feature that
+   * refused nothing is absent.
    */
-  refusedPaths: readonly string[];
+  refusedPathsByFeature: Partial<Record<Feature, readonly string[]>>;
 };
+
+/** The refused writes of a conversion, listed as `generate` lists its own. */
+export function buildConvertRefusedWrites(result: ConvertResult): RefusedWrite[] {
+  return toRefusedWrites({
+    features: Object.keys(featureCountsByFeature(result)),
+    refusedPathsByFeature: result.refusedPathsByFeature,
+  });
+}
 
 type ConvertContext = {
   config: Config;
@@ -35,7 +45,7 @@ type ConvertContext = {
   toTools: ToolTarget[];
   logger: Logger;
   /** Collects the refused writes of every feature and destination. */
-  refusedPaths: Set<string>;
+  refusedPaths: Map<Feature, Set<string>>;
 };
 
 /**
@@ -80,7 +90,7 @@ export async function convertFromTool(params: {
     );
   }
 
-  const refusedPaths = new Set<string>();
+  const refusedPaths = new Map<Feature, Set<string>>();
   const ctx: ConvertContext = { ...params, refusedPaths };
 
   const [
@@ -121,7 +131,9 @@ export async function convertFromTool(params: {
     permissionsCount,
     checksCount,
     workflowsCount,
-    refusedPaths: [...refusedPaths].toSorted(),
+    refusedPathsByFeature: Object.fromEntries(
+      [...refusedPaths].map(([feature, paths]) => [feature, [...paths].toSorted()]),
+    ),
   };
 }
 
@@ -192,7 +204,12 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
 
     const destItems = await fromRulesync(destProcessor, rulesyncItems);
     const { count, refusedPaths = [] } = await write(destProcessor, destItems);
-    for (const path of refusedPaths) ctx.refusedPaths.add(path);
+    if (refusedPaths.length > 0) {
+      ctx.refusedPaths.set(
+        feature,
+        new Set([...(ctx.refusedPaths.get(feature) ?? []), ...refusedPaths]),
+      );
+    }
     totalCount += count;
 
     if (config.getVerbose() && count > 0) {

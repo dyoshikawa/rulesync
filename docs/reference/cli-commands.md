@@ -191,7 +191,7 @@ The `generate` command reads source files from one or more rulesync source trees
 
 #### Refused writes
 
-`generate` leaves a file as it is, with a warning, when writing it could lose something: the project-root `AGENTS.md` while its Codex review section markers are malformed, or Muse Code's `settings.json` while its lock cannot be held. Such a file stays out of date, so the run writes everything else and then exits 1 with `Refused to write N file(s)`. `convert` does the same. A `--dry-run` only reports it and exits 0, and `--watch` logs it and keeps watching. The `generate` and `convert` MCP tools do not fail on it: they list the files as `refused`. A write whose path leads out of the output root through a symbolic link is not counted here: it is only warned about.
+`generate` leaves a file as it is, with a warning, when writing it could lose something: the project-root `AGENTS.md` while its Codex review section markers are malformed, or Muse Code's `settings.json` while its lock cannot be held. Such a file stays out of date, so the run writes everything else and then exits 1 with an error that names the files. `convert` does the same. A `--dry-run` only reports it and exits 0 (it does not try to take a lock, so it lists the write of Muse Code's file even where the lock then cannot be held), and `--watch` logs it and keeps watching. The `generate` and `convert` MCP tools do not fail on it: they list the files as `refused`. A write whose path leads out of the output root through a symbolic link is not counted here: it is only warned about.
 
 > **Note on `--check` and shared root files:** A root file that several targets
 > write, such as `AGENTS.md`, is compared against its owner's output. The owner

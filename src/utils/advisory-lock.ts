@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { constants, lstatSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
-import { ensureDir } from "./file.js";
+import { ensureDir, isSameInode } from "./file.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -350,30 +350,33 @@ async function acquireWithHelper(params: {
 }
 
 /**
- * Hand a lock file that root has just created to the owner of its directory,
- * so that `sudo rulesync` does not lock that user's own tool out of it. The
- * path is not followed when it is a link, and only an empty file with a single
- * name is touched, so the user of the directory cannot have another file of
- * root's put in its place.
+ * As root, create the lock file for the owner of its directory, so that `sudo
+ * rulesync` does not lock that user's own tool out of it. Whoever owns the
+ * directory can replace it, or anything in it, at any moment, so only a file
+ * this call created is handed over, through the descriptor it was created with:
+ * one that is there already keeps its owner whatever it is. What remains is an
+ * empty new file in another directory, for a user who swaps the directory in
+ * and out between these steps; a swap that is still in place is noticed.
  */
-async function handLockFileToDirectoryOwner(lockPath: string): Promise<void> {
+async function createLockFileForDirectoryOwner(lockPath: string): Promise<void> {
   try {
-    const { uid, gid } = await stat(dirname(lockPath));
-    // `O_NONBLOCK`, or a FIFO put there would hold the run up.
+    const directory = await stat(dirname(lockPath));
     const file = await open(
       lockPath,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o644,
     );
     try {
-      const stats = await file.stat();
-      if (stats.isFile() && stats.uid === 0 && stats.nlink === 1 && stats.size === 0) {
-        await file.chown(uid, gid);
+      const created = await file.stat();
+      const [directoryNow, atPath] = await Promise.all([stat(dirname(lockPath)), lstat(lockPath)]);
+      if (isSameInode(directory, directoryNow) && isSameInode(created, atPath)) {
+        await file.chown(directory.uid, directory.gid);
       }
     } finally {
       await file.close();
     }
   } catch {
-    // The lock is held all the same.
+    // It exists already, or the helper creates it, or says why it cannot.
   }
 }
 
@@ -440,9 +443,7 @@ export async function withAdvisoryLock<T>(params: {
   await ensureDir(dirname(resolvedLockPath));
   const candidates = helpers ?? resolveLockHelpers(platform);
   const deadline = Date.now() + Math.max(1, timeoutMs);
-  const createsAsRoot =
-    process.getuid?.() === 0 &&
-    lstatSync(resolvedLockPath, { throwIfNoEntry: false }) === undefined;
+  if (process.getuid?.() === 0) await createLockFileForDirectoryOwner(resolvedLockPath);
 
   let acquired: { handle: AdvisoryLockHandle; release: () => Promise<void> } | undefined;
   for (const helper of candidates) {
@@ -469,7 +470,6 @@ export async function withAdvisoryLock<T>(params: {
     });
   }
   try {
-    if (createsAsRoot) await handLockFileToDirectoryOwner(resolvedLockPath);
     // No `assertHeld()` after `action`: the writer checks it right before its
     // rename (`beforeRename`), which is the only unsafe window. A helper that
     // dies after the rename has not lost anything, so reporting the

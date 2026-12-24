@@ -5,6 +5,7 @@ import {
   buildGeneratePlanFromResult,
   buildRefusedWrites,
   countRefusedFiles,
+  describeRefusedWrites,
   type GeneratePlan,
   type RefusedWrite,
 } from "../../lib/generate-plan.js";
@@ -290,7 +291,7 @@ async function generateOnce(
   // must not take a file that was left out of date for a current one.
   if (refused.length > 0 && !isPreview) {
     throw new RefusedWriteError({
-      message: `Refused to write ${countRefusedFiles(refused)} file(s), which stay out of date (see the warnings above)`,
+      message: describeRefusedWrites({ refused, silent: logger.silent }),
       refused,
       plan,
     });

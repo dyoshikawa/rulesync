@@ -103,6 +103,8 @@ When invoking `feature: "convert"` with `operation: "run"`, pass `convertOptions
 | `global`   | `boolean`  | No       | Convert global (user-scope) configurations. Defaults to `false`.                   |
 | `dryRun`   | `boolean`  | No       | Preview changes without writing files. Defaults to `false`.                        |
 
+When a file is left as it is because its write was refused, the result lists it in `refused` as `{ "feature", "path" }` entries, as the result of `generate` does, and `success` stays `true`.
+
 Both `import` and `convert` reject an output root inside the `.rulesync/` source directory, spelled so or reached through a symbolic link: the `outputRoot` option of `import`, and the output roots the configuration file declares for either (the home directory used under `global` is exempt). Each reads the tool files under the output root and copies them into `.rulesync/` or into other tools' files, and the sources are no tool's own tree.
 
 ### CLI commands

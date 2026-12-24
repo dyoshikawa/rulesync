@@ -1702,7 +1702,8 @@ describe("generateCommand", () => {
         setUpRefusal();
 
         await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
-          message: "Refused to write 1 file(s), which stay out of date (see the warnings above)",
+          message:
+            "Refused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)",
           code: ErrorCodes.GENERATION_FAILED,
           exitCode: 1,
           details: {
@@ -1712,6 +1713,15 @@ describe("generateCommand", () => {
         });
         expect(mockLogger.info).not.toHaveBeenCalledWith(
           expect.stringContaining("All files are up to date"),
+        );
+      });
+
+      it("names the refused file and no warnings under --silent", async () => {
+        setUpRefusal();
+        mockLogger = { ...mockLogger, silent: true };
+
+        await expect(generateCommand(mockLogger, {})).rejects.toThrow(
+          "Refused to write 1 file(s), which stay out of date: AGENTS.md. Run without --silent to see why.",
         );
       });
 

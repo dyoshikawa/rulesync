@@ -3300,6 +3300,30 @@ describe("writeFileContentAtomic", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  skipOnWindows("should create a file with the given mode and keep an existing one's", async () => {
+    const targetPath = join(testDir, "settings.json");
+    await writeFileContentAtomic(targetPath, "{}\n", { newFileMode: 0o600 });
+    expect((await stat(targetPath)).mode & 0o777).toBe(0o600);
+    await chmod(targetPath, 0o644);
+    await writeFileContentAtomic(targetPath, "{}\n", { newFileMode: 0o600 });
+    expect((await stat(targetPath)).mode & 0o777).toBe(0o644);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "should write although the directory cannot be listed for old temp files",
+    async () => {
+      const dir = join(testDir, "write-only");
+      await ensureDir(dir);
+      await chmod(dir, 0o300);
+      try {
+        await writeFileContentAtomic(join(dir, "a.json"), "{}\n", { removeStaleTempFiles: true });
+      } finally {
+        await chmod(dir, 0o755);
+      }
+      expect(await listDirectoryEntryNames(dir)).toEqual(["a.json"]);
+    },
+  );
+
   it("should remove temp files of its own naming for the same file only when asked to", async () => {
     const targetPath = join(testDir, "settings.json");
     const stale = ".settings.json.rulesync-1-0123456789ab.tmp";
@@ -3318,9 +3342,12 @@ describe("createFileContent", () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
       const filePath = join(testDir, "nested", "settings.json");
-      await createFileContent(filePath, "first");
-      await expect(createFileContent(filePath, "second")).rejects.toMatchObject({ code: "EEXIST" });
+      await createFileContent({ filePath, content: "first", mode: 0o600 });
+      await expect(
+        createFileContent({ filePath, content: "second", mode: 0o600 }),
+      ).rejects.toMatchObject({ code: "EEXIST" });
       expect(await readFileContent(filePath)).toBe("first");
+      if (process.platform !== "win32") expect((await stat(filePath)).mode & 0o777).toBe(0o600);
     } finally {
       await cleanup();
     }
