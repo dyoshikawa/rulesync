@@ -131,7 +131,7 @@ describe("E2E: FREEHAND_HOME", () => {
     );
     expect(
       await readFileContent(
-        join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "imported-command.md"),
+        join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "imported-command.md"),
       ),
     ).toContain("Imported custom-home command");
     expect(

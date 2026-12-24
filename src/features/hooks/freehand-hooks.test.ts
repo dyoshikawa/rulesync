@@ -1,3 +1,4 @@
+import { chmod, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -115,7 +116,7 @@ describe("FreehandHooks", () => {
     expect(warnings.some((message) => message.includes("edit-guard.sh"))).toBe(false);
   });
 
-  it("should warn about the pre_bash payload once per hook written there", async () => {
+  it("should warn once about the pre_bash payload, naming every hook written there", async () => {
     const logger = createMockLogger();
     await FreehandHooks.fromRulesyncHooks({
       outputRoot: testDir,
@@ -132,7 +133,8 @@ describe("FreehandHooks", () => {
     const payloadWarnings = logger.warn.mock.calls
       .map((call) => String(call[0]))
       .filter((message) => message.includes("only a non-zero exit blocks"));
-    expect(payloadWarnings).toHaveLength(2);
+    expect(payloadWarnings).toHaveLength(1);
+    expect(payloadWarnings[0]).toContain('hook(s) "a.sh", "b.sh" as "pre_bash" hooks');
     expect(payloadWarnings[0]).toContain('"event", "session", "cwd", "command"');
   });
 
@@ -276,6 +278,33 @@ describe("FreehandHooks", () => {
       }),
     ).rejects.toThrow();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "should write config.json with mode 0600, also when it is unchanged",
+    async () => {
+      const filePath = join(testDir, ".freehand", "config.json");
+      const processor = new HooksProcessor({
+        outputRoot: testDir,
+        toolTarget: "freehand",
+        global: true,
+        logger: createMockLogger(),
+      });
+      const generate = async () =>
+        processor.writeAiFiles([
+          await FreehandHooks.fromRulesyncHooks({
+            outputRoot: testDir,
+            rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "notify.sh" }] } }),
+            global: true,
+          }),
+        ]);
+
+      await generate();
+      expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+      await chmod(filePath, 0o644);
+      expect((await generate()).count).toBe(0);
+      expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+    },
+  );
 
   it("should import every form Freehand accepts", async () => {
     await writeFileContent(

@@ -77,6 +77,11 @@ const HERMESAGENT_SHELL_UNSUPPORTED_EVENTS: ReadonlySet<string> = new Set(
   HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS,
 );
 
+/** The Hermes release that added a shell-unsupported event, where it is recent. */
+const SHELL_UNSUPPORTED_SINCE: Readonly<Record<string, string>> = {
+  pre_background_review: "v1.0.5",
+};
+
 /**
  * Whether an entry of the `hooks:` mapping is a hook-event list rather than one
  * of its non-event siblings.
@@ -89,13 +94,16 @@ const HERMESAGENT_SHELL_UNSUPPORTED_EVENTS: ReadonlySet<string> = new Set(
  * event names supplied through the `hermesagent.hooks` override (forward
  * compatibility), and those must stay retractable. Everything rulesync writes
  * is a non-empty list of entries carrying a string `command`, which no registry
- * entry has — `outbound` entries carry `url`/`events` instead.
+ * entry has — `outbound` entries carry `url`/`events` instead. The events
+ * Hermes refuses for shell hooks are documented event names too.
  *
  * Both directions ask this one question, so import and generate cannot drift.
  * @see https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks
  */
 function isHermesHookEventEntry(key: string, value: unknown): boolean {
-  if (HERMESAGENT_NATIVE_EVENTS.has(key)) return true;
+  if (HERMESAGENT_NATIVE_EVENTS.has(key) || HERMESAGENT_SHELL_UNSUPPORTED_EVENTS.has(key)) {
+    return true;
+  }
   return (
     Array.isArray(value) &&
     value.length > 0 &&
@@ -247,9 +255,11 @@ function canonicalToHermesHooks({
     if (HERMESAGENT_SHELL_UNSUPPORTED_EVENTS.has(nativeEvent)) {
       // In `VALID_HOOKS`, but subtracted from the shell-hook allow-list: Hermes
       // refuses the registration outright, so the entry is emitted with an
-      // accurate warning rather than passing as a documented event.
+      // accurate warning rather than passing as a documented event. Releases
+      // before the event existed skip it as an unknown one.
+      const since = lookupOwn({ record: SHELL_UNSUPPORTED_SINCE, key: nativeEvent });
       logger?.warn(
-        `Hermes hook event "${nativeEvent}" is Python-plugin-only; Hermes Agent refuses it for shell hooks, so the generated entry will never run.`,
+        `Hermes hook event "${nativeEvent}" is Python-plugin-only${since ? ` (since Hermes Agent ${since})` : ""}; Hermes Agent refuses it for shell hooks, so the generated entry will never run.`,
       );
     } else if (!HERMESAGENT_NATIVE_EVENTS.has(nativeEvent)) {
       logger?.warn(

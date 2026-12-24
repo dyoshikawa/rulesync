@@ -89,22 +89,27 @@ describe("FreehandCommand", () => {
     expect(rulesyncCommand.getBody()).toBe("Fix issue $ARGUMENTS.");
   });
 
-  it("should import from FREEHAND_HOME into the rulesync home", async () => {
-    const freehandHome = join(testDir, "custom-freehand");
-    process.env.FREEHAND_HOME = freehandHome;
+  // Every commands target imports into `.rulesync/commands/` of the working directory.
+  it.each([
+    { home: "~/.freehand", freehandHome: undefined },
+    { home: "FREEHAND_HOME", freehandHome: "custom-freehand" },
+  ])("should import a global command from $home into the project", async ({ freehandHome }) => {
+    if (freehandHome !== undefined) process.env.FREEHAND_HOME = join(testDir, freehandHome);
     process.env.HOME_DIR = testDir;
+    const outputRoot = join(testDir, freehandHome ?? ".");
+    const { relativeDirPath } = FreehandCommand.getSettablePaths({ global: true });
     await writeFileContent(
-      join(freehandHome, "commands", "fix-issue.md"),
+      join(outputRoot, relativeDirPath, "fix-issue.md"),
       ["---", "description: Fix an issue", "---", "Fix it."].join("\n"),
     );
 
     const command = await FreehandCommand.fromFile({
-      outputRoot: freehandHome,
+      outputRoot,
       relativeFilePath: "fix-issue.md",
       global: true,
     });
 
-    expect(command.toRulesyncCommand().getOutputRoot()).toBe(testDir);
+    expect(command.toRulesyncCommand().getOutputRoot()).toBe(".");
   });
 
   it("should refuse a command name Freehand would not load", () => {

@@ -1,6 +1,9 @@
 import { join } from "node:path";
 
-import { FREEHAND_CONFIG_FILE_NAME } from "../../constants/freehand-paths.js";
+import {
+  FREEHAND_CONFIG_FILE_MODE,
+  FREEHAND_CONFIG_FILE_NAME,
+} from "../../constants/freehand-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import type { McpServers } from "../../types/mcp.js";
@@ -334,6 +337,14 @@ export class FreehandMcp extends ToolMcp {
   /** `config.json` holds every other Freehand setting, so it is never deleted. */
   override isDeletable(): boolean {
     return false;
+  }
+
+  override getFileMode(): number {
+    return FREEHAND_CONFIG_FILE_MODE;
+  }
+
+  override enforcesFileMode(): boolean {
+    return true;
   }
 
   static forDeletion({

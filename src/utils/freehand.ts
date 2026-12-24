@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -26,6 +26,17 @@ import { isRecord } from "./type-guards.js";
 export function getFreehandHome(): string | undefined {
   const configuredHome = process.env[FREEHAND_HOME_ENV]?.trim();
   return configuredHome ? resolve(configuredHome) : undefined;
+}
+
+/**
+ * A warning for a relative `FREEHAND_HOME`, or `undefined`. Freehand resolves
+ * it against the directory it is started in, so it only finds the files
+ * rulesync writes when that is rulesync's own working directory.
+ */
+export function getFreehandHomeWarning(): string | undefined {
+  const configuredHome = process.env[FREEHAND_HOME_ENV]?.trim();
+  if (!configuredHome || isAbsolute(configuredHome)) return undefined;
+  return `${FREEHAND_HOME_ENV} ${JSON.stringify(configuredHome)} is a relative path, which Rulesync resolves against the current directory as ${JSON.stringify(resolve(configuredHome))} and Freehand against the directory it is started in (neither expands "~"). Use an absolute path.`;
 }
 
 /**
