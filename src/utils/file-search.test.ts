@@ -187,23 +187,24 @@ describe("file-search", () => {
       expect(search(testDir, "**/*.md")).toEqual(["a/b/x.md"]);
     });
 
-    it.skipIf(isWindows)("should fail when links multiply the directories to read", () => {
+    it.skipIf(isWindows)("should fail when links multiply the entries to read", () => {
       write(`${"d/".repeat(8)}x.md`);
       for (let level = 0; level < 8; level++) {
         symlinkSync("d", join(testDir, "d/".repeat(level), "l"));
       }
-      const { maxLinkedDirectories } = LINKED_WALK_LIMITS;
+      const { maxLinkedEntries } = LINKED_WALK_LIMITS;
       try {
-        // Every route of 1 to 8 names, `d` or `l` each, but for those of `d` alone.
-        LINKED_WALK_LIMITS.maxLinkedDirectories = 2 ** 9 - 2 - 8;
+        // 2 ** n - 1 routes of n names, `d` or `l` each, hold at least one `l`.
+        // They lead to two entries each, and the 255 of eight names to one.
+        LINKED_WALK_LIMITS.maxLinkedEntries = 2 * (2 ** 8 - 2 - 7) + 255;
         expect(search(testDir, "**/*.md")).toHaveLength(2 ** 8);
-        LINKED_WALK_LIMITS.maxLinkedDirectories--;
+        LINKED_WALK_LIMITS.maxLinkedEntries--;
         expect(() => search(testDir, "**/*.md")).toThrow(
-          "its symbolic links lead to more than 501 directories",
+          "its symbolic links lead to more than 748 files and directories",
         );
         expect(search(testDir, "**/*.md", { followSymbolicLinks: false })).toHaveLength(1);
       } finally {
-        LINKED_WALK_LIMITS.maxLinkedDirectories = maxLinkedDirectories;
+        LINKED_WALK_LIMITS.maxLinkedEntries = maxLinkedEntries;
       }
     });
 

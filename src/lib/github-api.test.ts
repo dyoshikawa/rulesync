@@ -312,6 +312,17 @@ describe("requestGitHubApi", () => {
         await expect(get({ raw: true })).rejects.toThrow("only a part of the content");
       }
     });
+
+    it("closes the connection of a partial answer that goes on", async () => {
+      const closed = Promise.withResolvers<void>();
+      handler = (_req, res) => {
+        res.on("close", closed.resolve);
+        res.writeHead(206, { "content-type": "text/plain" }).write("part");
+      };
+
+      await expect(get({ raw: true })).rejects.toThrow("only a part of the content");
+      await closed.promise;
+    });
   });
 
   describe("responses that are neither a success nor an error", () => {

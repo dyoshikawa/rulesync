@@ -670,7 +670,7 @@ Skills can ship scripts that agents are expected to run. The GitHub contents API
 
 ### Download Limits
 
-`fetch` and every `install` mode that downloads through the GitHub API read at most 64MB of one answer, counted after decompression, and give up on a larger one. A single file may be at most 10MB. A file that arrives with less content than the repository's listing says it has, such as an empty body for a file that is not empty, fails the run with `Incomplete download of ...` instead of being written.
+`fetch` and every `install` mode that downloads through the GitHub API read at most 64MB of one answer, counted after decompression, and give up on a larger one. A single file may be at most 10MB. A file that arrives with less content than the repository's listing says it has, such as an empty body for a file that is not empty, fails with `Incomplete download of ...` instead of being written. The one exception is a file of a skill in the default `install` mode, which is not checked for this.
 
 ### Pruning Fetched Skill Directories
 

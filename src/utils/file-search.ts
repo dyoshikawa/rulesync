@@ -61,8 +61,8 @@ type EntryKind = { isFile: () => boolean; isDirectory: () => boolean };
 export const LINKED_WALK_LIMITS = {
   /** Levels below the directory the walk starts in. */
   maxDepth: 200,
-  /** Directories read at or below a followed link, once per route to them. */
-  maxLinkedDirectories: 50_000,
+  /** Entries, files included, of the directories behind followed links, once per route to them. */
+  maxLinkedEntries: 100_000,
 };
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -324,14 +324,15 @@ function openDirectory(
 function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void {
   const { type, followSymbolicLinks } = options;
   const pending = [startDirectory({ pattern, cwd, hidden, cut })];
-  let linkedDirectories = 0;
+  let linkedEntries = 0;
   // Breadth first; the array grows while it is read.
   for (const directory of pending) {
-    if (followSymbolicLinks) {
-      linkedDirectories += directory.isLinked ? 1 : 0;
-      assertWithinLinkedWalkLimits({ directory, linkedDirectories, cwd });
-    }
+    if (followSymbolicLinks) assertDepthWithinLimit({ directory, cwd });
     const { entries, realAncestors } = openDirectory(directory, options) ?? NOTHING_OPENED;
+    if (directory.isLinked) {
+      linkedEntries += entries.length;
+      assertLinkedEntriesWithinLimit({ linkedEntries, cwd });
+    }
     for (const entry of entries) {
       const isFollowedLink = followSymbolicLinks && entry.isSymbolicLink();
       const kind = isFollowedLink ? followLink(entry, join(directory.path, entry.name)) : entry;
@@ -365,16 +366,14 @@ function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void
   }
 }
 
-function assertWithinLinkedWalkLimits({
+function assertDepthWithinLimit({
   directory: { path, depth },
-  linkedDirectories,
   cwd,
 }: {
   directory: PendingDirectory;
-  linkedDirectories: number;
   cwd: string;
 }): void {
-  const { maxDepth, maxLinkedDirectories } = LINKED_WALK_LIMITS;
+  const { maxDepth } = LINKED_WALK_LIMITS;
   if (depth > maxDepth) {
     // The start of the path is enough to find the tree: the whole one can be
     // thousands of characters long.
@@ -383,9 +382,19 @@ function assertWithinLinkedWalkLimits({
       `Stopped searching ${quoteForLog(cwd)}: ${quoteForLog(start)} is nested more than ${maxDepth} directories deep.`,
     );
   }
-  if (linkedDirectories > maxLinkedDirectories) {
+}
+
+function assertLinkedEntriesWithinLimit({
+  linkedEntries,
+  cwd,
+}: {
+  linkedEntries: number;
+  cwd: string;
+}): void {
+  const { maxLinkedEntries } = LINKED_WALK_LIMITS;
+  if (linkedEntries > maxLinkedEntries) {
     throw new Error(
-      `Stopped searching ${quoteForLog(cwd)}: its symbolic links lead to more than ${maxLinkedDirectories} directories. Remove links that lead to large trees or to each other.`,
+      `Stopped searching ${quoteForLog(cwd)}: its symbolic links lead to more than ${maxLinkedEntries} files and directories. Remove links that lead to large trees or to each other.`,
     );
   }
 }

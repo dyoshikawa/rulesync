@@ -155,8 +155,10 @@ function limitBody(response: Response): Response {
 }
 
 /** Refuse a part of a body: no range is ever asked for, so it would pass for the whole. */
-function assertNotPartial(response: Response): void {
+async function assertNotPartial(response: Response): Promise<void> {
   if (response.status === 206) {
+    // An unread body would keep the connection, and with it the process, open.
+    await response.body?.cancel();
     throw new Error("GitHub answered with only a part of the content");
   }
 }
@@ -258,7 +260,7 @@ async function send(params: { url: string; headers: Record<string, string> }): P
 }> {
   try {
     const response = limitBody(await fetchFollowingRedirects(params));
-    assertNotPartial(response);
+    await assertNotPartial(response);
     const { status } = response;
     const requestId = response.headers.get("x-github-request-id");
     if (response.ok) {
