@@ -69,6 +69,21 @@ const toolScopedMcpSchema = v.looseObject({
 });
 
 /**
+ * Upper bound of Kimi Code's `[mcp] startup_wait_ms`, which Kimi validates as a
+ * 32-bit signed integer (0 to 2147483647).
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
+
+/**
+ * Upper bound of Kimi Code's `[mcp] max_stdio_message_bytes`: Node's
+ * `buffer.constants.MAX_STRING_LENGTH` on 64-bit platforms, which Kimi uses as
+ * the cap because one message is decoded into a single string.
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STDIO_MESSAGE_BYTES = 536870888;
+
+/**
  * Kimi Code's tool-scoped block also carries the `[mcp]` defaults from its
  * shared user config: connect and per-tool-call timeouts that apply to *every*
  * MCP server, including ones rulesync did not write, `startupWaitMs` (Kimi Code
@@ -95,11 +110,16 @@ const kimiCodeScopedMcpSchema = v.looseObject({
   ...toolScopedMcpSchema.entries,
   startupTimeoutMs: v.optional(v.number()),
   startupWaitMs: v.optional(
-    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(2147483647)),
+    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(KIMI_CODE_MAX_STARTUP_WAIT_MS)),
   ),
   toolTimeoutMs: v.optional(v.number()),
   maxStdioMessageBytes: v.optional(
-    v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(536870888)),
+    v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(KIMI_CODE_MAX_STDIO_MESSAGE_BYTES),
+    ),
   ),
   defaultDeferred: v.optional(v.boolean()),
   reconnectInitialDelayMs: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
@@ -982,18 +1002,26 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
 
 /** Targets that share the project-root `.mcp.json` with Claude Code. */
-function isProjectSharedRootMcpTarget(toolTarget: ToolTarget): boolean {
-  return (
-    toolTarget === "claudecode" ||
-    toolTarget === "claudecode-legacy" ||
-    toolTarget === "codebuddy" ||
-    toolTarget === "commandcode" ||
-    toolTarget === "qoder" ||
-    toolTarget === "qodercn" ||
-    toolTarget === "bb" ||
-    toolTarget === "copilot"
-  );
-}
+const PROJECT_SHARED_ROOT_MCP_TARGETS = [
+  "claudecode",
+  "claudecode-legacy",
+  "codebuddy",
+  "commandcode",
+  "qoder",
+  "qodercn",
+  "bb",
+  "copilot",
+] as const;
+
+const PROJECT_SHARED_ROOT_MCP_TARGET_SET: ReadonlySet<string> = new Set(
+  PROJECT_SHARED_ROOT_MCP_TARGETS,
+);
+
+const PROJECT_SHARED_ROOT_MCP_BLOCK_KEYS: readonly string[] = [
+  ...new Set(
+    PROJECT_SHARED_ROOT_MCP_TARGETS.map((target) => MCP_BLOCK_KEY_ALIASES[target] ?? target),
+  ),
+];
 
 type McpTargetResolution = {
   /** Tool-scoped block keys applied in order (a later block wins per server). */
@@ -1044,21 +1072,10 @@ function resolveMcpTarget({
   toolTarget: ToolTarget;
   global: boolean;
 }): McpTargetResolution {
-  const isClaudecode = toolTarget === "claudecode" || toolTarget === "claudecode-legacy";
-  const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
-  if (!global && isProjectSharedRootMcpTarget(toolTarget)) {
+  if (!global && PROJECT_SHARED_ROOT_MCP_TARGET_SET.has(toolTarget)) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
-      acceptedTargetNames: new Set([
-        "claudecode",
-        "claudecode-legacy",
-        "codebuddy",
-        "commandcode",
-        "qoder",
-        "qodercn",
-        "bb",
-        "copilot",
-      ]),
+      blockKeys: PROJECT_SHARED_ROOT_MCP_BLOCK_KEYS,
+      acceptedTargetNames: PROJECT_SHARED_ROOT_MCP_TARGET_SET,
     };
   }
   if (global && (toolTarget === "copilot" || toolTarget === "copilotcli")) {
@@ -1067,10 +1084,7 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["copilot", "copilotcli"]),
     };
   }
-  if (isQoder) {
-    return { blockKeys: ["qoder"], acceptedTargetNames: new Set([toolTarget]) };
-  }
-  if (isClaudecode) {
+  if (toolTarget === "claudecode" || toolTarget === "claudecode-legacy") {
     return {
       blockKeys: ["claudecode"],
       acceptedTargetNames: new Set(["claudecode", "claudecode-legacy"]),
@@ -1088,8 +1102,9 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  if (toolTarget === "rovo") {
-    return { blockKeys: ["rovodev"], acceptedTargetNames: new Set(["rovo"]) };
+  const aliasedBlockKey = MCP_BLOCK_KEY_ALIASES[toolTarget];
+  if (aliasedBlockKey !== undefined) {
+    return { blockKeys: [aliasedBlockKey], acceptedTargetNames: new Set([toolTarget]) };
   }
   return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
 }

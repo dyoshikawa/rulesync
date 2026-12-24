@@ -88,9 +88,15 @@ export const ModelsDefaultSchema = v.object({
 // `{ "opencode": { default: {...}, providers: {...} } }`. A provider named in
 // the block replaces the shared provider of the same id wholesale for that
 // tool, and the block's `default` replaces the shared default.
-const ModelsToolOverrideSchema = v.looseObject({
-  default: v.optional(ModelsDefaultSchema),
-  providers: v.optional(v.record(v.string(), RulesyncModelProviderSchema)),
+function toolOverrideSchema<T extends v.GenericSchema>({ providerSchema }: { providerSchema: T }) {
+  return v.looseObject({
+    default: v.optional(ModelsDefaultSchema),
+    providers: v.optional(v.record(v.string(), providerSchema)),
+  });
+}
+
+const ModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: RulesyncModelProviderSchema,
 });
 
 // Goose's block also takes `dynamic_models` on a provider: whether Goose asks
@@ -102,9 +108,8 @@ const GooseModelProviderSchema = v.looseObject({
   dynamic_models: v.optional(v.boolean()),
 });
 
-const GooseModelsToolOverrideSchema = v.looseObject({
-  default: v.optional(ModelsDefaultSchema),
-  providers: v.optional(v.record(v.string(), GooseModelProviderSchema)),
+const GooseModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: GooseModelProviderSchema,
 });
 
 /** Tool targets that read a tool-scoped override block from the models file. */
@@ -138,9 +143,8 @@ const OpencodeModelProviderSchema = v.looseObject({
   discovery: v.optional(v.nullable(OpencodeDiscoverySchema)),
 });
 
-const OpencodeModelsToolOverrideSchema = v.looseObject({
-  default: v.optional(ModelsDefaultSchema),
-  providers: v.optional(v.record(v.string(), OpencodeModelProviderSchema)),
+const OpencodeModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: OpencodeModelProviderSchema,
 });
 
 export type OpencodeDiscovery = v.InferOutput<typeof OpencodeDiscoverySchema>;

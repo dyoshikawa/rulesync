@@ -181,6 +181,28 @@ describe("convertFromTool", () => {
       );
     });
 
+    it("should tell the processors that amp shares the output root when it is the source or a destination", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "agentsmd", "amp"]);
+
+      for (const [fromTool, toTools, expected] of [
+        ["amp", ["agentsmd"], true],
+        ["cursor", ["agentsmd", "amp"], true],
+        ["cursor", ["agentsmd"], false],
+      ] as const) {
+        vi.mocked(RulesProcessor).mockClear();
+        await convertFromTool({
+          logger,
+          config: mockConfig as never,
+          fromTool,
+          toTools: [...toTools],
+        });
+        expect(RulesProcessor).toHaveBeenCalledWith(
+          expect.objectContaining({ toolTarget: "agentsmd", sharesOutputRootWithAmp: expected }),
+        );
+      }
+    });
+
     it("should tell the processors claudecode writes .claude/rules/ when it is the source or a destination", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
       vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "claudecode", "amp"]);

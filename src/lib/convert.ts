@@ -267,6 +267,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
         // destination's root file, as `import` and `generate` do.
         preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
         claudecodeRulesCoTarget: claudecodeRulesCoTarget(toolTarget),
+        sharesOutputRootWithAmp: [fromTool, ...toTools].includes("amp") && toolTarget !== "amp",
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

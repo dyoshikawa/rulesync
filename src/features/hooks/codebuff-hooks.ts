@@ -7,7 +7,7 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
-import { replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import { exactMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
 import type { ToolHooksSettablePaths } from "./tool-hooks.js";
@@ -147,18 +147,16 @@ function codebuffMatcherApprovalProblem(matcher: string): string | null {
   return null;
 }
 
-const PLAIN_NAME_MATCHER_PATTERN = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
-
 /**
  * Map the Freebuff tool names of an imported matcher back to Claude Code
- * names. `str_replace` widens to `Edit|MultiEdit`, so a plain `a|b` list that
- * also names `Edit` (`str_replace|Edit`) is deduplicated rather than written
+ * names. `str_replace` widens to `Edit|MultiEdit`, so a list of exact names that
+ * also has `Edit` (`str_replace|Edit`) is deduplicated rather than written
  * as `Edit|MultiEdit|Edit`.
  */
 function codebuffMatcherToCanonical(matcher: string): string {
   const replaced = replaceMatcherNames(matcher, CODEBUFF_TO_CANONICAL_TOOL_NAMES);
-  if (!PLAIN_NAME_MATCHER_PATTERN.test(replaced)) return replaced;
-  return [...new Set(replaced.split("|"))].join("|");
+  const names = exactMatcherNames(replaced);
+  return names ? [...new Set(names)].join("|") : replaced;
 }
 
 // Freebuff Desktop runs only `command` hooks with `timeout` in seconds (the

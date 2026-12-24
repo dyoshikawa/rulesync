@@ -4,7 +4,12 @@ import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { buildBlockReasonSanitizerLines } from "./hook-block-reason.js";
 import { sanitizeMatcherRegex } from "./hook-matcher-regex.js";
-import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import {
+  capitalizedMatcherNames,
+  EXACT_NAMES_MATCHER_PATTERN,
+  normalizeExactNamesMatcher,
+  replaceMatcherNames,
+} from "./hook-matcher-tool-names.js";
 
 /**
  * Tool events emitted as named `(input, ...)` hooks rather than through the
@@ -600,12 +605,6 @@ const CANONICAL_TO_OPENCODE_V1_TOOL_NAMES: Readonly<Record<string, string>> = {
   Edit: "edit",
 };
 
-/**
- * A matcher made only of plain names joined by `|`, which Claude Code matches
- * as an exact tool name list rather than as a regex.
- */
-const PLAIN_NAME_MATCHER_PATTERN = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
-
 /** Translates one matcher of one canonical event to the tool's names. */
 export type OpencodeMatcherTranslator = (matcher: string, eventName: string) => string;
 
@@ -616,7 +615,7 @@ export type OpencodeMatcherTranslator = (matcher: string, eventName: string) => 
  * matcher of an event is translated once, so hooks sharing one do not repeat
  * its warning.
  *
- * The plugins test the matcher unanchored, so a translated plain-name matcher
+ * The plugins test the matcher unanchored, so a translated exact-names matcher
  * is anchored as `^(?:...)$` to keep Claude Code's exact-name semantics:
  * otherwise `write` would also match OpenCode's `todowrite`. Regex-style and
  * untranslated matchers are left as written.
@@ -636,9 +635,10 @@ export function createOpencodeMatcherTranslator({
     const key = `${eventName}\0${matcher}`;
     const cached = translated.get(key);
     if (cached !== undefined) return cached;
-    const replaced = replaceMatcherNames(matcher, toolNames);
+    const written = normalizeExactNamesMatcher(stripControlChars(matcher));
+    const replaced = replaceMatcherNames(written, toolNames);
     const result =
-      replaced !== matcher && PLAIN_NAME_MATCHER_PATTERN.test(stripControlChars(matcher))
+      replaced !== written && EXACT_NAMES_MATCHER_PATTERN.test(written)
         ? `^(?:${replaced})$`
         : replaced;
     const unmatched = capitalizedMatcherNames(result);

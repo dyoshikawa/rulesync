@@ -2237,6 +2237,66 @@ web_search_request = true
     expect(regenerated.bash).toEqual({ "*": "ask", "/home/u/.ssh/*": "deny" });
   });
 
+  // These tools apply the last matching rule, so a rule the file overrides
+  // with a later catch-all must not come back to life in the document's order.
+  it.each([
+    { target: "opencodev1", file: "opencode.jsonc" },
+    { target: "mimocode", file: join(".mimocode", "mimocode.jsonc") },
+    { target: "kilo", file: "kilo.jsonc" },
+  ] as const)(
+    "should keep rules overridden by a later catch-all overridden when importing $target",
+    async ({ target, file }) => {
+      const testDir = getTestDir();
+      const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const configPath = join(testDir, file);
+      await writeFileContent(
+        sourcePath,
+        JSON.stringify({
+          permission: {
+            "*": { "*": "ask" },
+            read: { "*": "allow" },
+            edit: { "*": "ask", "docs/*": "allow" },
+          },
+          [target]: { permission: { skill: "allow" } },
+        }),
+      );
+      await writeFileContent(
+        configPath,
+        JSON.stringify({
+          permission: {
+            read: "allow",
+            skill: "allow",
+            "*": "ask",
+            edit: { "docs/*": "allow", "*": "ask" },
+          },
+        }),
+      );
+
+      await runImport({ target, features: "permissions" });
+
+      const imported = JSON.parse(await readFileContent(sourcePath));
+      expect(Object.keys(imported.permission)).toEqual(["read", "*", "edit"]);
+      expect(Object.keys(imported.permission.edit)).toEqual(["docs/*", "*"]);
+      expect(imported[target]).toEqual({ permission: { skill: "ask" } });
+
+      await runGenerate({ target, features: "permissions" });
+      const { permission } = JSON.parse(await readFileContent(configPath));
+      expect(Object.keys(permission)[0]).toBe("*");
+      expect(permission.read).toEqual({ "*": "ask" });
+      expect(permission.skill).toBe("ask");
+      expect(Object.entries(permission.edit)).toEqual([
+        ["docs/*", "allow"],
+        ["*", "ask"],
+      ]);
+      await runGenerate({ target, features: "permissions", check: true });
+
+      // Nothing changed in the tool's file: the document stays as it is.
+      const settled = await readFileContent(sourcePath);
+      await runImport({ target, features: "permissions" });
+      expect(await readFileContent(sourcePath)).toBe(settled);
+    },
+  );
+
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
     const testDir = getTestDir();
     const permissionsPath = join(testDir, ".maki", "permissions.toml");
@@ -2389,6 +2449,232 @@ web_search_request = true
 
 describe("E2E: permissions (import)", () => {
   const { getTestDir } = useTestDirectory();
+
+  // Rules one of these tools cannot take as written: each must still hold, and
+  // neither a second generate nor an import may change anything.
+  it.each([
+    {
+      target: "augmentcode",
+      file: join(".augment", "settings.json"),
+      permission: { "github_*": { "*": "deny" }, "read*": { "*": "allow" } },
+      expected: {
+        toolPermissions: [
+          { toolName: "github_*", permission: { type: "deny" } },
+          { toolName: "read*", permission: { type: "allow" } },
+        ],
+      },
+    },
+    {
+      target: "mimocode",
+      file: join(".mimocode", "mimocode.jsonc"),
+      permission: { agent: { "*": "deny" } },
+      expected: { permission: { actor: { "*": "deny" }, task: { "*": "deny" } } },
+    },
+    {
+      target: "opencode",
+      file: "opencode.jsonc",
+      permission: { webfetch: { "*": "allow", "*.evil.com": "deny" } },
+      expected: {
+        permissions: [
+          { action: "webfetch", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "*://*.evil.com", effect: "deny" },
+          { action: "webfetch", resource: "*://*.evil.com/*", effect: "deny" },
+          { action: "webfetch", resource: "*://*.evil.com:*", effect: "deny" },
+        ],
+      },
+    },
+    {
+      target: "opencodev1",
+      file: "opencode.jsonc",
+      permission: { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } },
+      expected: {
+        permission: {
+          "*": { "*": "allow" },
+          "*_*": { "*": "ask" },
+          external_directory: { "*": "allow" },
+          "mcp__*": { "*": "ask" },
+        },
+      },
+    },
+  ] as const)(
+    "should keep restrictions $target has no direct form for, and settle after one generate",
+    async ({ target, file, permission, expected }) => {
+      const testDir = getTestDir();
+      const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const source = JSON.stringify({ permission }, null, 2);
+      await writeFileContent(sourcePath, source);
+
+      await runGenerate({ target, features: "permissions" });
+      const generated = await readFileContent(join(testDir, file));
+      expect(JSON.parse(generated)).toMatchObject(expected);
+
+      await runGenerate({ target, features: "permissions" });
+      expect(await readFileContent(join(testDir, file))).toBe(generated);
+      await runGenerate({ target, features: "permissions", check: true });
+
+      await runImport({ target, features: "permissions" });
+      expect(JSON.parse(await readFileContent(sourcePath))).toEqual({ permission });
+    },
+  );
+
+  // MiMo Code asks for `actor` when it starts a subagent, and `task` is its
+  // task list: an import must neither drop a rule of one nor give it to the other.
+  it.each([
+    {
+      name: "both denied beside a block that has task",
+      block: { task: "deny" },
+      file: { read: "allow", actor: "deny", task: "deny" },
+      expected: { actor: "deny", task: "deny" },
+    },
+    {
+      name: "both denied beside a block that has actor",
+      block: { actor: "ask" },
+      file: { read: "allow", actor: "deny", task: "deny" },
+      expected: { actor: "deny", task: "deny" },
+    },
+    {
+      name: "task allowed alone under an all-tools ask",
+      block: { skill: "ask" },
+      file: { "*": "ask", read: "allow", task: "allow", skill: "ask" },
+      expected: { "*": { "*": "ask" }, task: "allow" },
+    },
+    {
+      name: "actor denied and task allowed",
+      block: { task: "allow" },
+      file: { read: "allow", actor: "deny", task: "allow" },
+      expected: { actor: "deny", task: "allow" },
+    },
+    {
+      name: "actor allowed beside a block that has task and a shared deny",
+      shared: { agent: { "*": "deny" } },
+      block: { task: "allow" },
+      file: { read: "allow", actor: "allow", task: "deny" },
+      expected: { actor: "allow", task: "deny" },
+    },
+    {
+      name: "both allowed beside a block that has task and a shared deny",
+      shared: { "*": { "*": "ask" }, agent: { "*": "deny" } },
+      block: { task: "allow" },
+      file: { "*": "ask", task: "allow", actor: "allow" },
+      expected: { actor: { "*": "allow" }, task: "allow" },
+    },
+    {
+      name: "actor loosened beside a block that has it",
+      block: { actor: "deny", task: "deny" },
+      file: { read: "allow", actor: "allow", task: "deny" },
+      expected: { actor: "allow", task: "deny" },
+    },
+  ])("should keep MiMo Code's actor and task apart when importing $name", async (testCase) => {
+    const testDir = getTestDir();
+    const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const configPath = join(testDir, ".mimocode", "mimocode.jsonc");
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({
+        permission: { read: { "*": "allow" }, ...("shared" in testCase && testCase.shared) },
+        mimocode: { permission: testCase.block },
+      }),
+    );
+    await writeFileContent(configPath, JSON.stringify({ permission: testCase.file }));
+
+    await runImport({ target: "mimocode", features: "permissions" });
+    await runGenerate({ target: "mimocode", features: "permissions" });
+
+    const { permission } = JSON.parse(await readFileContent(configPath));
+    expect(permission).toMatchObject(testCase.expected);
+    expect(Object.hasOwn(permission, "actor")).toBe(Object.hasOwn(testCase.file, "actor"));
+    // What MiMo Code may start says nothing to the other tools.
+    if ("shared" in testCase) {
+      const source = JSON.parse(await readFileContent(sourcePath));
+      expect(source.permission.agent).toEqual({ "*": "deny" });
+    }
+  });
+
+  // A key of the author's own can look like one generate writes for a
+  // wildcard-server MCP category: dropping it on import would loosen the config.
+  it.each([
+    {
+      name: "the block's *_*",
+      document: {
+        permission: { "*": { "*": "allow" }, "mcp__*": { "*": "deny" } },
+        opencodev1: { permission: { "*_*": "deny" } },
+      },
+      generatesFirst: true,
+      file: { read: { ".env": "deny" } },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+    {
+      name: "a hand-written *_* without a document",
+      file: { "*": "allow", "*_*": "deny", "mcp__*": "deny" },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+    {
+      name: "a hand-written server prefix key beside a server the document names",
+      document: {
+        permission: {
+          "*": { "*": "allow" },
+          "mcp__git_*": { "*": "deny" },
+          mcp__git__push: { "*": "ask" },
+        },
+      },
+      generatesFirst: true,
+      file: { "git_*_*": "deny" },
+      expected: { "git_*_*": "deny" },
+      denied: "git_create_branch",
+    },
+    {
+      name: "a *_* that has lost a built-in key generate wrote with it",
+      document: {
+        permission: {
+          "*": { "*": "ask" },
+          "mcp__*": { "*": "deny" },
+          mcp__git__push: { "*": "deny" },
+        },
+      },
+      file: {
+        "*": "ask",
+        "*_*": "deny",
+        doom_loop: "ask",
+        git_push: "deny",
+        "mcp__*": "deny",
+        "mcp__git_*": "ask",
+      },
+      expected: { "*_*": "deny" },
+      denied: "external_directory",
+    },
+  ])("should keep $name when importing opencodev1 permissions", async (testCase) => {
+    const testDir = getTestDir();
+    const configPath = join(testDir, "opencode.jsonc");
+    if (testCase.document !== undefined) {
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify(testCase.document),
+      );
+    }
+    if (testCase.generatesFirst) {
+      await runGenerate({ target: "opencodev1", features: "permissions" });
+    }
+    const generated = testCase.generatesFirst
+      ? JSON.parse(await readFileContent(configPath)).permission
+      : {};
+    await writeFileContent(
+      configPath,
+      JSON.stringify({ permission: { ...generated, ...testCase.file } }),
+    );
+
+    await runImport({ target: "opencodev1", features: "permissions" });
+    await runGenerate({ target: "opencodev1", features: "permissions" });
+
+    const { permission } = JSON.parse(await readFileContent(configPath));
+    expect(permission).toMatchObject(testCase.expected);
+    // The last key that matches the tool decides.
+    const deciding = Object.keys(permission).findLast((key) =>
+      new RegExp(`^${key.replaceAll("*", ".*")}$`).test(testCase.denied),
+    );
+    expect(permission[deciding!]).toEqual("deny");
+  });
 
   it("should import opencode permissions into .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
@@ -4275,6 +4561,26 @@ describe("E2E: permissions (global mode)", () => {
         { decision: "allow", pattern: "Read", scope: "user" },
       ],
     });
+
+    await runImport({
+      target: "kimi-code",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported["kimi-code"]).toEqual({
+      defaultPermissionMode: "manual",
+      rules: [
+        { decision: "deny", pattern: "Bash(rm *)", scope: "user" },
+        { decision: "allow", pattern: "Bash(git status *)", scope: "user" },
+        { decision: "allow", pattern: "Read", scope: "user" },
+      ],
+      skills: { config: [{ name: "review-pr", enabled: false }] },
+    });
   });
 
   it("should generate and import continue permissions in ~/.continue/permissions.yaml (global-only)", async () => {
@@ -4367,7 +4673,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported["kimi-code"].tools).toEqual({
       enabled: ["Bash", "Read"],
@@ -5363,6 +5669,78 @@ describe("E2E: permissions (global mode)", () => {
     await generate(true);
   });
 
+  it("should not loosen the source when importing Vibe config.d fragments", async () => {
+    const homeDir = getHomeDir();
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const fragment = join(homeDir, ".vibe", "config.d", "10-a.toml");
+    const run = {
+      target: "vibe",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    } as const;
+    const source = {
+      permission: { external_directory: { "*": "deny" }, bash: { "*": "deny" } },
+    };
+    await writeFileContent(sourcePath, JSON.stringify(source));
+    await writeFileContent(
+      join(homeDir, ".vibe", "config.toml"),
+      '[tools.bash]\npermission = "always"\n',
+    );
+
+    // The fragment's ask is no reason to drop the source's deny, and its
+    // disabled bash keeps the deny the config.toml alone would loosen.
+    await writeFileContent(fragment, 'outside_workdir = "ask"\ndisabled_tools = ["bash"]\n');
+    await runImport(run);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+
+    // Without a fragment it can read, the import does not go on without it.
+    await writeFileContent(fragment, "disabled_tools = [");
+    await runImport(run).catch(() => undefined);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+  });
+
+  it("should not freeze the rules fx generation restated when importing an edited fx file", async () => {
+    const homeDir = getHomeDir();
+    // A global import writes the user-level source, so generate reads it too.
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const settingsPath = join(homeDir, ".fx", "settings.json");
+    const run = { target: "fx", features: "permissions", global: true, env: { HOME_DIR: homeDir } };
+    const canonical = {
+      "*": { "*": "ask", ".env": "deny" },
+      read: { "src/**": "allow" },
+      mcp__x: { "*": "deny" },
+      mcp__x__t: { "*": "allow" },
+    };
+    await writeFileContent(sourcePath, JSON.stringify({ permission: canonical }));
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    const edited = JSON.parse(await readFileContent(settingsPath));
+    edited.permission.bash = { "npm *": "allow" };
+    await writeFileContent(settingsPath, JSON.stringify(edited));
+
+    // Only the edit comes back, not the denies restated into `read` and the
+    // MCP keys, and a second round changes nothing.
+    await runImport(run);
+    const imported = await readFileContent(sourcePath);
+    expect(JSON.parse(imported)).toEqual({
+      permission: { ...canonical, bash: { "npm *": "allow" } },
+    });
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    await runImport(run);
+    expect(await readFileContent(sourcePath)).toBe(imported);
+
+    // So loosening the source loosens fx everywhere.
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({ permission: { read: { "*": "allow" }, mcp__x: { "*": "allow" } } }),
+    );
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    expect(JSON.parse(await readFileContent(settingsPath)).permission).toEqual({
+      read: { "*": "allow" },
+      "mcp_x_*": { "*": "allow" },
+    });
+  });
+
   it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -5417,7 +5795,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported.permission).toEqual({
       bash: { "git *": "allow", "rm *": "deny" },

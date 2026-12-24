@@ -100,6 +100,8 @@ describe("OpenhandsHooks", () => {
     it.each([
       ["Bash", "terminal"],
       ["Write|Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
+      ["Write, Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
+      ["Write | Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
       ["MultiEdit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
       ["Read|Bash", "file_editor|read_file|planning_file_editor|terminal"],
       ["Glob|Grep|TodoWrite|Task|LS", "glob|grep|task_tracker|task|list_directory"],

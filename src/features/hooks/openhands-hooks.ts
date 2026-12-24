@@ -18,6 +18,7 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
+  exactMatcherNames,
   isMatcherName,
   MATCHER_TOKEN_PATTERN,
   replaceMatcherNames,
@@ -96,9 +97,6 @@ const TOOL_GATING_EVENTS: ReadonlySet<string> = new Set(["preToolUse"]);
 /** Canonical events OpenHands checks the matcher on; every other event only runs `*` (or no) matchers. */
 const TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set(["preToolUse", "postToolUse"]);
 
-/** A matcher made only of plain names joined by `|`. */
-const PLAIN_NAME_MATCHER_PATTERN = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
-
 /** Matchers that already mean every tool, on either side. */
 const MATCH_ALL_MATCHERS: ReadonlySet<string> = new Set(["*", ".*", ""]);
 
@@ -162,19 +160,17 @@ function alternation(names: readonly string[]): string {
 }
 
 /**
- * Rewrite the names of a matcher through `table`. A plain `a|b` list becomes
- * a deduplicated plain list; inside a regex a name with several counterparts
+ * Rewrite the names of a matcher through `table`. A list of exact names
+ * becomes a deduplicated `a|b` list; inside a regex a name with several counterparts
  * becomes a `(?:...)` group.
  */
 function rewriteMatcherNames(
   matcher: string,
   table: Readonly<Record<string, readonly string[]>>,
 ): string {
-  const trimmed = matcher.trim();
-  if (PLAIN_NAME_MATCHER_PATTERN.test(trimmed)) {
-    const names = trimmed
-      .split("|")
-      .flatMap((name) => lookupOwn({ record: table, key: name }) ?? [name]);
+  const listed = exactMatcherNames(matcher);
+  if (listed) {
+    const names = listed.flatMap((name) => lookupOwn({ record: table, key: name }) ?? [name]);
     return [...new Set(names)].join("|");
   }
   const grouped: Record<string, string> = Object.fromEntries(

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { writeVibeConfigFragment } from "../../test-utils/vibe-config-fragment.js";
+import { ensureDir } from "../../utils/file.js";
 import {
   describeVibeConfigFragmentsSettingKeys,
   readVibeConfigFragments,
@@ -15,10 +16,8 @@ describe("vibe-config-fragments", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
-  const writeFragment = async (fileName: string, content: string): Promise<void> => {
-    await ensureDir(join(testDir, ".vibe", "config.d"));
-    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), content);
-  };
+  const writeFragment = (fileName: string, content: string): Promise<void> =>
+    writeVibeConfigFragment({ homeDir: testDir, fileName, lines: [content] });
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
@@ -26,6 +25,16 @@ describe("vibe-config-fragments", () => {
 
   afterEach(async () => {
     await cleanup();
+  });
+
+  it("sorts names by code point, as Vibe does", async () => {
+    // U+FF61 sorts before U+1F600, but after its first UTF-16 unit.
+    const names = ["\uff61.toml", "\u{1f600}.toml"];
+    for (const name of names.toReversed()) await writeFragment(name, "");
+
+    const fragments = await readVibeConfigFragments({ outputRoot: testDir });
+
+    expect(fragments.map(({ fileName }) => fileName)).toEqual(names);
   });
 
   it("reads nothing when there is no config.d directory", async () => {
