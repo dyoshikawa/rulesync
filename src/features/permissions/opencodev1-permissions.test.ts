@@ -1120,4 +1120,36 @@ describe("Opencodev1Permissions", () => {
       .getJson();
     expect(rulesync).toEqual({ permission: { mcp__deepwiki__ask_question: { "*": "deny" } } });
   });
+
+  // The project file is merged over the global one key by key.
+  it.each([
+    { global: false, warned: true },
+    { global: true, warned: false },
+  ])("names the built-in keys it writes for an MCP default (global: $global)", async (testCase) => {
+    const logger = { warn: vi.fn() };
+    await Opencodev1Permissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: testCase.global,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } },
+          opencodev1: { permission: { doom_loop: "ask" } },
+        }),
+      }),
+      logger: logger as any,
+    });
+
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    const named = messages.filter((message) => message.includes("built-in permission key(s)"));
+    expect(named.length).toBe(testCase.warned ? 1 : 0);
+    if (testCase.warned) {
+      expect(named[0]).toContain(
+        "key(s) external_directory, plan_enter, plan_exit, workflow_tool_approval were written",
+      );
+      expect(named[0]).toContain("state that rule under opencodev1.permission as well");
+    }
+  });
 });

@@ -2470,7 +2470,14 @@ describe("E2E: permissions (import)", () => {
       name: "actor denied and task allowed",
       block: { task: "allow" },
       file: { read: "allow", actor: "deny", task: "allow" },
-      expected: { actor: { "*": "deny" }, task: "allow" },
+      expected: { actor: "deny", task: "allow" },
+    },
+    {
+      name: "actor allowed beside a block that has task and a shared deny",
+      agent: { "*": "deny" },
+      block: { task: "allow" },
+      file: { read: "allow", actor: "allow", task: "deny" },
+      expected: { actor: "allow", task: "deny" },
     },
     {
       name: "actor loosened beside a block that has it",
@@ -2485,7 +2492,10 @@ describe("E2E: permissions (import)", () => {
     await writeFileContent(
       sourcePath,
       JSON.stringify({
-        permission: { read: { "*": "allow" } },
+        permission: {
+          read: { "*": "allow" },
+          ...("agent" in testCase && { agent: testCase.agent }),
+        },
         mimocode: { permission: testCase.block },
       }),
     );
@@ -2497,6 +2507,11 @@ describe("E2E: permissions (import)", () => {
     const { permission } = JSON.parse(await readFileContent(configPath));
     expect(permission).toMatchObject(testCase.expected);
     expect(Object.hasOwn(permission, "actor")).toBe(Object.hasOwn(testCase.file, "actor"));
+    // What MiMo Code may start says nothing to the other tools.
+    if ("agent" in testCase) {
+      const source = JSON.parse(await readFileContent(sourcePath));
+      expect(source.permission.agent).toEqual(testCase.agent);
+    }
   });
 
   it("should import opencode permissions into .rulesync/permissions.jsonc", async () => {

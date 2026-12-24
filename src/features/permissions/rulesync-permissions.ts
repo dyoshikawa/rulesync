@@ -788,7 +788,25 @@ export type PermissionCategoryScope = {
    * into its `write` settings.
    */
   foldedKeys: readonly string[];
+  /**
+   * Whether the import can write the category's value into the block besides
+   * the category, because the tool needs it there (MiMo Code's `actor` beside
+   * a `task` of the block's own). Such a value is no reason to change the
+   * shared category where the block had the key already or it is looser.
+   */
+  isRepeatedInBlock?: boolean;
 };
+
+/** Whether `block` holds a category the import repeats there; see `isRepeatedInBlock`. */
+function isRepeatedIn({
+  block,
+  scope,
+}: {
+  block: Record<string, unknown>;
+  scope: PermissionCategoryScope;
+}): boolean {
+  return scope.isRepeatedInBlock === true && Object.hasOwn(block, scope.overrideKey);
+}
 
 /** The scope of a tool whose block names categories canonically and folds none. */
 function canonicalCategoryScope(category: string): PermissionCategoryScope {
@@ -880,7 +898,10 @@ function routeImportedPermission({
   const sharedScopes = new Map<string, PermissionCategoryScope>();
   for (const [category, rules] of Object.entries(permission)) {
     const scope = categoryScope(category);
-    if (Object.hasOwn(importedBlockPermission, scope.overrideKey)) {
+    if (
+      Object.hasOwn(importedBlockPermission, scope.overrideKey) &&
+      !isRepeatedIn({ block: blockPermission, scope })
+    ) {
       shared[category] = rules;
       sharedScopes.set(category, scope);
       continue;
@@ -944,7 +965,7 @@ function routeImportedPermission({
       shared[category] = toolValue;
       continue;
     }
-    if (!hasBlock) {
+    if (!hasBlock && !isRepeatedIn({ block: importedBlockPermission, scope })) {
       shared[category] = toolValue;
       warnLoosenedSharedCategory({ category, overrideKey: scope.overrideKey, loosened, context });
       continue;

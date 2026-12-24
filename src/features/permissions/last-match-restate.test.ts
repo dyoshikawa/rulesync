@@ -169,6 +169,21 @@ describe("orderLastMatchPermission with wildcard keys", () => {
     },
   );
 
+  it("does not let what a key only takes from the all-tools key override another key's allow", () => {
+    const sharedPermission = {
+      "my_*": { "*": "allow" },
+      "*": { "*": "deny" },
+      "*_search": { "*": "allow" },
+    } as const;
+    const result = orderLastMatchPermission({ sharedPermission, toolTarget: "opencodev1" });
+
+    expect(Object.entries(result)).toEqual([
+      ["*", { "*": "deny" }],
+      ["my_*", { "*": "deny" }],
+      ["*_search", { "*": "allow" }],
+    ]);
+  });
+
   it("moves a partly overlapping key together with the keys it covers", () => {
     const result = orderLastMatchPermission({
       sharedPermission: {
@@ -187,12 +202,21 @@ describe("orderLastMatchPermission with wildcard keys", () => {
     expect(keysOf(result)).toEqual(["github_*repo", "github_delete*", "github_delete_repo"]);
   });
 
-  it("moves a shared key after an override key it restricts", () => {
+  it("moves a shared key after an override key it restricts, with a warning", () => {
+    const logger = { warn: vi.fn() };
     const result = orderLastMatchPermission({
       sharedPermission: { "github_*": { "*": "deny" } },
       overridePermission: { "*_search": "allow" },
       toolTarget: "opencodev1",
+      logger: logger as any,
     });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'were written after the opencodev1.permission ones and decide: "github_*" after "*_search".',
+      ),
+    );
 
     expect(Object.entries(result)).toEqual([
       ["*_search", "allow"],

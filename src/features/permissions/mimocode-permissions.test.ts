@@ -127,14 +127,46 @@ describe("MimocodePermissions", () => {
       });
     });
 
+    // The block's `task` used to stand for `agent` as a whole.
+    it.each([
+      { agent: { "*": "allow" }, task: "deny" },
+      { agent: { "*": "allow" }, task: { explore: "deny" } },
+      { agent: { "*": "deny" }, task: "allow" },
+      { agent: { "*": "deny" }, task: { "*": "deny", explore: "allow" } },
+    ])(
+      "should not write shared agent rules $agent under actor beside a block task $task",
+      async ({ agent, task }) => {
+        const logger = { warn: vi.fn() };
+        const permission = { "*": { "*": "ask" }, agent };
+        const instance = await generate({ permission, mimocode: { permission: { task } } }, logger);
+
+        expect(instance.getJson().permission).toEqual({ "*": { "*": "ask" }, task });
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "set mimocode.permission.actor to say which subagents may start.",
+          ),
+        );
+
+        logger.warn.mockClear();
+        const stated = await generate(
+          { permission, mimocode: { permission: { task, actor: "ask" } } },
+          logger,
+        );
+        expect(stated.getJson().permission).toMatchObject({ actor: "ask", task });
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
+
     it("should import actor as agent, and task only when it is the same or restricts alone", async () => {
+      // Beside a task of its own the block has to state actor too.
       expect(await importPermission({ actor: "ask", task: "allow" })).toEqual({
         permission: { agent: { "*": "ask" } },
-        mimocode: { permission: { task: "allow" } },
+        mimocode: { permission: { actor: "ask", task: "allow" } },
       });
       expect(await importPermission({ actor: "allow", task: "deny" })).toEqual({
         permission: { agent: { "*": "allow" } },
-        mimocode: { permission: { task: "deny" } },
+        mimocode: { permission: { actor: "allow", task: "deny" } },
       });
       // What earlier rulesync versions wrote.
       expect(await importPermission({ task: "deny" })).toEqual({
@@ -168,8 +200,13 @@ describe("MimocodePermissions", () => {
       expect(await scopeOf({ actor: "deny", task: "deny" })).toEqual({
         overrideKey: "actor",
         foldedKeys: [],
+        isRepeatedInBlock: true,
       });
-      expect(await scopeOf({ task: "deny" })).toEqual({ overrideKey: "task", foldedKeys: [] });
+      expect(await scopeOf({ task: "deny" })).toEqual({
+        overrideKey: "task",
+        foldedKeys: [],
+        isRepeatedInBlock: true,
+      });
       expect(await scopeOf({})).toEqual({ overrideKey: "actor", foldedKeys: [] });
     });
   });

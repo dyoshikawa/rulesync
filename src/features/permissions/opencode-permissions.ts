@@ -62,6 +62,9 @@ import {
 import {
   collectWildcardServerRules,
   createIsWildcardServerCopy,
+  isWildcardServerCategory,
+  type NamedKey,
+  warnAboutBuiltinKeys,
   type WildcardServerRules,
   withWildcardServerDefaults,
 } from "./opencode-wildcard-server-mcp.js";
@@ -408,6 +411,92 @@ function toOrderedV2PermissionRules(
 }
 
 /**
+ * The keys of the two blocks as OpenCode reads them, without `*` and the
+ * wildcard-server ones. A key written before the `*` key yielded to its
+ * catch-all `deny` or `ask`, so its rules are raised to it.
+ */
+function toNamedKeys({
+  permission,
+  override,
+}: {
+  permission: PermissionsConfig["permission"];
+  override: Record<string, OpencodePermission>;
+}): NamedKey[] {
+  const isNamed = (category: string): boolean =>
+    category !== ALL_TOOLS_PERMISSION_CATEGORY && !isWildcardServerCategory(category);
+  const merged = { ...permission, ...override };
+  const order = Object.keys(merged);
+  const toDecided = (category: string, value: OpencodePermission): OpencodePermission => {
+    const catchAll = allToolsCatchAllRestriction(merged[ALL_TOOLS_PERMISSION_CATEGORY]);
+    return catchAll !== undefined &&
+      order.indexOf(category) < order.indexOf(ALL_TOOLS_PERMISSION_CATEGORY)
+      ? raiseToAtLeast(value, catchAll)
+      : value;
+  };
+  const shared = Object.entries(permission)
+    .filter(([category]) => isNamed(category))
+    .map(([category, value]): NamedKey => {
+      const mcpKey = toOpencodeMcpPermissionKey(category);
+      const server = category.slice(MCP_CATEGORY_PREFIX.length).split("__")[0]!;
+      return {
+        key: mcpKey ?? toOpencodePermissionKey(category),
+        value: toDecided(category, value),
+        serverPrefix: mcpKey === undefined ? undefined : `${sanitizeOpencodeMcpNamePart(server)}_`,
+      };
+    })
+    .filter(({ key }) => !Object.hasOwn(override, key));
+  const own = Object.entries(override)
+    .filter(([key]) => isNamed(key))
+    .map(([key, value]): NamedKey => ({
+      key,
+      value: toDecided(key, value),
+      serverPrefix: undefined,
+    }));
+  return [...shared, ...own];
+}
+
+/**
+ * Whether an authored key names a tool exactly, and no MCP tool as far as the
+ * config says, so that a key written for a wildcard-server MCP category that
+ * happens to match its name does not restrict it.
+ */
+function isApartFromMcp(key: string, namedKeys: readonly NamedKey[]): boolean {
+  return (
+    !/[*?]/.test(key) &&
+    !namedKeys.some(
+      ({ key: named, serverPrefix }) =>
+        serverPrefix !== undefined && (named === key || key.startsWith(serverPrefix)),
+    )
+  );
+}
+
+/**
+ * The keys the shared `agent` rules are written under. A fork's launch key
+ * (MiMo Code's `actor`) is left out where the block states another subagent
+ * key (`task`) and not that one: the block's rules used to stand for `agent`
+ * as a whole, and the shared ones beside them would say something else about
+ * starting a subagent than the author meant for this tool.
+ */
+function toWrittenSubagentKeys({
+  subagentKeys: [launchKey, ...otherKeys],
+  override,
+  toolTarget,
+  logger,
+}: {
+  subagentKeys: SubagentKeys;
+  override: Record<string, OpencodePermission>;
+  toolTarget: string;
+  logger?: Logger | undefined;
+}): readonly string[] {
+  const stated = otherKeys.find((key) => Object.hasOwn(override, key));
+  if (stated === undefined || Object.hasOwn(override, launchKey)) return [launchKey, ...otherKeys];
+  logger?.warn(
+    `The ${toolTarget}.permission.${stated} rules replace the shared "agent" rules, which were therefore not written under "${launchKey}" either. "${launchKey}" is what ${toolTarget} asks for when it starts a subagent, and "${stated}" does not cover it: set ${toolTarget}.permission.${launchKey} to say which subagents may start.`,
+  );
+  return otherKeys;
+}
+
+/**
  * Translates the shared canonical permission block into OpenCode's native
  * permission keys (`agent` → `task`, `write` → `edit`), so each rule is
  * written under the key OpenCode actually reads. A folded `write` is merged
@@ -431,6 +520,8 @@ function toOpencodeSharedPermission({
   sharedPermission: Record<string, Record<string, PermissionAction>>;
   /** The rules for the wildcard-server MCP categories; see `withWildcardServerDefaults`. */
   wildcardRules: WildcardServerRules;
+  /** The keys the config names other than for those categories. */
+  namedKeys: readonly NamedKey[];
 } {
   const allToolsOverride = lookupOwn({ record: override, key: ALL_TOOLS_PERMISSION_CATEGORY });
   const allTools = allToolsOverride ?? permission[ALL_TOOLS_PERMISSION_CATEGORY];
@@ -446,7 +537,7 @@ function toOpencodeSharedPermission({
     }
     const keys =
       category === AGENT_CATEGORY
-        ? subagentKeys
+        ? toWrittenSubagentKeys({ subagentKeys, override, toolTarget, logger })
         : [toOpencodeMcpPermissionKey(category) ?? toOpencodePermissionKey(category)];
     for (const key of keys) {
       const existing = Object.hasOwn(sharedPermission, key) ? sharedPermission[key] : undefined;
@@ -470,14 +561,22 @@ function toOpencodeSharedPermission({
       }
     }
   }
-  const wildcardRules = collectWildcardServerRules({ permission, override, allTools, logger });
+  const namedKeys = toNamedKeys({ permission, override });
+  const wildcardRules = collectWildcardServerRules({
+    permission,
+    override,
+    allTools,
+    namedKeys,
+    toolTarget,
+    logger,
+  });
   // A key that names a tool is a rule like any other wildcard key's, so it is
   // ordered with them.
   for (const [key, rules] of Object.entries(wildcardRules.tools)) {
     const existing = Object.hasOwn(sharedPermission, key) ? sharedPermission[key] : undefined;
     sharedPermission[key] = existing ? mergePatternRules(existing, rules) : rules;
   }
-  return { sharedPermission, wildcardRules };
+  return { sharedPermission, wildcardRules, namedKeys };
 }
 
 const OpencodePermissionsConfigSchema = v.looseObject({
@@ -562,7 +661,9 @@ export class OpencodePermissions extends ToolPermissions {
     const { permission } = this.json;
     if (category === AGENT_CATEGORY && ctor.subagentKeys.length > 1 && isRecord(permission)) {
       const { agentKey } = readSubagentRules(permission, ctor.subagentKeys);
-      if (agentKey !== undefined) return { overrideKey: agentKey, foldedKeys: [] };
+      if (agentKey !== undefined) {
+        return { overrideKey: agentKey, foldedKeys: [], isRepeatedInBlock: true };
+      }
     }
     return ctor.importedCategoryScope(category);
   }
@@ -772,7 +873,7 @@ export class OpencodePermissions extends ToolPermissions {
       toolTarget: this.layout.toolTarget,
       logger,
     });
-    const { sharedPermission, wildcardRules } = native;
+    const { sharedPermission, wildcardRules, namedKeys } = native;
     const { hostOfGlob, ...blocks } = isV2
       ? withOpencodeUrlRules({
           shared: sharedPermission,
@@ -798,18 +899,31 @@ export class OpencodePermissions extends ToolPermissions {
             sharedPermission[ALL_TOOLS_PERMISSION_CATEGORY],
         ),
       }),
-      areUnrelated: (left, right) =>
-        [left, right].some((key) => Object.hasOwn(wildcardRules.tools, key)) &&
-        [left, right].some((key) => this.underscoredBuiltinKeys.includes(key)),
+      areUnrelated: (left, right) => {
+        const keys = [left, right];
+        if (keys.includes(ALL_TOOLS_PERMISSION_CATEGORY)) return false;
+        return (
+          // Written verbatim, it matches no tool.
+          keys.some((key) => isWildcardServerCategory(key)) ||
+          (keys.some((key) => Object.hasOwn(wildcardRules.tools, key)) &&
+            keys.some((key) => isApartFromMcp(key, namedKeys)))
+        );
+      },
+      isWithoutNotice: (key) =>
+        isWildcardServerCategory(key) || Object.hasOwn(wildcardRules.tools, key),
       patternLabel: ({ key, pattern }) =>
         (key === "webfetch" ? hostOfGlob?.get(pattern) : undefined) ?? pattern,
       logger,
     });
-    const restated = withWildcardServerDefaults({
+    const { permission: restated, writtenBuiltins } = withWildcardServerDefaults({
       permission: ordered,
       rules: wildcardRules,
       builtinKeys: this.underscoredBuiltinKeys,
     });
+    // OpenCode V2 appends the project's rules to the global ones instead.
+    if (!isV2 && !global) {
+      warnAboutBuiltinKeys({ writtenBuiltins, toolTarget: this.layout.toolTarget, logger });
+    }
 
     const permission: Record<string, OpencodePermission> = {};
     for (const [category, value] of Object.entries(restated)) {
@@ -922,6 +1036,18 @@ export class OpencodePermissions extends ToolPermissions {
           key: category,
         });
       }
+    }
+    // Beside another subagent key of the block, generate writes the launch key
+    // only where the block states it too (see `toWrittenSubagentKeys`).
+    const { agentKey } = subagent;
+    if (
+      agentKey === subagentKeys[0] &&
+      subagentKeys.slice(1).some((key) => Object.hasOwn(overrideOnly, key))
+    ) {
+      overrideOnly[agentKey] = raiseIfOverriddenByAllTools({
+        permission: rawPermission,
+        key: agentKey,
+      });
     }
 
     const json: PermissionsConfig =

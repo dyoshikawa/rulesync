@@ -11,7 +11,6 @@ import {
   keyCovers,
   orderAllToolsKeyFirst,
   orderBroadKeysFirst,
-  raiseToAtLeast,
 } from "./all-tools-key-order.js";
 import {
   canRestrictActionOnlyKey,
@@ -111,6 +110,7 @@ export function orderLastMatchPermission({
   restatedPatterns = ({ pattern }) => [pattern],
   areUnrelated = () => false,
   patternLabel = ({ pattern }) => pattern,
+  isWithoutNotice,
   logger,
 }: {
   sharedPermission: Record<string, Record<string, PermissionAction>>;
@@ -147,6 +147,11 @@ export function orderLastMatchPermission({
   areUnrelated?: (left: string, right: string) => boolean;
   /** How a warning names a written pattern, where the author wrote another one. */
   patternLabel?: (params: { key: string; pattern: string }) => string;
+  /**
+   * Whether the author did not write the key, or it matches no tool: its place
+   * is nothing to act on, and is not reported.
+   */
+  isWithoutNotice?: (key: string) => boolean;
   logger?: Logger;
 }): Record<string, PermissionValue> {
   const ownValue = (
@@ -168,16 +173,10 @@ export function orderLastMatchPermission({
   const { keysBeforeAllTools } = orderAllToolsKeyFirst(keys);
   const catchAll = allToolsCatchAllRestriction(overrideAllTools ?? sharedAllTools);
   const { movedBefore } = orderBroadKeysFirst(keys, matchedName);
-  const { orderedKeys, isForced } = orderLastMatchKeys({
+  const { orderedKeys, isForced, swapped } = orderLastMatchKeys({
     permission,
-    valueOf: (key) => {
-      const value = permission[key]!;
-      // A key before the `*` key yielded to its catch-all.
-      return catchAll !== undefined && keysBeforeAllTools.includes(key)
-        ? raiseToAtLeast(value, catchAll)
-        : value;
-    },
     keepsOrder: (earlier, later) => writtenInOrder(overridePermission, earlier, later),
+    areUnrelated,
     matchedName,
     globsOverlap,
   });
@@ -319,17 +318,48 @@ export function orderLastMatchPermission({
     })
       ? keysBeforeAllTools
       : [],
-    movedBefore,
     allTools,
     sharedHasAllTools: sharedAllTools !== undefined,
     catchAll,
     movedInKey,
     respelled,
+    ...withoutUnnoticed({
+      movedBefore,
+      behindBlockKeys: swapped.filter(
+        ([looser, stricter]) =>
+          Object.hasOwn(overridePermission, looser) && !Object.hasOwn(overridePermission, stricter),
+      ),
+      isWithoutNotice,
+    }),
     restatedFrom,
     partialOverlaps,
     logger,
   });
   return resultMap;
+}
+
+/** What there is to report about the place of keys, without those nothing is said about. */
+function withoutUnnoticed({
+  movedBefore,
+  behindBlockKeys,
+  isWithoutNotice = () => false,
+}: {
+  movedBefore: ReadonlyMap<string, string[]>;
+  behindBlockKeys: ReadonlyArray<[blockKey: string, sharedKey: string]>;
+  isWithoutNotice?: ((key: string) => boolean) | undefined;
+}): {
+  movedBefore: Map<string, string[]>;
+  behindBlockKeys: Array<[blockKey: string, sharedKey: string]>;
+} {
+  const isReported = (key: string): boolean => !isWithoutNotice(key);
+  const moved = [...movedBefore]
+    .filter(([key]) => isReported(key))
+    .map(([key, passed]): [string, string[]] => [key, passed.filter(isReported)])
+    .filter(([, passed]) => passed.length > 0);
+  return {
+    movedBefore: new Map(moved),
+    behindBlockKeys: behindBlockKeys.filter(([, sharedKey]) => isReported(sharedKey)),
+  };
 }
 
 /**
@@ -692,6 +722,7 @@ function warnAboutReordering({
   respelled,
   restatedFrom,
   partialOverlaps,
+  behindBlockKeys,
   logger,
 }: {
   toolTarget: string;
@@ -706,6 +737,8 @@ function warnAboutReordering({
   respelled: string[];
   restatedFrom: readonly RestatedKey[];
   partialOverlaps: readonly PartialOverlap[];
+  /** The keys of `<target>.permission` with the shared keys written after them; see `orderLastMatchKeys`. */
+  behindBlockKeys: ReadonlyArray<[blockKey: string, sharedKey: string]>;
   logger?: Logger | undefined;
 }): void {
   const quoteAll = (values: readonly string[]): string =>
@@ -731,6 +764,18 @@ function warnAboutReordering({
     });
     logger?.warn(
       `${toolTarget} applies the last matching rule across keys, so the deny and ask rules of broader permission keys were restated at the end of the keys they match, where the stricter rule wins as it does in the rulesync permissions: ${described.join(", ")}. A rule restated from a key that does not match all of a key's tools applies to its other tools too, and an ask that could override a deny for one of them is restated as a deny. Narrow the broader key to let a narrower key's looser rules apply.`,
+    );
+  }
+  if (behindBlockKeys.length > 0) {
+    logger?.warn(
+      `${toolTarget} applies the last matching rule across keys, so for the tools both keys match, these shared permission keys, which are stricter, were written after the ${toolTarget}.permission ones and decide: ${behindBlockKeys
+        .map(
+          ([blockKey, sharedKey]) =>
+            `${quoteValueForWarning(sharedKey)} after ${quoteValueForWarning(blockKey)}`,
+        )
+        .join(
+          ", ",
+        )}. State the shared key in ${toolTarget}.permission too, before the other one, to let that one decide.`,
     );
   }
   const describePartial = (patternsOf: (overlap: PartialOverlap) => string[]): string =>
