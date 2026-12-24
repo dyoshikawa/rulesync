@@ -4307,8 +4307,42 @@ describe("resolveAndFetchSources", () => {
 
       expect(result.failedSourceCount).toBe(0);
       expect(result.fetchedSkillCount).toBe(1);
-      expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+      expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+        owner: "trusted-org",
+        repo: "skills",
+        base: LOCKED_SHA,
+        head: LOCKED_SHA,
+      });
     });
+
+    it.each([{ frozen: false }, { frozen: true }])(
+      "fails, and removes nothing, when GitHub does not find the commit a source declares (frozen=$frozen)",
+      async ({ frozen }) => {
+        const { GitHubClientError } = await import("./github-client.js");
+        const { writeLockFile } = await import("./sources-lock.js");
+        await lockDemoSkill({});
+        // A deleted or now private repository: every request answers 404.
+        const notFound = new GitHubClientError("Not Found", 404);
+        mockClientInstance.compareCommits.mockRejectedValue(notFound);
+        mockClientInstance.listDirectory.mockRejectedValue(notFound);
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, ref: LOCKED_SHA, skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining("GitHub could not compare it with"),
+        );
+        expect(removeDirectory).not.toHaveBeenCalled();
+        for (const [{ lock }] of vi.mocked(writeLockFile).mock.calls) {
+          expect(Object.values(lock.sources)[0]?.skills).toHaveProperty("demo");
+        }
+      },
+    );
 
     it.each(["attacker:main", "main...attacker:main", "main..v2"])(
       "refuses the declared GitHub ref %s without asking GitHub",
@@ -4772,6 +4806,32 @@ describe("resolveAndFetchSources", () => {
       },
     ];
 
+    it.each(["v2.0.0", "=2.0.0", "= v2.0.0 "])(
+      "reads the declared ref %j as the exact version it names",
+      async (ref) => {
+        const sources = [
+          { source: "acme-skills", transport: "npm" as const, ref, skills: ["demo"] },
+        ];
+        const { fetchPackument, resolvePackumentVersion } = await import("./npm-client.js");
+        // A lock that names the declared ref but pins another version.
+        await mockNpmPackage({ locked: { requestedVersion: ref, resolvedVersion: "1.0.0" } });
+        await expect(
+          resolveAndFetchSources({
+            logger,
+            sources,
+            projectRoot: testDir,
+            options: { frozen: true },
+          }),
+        ).rejects.toThrow("declared ref does not match the lockfile for: acme-skills");
+        expect(fetchPackument).not.toHaveBeenCalled();
+
+        await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(resolvePackumentVersion).toHaveBeenCalledWith(
+          expect.objectContaining({ requested: "2.0.0" }),
+        );
+      },
+    );
+
     it.each(DRIFTED_LOCKS)(
       "resolves the declared version again when the lock was $name",
       async ({ locked }) => {
@@ -4833,6 +4893,8 @@ describe("resolveAndFetchSources", () => {
       { ref: "beta", locked: { requestedVersion: "beta", resolvedVersion: "1.1.0-beta.1" } },
       { ref: "1.0.0", locked: { requestedVersion: "1.0.0", resolvedVersion: "1.0.0" } },
       { ref: undefined, locked: { resolvedVersion: "1.0.0" } },
+      { ref: "v1.0.0", locked: { requestedVersion: "v1.0.0", resolvedVersion: "1.0.0" } },
+      { ref: "1.0.0", locked: { requestedVersion: "=1.0.0", resolvedVersion: "1.0.0" } },
     ])(
       "keeps reusing a lock written for the declared ref $ref under --frozen ($locked.resolvedVersion)",
       async ({ ref, locked }) => {

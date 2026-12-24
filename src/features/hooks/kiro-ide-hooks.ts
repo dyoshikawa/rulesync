@@ -66,7 +66,9 @@ const KiroIdeHookEntrySchema = v.looseObject({
 
 const KiroIdeHooksFileSchema = v.looseObject({
   version: v.optional(v.string()),
-  hooks: v.optional(v.array(KiroIdeHookEntrySchema)),
+  // Read one by one, so that a hook rulesync cannot hold does not take the
+  // others with it (see `parseKiroIdeHookEntries`).
+  hooks: v.optional(v.array(v.unknown())),
 });
 
 type KiroIdeHookEntry = v.InferOutput<typeof KiroIdeHookEntrySchema>;
@@ -395,6 +397,31 @@ function toCanonicalAction(
   return action.prompt ? { type: "prompt", prompt: action.prompt } : undefined;
 }
 
+/**
+ * The entries of an imported file rulesync can hold. One it cannot (a command
+ * or a prompt over several lines, a timeout written as a string) is skipped
+ * with a warning.
+ */
+function parseKiroIdeHookEntries({
+  entries,
+  filePath,
+  logger,
+}: {
+  entries: readonly unknown[];
+  filePath: string;
+  logger?: Logger;
+}): KiroIdeHookEntry[] {
+  return entries.flatMap((entry, index) => {
+    const parsed = v.safeParse(KiroIdeHookEntrySchema, entry);
+    if (parsed.success) return [parsed.data];
+    const name = isRecord(entry) && typeof entry.name === "string" ? entry.name : undefined;
+    logger?.warn(
+      `Skipped ${name === undefined ? `hook ${index + 1}` : `the hook ${quoteValueForWarning(name)}`} in ${filePath}, which Rulesync cannot import: ${parsed.error.message}. The next generate for this target writes the file without it: to keep it, put a command over several lines into a script and call that, or fix the value, and import again.`,
+    );
+    return [];
+  });
+}
+
 function kiroIdeHooksToCanonical(
   entries: KiroIdeHookEntry[],
   logger?: Logger,
@@ -564,7 +591,12 @@ export class KiroIdeHooks extends ToolHooks {
       displayName: "Kiro IDE",
       parse: (fileContent) => v.parse(KiroIdeHooksFileSchema, JSON.parse(fileContent)),
     });
-    const hooks = kiroIdeHooksToCanonical(parsed.hooks ?? [], logger);
+    const entries = parseKiroIdeHookEntries({
+      entries: parsed.hooks ?? [],
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      logger,
+    });
+    const hooks = kiroIdeHooksToCanonical(entries, logger);
     return this.toRulesyncHooksDefault({
       outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
       fileContent: JSON.stringify(

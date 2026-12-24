@@ -307,6 +307,44 @@ describe("KiroIdeHooks", () => {
     );
   });
 
+  it("imports the other hooks of a file when it holds one Rulesync cannot", () => {
+    const action = { type: "command", command: "./ok.sh" };
+    const hooks = new KiroIdeHooks({
+      relativeDirPath: join(".kiro", "hooks"),
+      relativeFilePath: "rulesync.json",
+      fileContent: JSON.stringify({
+        version: "v1",
+        hooks: [
+          { name: "lines", trigger: "Stop", action: { type: "command", command: "SECRET\nb" } },
+          { trigger: "Stop", action: { type: "agent", prompt: "a\nb" } },
+          { name: "slow", trigger: "Stop", action, timeout: "30" },
+          "not a hook",
+          { name: "ok", trigger: "Stop", action, timeout: 30 },
+        ],
+      }),
+    });
+    const logger = createMockLogger();
+
+    const canonical = hooks.toRulesyncHooks({ logger }).getJson();
+
+    expect(canonical.hooks.stop).toEqual([
+      { type: "command", command: "./ok.sh", name: "ok", timeout: 30 },
+    ]);
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        /^Skipped the hook "lines" in \.kiro.hooks.rulesync\.json, .*action\.command: must not contain newline/,
+      ),
+      expect.stringMatching(/^Skipped hook 2 in .*action\.prompt: must not contain newline/),
+      expect.stringMatching(
+        /^Skipped the hook "slow" in .*timeout: expected number, received string/,
+      ),
+      expect.stringMatching(/^Skipped hook 4 in .*expected object, received string/),
+    ]);
+    expect(warnings[0]).toContain("The next generate for this target writes the file without it");
+    expect(warnings.join()).not.toContain("SECRET");
+  });
+
   it("passes IDE-only triggers through the shared kiro override block verbatim", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",
