@@ -972,12 +972,16 @@ export class PermissionsProcessor extends FeatureProcessor {
    * memory: the tool's file is built as generate builds it, under an empty
    * temporary root, so rules written natively in the tool's current files are
    * not part of it, and converted back, with every warning of both steps
-   * silenced. `undefined` when either step fails.
+   * silenced. `undefined` when either step fails. `onCategoryScope` is given
+   * how the generated file names the categories it gives (see
+   * `ToolPermissions.getImportedCategoryScope`).
    */
   async readBackGenerated({
     rulesyncPermissions,
+    onCategoryScope,
   }: {
     rulesyncPermissions: RulesyncPermissions;
+    onCategoryScope?: (categoryScope: (category: string) => PermissionCategoryScope) => void;
   }): Promise<Record<string, unknown> | undefined> {
     const factory = toolPermissionsFactories.get(this.toolTarget);
     if (!factory) return undefined;
@@ -998,6 +1002,7 @@ export class PermissionsProcessor extends FeatureProcessor {
             logger: silent,
             global: this.global,
           });
+          onCategoryScope?.((category) => generated.getImportedCategoryScope(category));
           const json: unknown = JSON.parse(
             generated.toImportedRulesyncPermissions({ logger: silent }).getFileContent(),
           );

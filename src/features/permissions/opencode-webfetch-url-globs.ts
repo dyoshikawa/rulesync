@@ -59,9 +59,10 @@ function hasSubdomains(authority: string): boolean {
  * not one: the site with and without a path, as OpenCode's own "Allow always"
  * saves it, and with a port, on any scheme. A bare host covers its subdomains,
  * as for the other targets. OpenCode compares the URL as the model wrote it,
- * so one with the query right after the host (`https://evil.com?x`) or the
- * host in capitals does not match, as for any URL rule there; a glob has no
- * way to name a literal `?` without also reaching `evil.company`.
+ * so other spellings of it do not match, as for any URL rule there: a query
+ * right after the host (`https://evil.com?x`), the host in capitals or with a
+ * trailing dot, or `https:/evil.com`. A glob has no way to name a literal `?`
+ * without also reaching `evil.company`.
  */
 export function toOpencodeUrlGlobs(pattern: string): string[] {
   const host = toHostPattern(pattern);
@@ -84,39 +85,44 @@ export function toOpencodeUrlGlobs(pattern: string): string[] {
 /**
  * Imported `webfetch` rules with the globs {@link toOpencodeUrlGlobs} writes
  * for a denied host read back as that host, which the other targets
- * understand. The host takes the place of the last of its globs. An `ask` is
- * left as globs: generate does not write one for a host everywhere (see
- * {@link withOpencodeUrlRules}).
+ * understand, where generate gives exactly those globs for it again. The host
+ * takes the place of the last of its globs. An `ask` is left as globs: generate
+ * does not write one for a host everywhere (see {@link withOpencodeUrlRules}).
  */
 export function fromOpencodeUrlGlobs<T extends string>(
   rules: Record<string, T>,
 ): Record<string, T> {
-  const hosts = new Map<string, { last: string; action: T }>();
-  const folded = new Set<string>();
-  const isSite = (authority: string, action: T): boolean =>
-    siteGlobs(authority).every((glob) => Object.hasOwn(rules, glob) && rules[glob] === action);
   const patterns = Object.keys(rules);
-  for (const [pattern, action] of Object.entries(rules)) {
+  const isDenied = (glob: string): boolean => Object.hasOwn(rules, glob) && rules[glob] === "deny";
+  const folds = patterns.flatMap((pattern) => {
     const authority = /^\*:\/\/([^/]+)$/.exec(pattern)?.[1];
-    if (authority === undefined || action !== "deny" || !isSite(authority, action)) continue;
-    const parent = authority.startsWith("*.") ? authority.slice(2) : undefined;
-    // Read together with the domain it belongs to.
-    if (parent !== undefined && hasSubdomains(parent) && isSite(parent, action)) continue;
-    const covers = hasSubdomains(authority);
-    const withSubdomains = covers && isSite(`*.${authority}`, action);
-    const globs = [authority, ...(withSubdomains ? [`*.${authority}`] : [])].flatMap(siteGlobs);
-    const host = covers && !withSubdomains ? `${authority}/*` : authority;
-    if (Object.hasOwn(rules, host)) continue;
-    for (const glob of globs) folded.add(glob);
-    hosts.set(host, { last: patterns.findLast((other) => globs.includes(other))!, action });
-  }
+    if (authority === undefined) return [];
+    // The bare host names its subdomains too, so it is tried first.
+    for (const host of [authority, `${authority}/*`]) {
+      const globs = toOpencodeUrlGlobs(host);
+      if (globs.includes(pattern) && globs.every(isDenied) && !Object.hasOwn(rules, host)) {
+        return [{ host, globs }];
+      }
+    }
+    return [];
+  });
+  const widest = folds.filter(
+    ({ globs }) =>
+      !folds.some(
+        (other) =>
+          other.globs.length > globs.length && globs.every((glob) => other.globs.includes(glob)),
+      ),
+  );
+  const hostAt = new Map(
+    widest.map(({ host, globs }) => [patterns.findLast((glob) => globs.includes(glob)), host]),
+  );
+  const folded = new Set(widest.flatMap(({ globs }) => globs));
   return Object.fromEntries(
-    Object.entries(rules).flatMap(([pattern, action]): Array<[string, T]> => [
-      ...(folded.has(pattern) ? [] : [[pattern, action] as [string, T]]),
-      ...[...hosts]
-        .filter(([, { last }]) => last === pattern)
-        .map(([host, { action: hostAction }]): [string, T] => [host, hostAction]),
-    ]),
+    Object.entries(rules).flatMap(([pattern, action]): Array<[string, T]> => {
+      const host = hostAt.get(pattern);
+      if (host !== undefined) return [[host, action]];
+      return folded.has(pattern) ? [] : [[pattern, action]];
+    }),
   );
 }
 
@@ -156,7 +162,11 @@ function hostRulesOfWildcardKeys({
 }: {
   shared: Record<string, Record<string, PermissionAction>>;
   override: Record<string, PermissionValue>;
-}): Record<string, PermissionAction> {
+}): {
+  rules: Record<string, PermissionAction>;
+  /** The host asks of a wildcard key other than `*`, which are not written. */
+  skipped: string[];
+} {
   const own = (map: Record<string, PermissionValue>, key: string): PermissionValue | undefined =>
     Object.hasOwn(map, key) ? map[key] : undefined;
   const sharedAllTools = own(shared, ALL_TOOLS_PERMISSION_CATEGORY);
@@ -185,7 +195,14 @@ function hostRulesOfWildcardKeys({
     if (!needed) continue;
     for (const glob of toOpencodeUrlGlobs(pattern)) addStricter(rules, glob, action);
   }
-  return sortRulesByActionPriority(rules);
+  const skipped = otherWildcards.flatMap(([key, wildcardRules]) =>
+    typeof wildcardRules === "string"
+      ? []
+      : Object.keys(wildcardRules)
+          .filter((pattern) => wildcardRules[pattern] === "ask" && toHostPattern(pattern))
+          .map((pattern) => `${key}: ${pattern}`),
+  );
+  return { rules: sortRulesByActionPriority(rules), skipped };
 }
 
 /**
@@ -252,12 +269,16 @@ export function withOpencodeUrlRules({
 }): {
   sharedPermission: Record<string, Record<string, PermissionAction>>;
   overridePermission: Record<string, PermissionValue>;
+  /** The host pattern the author wrote, for each glob written for it. */
+  hostOfGlob: ReadonlyMap<string, string>;
 } {
   const own = Object.hasOwn(shared, WEBFETCH_KEY) ? shared[WEBFETCH_KEY]! : {};
   const authored = Object.hasOwn(override, WEBFETCH_KEY) ? override[WEBFETCH_KEY]! : undefined;
   const value = authored ?? own;
   const hasCatchAll = typeof value === "string" || Object.hasOwn(value, CATCH_ALL_PATTERN);
-  const inherited = hasCatchAll ? {} : hostRulesOfWildcardKeys({ shared, override });
+  const { rules: inherited, skipped } = hasCatchAll
+    ? { rules: {}, skipped: [] }
+    : hostRulesOfWildcardKeys({ shared, override });
   let sharedPermission = shared;
   let overridePermission = override;
   const inert: string[] = [];
@@ -288,10 +309,48 @@ export function withOpencodeUrlRules({
       [WEBFETCH_KEY]: { ...rules, ...Object.fromEntries(denies) },
     };
   }
+  warnAboutHostPatterns({ inert, skipped, toolTarget, logger });
+  return { sharedPermission, overridePermission, hostOfGlob: hostsByGlob({ shared, override }) };
+}
+
+/** The host pattern the author wrote, for each glob written for one. */
+function hostsByGlob(blocks: {
+  shared: Record<string, PermissionValue>;
+  override: Record<string, PermissionValue>;
+}): Map<string, string> {
+  return new Map(
+    Object.values(blocks)
+      .flatMap((block) => Object.values(block))
+      .flatMap((rules) => (typeof rules === "string" ? [] : Object.keys(rules)))
+      .filter((pattern) => toHostPattern(pattern) !== undefined)
+      .flatMap((pattern) => toOpencodeUrlGlobs(pattern).map((glob) => [glob, pattern] as const)),
+  );
+}
+
+function warnAboutHostPatterns({
+  inert,
+  skipped,
+  toolTarget,
+  logger,
+}: {
+  /** The `webfetch` patterns left as they are. */
+  inert: readonly string[];
+  /** The host asks of other wildcard keys, as `<key>: <pattern>`. */
+  skipped: readonly string[];
+  toolTarget: string;
+  logger?: Logger | undefined;
+}): void {
+  const quoteAll = (patterns: readonly string[]): string =>
+    patterns.map((pattern) => quoteValueForWarning(pattern)).join(", ");
+  const reason = "OpenCode 2.x matches webfetch permissions against the whole URL, so";
   if (inert.length > 0) {
     logger?.warn(
-      `OpenCode 2.x matches webfetch permissions against the whole URL, so the ${toolTarget} webfetch pattern(s) ${inert.map((pattern) => quoteValueForWarning(pattern)).join(", ")} name a host but match no URL. Write the URL instead, such as "https://<host>/*".`,
+      `${reason} the webfetch pattern(s) ${quoteAll(inert)} name a host but match no URL there. Set ${toolTarget}.permission.webfetch with a URL pattern, such as "https://<host>/*", to have them apply in OpenCode; the other tools read the shared one as it is.`,
     );
   }
-  return { sharedPermission, overridePermission };
+  if (skipped.length > 0) {
+    logger?.warn(
+      `${reason} the ask pattern(s) ${quoteAll(skipped)} name a host but match no URL there. State them under "webfetch" to have OpenCode ask for that host.`,
+    );
+  }
 }

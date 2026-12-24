@@ -214,7 +214,7 @@ export class RulesyncPermissions extends RulesyncFile {
      * they are kept rather than dropped with the rest of the block.
      */
     keptBlock?: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
-    baseline?: { full: unknown; fullBlock?: unknown; shared: unknown };
+    baseline?: PermissionsImportBaseline | undefined;
     addedRestrictions?: Record<string, Record<string, PermissionAction>>;
     lastMatchKeyOrder?: readonly string[] | undefined;
     logger?: Logger;
@@ -225,6 +225,7 @@ export class RulesyncPermissions extends RulesyncFile {
       imported,
       blockKey: ownOverrideKey,
       baseline,
+      categoryScope,
       ordered: lastMatchKeyOrder !== undefined,
     });
     if (unchanged !== undefined) return unchanged;
@@ -246,18 +247,17 @@ export class RulesyncPermissions extends RulesyncFile {
     for (const [key, value] of Object.entries(importedJson)) {
       const current = merged[key];
       if (key === "permission") {
-        const { shared, scoped } =
-          baseline !== undefined && isDeepStrictEqual(value, baseline.full)
-            ? { shared: {}, scoped: blockPermission }
-            : routeImportedPermission({
-                permission: value,
-                existingShared: isRecord(current) ? current : {},
-                blockPermission,
-                importedBlock: imported[ownOverrideKey],
-                categoryScope,
-                baseline: isRecord(baseline?.shared) ? baseline.shared : undefined,
-                context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, logger },
-              });
+        const { shared, scoped } = isSameAsBaseline({ permission: value, baseline, categoryScope })
+          ? { shared: {}, scoped: blockPermission }
+          : routeImportedPermission({
+              permission: value,
+              existingShared: isRecord(current) ? current : {},
+              blockPermission,
+              importedBlock: imported[ownOverrideKey],
+              categoryScope,
+              baseline: isRecord(baseline?.shared) ? baseline.shared : undefined,
+              context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, logger },
+            });
         scopedImported = scoped;
         merged[key] = mergePermissionCategories({ existing: current, imported: shared });
       } else if (skipsSharedBlock && key === ownOverrideKey) {
@@ -448,6 +448,7 @@ export class RulesyncPermissions extends RulesyncFile {
     document,
     imported,
     readBack,
+    readBackScope,
     toolTarget,
     categoryScope = canonicalCategoryScope,
     logger,
@@ -455,6 +456,8 @@ export class RulesyncPermissions extends RulesyncFile {
     document: Record<string, unknown>;
     imported: unknown;
     readBack: Record<string, unknown>;
+    /** How the file read back names its categories, where that depends on the file. */
+    readBackScope?: ((category: string) => PermissionCategoryScope) | undefined;
     toolTarget: ToolTarget;
     categoryScope?: (category: string) => PermissionCategoryScope;
     logger?: Logger;
@@ -482,7 +485,11 @@ export class RulesyncPermissions extends RulesyncFile {
       const label = inBlock ? `${blockKey}.permission.${key}` : category;
       const patterns = putBackRestrictions({
         rules,
-        readBackRules: asPatternRules(readBackPermission[category]) ?? {},
+        // Rules read from another key of the tool say nothing about this one.
+        readBackRules:
+          (readBackScope === undefined || readBackScope(category).overrideKey === key
+            ? asPatternRules(readBackPermission[category])
+            : undefined) ?? {},
         target: inBlock ? blockPermission : shared,
         targetKey,
       });
@@ -655,6 +662,44 @@ const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new 
 ]);
 
 /**
+ * What an import of the tool reads back from a generate of the existing
+ * document; see {@link RulesyncPermissions.mergeImportedJson}.
+ */
+export type PermissionsImportBaseline = {
+  full: unknown;
+  fullBlock?: unknown;
+  /** How the file behind `full` names its categories, where that depends on the file. */
+  fullScope?: ((category: string) => PermissionCategoryScope) | undefined;
+  shared: unknown;
+};
+
+/**
+ * Whether the imported categories are those of the baseline, whatever their
+ * order, each from the same key of the tool's file: the same rules read from
+ * another key are a change (MiMo Code's `agent` is read from `task` where the
+ * file has no `actor`).
+ */
+function isSameAsBaseline({
+  permission,
+  baseline,
+  categoryScope,
+}: {
+  permission: unknown;
+  baseline: PermissionsImportBaseline | undefined;
+  categoryScope: (category: string) => PermissionCategoryScope;
+}): boolean {
+  if (baseline === undefined || !isDeepStrictEqual(permission, baseline.full)) return false;
+  const { fullScope } = baseline;
+  return (
+    fullScope === undefined ||
+    !isRecord(permission) ||
+    Object.keys(permission).every(
+      (category) => fullScope(category).overrideKey === categoryScope(category).overrideKey,
+    )
+  );
+}
+
+/**
  * The merged document when a tool that applies the last matching rule
  * (`ordered`) changed no permission rule, shared or in its own block, else
  * `undefined`: the existing document with everything else the import carries.
@@ -666,17 +711,20 @@ function unchangedLastMatchDocument({
   imported,
   blockKey,
   baseline,
+  categoryScope,
   ordered,
 }: {
   existing: Record<string, unknown>;
   imported: Record<string, unknown>;
   blockKey: string;
-  baseline: { full: unknown; fullBlock?: unknown } | undefined;
+  baseline: PermissionsImportBaseline | undefined;
+  categoryScope: (category: string) => PermissionCategoryScope;
   ordered: boolean;
 }): Record<string, unknown> | undefined {
   if (
     !ordered ||
     baseline === undefined ||
+    !isSameAsBaseline({ permission: imported.permission, baseline, categoryScope }) ||
     !structuredValuesEquivalent({
       expected: [imported.permission, blockPermissionOf({ json: imported, blockKey })],
       existing: [baseline.full, baseline.fullBlock ?? {}],

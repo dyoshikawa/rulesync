@@ -861,6 +861,15 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       expect(decide(instance, "webfetch", "https://evil.community/x")).toBe("allow");
     });
 
+    it("names a host once when its globs are moved after a looser rule", async () => {
+      const logger = { warn: vi.fn() };
+      await generate({ permission: { webfetch: { "evil.com": "deny", "*": "allow" } } }, logger);
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("the deny/ask pattern(s) webfetch: evil.com were moved"),
+      );
+    });
+
     it("keeps the path and port of a host-shaped pattern", async () => {
       const instance = await generate({
         permission: { webfetch: { "*": "allow", "evil.com/admin/*": "ask", "[::1]:80": "deny" } },
@@ -894,6 +903,19 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
         expect(decide(instance, "webfetch", "https://evil.com/x")).toBe("deny");
         expect(decide(instance, "webfetch", "https://a.one.org/x")).toBe("allow");
       }
+      // Only a host generate writes these globs for is read back as one.
+      for (const site of ["wiki", "EVIL.com", "10.0.*", "*"]) {
+        const globs = {
+          [`*://${site}`]: "deny",
+          [`*://${site}/*`]: "deny",
+          [`*://${site}:*`]: "deny",
+        };
+        const file = await generate({ permission: { webfetch: globs } });
+        const imported = file.toImportedRulesyncPermissions();
+        const again = await generate(imported.getJson());
+        expect(again.getJson()).toEqual(file.getJson());
+        expect(decide(again, "webfetch", `https://${site.replace("*", "1")}/x`)).toBe("deny");
+      }
       // A site that lacks one of the globs is not the host.
       const partial = { "*://evil.com": "deny", "*://evil.com/*": "deny" } as const;
       const kept = await generate({ permission: { webfetch: partial } });
@@ -915,6 +937,15 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       );
       expect(decide(allowed, "webfetch", "https://good.com/x")).toBe("deny");
 
+      // A host ask of another wildcard key is not written.
+      await generate({ permission: { "web*": { "*": "allow", "ask.me": "ask" } } }, logger);
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"web*: ask.me" name a host but match no URL there. State them'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Set opencode.permission.webfetch with a URL pattern"),
+      );
       for (const pattern of ["evil.com", "good.com"]) {
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining(`"${pattern}" name a host but match no URL`),
@@ -924,37 +955,111 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
   });
 
   describe("MCP categories with a wildcard server", () => {
-    it("writes their restrictions under a key that matches MCP tools", async () => {
+    it("writes them as a default right after the all-tools key, leaving the built-in tools alone", async () => {
       const logger = { warn: vi.fn() };
       const instance = await generate(
         {
           permission: {
-            "*": { "*": "allow" },
+            "*": { "*": "allow", ".env": "deny" },
             read: { "*": "allow" },
-            "mcp__*": { "*": "deny", "safe *": "allow" },
-            mcp__github: { "*": "allow" },
+            "mcp__*": { "*": "ask" },
           },
         },
         logger,
       );
 
-      expect(instance.getJson().permissions).toEqual([
+      const rules = instance.getJson().permissions ?? [];
+      expect(rules.slice(0, 4)).toEqual([
         { action: "*", resource: "*", effect: "allow" },
-        { action: "*_*", resource: "*", effect: "deny" },
-        { action: "read", resource: "*", effect: "allow" },
-        { action: "mcp__*", resource: "safe *", effect: "allow" },
-        { action: "mcp__*", resource: "*", effect: "deny" },
-        { action: "github_*", resource: "*", effect: "deny" },
+        { action: "*", resource: ".env", effect: "deny" },
+        { action: "*_*", resource: "*", effect: "ask" },
+        { action: "*_*", resource: ".env", effect: "deny" },
       ]);
+      expect(decide(instance, "unnamed_tool", "*")).toBe("ask");
+      for (const builtin of [
+        "external_directory",
+        "automation_create",
+        "machine_list",
+        "opencode_session_read",
+        "generate_image",
+      ]) {
+        expect([builtin, decide(instance, builtin, "x")]).toEqual([builtin, "allow"]);
+        expect([builtin, decide(instance, builtin, ".env")]).toEqual([builtin, "deny"]);
+      }
+      // `*` never grants this one: an allow naming it would.
+      expect(decide(instance, "artifact_publish", "x")).toBe("ask");
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          'also written under "*_*", which matches every tool with such a name, MCP or not, external_directory and doom_loop included unless the config states them.',
+          'also written under "*_*" as a default for the MCP servers the config does not name; it also matches custom tools with a "_" in their name.',
         ),
       );
     });
 
+    it.each(["ask", "deny"] as const)(
+      "keeps the rules of every key the config names beside a default %s",
+      async (action) => {
+        const instance = await generate({
+          permission: {
+            "*": { "*": "allow" },
+            "mcp__*": { "*": action },
+            mcp__github: { "*": "allow" },
+            my_tool: { "*": "allow" },
+          },
+          opencode: { permission: { slack_post: "allow", external_directory: "ask" } },
+        });
+
+        expect(decide(instance, "github_search", "*")).toBe("allow");
+        expect(decide(instance, "my_tool", "*")).toBe("allow");
+        expect(decide(instance, "slack_post", "*")).toBe("allow");
+        expect(decide(instance, "external_directory", "/etc")).toBe("ask");
+        expect(decide(instance, "slack_read", "*")).toBe(action);
+      },
+    );
+
+    it("lets a category that names a tool stop exactly that tool of every server", async () => {
+      const instance = await generate({
+        permission: {
+          "*": { "*": "ask" },
+          "mcp__github__*": { "*": "allow" },
+          "mcp__*__delete*": { "*": "deny" },
+        },
+      });
+
+      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
+      expect(decide(instance, "slack_delete_post", "*")).toBe("deny");
+      expect(decide(instance, "github_search", "*")).toBe("allow");
+      expect(decide(instance, "slack_post", "*")).toBe("ask");
+      // Its key matches this built-in tool too, which is no MCP tool.
+      expect(decide(instance, "automation_delete", "*")).toBe("ask");
+
+      const block = await generate({
+        permission: { "*": { "*": "ask" }, "mcp__*__delete*": { "*": "deny" } },
+        opencode: { permission: { "github_*": "allow", automation_delete: "allow" } },
+      });
+      expect(decide(block, "github_delete_repo", "*")).toBe("deny");
+      expect(decide(block, "github_search", "*")).toBe("allow");
+      expect(decide(block, "automation_delete", "*")).toBe("allow");
+    });
+
+    it("never lets an ask that names a tool override a deny of its server", async () => {
+      const instance = await generate({
+        permission: {
+          "*": { "*": "allow" },
+          mcp__github: { "*": "deny" },
+          "mcp__*__delete*": { "*": "ask" },
+        },
+      });
+
+      expect(decide(instance, "github_delete_repo", "*")).toBe("deny");
+      expect(decide(instance, "slack_delete_post", "*")).toBe("ask");
+    });
+
     it("imports them as the category alone, and a rule the file adds as its own", async () => {
-      const permission = { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } } as const;
+      const permission = {
+        "*": { "*": "allow", ".env": "deny" },
+        "mcp__*": { "*": "ask", ".env": "deny" },
+        "mcp__*__delete*": { "*": "deny" },
+      } as const;
       const instance = await generate({ permission });
       expect(instance.toImportedRulesyncPermissions().getJson()).toEqual({ permission });
 
@@ -962,33 +1067,18 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
       await writeFileContent(
         join(testDir, "opencode.json"),
         JSON.stringify({
-          permissions: [...rules, { action: "*_*", resource: "x", effect: "deny" }],
+          permissions: [
+            ...rules,
+            { action: "*_*", resource: "x", effect: "deny" },
+            { action: "machine_list", resource: "*", effect: "deny" },
+          ],
         }),
       );
       const changed = await OpencodePermissions.fromFile({ outputRoot: testDir });
       expect(changed.toRulesyncPermissions().getJson().opencode?.permission).toEqual({
-        "*_*": { "*": "ask", x: "deny" },
+        "*_*": { "*": "ask", ".env": "deny", x: "deny" },
+        machine_list: { ".env": "deny", "*": "deny" },
       });
-    });
-
-    it("names one tool of every server", async () => {
-      const instance = await generate({
-        permission: { "*": { "*": "allow" }, "mcp__*__delete*": { "*": "ask" } },
-      });
-
-      expect(decide(instance, "github_delete_repo", "*")).toBe("ask");
-      expect(decide(instance, "github_list", "*")).toBe("allow");
-    });
-
-    it("leaves external_directory and doom_loop to their own rules", async () => {
-      const instance = await generate({
-        permission: { "*": { "*": "allow" }, "mcp__*": { "*": "deny" } },
-        opencode: { permission: { external_directory: "ask", doom_loop: "allow" } },
-      });
-
-      expect(decide(instance, "external_directory", "/tmp/x")).toBe("ask");
-      expect(decide(instance, "doom_loop", "read")).toBe("allow");
-      expect(decide(instance, "github_x", "*")).toBe("deny");
     });
 
     it.each([
@@ -1002,20 +1092,23 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
         permission: { "*": { "*": "deny" }, "mcp__*": { "*": "ask" } },
         expected: "deny",
       },
-      {
-        name: "an ask with no all-tools catch-all",
-        permission: { "mcp__*": { "*": "ask" } },
-        expected: undefined,
-      },
-      {
-        name: "a deny with no all-tools catch-all",
-        permission: { "mcp__*": { "*": "deny" } },
-        expected: "deny",
-      },
-    ])("never loosens anything for $name", async ({ permission, expected }) => {
+    ])("writes no default for $name", async ({ permission, expected }) => {
       const instance = await generate({ permission });
 
+      expect(instance.getJson().permissions?.map(({ action }) => action)).toEqual(["*", "mcp__*"]);
       expect(decide(instance, "github_x", "*")).toBe(expected);
+    });
+
+    it("writes no default, and says so, when there is no all-tools catch-all to give back", async () => {
+      const logger = { warn: vi.fn() };
+      const instance = await generate({ permission: { "mcp__*": { "*": "deny" } } }, logger);
+
+      expect(instance.getJson().permissions).toEqual([
+        { action: "mcp__*", resource: "*", effect: "deny" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Give the all-tools "*" key a "*" rule'),
+      );
     });
   });
 

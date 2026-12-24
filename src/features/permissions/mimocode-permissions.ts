@@ -20,4 +20,22 @@ import { OpencodePermissions } from "./opencode-permissions.js";
 export class MimocodePermissions extends OpencodePermissions {
   protected static override readonly layout = MIMOCODE_LAYOUT;
   protected static override readonly subagentKeys = ["actor", "task"] as const;
+  /** Tool names are listed too: a catch-all deny on one hides the tool. */
+  protected static override readonly underscoredBuiltinKeys: readonly string[] = [
+    "external_directory",
+    "doom_loop",
+    "plan_enter",
+    "plan_exit",
+    "bash_delete",
+    "workflow_tool_approval",
+    "apply_patch",
+    "notebook_edit",
+    "read_audio",
+    "read_image",
+    "read_video",
+    "view_image",
+    "skill_search",
+    "mcp_tool_search",
+    "mcp_tool_use",
+  ];
 }

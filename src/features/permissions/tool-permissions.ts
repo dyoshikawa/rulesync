@@ -58,6 +58,14 @@ export abstract class ToolPermissions extends ToolFile {
     return { overrideKey: category, foldedKeys: [] };
   }
 
+  /**
+   * {@link ToolPermissions.importedCategoryScope} for the categories read from
+   * this file, where the key one came from depends on the file.
+   */
+  getImportedCategoryScope(category: string): PermissionCategoryScope {
+    return (this.constructor as typeof ToolPermissions).importedCategoryScope(category);
+  }
+
   validate(): ValidationResult {
     return { success: true, error: null };
   }

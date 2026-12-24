@@ -2416,7 +2416,12 @@ describe("E2E: permissions (import)", () => {
       file: "opencode.jsonc",
       permission: { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } },
       expected: {
-        permission: { "*": { "*": "allow" }, "*_*": { "*": "ask" }, "mcp__*": { "*": "ask" } },
+        permission: {
+          "*": { "*": "allow" },
+          "*_*": { "*": "ask" },
+          external_directory: { "*": "allow" },
+          "mcp__*": { "*": "ask" },
+        },
       },
     },
   ] as const)(
@@ -2439,6 +2444,60 @@ describe("E2E: permissions (import)", () => {
       expect(JSON.parse(await readFileContent(sourcePath))).toEqual({ permission });
     },
   );
+
+  // MiMo Code asks for `actor` when it starts a subagent, and `task` is its
+  // task list: an import must neither drop a rule of one nor give it to the other.
+  it.each([
+    {
+      name: "both denied beside a block that has task",
+      block: { task: "deny" },
+      file: { read: "allow", actor: "deny", task: "deny" },
+      expected: { actor: { "*": "deny" }, task: { "*": "deny" } },
+    },
+    {
+      name: "both denied beside a block that has actor",
+      block: { actor: "ask" },
+      file: { read: "allow", actor: "deny", task: "deny" },
+      expected: { actor: "deny", task: "deny" },
+    },
+    {
+      name: "task allowed alone under an all-tools ask",
+      block: { skill: "ask" },
+      file: { "*": "ask", read: "allow", task: "allow", skill: "ask" },
+      expected: { "*": { "*": "ask" }, task: "allow" },
+    },
+    {
+      name: "actor denied and task allowed",
+      block: { task: "allow" },
+      file: { read: "allow", actor: "deny", task: "allow" },
+      expected: { actor: { "*": "deny" }, task: "allow" },
+    },
+    {
+      name: "actor loosened beside a block that has it",
+      block: { actor: "deny", task: "deny" },
+      file: { read: "allow", actor: "allow", task: "deny" },
+      expected: { actor: "allow", task: "deny" },
+    },
+  ])("should keep MiMo Code's actor and task apart when importing $name", async (testCase) => {
+    const testDir = getTestDir();
+    const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const configPath = join(testDir, ".mimocode", "mimocode.jsonc");
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({
+        permission: { read: { "*": "allow" } },
+        mimocode: { permission: testCase.block },
+      }),
+    );
+    await writeFileContent(configPath, JSON.stringify({ permission: testCase.file }));
+
+    await runImport({ target: "mimocode", features: "permissions" });
+    await runGenerate({ target: "mimocode", features: "permissions" });
+
+    const { permission } = JSON.parse(await readFileContent(configPath));
+    expect(permission).toMatchObject(testCase.expected);
+    expect(Object.hasOwn(permission, "actor")).toBe(Object.hasOwn(testCase.file, "actor"));
+  });
 
   it("should import opencode permissions into .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();

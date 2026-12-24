@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { PermissionAction } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import {
@@ -109,6 +110,7 @@ export function orderLastMatchPermission({
   matchedName = (key) => key,
   restatedPatterns = ({ pattern }) => [pattern],
   areUnrelated = () => false,
+  patternLabel = ({ pattern }) => pattern,
   logger,
 }: {
   sharedPermission: Record<string, Record<string, PermissionAction>>;
@@ -143,6 +145,8 @@ export function orderLastMatchPermission({
    * so that neither restricts the other.
    */
   areUnrelated?: (left: string, right: string) => boolean;
+  /** How a warning names a written pattern, where the author wrote another one. */
+  patternLabel?: (params: { key: string; pattern: string }) => string;
   logger?: Logger;
 }): Record<string, PermissionValue> {
   const ownValue = (
@@ -256,7 +260,9 @@ export function orderLastMatchPermission({
         toolTarget,
         logger,
       });
-      for (const pattern of ordered.moved) movedInKey.push(`${key}: ${pattern}`);
+      movedInKey.push(
+        ...uniq(ordered.moved.map((pattern) => `${key}: ${patternLabel({ key, pattern })}`)),
+      );
       changedByOtherKeys =
         ordered.restatedInto !== undefined &&
         !sameRules(
@@ -302,17 +308,17 @@ export function orderLastMatchPermission({
       }),
     );
   }
-  // A `*` key with nothing looser than those keys' rules decides the same
-  // first, its catch-all restated: an import writes that order itself.
   const allTools = overrideAllTools ?? sharedAllTools;
-  const isAllToolsMoveNotable = keysBeforeAllTools.some(
-    (key) =>
-      allTools !== undefined &&
-      restrictsMore({ value: permission[key]!, other: allTools, globsOverlap }),
-  );
   warnAboutReordering({
     toolTarget,
-    keysBeforeAllTools: isAllToolsMoveNotable ? keysBeforeAllTools : [],
+    keysBeforeAllTools: isAllToolsMoveNotable({
+      permission,
+      keysBeforeAllTools,
+      allTools,
+      globsOverlap,
+    })
+      ? keysBeforeAllTools
+      : [],
     movedBefore,
     allTools,
     sharedHasAllTools: sharedAllTools !== undefined,
@@ -324,6 +330,31 @@ export function orderLastMatchPermission({
     logger,
   });
   return resultMap;
+}
+
+/**
+ * Whether writing the `*` key before the keys it was written after changes a
+ * decision, other than through a rule restated for it: with nothing looser than
+ * those keys' rules it decides the same first, its catch-all restated. An
+ * import writes such an order itself.
+ */
+function isAllToolsMoveNotable({
+  permission,
+  keysBeforeAllTools,
+  allTools,
+  globsOverlap,
+}: {
+  permission: Record<string, PermissionValue>;
+  keysBeforeAllTools: readonly string[];
+  allTools: PermissionValue | undefined;
+  globsOverlap: (left: string, right: string) => boolean;
+}): boolean {
+  return (
+    allTools !== undefined &&
+    keysBeforeAllTools.some((key) =>
+      restrictsMore({ value: permission[key]!, other: allTools, globsOverlap }),
+    )
+  );
 }
 
 /** A key as written, as the later keys it overlaps see it; see `describeWrittenKey`. */
@@ -960,7 +991,7 @@ function moveRestrictionsLast<T extends string>({
 }
 
 /** One key's rules with the `*` restrictions restated at its end; see the caller. */
-function restateInKey({
+export function restateInKey({
   rules,
   restrictions,
   globsOverlap,
