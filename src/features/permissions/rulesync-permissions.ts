@@ -762,9 +762,12 @@ function routeImportedPermission({
       addScopedRules({ scoped, key: scope.overrideKey, rules });
       continue;
     }
+    // A key the import wrote into the block itself was read apart, not folded.
     const owners = scope.foldedKeys.filter(
       (key) =>
-        Object.hasOwn(blockPermission, key) && asPatternRules(blockPermission[key]) !== undefined,
+        Object.hasOwn(blockPermission, key) &&
+        !Object.hasOwn(importedBlockPermission, key) &&
+        asPatternRules(blockPermission[key]) !== undefined,
     );
     if (owners.length > 0 && isRecord(rules)) {
       const sharedRules = splitFoldedRules({

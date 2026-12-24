@@ -16,7 +16,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
-import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
+import { lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import {
@@ -47,8 +47,25 @@ import {
   collapseActionOnlyPermission,
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
 } from "./opencode-family-action-only.js";
+import { readSubagentKeys, type SubagentKeys, toSubagentRules } from "./opencode-subagent-keys.js";
+import {
+  opencodeV2RestatedPatterns,
+  fromOpencodeUrlGlobs,
+  withOpencodeUrlRules,
+} from "./opencode-webfetch-url-globs.js";
+import {
+  collectWildcardServerRules,
+  isWildcardServerCopy,
+  OPENCODE_UNDERSCORED_BUILTIN_KEYS,
+  withWildcardServerMcpRules,
+} from "./opencode-wildcard-server-mcp.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
-import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
+import {
+  ALL_TOOLS_PERMISSION_CATEGORY,
+  CATCH_ALL_PATTERN,
+  honorAllToolsOnBash,
+  MCP_CATEGORY_PREFIX,
+} from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
   ToolPermissions,
@@ -113,20 +130,14 @@ const CANONICAL_PERMISSION_CATEGORIES = new Set([
 ]);
 
 /**
- * Translate between rulesync's canonical permission category names and
- * OpenCode's native permission keys. OpenCode has no `agent` key — subagent
- * launches are gated by the `task` key (see the documented key list at
- * https://opencode.ai/docs/permissions/). Without this translation a canonical
- * `agent: deny` would be written verbatim into `opencode.json` and silently
- * ignored by OpenCode. Unknown names pass through unchanged.
+ * The canonical category of subagent launches. OpenCode has no `agent` key:
+ * they are gated by the `task` key (see the documented key list at
+ * https://opencode.ai/docs/permissions/; a fork may name it otherwise, see
+ * `OpencodePermissions.subagentKeys`). Written verbatim, a canonical `agent:
+ * deny` would be silently ignored by OpenCode. Unknown names pass through
+ * unchanged.
  */
-const CANONICAL_TO_OPENCODE_PERMISSION_KEYS: Record<string, string> = {
-  agent: "task",
-};
-
-const OPENCODE_TO_CANONICAL_PERMISSION_KEYS: Record<string, string> = invertRecord(
-  CANONICAL_TO_OPENCODE_PERMISSION_KEYS,
-);
+const AGENT_CATEGORY = "agent";
 
 /**
  * Canonical categories folded into another OpenCode key on generate only.
@@ -239,9 +250,7 @@ function getOpencodeMcpServerNames(mcp: unknown): string[] {
 
 function toOpencodePermissionKey(canonical: string): string {
   return (
-    lookupOwn({ record: CANONICAL_TO_OPENCODE_PERMISSION_KEYS, key: canonical }) ??
-    lookupOwn({ record: CANONICAL_TO_OPENCODE_FOLDED_PERMISSION_KEYS, key: canonical }) ??
-    canonical
+    lookupOwn({ record: CANONICAL_TO_OPENCODE_FOLDED_PERMISSION_KEYS, key: canonical }) ?? canonical
   );
 }
 
@@ -272,12 +281,6 @@ function mergePatternRules(
     }
   }
   return sortRulesByActionPriority(merged);
-}
-
-function toCanonicalPermissionKey(opencodeKey: string): string {
-  return (
-    lookupOwn({ record: OPENCODE_TO_CANONICAL_PERMISSION_KEYS, key: opencodeKey }) ?? opencodeKey
-  );
 }
 
 function isSharedPermissionCategory(category: string): boolean {
@@ -367,16 +370,25 @@ function toOrderedV2PermissionRules(
  */
 function toOpencodeSharedPermission({
   permission,
-  allToolsOverride,
+  override,
+  subagentKeys,
   toolTarget,
   logger,
 }: {
   permission: PermissionsConfig["permission"];
-  /** `<target>.permission["*"]`, which `bash` honors too; see `honorAllToolsOnBash`. */
-  allToolsOverride: OpencodePermission | undefined;
+  /** `<target>.permission`, whose `*` key `bash` honors too; see `honorAllToolsOnBash`. */
+  override: Record<string, OpencodePermission>;
+  /** The keys a canonical `agent` rule is written under; see `OpencodePermissions.subagentKeys`. */
+  subagentKeys: SubagentKeys;
   toolTarget: string;
   logger?: Logger;
-}): Record<string, Record<string, PermissionAction>> {
+}): {
+  sharedPermission: Record<string, Record<string, PermissionAction>>;
+  /** The keys written for a wildcard-server MCP category; see `toWildcardServerMcpRules`. */
+  wildcardServerKeys: ReadonlySet<string>;
+} {
+  const allToolsOverride = lookupOwn({ record: override, key: ALL_TOOLS_PERMISSION_CATEGORY });
+  const allTools = allToolsOverride ?? permission[ALL_TOOLS_PERMISSION_CATEGORY];
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
   for (const [category, value] of Object.entries(
     honorAllToolsOnBash(permission, { allToolsOverride }),
@@ -387,38 +399,48 @@ function toOpencodeSharedPermission({
       );
       continue;
     }
-    let key = toOpencodePermissionKey(category);
-    if (category.startsWith(MCP_CATEGORY_PREFIX)) {
-      const mcpKey = toOpencodeMcpPermissionKey(category);
-      if (mcpKey === undefined) {
-        logger?.warn(
-          `OpenCode names MCP tools "<server>_<tool>" and has no permission key for the "${category}" category; it was written verbatim and matches no OpenCode tool.`,
-        );
+    const native =
+      category === AGENT_CATEGORY
+        ? toSubagentRules({ rules: value, allTools, subagentKeys, toolTarget, logger })
+        : [
+            [
+              toOpencodeMcpPermissionKey(category) ?? toOpencodePermissionKey(category),
+              value,
+            ] as const,
+          ];
+    for (const [key, rules] of native) {
+      const existing = Object.hasOwn(sharedPermission, key) ? sharedPermission[key] : undefined;
+      if (existing) {
+        const merged = mergePatternRules(existing, rules);
+        if (merged !== existing) {
+          logger?.warn(
+            `Several canonical categories map to OpenCode's "${key}" key, so their rules were merged; patterns were reordered allow, ask, deny so no rule set is loosened, which disables an allow carve-out under a broader ask or deny pattern. Set ${toolTarget}.permission.${key} to control the exact order.`,
+          );
+        }
+        // OpenCode flattens every key's rules in object order and the last
+        // match wins across keys too (a `*` key also matches `edit`), so the
+        // merged map takes the native category's own position, never the
+        // folded one's: placing it earlier could let a later key override it.
+        if (category === key) {
+          delete sharedPermission[key];
+        }
+        sharedPermission[key] = merged;
       } else {
-        key = mcpKey;
+        sharedPermission[key] = rules;
       }
-    }
-    const existing = Object.hasOwn(sharedPermission, key) ? sharedPermission[key] : undefined;
-    if (existing) {
-      const merged = mergePatternRules(existing, value);
-      if (merged !== existing) {
-        logger?.warn(
-          `Several canonical categories map to OpenCode's "${key}" key, so their rules were merged; patterns were reordered allow, ask, deny so no rule set is loosened, which disables an allow carve-out under a broader ask or deny pattern. Set ${toolTarget}.permission.${key} to control the exact order.`,
-        );
-      }
-      // OpenCode flattens every key's rules in object order and the last
-      // match wins across keys too (a `*` key also matches `edit`), so the
-      // merged map takes the native category's own position, never the
-      // folded one's: placing it earlier could let a later key override it.
-      if (category === key) {
-        delete sharedPermission[key];
-      }
-      sharedPermission[key] = merged;
-    } else {
-      sharedPermission[key] = value;
     }
   }
-  return sharedPermission;
+  const wildcardServerRules = collectWildcardServerRules({
+    permission,
+    override,
+    allTools,
+    hasOwnKey: (category) => toOpencodeMcpPermissionKey(category) !== undefined,
+    logger,
+  });
+  return {
+    sharedPermission: withWildcardServerMcpRules(sharedPermission, wildcardServerRules),
+    wildcardServerKeys: new Set(Object.keys(wildcardServerRules)),
+  };
 }
 
 const OpencodePermissionsConfigSchema = v.looseObject({
@@ -440,6 +462,13 @@ export class OpencodePermissions extends ToolPermissions {
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
 
   /**
+   * The native keys a canonical `agent` rule is written under: first the one
+   * the tool asks for when it launches a subagent, then any other it also
+   * reads. OpenCode forks (MiMo Code) override it.
+   */
+  protected static readonly subagentKeys: SubagentKeys = ["task"];
+
+  /**
    * The block names a category by the OpenCode key generate writes it under
    * (`task` for `agent`, `<server>_<tool>` for an MCP tool), and its value
    * replaces that key's. In the V2 layout the other keys OpenCode V2 reads as
@@ -449,14 +478,15 @@ export class OpencodePermissions extends ToolPermissions {
   static override importedCategoryScope(category: string): PermissionCategoryScope {
     const overrideKey =
       toOpencodeMcpPermissionKey(category) ??
-      lookupOwn({ record: CANONICAL_TO_OPENCODE_PERMISSION_KEYS, key: category }) ??
-      category;
+      (category === AGENT_CATEGORY ? this.subagentKeys[0] : category);
     return {
       overrideKey,
       foldedKeys:
         this.layout.configVersion === "v2"
           ? opencodeV2PermissionKeysSharingAction(overrideKey)
-          : [],
+          : category === AGENT_CATEGORY
+            ? this.subagentKeys.slice(1)
+            : [],
     };
   }
 
@@ -633,16 +663,22 @@ export class OpencodePermissions extends ToolPermissions {
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
+    const { sharedPermission, wildcardServerKeys } = toOpencodeSharedPermission({
+      permission: rulesyncJson.permission ?? {},
+      override: overridePermission,
+      subagentKeys: this.subagentKeys,
+      toolTarget: this.layout.toolTarget,
+      logger,
+    });
     const restated = orderLastMatchPermission({
-      sharedPermission: toOpencodeSharedPermission({
-        permission: rulesyncJson.permission ?? {},
-        allToolsOverride: Object.hasOwn(overridePermission, "*")
-          ? overridePermission["*"]
-          : undefined,
-        toolTarget: this.layout.toolTarget,
-        logger,
-      }),
-      overridePermission,
+      ...(isV2
+        ? withOpencodeUrlRules({
+            shared: sharedPermission,
+            override: overridePermission,
+            toolTarget: this.layout.toolTarget,
+            logger,
+          })
+        : { sharedPermission, overridePermission }),
       toolTarget: this.layout.toolTarget,
       // V2's `permissions` array keeps any order, so integer-like keys are
       // moved there as written instead (see `toOrderedV2PermissionRules`).
@@ -651,7 +687,16 @@ export class OpencodePermissions extends ToolPermissions {
         ? OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS
         : OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
       // V2 matches the actions its keys are written as (`bash` as `shell`).
-      ...(isV2 && { matchedName: toOpencodeV2PermissionAction }),
+      ...(isV2 && {
+        matchedName: toOpencodeV2PermissionAction,
+        restatedPatterns: opencodeV2RestatedPatterns(
+          lookupOwn({ record: overridePermission, key: ALL_TOOLS_PERMISSION_CATEGORY }) ??
+            sharedPermission[ALL_TOOLS_PERMISSION_CATEGORY],
+        ),
+      }),
+      areUnrelated: (left, right) =>
+        [left, right].some((key) => wildcardServerKeys.has(key)) &&
+        [left, right].some((key) => OPENCODE_UNDERSCORED_BUILTIN_KEYS.has(key)),
       logger,
     });
 
@@ -726,6 +771,9 @@ export class OpencodePermissions extends ToolPermissions {
     const shared: PermissionsConfig["permission"] = {};
     const overrideOnly: NonNullable<OpencodePermissionsOverride["permission"]> = {};
     const mcpServerNames = getOpencodeMcpServerNames(this.json.mcp);
+    const { layout, subagentKeys } = this.constructor as typeof OpencodePermissions;
+    const isV2 = layout.configVersion === "v2";
+    const subagent = readSubagentKeys(rawPermission, subagentKeys);
     for (const [category, value] of Object.entries(rawPermission)) {
       // Translate OpenCode's native permission keys back into canonical category
       // names (`task` → `agent`, `<server>_<tool>` of a server the config
@@ -733,9 +781,11 @@ export class OpencodePermissions extends ToolPermissions {
       // instead of being treated as an OpenCode-only override.
       const canonicalCategory =
         fromOpencodeMcpPermissionKey(category, mcpServerNames) ??
-        toCanonicalPermissionKey(category);
+        (category === subagent.agentKey ? AGENT_CATEGORY : category);
+      if (subagent.isCopy(category) || isWildcardServerCopy(rawPermission, category)) continue;
       if (isSharedPermissionCategory(canonicalCategory)) {
-        const patterns = typeof value === "string" ? { "*": value } : value;
+        const rules = typeof value === "string" ? { [CATCH_ALL_PATTERN]: value } : value;
+        const patterns = isV2 && category === "webfetch" ? fromOpencodeUrlGlobs(rules) : rules;
         // Two keys can name one canonical category: a verbatim
         // `mcp__<server>__<tool>` key earlier rulesync versions wrote next to
         // the `<server>_<tool>` key OpenCode reads. Keep the stricter rules.

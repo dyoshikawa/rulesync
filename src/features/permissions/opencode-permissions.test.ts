@@ -8,6 +8,7 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
 import { OpencodePermissions } from "./opencode-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
@@ -535,13 +536,13 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
 
   it("writes a `*` ask into shell as a deny under its catch-all deny", async () => {
     const instance = await generate({
-      permission: { "*": { "*.env": "ask" }, bash: { "*": "deny" } },
+      permission: { "*": { "*token*": "ask" }, bash: { "*": "deny" } },
     });
 
     expect(instance.getJson().permissions).toEqual([
-      { action: "*", resource: "*.env", effect: "ask" },
+      { action: "*", resource: "*token*", effect: "ask" },
       { action: "shell", resource: "*", effect: "deny" },
-      { action: "shell", resource: "*.env", effect: "deny" },
+      { action: "shell", resource: "*token*", effect: "deny" },
     ]);
   });
 
@@ -709,6 +710,225 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
     expect(imported.toRulesyncPermissions().getJson().permission).toEqual({
       edit: { "*": "deny" },
       "*": { "*": "allow" },
+    });
+  });
+
+  /** What OpenCode 2.x decides: the last matching rule, or `undefined`. */
+  const decide = (instance: OpencodePermissions, action: string, resource: string) =>
+    (instance.getJson().permissions ?? []).findLast(
+      (rule) =>
+        toOpencodeWildcardRegExp(rule.action, { ignoreCase: false }).test(action) &&
+        toOpencodeWildcardRegExp(rule.resource, { ignoreCase: false }).test(resource),
+    )?.effect;
+
+  describe("host-shaped webfetch patterns", () => {
+    it.each([
+      {
+        name: "an all-tools deny beside a webfetch allow",
+        config: { permission: { "*": { "evil.com": "deny" }, webfetch: { "*": "allow" } } },
+      },
+      {
+        name: "an all-tools deny with no webfetch category",
+        config: { permission: { "*": { "*": "allow", "evil.com": "deny" } } },
+      },
+      {
+        name: "an all-tools deny beside webfetch rules without a catch-all",
+        config: {
+          permission: {
+            "*": { "*": "allow", "evil.com": "deny" },
+            webfetch: { "https://good.com/*": "allow" },
+          },
+        },
+      },
+      {
+        name: "a webfetch deny before a looser rule",
+        config: {
+          permission: {
+            webfetch: { "evil.com": "deny", "*": "allow", "https://evil.com/public/*": "allow" },
+          },
+        },
+      },
+      {
+        name: "a domain: pattern",
+        config: { permission: { webfetch: { "*": "allow", "domain:evil.com": "deny" } } },
+      },
+      {
+        name: "an all-tools deny beside an opencode webfetch rule",
+        config: {
+          permission: { "*": { "*": "allow", "evil.com": "deny" } },
+          opencode: { permission: { webfetch: { "https://good.com/*": "allow" } } },
+        },
+      },
+    ])("denies every URL on the host for $name", async ({ config }) => {
+      const instance = await generate(config);
+
+      for (const url of [
+        "https://evil.com",
+        "https://evil.com/public/x",
+        "http://evil.com:8080/x",
+        "https://api.evil.com/x",
+      ]) {
+        expect([url, decide(instance, "webfetch", url)]).toEqual([url, "deny"]);
+      }
+      expect(decide(instance, "webfetch", "https://good.com/x")).toBe("allow");
+      expect(decide(instance, "webfetch", "https://evil.community/x")).toBe("allow");
+    });
+
+    it("keeps the path and port of a host-shaped pattern", async () => {
+      const instance = await generate({
+        permission: { webfetch: { "*": "allow", "evil.com/admin/*": "ask", "[::1]:80": "deny" } },
+      });
+
+      expect(decide(instance, "webfetch", "https://evil.com/admin/x")).toBe("ask");
+      expect(decide(instance, "webfetch", "https://evil.com:81/admin/x")).toBe("ask");
+      expect(decide(instance, "webfetch", "https://evil.com/x")).toBe("allow");
+      expect(decide(instance, "webfetch", "http://[::1]:80/x")).toBe("deny");
+      expect(decide(instance, "webfetch", "http://[::1]:81/x")).toBe("allow");
+    });
+
+    it("imports the globs of a denied host as that host, into the block too", async () => {
+      const webfetch = {
+        "*": "allow",
+        "evil.com": "deny",
+        "*.cdn.net": "deny",
+        "one.org/*": "deny",
+        "localhost:8080": "deny",
+        "https://x.io/*": "ask",
+      } as const;
+      const configs = [
+        { permission: { webfetch } },
+        { permission: {}, opencode: { permission: { webfetch } } },
+      ];
+      for (const config of configs) {
+        const instance = await generate(config);
+        const imported = instance.toImportedRulesyncPermissions().getJson();
+
+        expect(imported.permission.webfetch).toEqual(webfetch);
+        expect(decide(instance, "webfetch", "https://evil.com/x")).toBe("deny");
+        expect(decide(instance, "webfetch", "https://a.one.org/x")).toBe("allow");
+      }
+      // A site that lacks one of the globs is not the host.
+      const partial = { "*://evil.com": "deny", "*://evil.com/*": "deny" } as const;
+      const kept = await generate({ permission: { webfetch: partial } });
+      expect(kept.toImportedRulesyncPermissions().getJson().permission.webfetch).toEqual(partial);
+    });
+
+    it("never loosens a deny, and names the host patterns that match no URL", async () => {
+      const logger = { warn: vi.fn() };
+      // An ask on the URL would come after the all-tools deny and loosen it.
+      const asked = await generate(
+        { permission: { "*": { "*": "deny" }, webfetch: { "evil.com": "ask" } } },
+        logger,
+      );
+      expect(decide(asked, "webfetch", "https://evil.com/x")).toBe("deny");
+
+      const allowed = await generate(
+        { permission: { webfetch: { "*": "deny", "good.com": "allow" } } },
+        logger,
+      );
+      expect(decide(allowed, "webfetch", "https://good.com/x")).toBe("deny");
+
+      for (const pattern of ["evil.com", "good.com"]) {
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`"${pattern}" name a host but match no URL`),
+        );
+      }
+    });
+  });
+
+  describe("MCP categories with a wildcard server", () => {
+    it("writes their restrictions under a key that matches MCP tools", async () => {
+      const logger = { warn: vi.fn() };
+      const instance = await generate(
+        {
+          permission: {
+            "*": { "*": "allow" },
+            read: { "*": "allow" },
+            "mcp__*": { "*": "deny", "safe *": "allow" },
+            mcp__github: { "*": "allow" },
+          },
+        },
+        logger,
+      );
+
+      expect(instance.getJson().permissions).toEqual([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "*_*", resource: "*", effect: "deny" },
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "mcp__*", resource: "safe *", effect: "allow" },
+        { action: "mcp__*", resource: "*", effect: "deny" },
+        { action: "github_*", resource: "*", effect: "deny" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'also written under "*_*", which matches every tool with such a name, MCP or not, external_directory and doom_loop included unless the config states them.',
+        ),
+      );
+    });
+
+    it("imports them as the category alone, and a rule the file adds as its own", async () => {
+      const permission = { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } } as const;
+      const instance = await generate({ permission });
+      expect(instance.toImportedRulesyncPermissions().getJson()).toEqual({ permission });
+
+      const rules = instance.getJson().permissions ?? [];
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          permissions: [...rules, { action: "*_*", resource: "x", effect: "deny" }],
+        }),
+      );
+      const changed = await OpencodePermissions.fromFile({ outputRoot: testDir });
+      expect(changed.toRulesyncPermissions().getJson().opencode?.permission).toEqual({
+        "*_*": { "*": "ask", x: "deny" },
+      });
+    });
+
+    it("names one tool of every server", async () => {
+      const instance = await generate({
+        permission: { "*": { "*": "allow" }, "mcp__*__delete*": { "*": "ask" } },
+      });
+
+      expect(decide(instance, "github_delete_repo", "*")).toBe("ask");
+      expect(decide(instance, "github_list", "*")).toBe("allow");
+    });
+
+    it("leaves external_directory and doom_loop to their own rules", async () => {
+      const instance = await generate({
+        permission: { "*": { "*": "allow" }, "mcp__*": { "*": "deny" } },
+        opencode: { permission: { external_directory: "ask", doom_loop: "allow" } },
+      });
+
+      expect(decide(instance, "external_directory", "/tmp/x")).toBe("ask");
+      expect(decide(instance, "doom_loop", "read")).toBe("allow");
+      expect(decide(instance, "github_x", "*")).toBe("deny");
+    });
+
+    it.each([
+      {
+        name: "an allow",
+        permission: { "*": { "*": "ask" }, "mcp__*": { "*": "allow" } },
+        expected: "ask",
+      },
+      {
+        name: "an ask under an all-tools deny",
+        permission: { "*": { "*": "deny" }, "mcp__*": { "*": "ask" } },
+        expected: "deny",
+      },
+      {
+        name: "an ask with no all-tools catch-all",
+        permission: { "mcp__*": { "*": "ask" } },
+        expected: undefined,
+      },
+      {
+        name: "a deny with no all-tools catch-all",
+        permission: { "mcp__*": { "*": "deny" } },
+        expected: "deny",
+      },
+    ])("never loosens anything for $name", async ({ permission, expected }) => {
+      const instance = await generate({ permission });
+
+      expect(decide(instance, "github_x", "*")).toBe(expected);
     });
   });
 

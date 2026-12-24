@@ -52,6 +52,87 @@ describe("MimocodePermissions", () => {
     expect(permissions.getOrderedKeyPaths()).toEqual([["permission"]]);
   });
 
+  describe("subagent launches", () => {
+    const generate = async (config: unknown, logger?: { warn: ReturnType<typeof vi.fn> }) =>
+      MimocodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify(config),
+        }),
+        logger: logger as any,
+      });
+    const importPermission = async (permission: unknown) => {
+      await writeFileContent(
+        join(testDir, ".mimocode", "mimocode.json"),
+        JSON.stringify({ permission }),
+      );
+      return (await MimocodePermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson();
+    };
+
+    it("should write agent rules under the actor key MiMo Code asks for, and task", async () => {
+      const agent = { "*": "ask", reviewer: "deny" };
+      const instance = await generate({ permission: { agent } });
+
+      expect(instance.getJson().permission).toEqual({ actor: agent, task: agent });
+      expect(await importPermission(instance.getJson().permission)).toEqual({
+        permission: { agent },
+      });
+    });
+
+    it("should not lift an all-tools restriction for actor, which nothing did before", async () => {
+      const logger = { warn: vi.fn() };
+      const config = { permission: { "*": { "*": "ask" }, agent: { "*": "allow", x: "deny" } } };
+      const instance = await generate(config, logger);
+
+      expect(instance.getJson().permission).toEqual({
+        "*": { "*": "ask" },
+        actor: { "*": "ask", x: "deny" },
+        task: { "*": "allow", x: "deny" },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Set mimocode.permission.actor to loosen it."),
+      );
+
+      const overridden = await generate({
+        ...config,
+        mimocode: { permission: { actor: "allow" } },
+      });
+      expect(overridden.getJson().permission).toMatchObject({ actor: "allow" });
+    });
+
+    it("should import actor as agent, and task only when it is the same or alone", async () => {
+      expect(await importPermission({ actor: "ask", task: "allow" })).toEqual({
+        permission: { agent: { "*": "ask" } },
+        mimocode: { permission: { task: "allow" } },
+      });
+      // An allow under a stricter `*`, which generate would not write again.
+      expect(await importPermission({ "*": "ask", actor: "allow" })).toEqual({
+        permission: { "*": { "*": "ask" } },
+        mimocode: { permission: { actor: "allow" } },
+      });
+      expect(await importPermission({ "*": "ask", actor: "allow", task: "allow" })).toEqual({
+        permission: { "*": { "*": "ask" }, agent: { "*": "allow" } },
+        mimocode: { permission: { actor: "allow" } },
+      });
+      // What earlier rulesync versions wrote.
+      expect(await importPermission({ task: "deny" })).toEqual({
+        permission: { agent: { "*": "deny" } },
+      });
+    });
+
+    it("should name the actor key of the block for the agent category", () => {
+      expect(MimocodePermissions.importedCategoryScope("agent")).toEqual({
+        overrideKey: "actor",
+        foldedKeys: ["task"],
+      });
+    });
+  });
+
   it("should apply the mimocode override block and ignore the opencode one", async () => {
     await writeFileContent(
       join(testDir, ".mimocode", "mimocode.jsonc"),

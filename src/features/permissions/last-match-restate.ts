@@ -98,6 +98,8 @@ export function orderLastMatchPermission({
   respellIntegerLikeKeys = true,
   actionOnlyKeys = new Set(),
   matchedName = (key) => key,
+  restatedPatterns = ({ pattern }) => [pattern],
+  areUnrelated = () => false,
   logger,
 }: {
   sharedPermission: Record<string, Record<string, PermissionAction>>;
@@ -117,6 +119,21 @@ export function orderLastMatchPermission({
    * OpenCode 2.x evaluates `bash` as `shell`, so `s*` covers it there.
    */
   matchedName?: (key: string) => string;
+  /**
+   * The patterns a restriction of another key is restated under in `key`, for
+   * a key whose inputs the tool writes in another form (OpenCode 2.x's
+   * `webfetch` URLs).
+   */
+  restatedPatterns?: (params: {
+    key: string;
+    pattern: string;
+    action: PermissionAction;
+  }) => readonly string[];
+  /**
+   * Whether two keys whose names overlap have nothing to do with each other,
+   * so that neither restricts the other.
+   */
+  areUnrelated?: (left: string, right: string) => boolean;
   logger?: Logger;
 }): Record<string, PermissionValue> {
   const ownValue = (
@@ -138,7 +155,7 @@ export function orderLastMatchPermission({
   const { keysBeforeAllTools } = orderAllToolsKeyFirst(keys);
   const { orderedKeys, movedBefore } = orderBroadKeysFirst(keys, matchedName);
   const keysOverlap = (left: string, right: string): boolean =>
-    globsOverlap(matchedName(left), matchedName(right));
+    globsOverlap(matchedName(left), matchedName(right)) && !areUnrelated(left, right);
   const coversExactly = (broad: string, narrow: string): boolean =>
     opencodeWildcardCovers({
       broad: matchedName(broad),
@@ -166,6 +183,7 @@ export function orderLastMatchPermission({
         writtenBeforeAllTools: keysBeforeAllTools.includes(key),
         allToolsDenies: catchAll === "deny",
         coversExactly,
+        restatedPatterns: (pattern, action) => restatedPatterns({ key, pattern, action }),
         globsOverlap,
       });
     const restated = restate(sources, partlyOverlapping);
@@ -382,6 +400,7 @@ function restatedFromEarlierKeys({
   writtenBeforeAllTools,
   allToolsDenies,
   coversExactly,
+  restatedPatterns,
   globsOverlap,
 }: {
   key: string;
@@ -394,6 +413,8 @@ function restatedFromEarlierKeys({
   allToolsDenies: boolean;
   /** Whether a key matches every tool another matches, case-sensitively. */
   coversExactly: (broad: string, narrow: string) => boolean;
+  /** The patterns of `key` a restriction's pattern is restated under. */
+  restatedPatterns: (pattern: string, action: PermissionAction) => readonly string[];
   globsOverlap: (left: string, right: string) => boolean;
 }): RestatedRules {
   const restrictions = new Map<string, PermissionAction>();
@@ -415,7 +436,10 @@ function restatedFromEarlierKeys({
       raised.add(pattern);
       return "deny";
     };
-    for (const [pattern, action] of source.restrictions) {
+    const restated = source.restrictions.flatMap(([pattern, action]) =>
+      restatedPatterns(pattern, action).map((written) => [written, action] as const),
+    );
+    for (const [pattern, action] of restated) {
       restrictions.set(
         pattern,
         stricterOf(restrictions.get(pattern), restatedAction(pattern, action))!,

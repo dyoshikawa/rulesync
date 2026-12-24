@@ -2318,6 +2318,68 @@ web_search_request = true
 describe("E2E: permissions (import)", () => {
   const { getTestDir } = useTestDirectory();
 
+  // Rules one of these tools cannot take as written: each must still hold, and
+  // neither a second generate nor an import may change anything.
+  it.each([
+    {
+      target: "augmentcode",
+      file: join(".augment", "settings.json"),
+      permission: { "github_*": { "*": "deny" }, "read*": { "*": "allow" } },
+      expected: {
+        toolPermissions: [
+          { toolName: "github_*", permission: { type: "deny" } },
+          { toolName: "read*", permission: { type: "allow" } },
+        ],
+      },
+    },
+    {
+      target: "mimocode",
+      file: join(".mimocode", "mimocode.jsonc"),
+      permission: { agent: { "*": "deny" } },
+      expected: { permission: { actor: { "*": "deny" }, task: { "*": "deny" } } },
+    },
+    {
+      target: "opencode",
+      file: "opencode.jsonc",
+      permission: { webfetch: { "*": "allow", "*.evil.com": "deny" } },
+      expected: {
+        permissions: [
+          { action: "webfetch", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "*://*.evil.com", effect: "deny" },
+          { action: "webfetch", resource: "*://*.evil.com/*", effect: "deny" },
+          { action: "webfetch", resource: "*://*.evil.com:*", effect: "deny" },
+        ],
+      },
+    },
+    {
+      target: "opencodev1",
+      file: "opencode.jsonc",
+      permission: { "*": { "*": "allow" }, "mcp__*": { "*": "ask" } },
+      expected: {
+        permission: { "*": { "*": "allow" }, "*_*": { "*": "ask" }, "mcp__*": { "*": "ask" } },
+      },
+    },
+  ] as const)(
+    "should keep restrictions $target has no direct form for, and settle after one generate",
+    async ({ target, file, permission, expected }) => {
+      const testDir = getTestDir();
+      const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const source = JSON.stringify({ permission }, null, 2);
+      await writeFileContent(sourcePath, source);
+
+      await runGenerate({ target, features: "permissions" });
+      const generated = await readFileContent(join(testDir, file));
+      expect(JSON.parse(generated)).toMatchObject(expected);
+
+      await runGenerate({ target, features: "permissions" });
+      expect(await readFileContent(join(testDir, file))).toBe(generated);
+      await runGenerate({ target, features: "permissions", check: true });
+
+      await runImport({ target, features: "permissions" });
+      expect(JSON.parse(await readFileContent(sourcePath))).toEqual({ permission });
+    },
+  );
+
   it("should import opencode permissions into .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
 
