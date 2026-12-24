@@ -74,6 +74,38 @@ describe("AugmentcodePermissions", () => {
     expect(await generate()).toBe(first);
   });
 
+  it("should not repeat the basic rows authored in the override on every generate", async () => {
+    const settingsPath = join(testDir, ".augment", "settings.json");
+    await ensureDir(join(testDir, ".augment"));
+    // Same tool as an authored row, but another action: a row the user wrote.
+    const userRow = { toolName: "other-tool", permission: { type: "allow" } };
+    const denyView = { toolName: "view", permission: { type: "deny" } };
+    const askOther = { toolName: "other-tool", permission: { type: "ask-user" } };
+    await writeFileContent(
+      settingsPath,
+      JSON.stringify({ toolPermissions: [denyView, denyView, askOther, askOther, userRow] }),
+    );
+    const generate = async () => {
+      const instance = await AugmentcodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify({
+            permission: {},
+            augmentcode: { toolPermissions: [denyView, askOther] },
+          }),
+        }),
+      });
+      await writeFileContent(settingsPath, instance.getFileContent());
+      return instance.getFileContent();
+    };
+
+    const first = await generate();
+    expect(JSON.parse(first).toolPermissions).toEqual([denyView, askOther, userRow]);
+    expect(await generate()).toBe(first);
+  });
+
   it("should map rulesync permissions to AugmentCode toolPermissions entries", async () => {
     const rulesyncPermissions = new RulesyncPermissions({
       relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
