@@ -4819,7 +4819,6 @@ default_permissions = "rulesync"
         ["infra/**", { "infra/docs": "allow" }, {}, { "infra/docs": "read" }],
         ["infra/*", { "infra/docs/**": "allow" }, {}, { "infra/docs/**": "read" }],
         ["~/**", { ".": "allow" }, {}, { ".": "read" }],
-        ["/**", { "src/**": "allow" }, {}, { "src/**": "read" }],
       ])(
         "leaves out an edit deny on %s that would hide the read allow %o (edit allow %o)",
         async (pattern, read, editAllow, table) => {
@@ -4927,21 +4926,47 @@ default_permissions = "rulesync"
         expect(profile.filesystem[":slash_tmp"]).toBe("deny");
       });
 
-      // Every other write allow lies below the root, and a deny there would
-      // hide even the system paths of `:minimal`.
-      it.each(["/**", ":root"])(
-        "leaves out an edit deny on %s beside a write allow",
-        async (root) => {
-          const { profile, warnings } = await generate({
-            source: { permission: { edit: { [root]: "deny", "src/**": "allow" } }, codexcli },
+      // Codex reopens what is listed below a denied root, unlike below any
+      // other denied path.
+      it.each([
+        ["/**", "/", {}],
+        [":root", ":root", {}],
+        [":root", ":root", { "infra/**": "allow" }],
+      ])("writes an edit deny on %s as %s beside narrower allows", async (root, key, editAllow) => {
+        const { profile, warnings } = await generate({
+          source: {
+            permission: {
+              read: { "src/**": "allow", "/data/**": "allow" },
+              edit: { ...editAllow, [root]: "deny" },
+            },
+            codexcli,
+          },
+        });
+
+        expect(profile.filesystem).toMatchObject({
+          ":minimal": "read",
+          "/data/**": "read",
+          [key]: "deny",
+          ":workspace_roots": { "src/**": "read" },
+        });
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('emitted as "deny"');
+        expect(warnings[0]).not.toContain("hides");
+      });
+
+      it.each([
+        ["/", ":root", ":root"],
+        ["/**", ":root", ":root"],
+        [":root", "/", "/"],
+      ])(
+        "keeps a root deny beside a write allow on %s (deny on %s)",
+        async (allowed, denied, key) => {
+          const { profile } = await generate({
+            source: { permission: { edit: { [allowed]: "allow", [denied]: "deny" } }, codexcli },
           });
 
-          expect(profile.filesystem).toEqual({
-            ":minimal": "read",
-            glob_scan_max_depth: 8,
-            ":workspace_roots": { "src/**": "write" },
-          });
-          expect(warnings).toEqual([expect.stringContaining('would also hide ":minimal"')]);
+          expect(profile.filesystem[allowed]).toBe("write");
+          expect(profile.filesystem[key]).toBe("deny");
         },
       );
 

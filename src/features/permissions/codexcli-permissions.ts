@@ -2296,9 +2296,13 @@ function restrictWithoutReadGrant({
       ([path, action]) => action === "allow" && !isSkippedCodexGrant(path),
     ),
   );
+  // A write allow on another spelling of the same root would win over `"read"`.
+  const contradictsRootAllow =
+    isFilesystemRoot(pattern) && Object.keys(writeAllows).some((path) => isFilesystemRoot(path));
   if (
     pattern === CODEX_MINIMAL_KEY ||
-    findReadCoverage({ pattern, readRules: { ...writeAllows, ...readRules } }) === "allowed"
+    (!contradictsRootAllow &&
+      findReadCoverage({ pattern, readRules: { ...writeAllows, ...readRules } }) === "allowed")
   ) {
     return undefined;
   }
@@ -2379,10 +2383,10 @@ function isFilesystemRoot(pattern: string): boolean {
  * Whether a `"deny"` at `parent` would hide `path`. Paths of different kinds
  * cannot be compared exactly (Codex resolves `~` and the workspace on the
  * machine it runs on), so a home or temp directory is taken to contain
- * workspaces.
+ * workspaces. Below a denied file system root, Codex reopens read paths too.
  */
 function mayLieBelow({ path, parent }: { path: string; parent: string }): boolean {
-  if (isFilesystemRoot(parent)) return true;
+  if (isFilesystemRoot(parent)) return false;
   const root = toSubtreePath(parent);
   if (path === CODEX_MINIMAL_KEY) {
     return CODEX_MINIMAL_LINUX_ROOTS.some(
@@ -2414,10 +2418,9 @@ function mayLieBelow({ path, parent }: { path: string; parent: string }): boolea
  * `target` in the form it is written, so what is left are globs, `.` / `..`
  * segments and paths of different kinds. A special path (`:slash_tmp`,
  * `:tmpdir`) is of a different kind than any other, since the workspace or the
- * target may lie in it. Nothing reaches the file system root but a grant on it.
+ * target may lie in it.
  */
 function mayReach({ grant, target }: { grant: string; target: string }): boolean {
-  if (isFilesystemRoot(target)) return false;
   if (hasUnsupportedCodexFilesystemGlob(target)) return true;
   return (
     codexPathKind(grant) === "special" ||
