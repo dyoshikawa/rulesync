@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
 import { parse as parseToml } from "smol-toml";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -1029,4 +1032,39 @@ describe("Logger.error with a parser error that was not wrapped", () => {
       errorSpy.mockRestore();
     }
   });
+});
+
+describe("a closed stderr", () => {
+  it.each([
+    ["ConsoleLogger", "new ConsoleLogger()"],
+    ["JsonLogger", 'new JsonLogger({ command: "test", version: "1" })'],
+  ])(
+    "does not end a command that logs to it through a %s",
+    async (_name, logger) => {
+      const moduleUrl = pathToFileURL(`${import.meta.dirname}/logger.ts`).href;
+      const script = `
+      import { ConsoleLogger, JsonLogger } from ${JSON.stringify(moduleUrl)};
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+      for (let i = 0; i < 3; i++) {
+        const logger = ${logger};
+        logger.warn("careful");
+        logger.error("failed", "UNKNOWN_ERROR");
+        await pause();
+      }
+      console.log("done");
+    `;
+      const child = spawn(
+        process.execPath,
+        ["--import", import.meta.resolve("tsx"), "--input-type=module", "--eval", script],
+        { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_ENV: "production" } },
+      );
+      child.stderr.destroy();
+      let stdout = "";
+      child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+      const exitCode = await new Promise((resolve) => child.on("close", resolve));
+
+      expect({ exitCode, stdout }).toEqual({ exitCode: 0, stdout: "done\n" });
+    },
+    30_000,
+  );
 });

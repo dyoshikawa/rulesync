@@ -8,17 +8,27 @@ import {
   ROVODEV_PROMPTS_FILE_NAME,
 } from "../../constants/rovodev-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import {
+  readFileContent,
+  readFileContentOrNull,
+  toPosixPath,
+  writeFileContent,
+} from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { formatParseErrorSafely } from "../../utils/parse-error.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
+import { relativizeContentFile } from "./rovodev-content-file.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
+  describeAfterOrphanSweepWrite,
   ToolCommand,
+  ToolCommandAfterOrphanSweepParams,
+  ToolCommandAfterOrphanSweepResult,
   ToolCommandForDeletionParams,
   ToolCommandFromFileParams,
   ToolCommandFromRulesyncCommandParams,
@@ -203,6 +213,60 @@ export class RovodevCommand extends ToolCommand {
     });
   }
 
+  // With no commands left, generation emits no manifest. Reconcile it only
+  // after deletion so a retained or unsuccessfully removed file stays indexed.
+  static override async afterOrphanSweep({
+    outputRoot,
+    global,
+    dryRun,
+    logger,
+    generatedFiles,
+    removedPaths,
+  }: ToolCommandAfterOrphanSweepParams): Promise<ToolCommandAfterOrphanSweepResult> {
+    const unchanged: ToolCommandAfterOrphanSweepResult = { paths: [], keyOperations: [] };
+    if (generatedFiles.length > 0 || removedPaths.length === 0) return unchanged;
+
+    const dir = this.getManifestDirPath({ global });
+    const relativePath = join(dir, ROVODEV_PROMPTS_FILE_NAME);
+    const targetPath = join(outputRoot, relativePath);
+    const write = { logger, rootPath: outputRoot, targetPath };
+    if (await refusesWriteOutsideRoot(write)) return unchanged;
+
+    const existingContent = await readFileContentOrNull(targetPath);
+    if (existingContent === null) return unchanged;
+    const manifestLabel = global
+      ? posix.join("~", toPosixPath(relativePath))
+      : toPosixPath(relativePath);
+    const existing = parseExistingPromptsManifest({
+      existingContent,
+      displayName: this.displayName,
+      manifestLabel,
+      logger,
+    });
+    if (!Array.isArray(existing?.prompts)) return unchanged;
+
+    const prompts = reconcilePromptsEntries({
+      existingPrompts: existing.prompts,
+      generatedPrompts: [],
+      removedContentFiles: new Set(
+        removedPaths.map(({ path }) => posix.relative(toPosixPath(dir), toPosixPath(path))),
+      ),
+      displayName: this.displayName,
+      manifestLabel,
+      logger,
+    });
+    if (prompts.length === existing.prompts.length) return unchanged;
+
+    const newContent = dump({ ...existing, prompts });
+    await warnIfWriteFollowsLink(write);
+    if (dryRun) {
+      logger.info(`[DRY RUN] Would write: ${targetPath}`);
+    } else {
+      await writeFileContent(targetPath, newContent);
+    }
+    return describeAfterOrphanSweepWrite({ relativePath, existingContent, newContent });
+  }
+
   /**
    * Rebuilds `.rovodev/prompts.yml` (project) / `~/.rovodev/prompts.yml`
    * (global; `~/.rovo/prompts.yml` for `rovo`) from every command generated in
@@ -212,7 +276,8 @@ export class RovodevCommand extends ToolCommand {
    * their name (in which case the generated entry wins with a warning); any
    * other top-level key is preserved. If an existing manifest cannot be
    * parsed, is not a YAML mapping, or has a non-list `prompts` key, it is left
-   * unchanged with a warning.
+   * unchanged with a warning, and its write counts as refused, so `--check`
+   * does not call it up to date.
    */
   static async getAuxiliaryFiles({
     toolCommands,
@@ -251,7 +316,16 @@ export class RovodevCommand extends ToolCommand {
       logger,
     });
     if (existing === null) {
-      return [];
+      return [
+        new RovodevPromptsManifest({
+          outputRoot,
+          relativeDirPath: manifestDirPath,
+          relativeFilePath: ROVODEV_PROMPTS_FILE_NAME,
+          fileContent: existingContent ?? "",
+          global,
+          writeRefusal: "the prompts generated in this run are not indexed in it.",
+        }),
+      ];
     }
 
     const generatedPrompts = rovodevCommands
@@ -264,7 +338,17 @@ export class RovodevCommand extends ToolCommand {
 
     const prompts = Array.isArray(existing.prompts)
       ? reconcilePromptsEntries({
-          existingPrompts: existing.prompts,
+          existingPrompts: await Promise.all(
+            existing.prompts.map((entry) =>
+              relativizeContentFile({
+                entry,
+                manifestDir: join(outputRoot, manifestDirPath),
+                generatedContentFiles: new Set(
+                  generatedPrompts.map((prompt) => prompt.content_file),
+                ),
+              }),
+            ),
+          ),
           generatedPrompts,
           displayName: this.displayName,
           manifestLabel,
@@ -365,12 +449,14 @@ function parseExistingPromptsManifest({
 function reconcilePromptsEntries({
   existingPrompts,
   generatedPrompts,
+  removedContentFiles,
   displayName,
   manifestLabel,
   logger,
 }: {
   existingPrompts: unknown[];
   generatedPrompts: GeneratedPromptEntry[];
+  removedContentFiles?: ReadonlySet<string>;
   displayName: string;
   manifestLabel: string;
   logger?: Logger;
@@ -379,35 +465,47 @@ function reconcilePromptsEntries({
   const generatedContentFiles = new Set(generatedPrompts.map((prompt) => prompt.content_file));
   const preserved: unknown[] = [];
   const droppedLabels = new Set<string>();
-  const replacedExternalLabels = new Set<string>();
+  const replacedLabels = new Set<string>();
 
   for (const entry of existingPrompts) {
     if (isRecord(entry) && isInsidePromptsDir(entry.content_file)) {
       const normalizedContentFile = posix.normalize(
         toPosixPath((entry.content_file as string).trim()),
       );
+      if (removedContentFiles && !removedContentFiles.has(normalizedContentFile)) {
+        preserved.push(entry);
+        continue;
+      }
       const matchesGenerated =
         generatedContentFiles.has(normalizedContentFile) ||
         (typeof entry.name === "string" && generatedNames.has(entry.name));
       if (!matchesGenerated) {
         droppedLabels.add(formatDroppedPromptLabel(entry));
+      } else if (
+        !generatedPrompts.some(
+          (prompt) => prompt.name === entry.name && prompt.content_file === normalizedContentFile,
+        )
+      ) {
+        // Rulesync writes both together, so an entry that shares only one of
+        // them was written or renamed by hand.
+        replacedLabels.add(formatDroppedPromptLabel(entry));
       }
       continue;
     }
 
     if (isRecord(entry) && typeof entry.name === "string" && generatedNames.has(entry.name)) {
-      replacedExternalLabels.add(quoteValueForWarning(entry.name));
+      replacedLabels.add(quoteValueForWarning(entry.name));
       continue;
     }
 
     preserved.push(entry);
   }
 
-  if (replacedExternalLabels.size > 0) {
-    const noun = replacedExternalLabels.size === 1 ? "entry" : "entries";
+  if (replacedLabels.size > 0) {
+    const noun = replacedLabels.size === 1 ? "entry" : "entries";
     warnWithFallback(
       logger,
-      `${displayName}: replacing hand-written ${manifestLabel} ${noun} with generated command(s) of the same name: ${[...replacedExternalLabels].join(", ")}.`,
+      `${displayName}: replacing hand-written ${manifestLabel} ${noun} with generated command(s) of the same name or content_file: ${[...replacedLabels].join(", ")}.`,
     );
   }
 
@@ -469,6 +567,17 @@ async function lookupPromptDescription({
  * discovered) alongside the per-prompt content files it references.
  */
 class RovodevPromptsManifest extends ToolFile {
+  private readonly writeRefusal: string | undefined;
+
+  constructor({ writeRefusal, ...params }: AiFileParams & { writeRefusal?: string }) {
+    super(params);
+    this.writeRefusal = writeRefusal;
+  }
+
+  override describeWriteRefusal(): string | undefined {
+    return this.writeRefusal;
+  }
+
   override isDeletable(): boolean {
     return false;
   }

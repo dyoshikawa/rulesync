@@ -124,8 +124,8 @@ export const BLOCKING_HOOKS: ReadonlySet<string> = new Set(
  * `opencode serve --stdio`) blocks forever once any part of it reads stdin. So
  * `__rulesyncRunCommand` runs the command in the host's own Bun-compiled binary
  * as the Bun CLI (`BUN_BE_BUN=1`, without the project's `.env`): `exec` runs it
- * with the same Bun Shell, parsing the text the template literal of earlier
- * versions held, with the payload as stdin. The script clears `BUN_BE_BUN` for
+ * with the same Bun Shell, parsing the command as authored, with the payload as
+ * stdin. The script clears `BUN_BE_BUN` for
  * the programs the command starts: Bun Shell has no `unset`, so it exports an
  * empty value, which Bun treats as unset (only a non-empty value other than
  * `0` makes a Bun-compiled binary act as the Bun CLI). A host without the Bun
@@ -493,10 +493,6 @@ export function wrapSessionStartLines(
   ];
 }
 
-function escapeForTemplateLiteral(command: string): string {
-  return command.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
-}
-
 export function validateAndSanitizeMatcher(matcher: string): string {
   const sanitized = sanitizeMatcherRegex(matcher);
   return sanitized.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -533,6 +529,7 @@ export function hookTimingOf(def: { timeout?: number; failClosed?: boolean }) {
 }
 
 const FAIL_CLOSED_TOOL_LABELS = {
+  dsh: "DeepSeek Harness",
   kilo: "Kilo Code",
   mimocode: "MiMo Code",
   opencode: "OpenCode",
@@ -541,8 +538,9 @@ const FAIL_CLOSED_TOOL_LABELS = {
 
 /**
  * Canonical events other than `preToolUse` whose hook runs before its action in
- * every OpenCode-style plugin (V1 and V2): a failing or timed-out command always
- * aborts the action there. A test checks it against `BLOCKING_HOOKS` and the V2
+ * every OpenCode-style plugin (V1 and V2), and in the DeepSeek Harness plugin
+ * (`beforeSubmitPrompt` only): a failing or timed-out command always aborts the
+ * action there. A test checks it against `BLOCKING_HOOKS` and the V2
  * generator's `isBlockingOpencodeV2Target`.
  */
 export const ALWAYS_BLOCKING_EVENTS: ReadonlySet<string> = new Set([
@@ -845,12 +843,14 @@ export function buildPayloadClosureLines({
 
 /**
  * A handler's command and stdin expressions as the run helpers take them. The
- * command keeps the escaping it had in the template literal earlier versions
- * emitted, so `bun exec` parses the same text.
+ * command is a plain string literal of the authored text: both `bun exec` and
+ * Bun Shell's `{ raw }` parse it unchanged, so any escaping beyond the literal's
+ * own would alter the command (a doubled backslash turns `\"` into a closing
+ * quote, which Bun 1.5 refuses).
  */
 export function commandAndInputOf(handler: RunnableHandler): { command: string; input: string } {
   return {
-    command: JSON.stringify(escapeForTemplateLiteral(handler.command)),
+    command: JSON.stringify(handler.command),
     input: handler.payload ? `${stdinPayloadVariable(handler.payload.name)}()` : '""',
   };
 }

@@ -13,10 +13,11 @@ import { loadYaml } from "../../utils/yaml.js";
  * block line by line, lowercases every key and keeps every value as a string.
  * `description: Use when: reviewing` and `name: 123` are therefore valid
  * profiles, while a YAML parser would reject the first and read the second as
- * a number. The reader below follows the same rules so that rulesync accepts
+ * a number. Only a quoted scalar (v0.10.6+) and a flow sequence are loaded as
+ * YAML. The reader below follows the same rules so that rulesync accepts
  * every profile Codewhale accepts and sees the same values.
  *
- * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/skill-install/src/frontmatter.rs
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.6/crates/skill-install/src/frontmatter.rs
  * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/engine/src/fleet/profile.rs
  */
 
@@ -202,6 +203,21 @@ function readFlowSequence({ key, value }: { key: string; value: string }): {
   return { value: items.join(", ") };
 }
 
+/**
+ * A quoted scalar. Codewhale v0.10.6+ loads it as YAML, so escapes are resolved
+ * (`"Run \"x\""`, `'it''s'`) and a trailing ` # comment` is ignored. A value
+ * that does not load as a string only loses its surrounding quotes.
+ */
+function readQuotedScalar(value: string): string {
+  let loaded: unknown;
+  try {
+    loaded = loadYaml(value, { schema: CORE_SCHEMA });
+  } catch {
+    return unquote(value);
+  }
+  return typeof loaded === "string" ? loaded : unquote(value);
+}
+
 /** A scalar; an unquoted one continues on deeper-indented lines. */
 function readScalar({
   lines,
@@ -215,8 +231,11 @@ function readScalar({
   value: string;
 }): ReadValue {
   let next = start;
-  let text = unquote(value);
-  if (/^["'[{]/.test(value)) {
+  if (/^["']/.test(value)) {
+    return { value: readQuotedScalar(value), next };
+  }
+  let text = value;
+  if (/^[[{]/.test(value)) {
     return { value: text, next };
   }
   while (next < lines.length) {

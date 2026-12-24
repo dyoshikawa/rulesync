@@ -135,15 +135,20 @@ describe("CodebuddyHooks", () => {
       ]);
     });
 
-    it("should anchor dot-relative commands to $CODEBUDDY_PROJECT_DIR", async () => {
+    // The WorkBuddy Code IDE does not expand `$CODEBUDDY_PROJECT_DIR` (#4422).
+    it("should write commands as-is, without $CODEBUDDY_PROJECT_DIR", async () => {
+      const guard = "python -X utf8 ./Tools/Harness/py/hook_guard.py --event pre-tool-use";
       const rulesyncHooks = buildRulesyncHooks(testDir, {
         version: 1,
         hooks: {
           sessionStart: [
             { command: ".rulesync/hooks/start.sh" },
+            { command: "./scripts/start.sh" },
             { command: "npx prettier --write ." },
           ],
+          preToolUse: [{ matcher: "Bash", command: guard }],
         },
+        codebuddy: { hooks: { postToolUse: [{ matcher: "Write", command: guard }] } },
       });
 
       const hooks = await CodebuddyHooks.fromRulesyncHooks({
@@ -157,9 +162,12 @@ describe("CodebuddyHooks", () => {
         g.hooks.map((h) => h.command),
       );
       expect(commands).toEqual([
-        '"$CODEBUDDY_PROJECT_DIR"/.rulesync/hooks/start.sh',
+        ".rulesync/hooks/start.sh",
+        "./scripts/start.sh",
         "npx prettier --write .",
       ]);
+      expect(parsed.hooks.PreToolUse[0].hooks[0].command).toBe(guard);
+      expect(parsed.hooks.PostToolUse[0].hooks[0].command).toBe(guard);
     });
 
     it("should drop matchers on matcher-less events", async () => {
@@ -327,7 +335,7 @@ describe("CodebuddyHooks", () => {
       expect((json as Record<string, unknown>).model).toBeUndefined();
     });
 
-    it("should strip the $CODEBUDDY_PROJECT_DIR prefix on import", () => {
+    it("should import a relative command and a $CODEBUDDY_PROJECT_DIR one as the same path", () => {
       const hooks = new CodebuddyHooks({
         outputRoot: testDir,
         relativeDirPath: ".codebuddy",
@@ -341,6 +349,12 @@ describe("CodebuddyHooks", () => {
                     type: "command",
                     command: '"$CODEBUDDY_PROJECT_DIR"/.rulesync/hooks/start.sh',
                   },
+                  { type: "command", command: "./.rulesync/hooks/start.sh --plain" },
+                  {
+                    type: "command",
+                    command: 'python -X utf8 "$CODEBUDDY_PROJECT_DIR"/Tools/guard.py --event stop',
+                  },
+                  { type: "command", command: "python -X utf8 ./Tools/guard.py --event start" },
                 ],
               },
             ],
@@ -349,9 +363,13 @@ describe("CodebuddyHooks", () => {
         validate: false,
       });
 
-      expect(hooks.toRulesyncHooks().getJson().hooks.sessionStart?.[0]?.command).toBe(
+      const imported = hooks.toRulesyncHooks().getJson().hooks.sessionStart ?? [];
+      expect(imported.map(({ command }) => command)).toEqual([
         "./.rulesync/hooks/start.sh",
-      );
+        "./.rulesync/hooks/start.sh --plain",
+        "python -X utf8 ./Tools/guard.py --event stop",
+        "python -X utf8 ./Tools/guard.py --event start",
+      ]);
     });
   });
 

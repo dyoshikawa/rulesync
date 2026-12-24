@@ -417,7 +417,7 @@ describe("KiloHooks", () => {
       execFileSync("node", ["--input-type=module", "--check"], { input: content });
     });
 
-    it("should escape ${} interpolation in commands", () => {
+    it("should embed ${} in commands as authored", () => {
       const config = {
         version: 1,
         hooks: {
@@ -439,9 +439,8 @@ describe("KiloHooks", () => {
       });
 
       const content = kiloHooks.getFileContent();
-      // ${} should be escaped in the template literal
-      expect(content).toContain('"echo \\\\${HOME}"');
-      expect(content).not.toContain("echo ${HOME}");
+      // A plain string literal: `${}` needs no escaping, and the shell would see any
+      expect(content).toContain('command: "echo ${HOME}"');
     });
 
     it("should handle multiple handlers for the same event", () => {
@@ -701,7 +700,7 @@ describe("KiloHooks", () => {
       expect(content).toContain('new RegExp("\\\\bwrite\\\\b")');
     });
 
-    it("should escape backticks in commands", () => {
+    it("should embed backticks in commands as authored", () => {
       const config = {
         version: 1,
         hooks: {
@@ -723,8 +722,8 @@ describe("KiloHooks", () => {
       });
 
       const content = kiloHooks.getFileContent();
-      // Backticks should be escaped in the template literal
-      expect(content).toContain('"echo \\\\`date\\\\`"');
+      // A plain string literal: backticks need no escaping, and the shell would see any
+      expect(content).toContain('command: "echo `date`"');
     });
   });
 

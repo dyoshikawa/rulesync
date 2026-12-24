@@ -1,15 +1,13 @@
 import { join } from "node:path";
 
-import { CORE_SCHEMA, defineScalarTag, DUMP_SCHEMA, dump } from "js-yaml";
-
 import {
   DSH_CORDIS_PATCH_FILE_NAME,
-  DSH_DIR,
   DSH_MCP_CLIENT_PLUGIN_NAME,
 } from "../../constants/dsh-paths.js";
+import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import type { McpServer, McpServers } from "../../types/mcp.js";
-import { formatError } from "../../utils/error.js";
+import { getDshCordisPatchWritePaths, getDshRelativeDirPath } from "../../utils/dsh.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import {
@@ -18,7 +16,13 @@ import {
 } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
-import { loadYaml } from "../../utils/yaml.js";
+import {
+  collectInsertRows,
+  DshJsExpression,
+  hasOnlyInsertKey,
+  parseCordisPatchList,
+  stringifyCordisPatchList,
+} from "../shared/dsh-cordis-patch.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -30,24 +34,6 @@ import {
 
 const DSH_GLOBAL_ONLY_MESSAGE =
   "DeepSeek Harness MCP is global-only; use --global to sync ~/.dsh/cordis.patch.yml";
-
-/**
- * An unevaluated Cordis `!!js` expression (`cwd: !!js process.cwd()`). Kept as
- * an opaque value so the patch entries rulesync does not own are written back
- * with the tag intact; js-yaml's default schema rejects the tag outright.
- */
-class DshJsExpression {
-  constructor(readonly source: string) {}
-}
-
-const DSH_JS_TAG = defineScalarTag<DshJsExpression>("tag:yaml.org,2002:js", {
-  resolve: (source) => new DshJsExpression(source),
-  identify: (data) => data instanceof DshJsExpression,
-  represent: (data: DshJsExpression) => data.source,
-});
-
-const DSH_LOAD_SCHEMA = CORE_SCHEMA.withTags(DSH_JS_TAG);
-const DSH_DUMP_SCHEMA = DUMP_SCHEMA.withTags(DSH_JS_TAG);
 
 /** `serverName` pattern enforced by `@deepseek-ai/dsh-mcp-client`. */
 const DSH_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
@@ -146,44 +132,8 @@ type DshMcpRow = {
   config: { serverName: string } & Record<string, unknown>;
 };
 
-/**
- * Parse the Cordis patch list. The root is a YAML sequence of patch entries;
- * an empty (or comment-only) file is an empty list. Any other root is refused
- * rather than overwritten, since the file carries the user's own patches.
- */
-function parseCordisPatchList(fileContent: string): unknown[] {
-  let parsed: unknown;
-  try {
-    parsed = loadYaml(fileContent, { schema: DSH_LOAD_SCHEMA });
-  } catch (error) {
-    throw new Error(`Failed to parse DeepSeek Harness cordis.patch.yml: ${formatError(error)}`, {
-      cause: error,
-    });
-  }
-  if (parsed === undefined || parsed === null) {
-    return [];
-  }
-  if (!Array.isArray(parsed)) {
-    throw new Error(
-      "DeepSeek Harness cordis.patch.yml must be a YAML list of patch entries; refusing to overwrite it",
-    );
-  }
-  return parsed;
-}
-
-function stringifyCordisPatchList(entries: unknown[]): string {
-  return dump(entries, { schema: DSH_DUMP_SCHEMA, noRefs: true, lineWidth: -1 });
-}
-
 function isMcpClientRow(row: unknown): row is Record<string, unknown> {
   return isPlainObject(row) && row.name === DSH_MCP_CLIENT_PLUGIN_NAME;
-}
-
-/** Every row of every `insert` entry in the file. */
-function collectInsertRows(entries: unknown[]): Record<string, unknown>[] {
-  return entries.flatMap((entry) =>
-    isPlainObject(entry) && Array.isArray(entry.insert) ? entry.insert.filter(isPlainObject) : [],
-  );
 }
 
 /** Every `@deepseek-ai/dsh-mcp-client` row across the file's `insert` entries. */
@@ -196,10 +146,6 @@ function getRowServerName(row: Record<string, unknown>): string | undefined {
   return isPlainObject(config) && typeof config.serverName === "string"
     ? config.serverName
     : undefined;
-}
-
-function hasOnlyInsertKey(entry: Record<string, unknown>): boolean {
-  return Object.keys(entry).every((key) => key === "insert");
 }
 
 /**
@@ -661,11 +607,12 @@ function convertRowsFromDsh(
  *
  * dsh persists MCP servers as `insert` rows of the `@deepseek-ai/dsh-mcp-client`
  * plugin in a Cordis patch layer. Rulesync writes the home-level
- * `~/.dsh/cordis.patch.yml` (global only — dsh has no project-scoped MCP file).
+ * `~/.dsh/cordis.patch.yml` (or `$DSH_HOME/cordis.patch.yml`; global only — dsh
+ * has no project-scoped MCP file).
  * That file also carries the user's other patches, so rulesync owns only the
- * `@deepseek-ai/dsh-mcp-client` rows: they are rewritten as a whole, every other
- * entry is preserved (including `!!js` expressions), and the file is never
- * deleted.
+ * `@deepseek-ai/dsh-mcp-client` rows here: they are rewritten as a whole, every
+ * other entry is preserved (the row of the hooks feature and `!!js` expressions
+ * included), and the file is never deleted.
  *
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.md
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md
@@ -678,11 +625,24 @@ export class DshMcp extends ToolMcp {
     return false;
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolMcpSettablePaths {
+  /**
+   * The patch layer is the user's own, so a file that is not there yet is not
+   * created to hold an empty list, whichever spelling `DSH_HOME` gives it.
+   */
+  override shouldSkipCreationWhenPayloadEmpty(): boolean {
+    return true;
+  }
+
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolMcpSettablePaths {
     return {
-      relativeDirPath: DSH_DIR,
+      relativeDirPath: getDshRelativeDirPath({ global }),
       relativeFilePath: DSH_CORDIS_PATCH_FILE_NAME,
     };
+  }
+
+  /** The patch file under both spellings of the harness home. */
+  static getExtraSharedWritePaths(): SharedWritePath[] {
+    return getDshCordisPatchWritePaths();
   }
 
   static async fromFile({

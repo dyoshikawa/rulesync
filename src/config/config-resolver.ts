@@ -21,6 +21,7 @@ import {
   resolvePath,
   validateOutputRoot,
 } from "../utils/file.js";
+import { getFreehandHomeWarning } from "../utils/freehand.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
 import { assertKiroHomeOutsideInputRoots, getKiroCliHomeWarning } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
@@ -302,6 +303,7 @@ function resolveFeaturesAndTargets({
 }): {
   resolvedFeatures: ConfigParams["features"];
   resolvedTargets: ConfigParams["targets"];
+  defaultedSelection: NonNullable<ConfigParams["defaultedSelection"]>;
 } {
   const userProvidedFeatures = features ?? configByFile.features;
   const userProvidedTargets = targets ?? configByFile.targets;
@@ -309,7 +311,14 @@ function resolveFeaturesAndTargets({
   const resolvedFeatures =
     userProvidedFeatures ?? (targetsIsObject ? undefined : getDefaults().features);
   const resolvedTargets = userProvidedTargets ?? getDefaults().targets;
-  return { resolvedFeatures, resolvedTargets };
+  return {
+    resolvedFeatures,
+    resolvedTargets,
+    defaultedSelection: {
+      targets: userProvidedTargets === undefined,
+      features: userProvidedFeatures === undefined && !targetsIsObject,
+    },
+  };
 }
 
 /**
@@ -633,7 +642,7 @@ export class ConfigResolver {
       retireTargets,
       configByFile,
     });
-    const { resolvedFeatures, resolvedTargets } = resolveFeaturesAndTargets({
+    const { resolvedFeatures, resolvedTargets, defaultedSelection } = resolveFeaturesAndTargets({
       features: runFeatures,
       targets,
       configByFile,
@@ -742,6 +751,7 @@ export class ConfigResolver {
                 configByFile,
               }).resolvedFeatures,
             },
+      defaultedSelection,
     };
     const config = new Config(configParams);
     assertToolHomesOutsideInputRoots({ config, logger });
@@ -777,6 +787,10 @@ function assertToolHomesOutsideInputRoots({
             ],
           }),
     });
+  }
+  if (config.getTargets().includes("freehand")) {
+    const freehandHomeWarning = getFreehandHomeWarning();
+    if (freehandHomeWarning !== undefined) warnWithFallback(logger, freehandHomeWarning);
   }
   if (
     [...config.getTargets(), ...config.getConfigFileTargets()].some(

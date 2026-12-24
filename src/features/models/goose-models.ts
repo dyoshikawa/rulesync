@@ -900,7 +900,12 @@ export class GooseModels extends ToolModels {
       const entry = fromGooseProvider({ id, provider, skippedProviderIds, logger: this.logger });
       if (!entry) continue;
       providers[id] = entry;
-      const dynamicModels = provider.dynamic_models;
+      // Goose Desktop writes `null` on the providers it creates, which Goose
+      // reads as `true`: generate would write `false` over it otherwise.
+      const dynamicModels =
+        provider.dynamic_models === null && Object.keys(entry.models ?? {}).length > 0
+          ? true
+          : provider.dynamic_models;
       if (
         typeof dynamicModels === "boolean" &&
         dynamicModels !== defaultGooseDynamicModels(Object.keys(entry.models ?? {}).length)

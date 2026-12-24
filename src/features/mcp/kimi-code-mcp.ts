@@ -24,7 +24,11 @@ import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfig } from "../shared/shared-config-gateway.js";
 import { parseMcpJsonOrThrow } from "./mcp-json-config.js";
 import { declaresNoTransport, splitMcpServersByTransport } from "./mcp-transport.js";
-import { RulesyncMcp } from "./rulesync-mcp.js";
+import {
+  KIMI_CODE_MAX_STARTUP_WAIT_MS,
+  KIMI_CODE_MAX_STDIO_MESSAGE_BYTES,
+  RulesyncMcp,
+} from "./rulesync-mcp.js";
 import {
   ToolMcp,
   type ToolMcpForDeletionParams,
@@ -484,21 +488,6 @@ async function readKimiCodeConfig({
     return { parsed: false, content };
   }
 }
-
-/**
- * Upper bound of `[mcp] startup_wait_ms`, which Kimi validates as a 32-bit
- * signed integer (0 to 2147483647).
- * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
- */
-const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
-
-/**
- * Upper bound of `[mcp] max_stdio_message_bytes`: Node's
- * `buffer.constants.MAX_STRING_LENGTH` on 64-bit platforms, which Kimi uses as
- * the cap because one message is decoded into a single string.
- * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
- */
-const KIMI_CODE_MAX_STDIO_MESSAGE_BYTES = 536870888;
 
 /**
  * Kimi validates `[mcp] max_stdio_message_bytes` as an integer from 1 to

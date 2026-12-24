@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as v from "../utils/valibot.js";
-import { createMcpServer } from "./protocol.js";
+import { createMcpServer, MAX_ERROR_TEXT_LENGTH } from "./protocol.js";
 
 function request({ method, params, id = 1 }: { method: string; params?: unknown; id?: unknown }) {
   return { jsonrpc: "2.0", id, method, params };
@@ -111,6 +111,52 @@ describe("createMcpServer", () => {
         isError: true,
       },
     });
+  });
+
+  it("cuts a long error of a tool short", async () => {
+    execute.mockRejectedValue(new Error("a".repeat(MAX_ERROR_TEXT_LENGTH + 1)));
+
+    expect(await createServer().handleMessage(callWithId(1))).toMatchObject({
+      result: {
+        content: [{ type: "text", text: `${"a".repeat(MAX_ERROR_TEXT_LENGTH)}…(truncated)` }],
+        isError: true,
+      },
+    });
+  });
+
+  it("keeps the errors about a large invalid request short", async () => {
+    const server = createMcpServer({
+      name: "test",
+      version: "1",
+      instructions: "",
+      tool: {
+        name: "tool",
+        description: "",
+        parameters: v.record(v.string(), v.array(v.string())),
+        inputSchema: {},
+        execute: async () => "",
+      },
+    });
+    const key = "k".repeat(1_000_000);
+    const responses = [
+      await server.handleMessage(
+        request({
+          method: "tools/call",
+          params: { name: "tool", arguments: { [key]: Array.from({ length: 100_000 }, () => 1) } },
+        }),
+      ),
+      await server.handleMessage(request({ method: "tools/call", params: { name: key } })),
+      await server.handleMessage(
+        request({ method: "tools/call", params: { name: 1, [key]: 1, arguments: [] } }),
+      ),
+    ];
+
+    for (const response of responses) {
+      expect(JSON.stringify(response).length).toBeLessThan(MAX_ERROR_TEXT_LENGTH + 1_000);
+    }
+    expect(JSON.stringify(responses[0])).toContain(
+      String.raw`expected string, received number at [\"kkk`,
+    );
   });
 
   it("answers an unknown method with an error", async () => {

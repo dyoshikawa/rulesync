@@ -38,9 +38,12 @@ export async function readVibeConfigFragments({
   if (!(await directoryExists(dirPath))) {
     return [];
   }
+  // By code point, as Python sorts them: JavaScript's default order compares
+  // UTF-16 units, which puts an emoji before U+E000-U+FFFF. UTF-8 bytes compare
+  // the way code points do.
   const fileNames = (
     await listFileNames(dirPath, { nameFilter: (name) => name.endsWith(".toml") })
-  ).toSorted();
+  ).toSorted((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
   const fragments: VibeConfigFragment[] = [];
   for (const fileName of fileNames) {
     const filePath = join(dirPath, fileName);

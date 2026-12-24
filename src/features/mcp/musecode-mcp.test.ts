@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { lstat, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -840,7 +841,7 @@ describe("MusecodeMcp", () => {
         const result = await processor.writeAiFiles(toolFiles);
         expect(result.count).toBe(0);
         expect(result.refusedPaths).toBeUndefined();
-        expect(logger.error).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
         expect(await readFileContent(settingsPath())).toBe(written);
       });
 
@@ -854,11 +855,99 @@ describe("MusecodeMcp", () => {
         const result = await processor.writeAiFiles(toolFiles);
         expect(result.count).toBe(0);
         expect(result.refusedPaths).toEqual([join(".config", "muse", "settings.json")]);
-        expect(logger.error).toHaveBeenCalledWith(
+        expect(logger.warn).toHaveBeenCalledWith(
           expect.stringMatching(/Did not write .*settings\.json: .*Cannot acquire advisory lock/),
         );
         expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({ schema_version: 1 });
       });
+
+      it("should create a settings.json that does not exist yet, without the lock", async () => {
+        await makeLockUnavailable();
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({ logger });
+        const result = await processor.writeAiFiles(toolFiles);
+        expect(result.count).toBe(1);
+        expect(result.refusedPaths).toBeUndefined();
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringMatching(/^Created .*settings\.json without its advisory lock/),
+        );
+        expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({
+          schema_version: 1,
+          mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
+        });
+        if (process.platform !== "win32") {
+          expect((await lstat(settingsPath())).mode & 0o777).toBe(0o600);
+        }
+        // The second write would replace it, so it needs the lock.
+        const second = await prepareWrite({ settings: { schema_version: 1 } });
+        expect((await second.processor.writeAiFiles(second.toolFiles)).refusedPaths).toHaveLength(
+          1,
+        );
+      });
+
+      it("should not overwrite a settings.json that appears while it is being created", async () => {
+        await makeLockUnavailable();
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({ logger });
+        const file = toolFiles[0]!;
+        const compose = file.composeWrittenContent.bind(file);
+        const theirs = JSON.stringify({ schema_version: 1, theirs: true });
+        let calls = 0;
+        vi.spyOn(file, "composeWrittenContent").mockImplementation((params) => {
+          // The second pass is the one about to create the file.
+          if (++calls === 2) writeFileSync(settingsPath(), theirs);
+          return compose(params);
+        });
+        const result = await processor.writeAiFiles(toolFiles);
+        expect(calls).toBe(2);
+        expect(result.count).toBe(0);
+        expect(result.refusedPaths).toEqual([join(".config", "muse", "settings.json")]);
+        expect(await readFileContent(settingsPath())).toBe(theirs);
+      });
+
+      skipOnWindows("should not create the target of a dangling settings.json link", async () => {
+        await makeLockUnavailable();
+        const target = join(testDir, "dotfiles", "muse.json");
+        await mkdir(join(testDir, ".config", "muse"), { recursive: true });
+        await symlink(target, settingsPath());
+        const { processor, toolFiles } = await prepareWrite();
+        expect((await processor.writeAiFiles(toolFiles)).refusedPaths).toHaveLength(1);
+        expect(await fileExists(target)).toBe(false);
+      });
+    });
+
+    skipOnWindows.each([{ optOut: "" }, { optOut: "1" }])(
+      "should create settings.json readable by its owner only (unlocked opt-out: '$optOut')",
+      async ({ optOut }) => {
+        if (optOut !== "") {
+          const emptyBin = join(testDir, "empty-bin");
+          await mkdir(emptyBin, { recursive: true });
+          vi.stubEnv("PATH", emptyBin);
+          vi.stubEnv(ALLOW_UNLOCKED_WRITES_ENV, optOut);
+        }
+        try {
+          const { processor, toolFiles } = await prepareWrite();
+          expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+          expect((await lstat(settingsPath())).mode & 0o777).toBe(0o600);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
+    skipOnWindows("should remove the temp files a killed run left behind", async () => {
+      const { processor, toolFiles } = await prepareWrite({ settings: { schema_version: 1 } });
+      const museDir = join(testDir, ".config", "muse");
+      const stale = ".settings.json.rulesync-123-0123456789ab.tmp";
+      const others = [
+        ".settings.json.rulesync-notes.tmp",
+        ".auth.json.rulesync-123-0123456789ab.tmp",
+      ];
+      for (const name of [stale, ...others]) await writeFileContent(join(museDir, name), "{}");
+      expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+      expect(await fileExists(join(museDir, stale))).toBe(false);
+      for (const name of others) expect(await fileExists(join(museDir, name))).toBe(true);
     });
 
     skipOnWindows("should hold the lock for a write that is needed", async () => {
