@@ -19,8 +19,9 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
-import { listDirectoryRecursive, withSemaphore } from "../github-utils.js";
+import { getListedFileContent, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
+import { findLockedCommitProblem } from "../source-lock-pin.js";
 import {
   type ApmLock,
   type ApmLockDependency,
@@ -144,7 +145,18 @@ export async function installApm(params: {
   };
 
   const results: DepResult[] = frozen
-    ? await Promise.all(manifest.dependencies.map(runOne))
+    ? await Promise.all(
+        manifest.dependencies.map((dep) =>
+          runOne(dep).catch((error: unknown) => {
+            // GitHub's own error ("Not found") names no dependency.
+            if (!(error instanceof GitHubClientError)) throw error;
+            throw new Error(
+              `Failed to install apm dependency "${dep.gitUrl}": ${formatError(error)}`,
+              { cause: error },
+            );
+          }),
+        ),
+      )
     : await Promise.all(
         manifest.dependencies.map(async (dep): Promise<DepResult> => {
           try {
@@ -458,10 +470,8 @@ async function writeFrozenApmDeployments(params: {
  *
  * The ref the locked commit is checked against comes from the manifest or the
  * repository, never from the lock alone, and the locked commit must still be
- * part of that ref's history in this very repository, as in gh mode. GitHub
- * serves commits of a whole fork network through the parent repository, so a
- * lockfile edited to pin a commit that only exists in a fork would otherwise
- * install the fork's bytes under the trusted source's name.
+ * part of that ref's history in this very repository, as in gh mode (see
+ * {@link findLockedCommitProblem}).
  */
 async function resolveApmDependencyRef(params: {
   dep: ApmDependency;
@@ -480,22 +490,16 @@ async function resolveApmDependencyRef(params: {
         cause === undefined ? undefined : { cause },
       );
     if (locked.resolved_ref === declaredRef) {
-      let status: string;
-      try {
-        status = await client.compareCommits({
-          owner: dep.owner,
-          repo: dep.repo,
-          base: locked.resolved_commit,
-          head: declaredRef,
-        });
-      } catch (error) {
-        throw pinError({
-          detail: `it could not be checked against the ref: ${formatError(error)}`,
-          cause: error,
-        });
-      }
-      if (status !== "identical" && status !== "ahead") {
-        throw pinError({ detail: `that commit is not in the ref's history (${status})` });
+      const problem = await findLockedCommitProblem({
+        client,
+        owner: dep.owner,
+        repo: dep.repo,
+        commit: locked.resolved_commit,
+        ref: declaredRef,
+        pin: `rulesync-apm.lock.yaml pins ${repoUrl} to`,
+      });
+      if (problem !== undefined) {
+        throw pinError(problem);
       }
       logger.debug(`Using locked commit for ${repoUrl}: ${locked.resolved_commit}`);
       return { resolvedRef: declaredRef, resolvedSha: locked.resolved_commit };
@@ -565,7 +569,7 @@ async function collectPrimitiveDeployments(params: {
       intendedRootDir: projectRoot,
     });
     const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(dep.owner, dep.repo, file.path, resolvedSha),
+      getListedFileContent({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
     );
     // The tree-listing size can lie (LFS pointers, filter-driver output),
     // so enforce the cap on the fetched bytes as well.

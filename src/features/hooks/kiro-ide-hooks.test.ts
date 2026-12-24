@@ -307,6 +307,44 @@ describe("KiroIdeHooks", () => {
     );
   });
 
+  it("imports the other hooks of a file when it holds one Rulesync cannot", () => {
+    const action = { type: "command", command: "./ok.sh" };
+    const hooks = new KiroIdeHooks({
+      relativeDirPath: join(".kiro", "hooks"),
+      relativeFilePath: "rulesync.json",
+      fileContent: JSON.stringify({
+        version: "v1",
+        hooks: [
+          { name: "lines", trigger: "Stop", action: { type: "command", command: "SECRET\nb" } },
+          { trigger: "Stop", action: { type: "agent", prompt: "a\nb" } },
+          { name: "slow", trigger: "Stop", action, timeout: "30" },
+          "not a hook",
+          { name: "ok", trigger: "Stop", action, timeout: 30 },
+        ],
+      }),
+    });
+    const logger = createMockLogger();
+
+    const canonical = hooks.toRulesyncHooks({ logger }).getJson();
+
+    expect(canonical.hooks.stop).toEqual([
+      { type: "command", command: "./ok.sh", name: "ok", timeout: 30 },
+    ]);
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        /^Skipped the hook "lines" in \.kiro.hooks.rulesync\.json, .*action\.command: must not contain newline/,
+      ),
+      expect.stringMatching(/^Skipped hook 2 in .*action\.prompt: must not contain newline/),
+      expect.stringMatching(
+        /^Skipped the hook "slow" in .*timeout: expected number, received string/,
+      ),
+      expect.stringMatching(/^Skipped hook 4 in .*expected object, received string/),
+    ]);
+    expect(warnings[0]).toContain("The next generate for this target writes the file without it");
+    expect(warnings.join()).not.toContain("SECRET");
+  });
+
   it("passes IDE-only triggers through the shared kiro override block verbatim", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",
@@ -669,5 +707,184 @@ describe("KiroIdeHooks", () => {
     // Object.prototype.toString and landing under its stringified source.
     expect(Object.keys(canonical.kiro.hooks)).toEqual(["toString"]);
     expect(canonical.kiro.hooks["toString"][0].command).toBe("echo crafted");
+  });
+
+  describe("session types (issue #2408)", () => {
+    const generate = async (config: Record<string, unknown>) => {
+      const logger = createMockLogger();
+      const hooks = await KiroIdeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: new RulesyncHooks({
+          outputRoot: "/mock",
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({ version: 1, ...config }),
+        }),
+        validate: true,
+        logger,
+      });
+      return {
+        hooks,
+        entries: JSON.parse(hooks.getFileContent()).hooks as Record<string, unknown>[],
+        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+    const importEntries = (entries: Record<string, unknown>[]) => {
+      const logger = createMockLogger();
+      const hooks = new KiroIdeHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".kiro/hooks",
+        relativeFilePath: "rulesync.json",
+        fileContent: JSON.stringify({
+          version: "v1",
+          hooks: entries.map((entry, index) => ({
+            action: { type: "command", command: `hook-${index}.sh` },
+            ...entry,
+          })),
+        }),
+      });
+      return {
+        config: hooks.toRulesyncHooks({ logger }).getJson(),
+        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+
+    it("writes sessionTypes as a session_type matcher and imports it back unchanged", async () => {
+      const kiro = {
+        hooks: {
+          sessionStart: [
+            { type: "command", command: "a.sh", name: "a" },
+            { type: "command", command: "b.sh", name: "b", sessionTypes: ["main", "subagent"] },
+            { type: "command", command: "c.sh", name: "c", sessionTypes: ["workflow_step"] },
+          ],
+        },
+      };
+      const { hooks, entries, warnings } = await generate({ hooks: {}, kiro });
+
+      expect(entries.map(({ matcher }) => matcher)).toEqual([
+        undefined,
+        { session_type: ["main", "subagent"] },
+        { session_type: ["workflow_step"] },
+      ]);
+      expect(warnings).toEqual([]);
+
+      const imported = hooks.toRulesyncHooks().getJson();
+      expect(imported.kiro).toEqual(kiro);
+      // Other tools run session hooks in main sessions, so they get only those.
+      expect(imported.hooks).toEqual({
+        sessionStart: [
+          { type: "command", command: "a.sh", name: "a" },
+          { type: "command", command: "b.sh", name: "b" },
+        ],
+      });
+      expect(v.safeParse(HooksConfigSchema, imported).success).toBe(true);
+    });
+
+    it("leaves session hooks without session types in the shared block", () => {
+      const { config } = importEntries([{ trigger: "SessionEnd" }]);
+
+      expect(config.hooks.sessionEnd).toEqual([{ type: "command", command: "hook-0.sh" }]);
+      expect(config.kiro).toBeUndefined();
+    });
+
+    it("reads a single session type", () => {
+      const { config } = importEntries([
+        { trigger: "SessionEnd", matcher: { session_type: "subagent" } },
+      ]);
+
+      expect(config.kiro?.hooks?.sessionEnd?.[0]?.sessionTypes).toEqual(["subagent"]);
+      expect(config.hooks).toEqual({});
+    });
+
+    it("skips only the entries whose matcher it cannot read, with a warning", () => {
+      const { config, warnings } = importEntries([
+        { trigger: "SessionStart", matcher: { session_type: ["main", "typo"] } },
+        { trigger: "SessionStart", matcher: { session_type: [] } },
+        { trigger: "SessionStart", matcher: { session_type: ["main"], other: 1 } },
+        { trigger: "PreToolUse", matcher: { session_type: ["main"] } },
+        { trigger: "PreToolUse", matcher: 5 },
+        { trigger: "PreToolUse", matcher: "shell" },
+      ]);
+
+      expect(config.hooks).toEqual({
+        preToolUse: [{ type: "command", command: "hook-5.sh", matcher: "shell" }],
+      });
+      expect(config.kiro).toBeUndefined();
+      expect(warnings).toHaveLength(5);
+    });
+
+    it.each([[["typo"]], [[]], ["main"]])("refuses the sessionTypes %j", (sessionTypes) => {
+      const config = {
+        version: 1,
+        hooks: {},
+        kiro: { hooks: { sessionStart: [{ command: "a.sh", sessionTypes }] } },
+      };
+
+      expect(v.safeParse(HooksConfigSchema, config).success).toBe(false);
+    });
+
+    it("warns about a string matcher on a session trigger, which Kiro ignores", async () => {
+      const { entries, warnings } = await generate({
+        hooks: {
+          sessionStart: [
+            { command: "a.sh", matcher: "startup" },
+            { command: "b.sh", matcher: "*" },
+          ],
+        },
+      });
+
+      expect(entries.map(({ matcher }) => matcher)).toEqual(["startup", "*"]);
+      expect(warnings).toEqual([
+        expect.stringContaining('ignores the string matcher "startup" on its "SessionStart"'),
+      ]);
+    });
+
+    it("warns that sessionTypes takes the place of a string matcher", async () => {
+      const { entries, warnings } = await generate({
+        hooks: {},
+        kiro: {
+          hooks: {
+            sessionStart: [{ command: "a.sh", matcher: "startup", sessionTypes: ["main"] }],
+          },
+        },
+      });
+
+      expect(entries[0]?.matcher).toEqual({ session_type: ["main"] });
+      expect(warnings).toEqual([expect.stringContaining('Dropped the string matcher "startup"')]);
+    });
+
+    it.each(["AgentSpawn", "agentSpawn"])(
+      "round-trips a session_type matcher on the %s alias of SessionStart",
+      async (trigger) => {
+        const { config, warnings } = importEntries([
+          { trigger, matcher: { session_type: ["subagent"] } },
+        ]);
+
+        expect(warnings).toEqual([]);
+        expect(config).toEqual({
+          version: 1,
+          hooks: {},
+          kiro: {
+            hooks: {
+              [trigger]: [{ type: "command", command: "hook-0.sh", sessionTypes: ["subagent"] }],
+            },
+          },
+        });
+        const { entries } = await generate(config);
+        expect(entries[0]?.matcher).toEqual({ session_type: ["subagent"] });
+      },
+    );
+
+    it("drops sessionTypes on another trigger with a warning", async () => {
+      const { entries, warnings } = await generate({
+        hooks: {},
+        kiro: {
+          hooks: { preToolUse: [{ command: "a.sh", matcher: "shell", sessionTypes: ["main"] }] },
+        },
+      });
+
+      expect(entries[0]?.matcher).toBe("shell");
+      expect(warnings).toEqual([expect.stringContaining('Dropped "sessionTypes"')]);
+    });
   });
 });

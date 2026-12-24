@@ -22,6 +22,12 @@ The `permissions` feature operates on `.rulesync/permissions.jsonc` and the `hoo
 
 The server writes nothing to a console the calling agent can read, so a diagnostic raised while reading the source tool's files, or while generating — for example, that a machine-local overrides file such as `.factory/settings.local.json` was read into files rulesync commits — travels back in the result instead, as a `warnings` array of strings. The field is omitted when the operation had nothing to report, and is present on failures too, since a run that warned and then failed is exactly when the warnings matter. At most 100 warnings are returned, each truncated to 1,000 characters and 8,000 characters in total; a run that exceeds any of those limits says so in a final entry rather than growing the result without bound. Every `run` operation reports warnings this way — the `list` / `get` / `put` / `delete` operations read and write `.rulesync/` files that the caller can inspect for itself, and say nothing.
 
+### Limits
+
+- A request may be at most 10MB long. The server stops at a longer one.
+- An error text is cut after 10,000 characters and then ends in `…(truncated)`.
+- The server queues what the client has not read yet. It stops with an error when a response is due while more than 64MB is still waiting; calls that are running then finish first.
+
 ### `rule` frontmatter
 
 The `rule` operations expose the authored frontmatter, the value written in the file, not the resolved placement: `agentsmd.subprojectPath: "auto"` is returned as `"auto"`, whether or not a directory could be derived from `globs`, so a `get` → edit → `put` round trip leaves the request in place, and `put` answers with the frontmatter it wrote.
@@ -102,6 +108,8 @@ When invoking `feature: "convert"` with `operation: "run"`, pass `convertOptions
 | `features` | `string[]` | No       | Features to convert (e.g. `["rules", "commands"]`). Defaults to `["*"]`.           |
 | `global`   | `boolean`  | No       | Convert global (user-scope) configurations. Defaults to `false`.                   |
 | `dryRun`   | `boolean`  | No       | Preview changes without writing files. Defaults to `false`.                        |
+
+When a file is left as it is because its write was refused, the result lists it in `refused` as `{ "feature", "path" }` entries, as the result of `generate` does, and `success` stays `true`.
 
 Both `import` and `convert` reject an output root inside the `.rulesync/` source directory, spelled so or reached through a symbolic link: the `outputRoot` option of `import`, and the output roots the configuration file declares for either (the home directory used under `global` is exempt). Each reads the tool files under the output root and copies them into `.rulesync/` or into other tools' files, and the sources are no tool's own tree.
 

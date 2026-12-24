@@ -130,9 +130,10 @@ export class JunieCommand extends FrontmatterMarkdownToolCommand<JunieCommandFro
     const { allowPromptArgument: _allowPromptArgument, ...fieldsWithoutFlag } = junieFields;
     const restFields = translatedBody !== this.body ? fieldsWithoutFlag : junieFields;
 
-    // Junie's frontmatter is optional: without a `description`, Junie shows
-    // the first non-heading paragraph of the body, truncated to 1,024
-    // characters. Import takes the same fallback so other targets get the
+    // Junie's frontmatter is optional: without it, Junie shows the first
+    // non-heading paragraph of the body, truncated to 1,024 characters. The
+    // docs do not say it for frontmatter without a `description`; the same is
+    // assumed there, as they state it for agents. Import takes the same fallback so other targets get the
     // description Junie shows; it is derived from the body as written, before
     // the `$prompt` rewrite. A body with no such paragraph leaves it unset, even
     // when the frontmatter held a blank one.

@@ -617,15 +617,19 @@ describe("generate", () => {
         });
       });
 
-      it("should not count a claudecode target of the config file alone", async () => {
+      it("should count a claudecode target of the config file alone only by its files on disk", async () => {
         // `.claude/rules/` may not exist (a fresh clone that ignores it), so
-        // only a claudecode run that writes it now lets amp drop its copy.
+        // a run without claudecode has to look before amp drops its copy.
         mockConfig.getTargets.mockReturnValue(["amp"]);
         mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileFeatureOptions.mockReturnValue({ include: ["ts"] });
 
         await generate({ logger, config: mockConfig as never });
 
-        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+        expect(ampCall()?.claudecodeRulesCoTarget).toEqual({
+          featureOptions: { include: ["ts"] },
+          onlyFilesOnDisk: true,
+        });
       });
 
       it.each([

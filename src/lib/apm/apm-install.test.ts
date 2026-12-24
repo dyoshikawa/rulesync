@@ -101,7 +101,7 @@ describe("installApm", () => {
               name: "security.instructions.md",
               path: ".apm/instructions/security.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -121,7 +121,7 @@ describe("installApm", () => {
               name: "SKILL.md",
               path: ".apm/skills/git-commit/SKILL.md",
               type: "file",
-              size: 50,
+              size: 1,
             },
           ];
         }
@@ -176,7 +176,7 @@ describe("installApm", () => {
                 name: "security.instructions.md",
                 path: ".apm/instructions/security.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -216,7 +216,7 @@ describe("installApm", () => {
                 name: "x.instructions.md",
                 path: ".apm/instructions/x.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -258,7 +258,7 @@ describe("installApm", () => {
                 name: "x.instructions.md",
                 path: ".apm/instructions/x.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -434,7 +434,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -544,13 +544,13 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
             {
               name: "b.instructions.md",
               path: ".apm/instructions/b.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -574,7 +574,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -608,7 +608,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -652,7 +652,7 @@ describe("installApm", () => {
               name: "s.instructions.md",
               path: "packages/security/.apm/instructions/s.instructions.md",
               type: "file",
-              size: 20,
+              size: 1,
             },
           ];
         }
@@ -853,7 +853,7 @@ dependencies:
                 name: "a.instructions.md",
                 path: ".apm/instructions/a.instructions.md",
                 type: "file",
-                size: 10,
+                size: 1,
               },
             ];
           }
@@ -861,7 +861,7 @@ dependencies:
             return [{ name: "s", path: ".apm/skills/s", type: "dir", size: 0 }];
           }
           if (path === ".apm/skills/s") {
-            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 10 }];
+            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 1 }];
           }
           return [];
         },
@@ -957,7 +957,7 @@ dependencies:
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -993,7 +993,7 @@ dependencies:
               name: "escape.md",
               path: "../escape.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -1092,16 +1092,94 @@ dependencies:
     expect(mockClientInstance.compareCommits).toHaveBeenLastCalledWith({
       owner: "acme",
       repo: "security",
-      base: VALID_SHA,
-      head: "v1.0.0",
+      base: "v1.0.0",
+      head: VALID_SHA,
     });
     expect(result.failedDependencyCount).toBe(1);
     expect((await readApmLock(testDir))?.dependencies).toEqual(lockBefore?.dependencies);
 
     await expect(
       installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
-    ).rejects.toThrow(/not in the ref's history \(diverged\)/);
+    ).rejects.toThrow(/not in the history of "v1\.0\.0" \(diverged\).*--mode apm --update/);
+
+    // A failure that says nothing about the lock does not point to --update.
+    mockClientInstance.compareCommits.mockRejectedValue(new Error("fetch failed"));
+    const error: unknown = await installApm({
+      projectRoot: testDir,
+      logger,
+      options: { frozen: true },
+    }).catch((caught: unknown) => caught);
+    expect(String(error)).toContain("Failed to check the commit rulesync-apm.lock.yaml pins");
+    expect(String(error)).not.toContain("--update");
   });
+
+  it("names the dependency of a GitHub error under --frozen", async () => {
+    await writeManifest("dependencies:\n  apm:\n    - acme/security\n");
+    mockClientInstance.listDirectory.mockResolvedValue([]);
+    await installApm({ projectRoot: testDir, logger });
+    const { GitHubClientError } = await import("../github-client.js");
+    mockClientInstance.getDefaultBranch.mockRejectedValue(new GitHubClientError("Not found", 404));
+
+    await expect(
+      installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
+    ).rejects.toThrow(/^Failed to install apm dependency ".*acme\/security.*": .*Not found$/);
+  });
+
+  it("requires the locked commit to be the one the manifest declares", async () => {
+    await writeManifest(`dependencies:\n  apm:\n    - acme/security#${VALID_SHA}\n`);
+    mockClientInstance.listDirectory.mockResolvedValue([]);
+    await installApm({ projectRoot: testDir, logger });
+    const lockPath = getApmLockPath(testDir);
+    const lock = await readFileContent(lockPath);
+    await writeFileContent(
+      lockPath,
+      lock.replace(/resolved_commit: .*/, `resolved_commit: ${SECOND_SHA}`),
+    );
+
+    mockClientInstance.compareCommits.mockResolvedValue("behind");
+    await expect(
+      installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
+    ).rejects.toThrow(`but the source declares the commit ${VALID_SHA}`);
+  });
+
+  it.each([{ frozen: false }, { frozen: true }])(
+    "fails and keeps the files when the repository answers 404 for a declared commit (frozen: $frozen)",
+    async ({ frozen }) => {
+      await writeManifest(`dependencies:\n  apm:\n    - acme/security#${VALID_SHA}\n`);
+      mockClientInstance.listDirectory.mockImplementation(
+        async (_owner: string, _repo: string, path: string) =>
+          path === ".apm/instructions"
+            ? [
+                {
+                  name: "a.instructions.md",
+                  path: `${path}/a.instructions.md`,
+                  type: "file",
+                  size: 1,
+                },
+              ]
+            : [],
+      );
+      mockClientInstance.getFileContent.mockResolvedValue("# A\n");
+      await installApm({ projectRoot: testDir, logger });
+      const deployed = join(testDir, ".github", "instructions", "a.instructions.md");
+      expect(await fileExists(deployed)).toBe(true);
+      const lockBefore = await readApmLock(testDir);
+      const { GitHubClientError } = await import("../github-client.js");
+      const notFound = new GitHubClientError("Not Found", 404);
+      mockClientInstance.compareCommits.mockRejectedValue(notFound);
+      mockClientInstance.listDirectory.mockRejectedValue(notFound);
+
+      const run = installApm({ projectRoot: testDir, logger, options: { frozen } });
+      if (frozen) {
+        await expect(run).rejects.toThrow("GitHub could not compare it with");
+      } else {
+        expect((await run).failedDependencyCount).toBe(1);
+      }
+
+      expect(await fileExists(deployed)).toBe(true);
+      expect((await readApmLock(testDir))?.dependencies).toEqual(lockBefore?.dependencies);
+    },
+  );
 
   it("--frozen refuses a locked default branch that is no longer the default branch", async () => {
     await writeManifest(
@@ -1197,7 +1275,7 @@ ${lockEntry("first", ".github/instructions/a.instructions.md")}${lockEntry("seco
                 name: "a.instructions.md",
                 path: ".apm/instructions/a.instructions.md",
                 type: "file",
-                size: 10,
+                size: 1,
               },
             ];
           }
@@ -1205,7 +1283,7 @@ ${lockEntry("first", ".github/instructions/a.instructions.md")}${lockEntry("seco
             return [{ name: "s", path: ".apm/skills/s", type: "dir", size: 0 }];
           }
           if (repo === "second" && path === ".apm/skills/s") {
-            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 10 }];
+            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 1 }];
           }
           return [];
         },

@@ -45,6 +45,7 @@ import {
   isZedCommandSkillFile,
   zedCommandSkillNameExists,
 } from "../commands/zed-command-skill-name.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
@@ -1993,7 +1994,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   async loadToolDirsToDelete(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
-    if (factory.meta.committedOutput === true && !this.global) {
+    if (skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion: true })) {
       return [];
     }
     const paths = await this.getToolSettablePaths();

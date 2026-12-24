@@ -738,6 +738,21 @@ export async function writeFileContent(filepath: string, content: string): Promi
  * dangling ones) atomically write to their resolved destination while leaving
  * the symlink intact, and existing POSIX mode bits are preserved via `fh.chmod`.
  *
+ * The replaced file keeps its owner and group, which a rename alone would hand
+ * to the user running the process (`sudo`). A file root creates goes to the
+ * owner of its directory. Where the owner cannot be kept, a warning says so, and
+ * a group that cannot be kept takes its permissions with it. A hard link to the
+ * old file keeps the old content.
+ *
+ * Whoever owns the directory can swap it for a link to another one while root
+ * writes. A swap found right after the temp file was opened stops the write;
+ * one that happens after that, or is undone by then, is not noticed. Node.js
+ * has no call that opens a file relative to an open directory.
+ *
+ * With `options.removeStaleTempFiles`, the temp files that killed runs left
+ * beside the file are removed first. Pass it only when nothing else can be
+ * writing the file through this function, which a lock makes sure of.
+ *
  * When `options.beforeRename` is provided, it runs right after closing the
  * flushed temp file and right before `rename` (for example to verify that an
  * external advisory lock helper is still alive); if it throws, the temp file is
@@ -746,48 +761,47 @@ export async function writeFileContent(filepath: string, content: string): Promi
 export async function writeFileContentAtomic(
   filepath: string,
   content: string,
-  options?: { beforeRename?: () => void },
+  options?: {
+    beforeRename?: () => void;
+    removeStaleTempFiles?: boolean;
+    /** The mode of a file that does not exist yet; without it, the umask decides. */
+    newFileMode?: number;
+    logger?: Logger;
+  },
 ): Promise<void> {
-  let targetPath = filepath;
-  let existingMode: number | undefined;
-  try {
-    const existingStats = await lstat(filepath);
-    if (existingStats.isSymbolicLink()) {
-      const landing = await writeLandingPath(filepath);
-      if (landing === null) {
-        throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
-      }
-      targetPath = landing;
-      try {
-        const targetStats = await lstat(targetPath);
-        if (process.platform !== "win32") existingMode = targetStats.mode & 0o777;
-      } catch (error) {
-        if (!isFileNotFoundError(error)) throw error;
-      }
-    } else if (process.platform !== "win32") {
-      existingMode = existingStats.mode & 0o777;
-    }
-  } catch (error) {
-    if (!isFileNotFoundError(error)) throw error;
-  }
-
+  const targetPath = await resolveAtomicTarget(filepath);
   const dir = dirname(targetPath);
   await ensureDir(dir);
-  const tmpPath = join(
-    dir,
-    `.${basename(targetPath)}.rulesync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
-  );
+  // Before the file's owner is read, so that a swap in between is noticed below.
+  const directory = await stat(dir);
+  const existing = await statReplacedFile(targetPath);
+  const existingMode = existing && existing.mode & 0o777;
+  const owner = existing ?? (process.getuid?.() === 0 ? directory : undefined);
+  const tmpPrefix = `.${basename(targetPath)}.rulesync-`;
+  if (options?.removeStaleTempFiles === true) {
+    await removeStaleTempFiles({ dir, prefix: tmpPrefix });
+  }
+  const tmpPath = join(dir, `${tmpPrefix}${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
   let created = false;
   try {
     const fh = await open(
       tmpPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      existingMode ?? 0o666,
+      // The group's and others' permissions wait until the file has its group.
+      existingMode === undefined ? (options?.newFileMode ?? 0o666) : existingMode & 0o700,
     );
     created = true;
     try {
+      if (!isSameInode(directory, await stat(dir))) {
+        throw new Error(`Refusing to write ${targetPath}: its directory was just replaced.`);
+      }
       await fh.writeFile(content, "utf-8");
-      if (existingMode !== undefined) await fh.chmod(existingMode);
+      const keepsGroup =
+        owner === undefined ||
+        (await keepOwner({ fh, owner, filePath: targetPath, logger: options?.logger }));
+      if (existingMode !== undefined) {
+        await fh.chmod(keepsGroup ? existingMode : existingMode & ~0o070);
+      }
       await fh.sync();
     } finally {
       await fh.close();
@@ -797,6 +811,120 @@ export async function writeFileContentAtomic(
   } catch (error) {
     if (created) await rm(tmpPath, { force: true }).catch(() => {});
     throw error;
+  }
+}
+
+/** The file an atomic write to `filepath` replaces: the one behind a link, if it is one. */
+async function resolveAtomicTarget(filepath: string): Promise<string> {
+  if (!(await isSymlink(filepath))) return filepath;
+  const landing = await writeLandingPath(filepath);
+  if (landing === null) {
+    throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
+  }
+  return landing;
+}
+
+/** The mode and owner to keep: `undefined` when the file does not exist, and on Windows. */
+async function statReplacedFile(path: string): Promise<Stats | undefined> {
+  try {
+    const stats = await lstat(path);
+    return process.platform === "win32" ? undefined : stats;
+  } catch (error) {
+    if (!isFileNotFoundError(error)) throw error;
+    return undefined;
+  }
+}
+
+type FileOwner = { uid: number; gid: number };
+
+/** Whether two results of `stat` are about one file or directory. */
+export function isSameInode(a: Pick<Stats, "dev" | "ino">, b: Pick<Stats, "dev" | "ino">): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+/**
+ * Give the new file behind `fh` the owner and group of the one it replaces, or
+ * at least the group, and warn about what it lost. Returns whether it has the
+ * group.
+ */
+async function keepOwner({
+  fh,
+  owner,
+  filePath,
+  logger,
+}: {
+  fh: FileHandle;
+  owner: FileOwner;
+  filePath: string;
+  logger: Logger | undefined;
+}): Promise<boolean> {
+  const { uid, gid } = await fh.stat();
+  if (uid === owner.uid && gid === owner.gid) return true;
+  try {
+    await fh.chown(owner.uid, owner.gid);
+    return true;
+  } catch (error) {
+    const keepsGroup =
+      gid === owner.gid ||
+      (await fh.chown(uid, owner.gid).then(
+        () => true,
+        () => false,
+      ));
+    warnOnceWithFallback(
+      logger,
+      `${quoteForLog(filePath)} changes its owner from ${owner.uid}:${owner.gid} to ` +
+        `${uid}:${keepsGroup ? owner.gid : gid} with this write, because the old one could not be ` +
+        `kept: ${formatError(error)}`,
+    );
+    return keepsGroup;
+  }
+}
+
+/** Remove the temp files `writeFileContentAtomic` calls that were killed left in `dir`. */
+async function removeStaleTempFiles({
+  dir,
+  prefix,
+}: {
+  dir: string;
+  prefix: string;
+}): Promise<void> {
+  // Best effort all the way: a file that stays is clutter, not a reason to fail
+  // the write.
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (
+      entry.isFile() &&
+      entry.name.startsWith(prefix) &&
+      /^\d+-[0-9a-f]{12}\.tmp$/.test(entry.name.slice(prefix.length))
+    ) {
+      await rm(join(dir, entry.name), { force: true }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Write a file that does not exist yet; fails with `EEXIST` when it does, also
+ * when it appeared a moment ago, so nothing is ever overwritten. A write that
+ * fails halfway leaves no file behind.
+ */
+export async function createFileContent({
+  filePath,
+  content,
+  mode,
+}: {
+  filePath: string;
+  content: string;
+  mode: number;
+}): Promise<void> {
+  await ensureDir(dirname(filePath));
+  const file = await open(filePath, "wx", mode);
+  try {
+    await file.writeFile(content, "utf-8");
+  } catch (error) {
+    await rm(filePath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await file.close();
   }
 }
 

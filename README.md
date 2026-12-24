@@ -174,7 +174,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | ZCode plugin              |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Pool (Poolside)           |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
-| DeepSeek Harness          |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
+| DeepSeek Harness          |  ✅   |        | ✅  |        |          |           |   ✅   |  ✅   |             |        |           |
 | DeepCode                  |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 
 <!-- SUPPORTED_TOOLS_AI:END -->

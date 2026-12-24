@@ -33,6 +33,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdCommand } from "./agentsmd-command.js";
 import { AiderdeskCommand } from "./aiderdesk-command.js";
 import { AntigravityCliCommand } from "./antigravity-cli-command.js";
@@ -1663,9 +1664,8 @@ export class CommandsProcessor extends FeatureProcessor {
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
    * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
-   * not in global scope; a `committedOutput` target is not
-   * swept at project scope, because nothing on disk tells a hand-written
-   * command in such a committed root apart from one rulesync generated.
+   * not in global scope; a `committedOutput` target is not swept (see
+   * `skipsCommittedOutputSweep`).
    */
   private skipsToolFileScan({
     factory,
@@ -1676,7 +1676,7 @@ export class CommandsProcessor extends FeatureProcessor {
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
     if (factory.meta.skipGlobalToolFileScan && this.global) return true;
-    return forDeletion && factory.meta.committedOutput === true && !this.global;
+    return skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion });
   }
 
   /**

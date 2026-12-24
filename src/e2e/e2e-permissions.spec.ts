@@ -18,10 +18,13 @@ import {
 import { warpcliConfigDir } from "../constants/warp-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
-import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import {
   assertGenerateMatrixCoversTargets,
+  execFileAsync,
+  rulesyncArgs,
+  rulesyncCmd,
   runGenerate,
   runImport,
   useGlobalTestDirectories,
@@ -399,6 +402,36 @@ describe("E2E: permissions", () => {
         { capability: "shell", match: ["rm *"], effect: "deny" },
         { capability: "fs_read", match: ["src/**"], effect: "allow" },
       ]);
+    },
+  );
+
+  it.each([{ target: "kiro-cli" }, { target: "kiro-ide" }])(
+    "should generate and import the $target sandbox in .kiro/settings/sandbox.json",
+    async ({ target }) => {
+      const testDir = getTestDir();
+      const sandboxPath = join(testDir, ".kiro", "settings", "sandbox.json");
+      const sandbox = { enabled: true, networkAccess: "DEFAULT_BLOCKED", fsMode: "block" };
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({ permission: {}, kiro: { sandbox } }),
+      );
+
+      await runGenerate({ target, features: "permissions" });
+      expect(JSON.parse(await readFileContent(sandboxPath))).toEqual(sandbox);
+
+      await writeFileContent(
+        sandboxPath,
+        JSON.stringify({ ...sandbox, mcpSandboxing: true, fsMode: undefined }),
+      );
+      await runImport({ target, features: "permissions" });
+      const imported = JSON.parse(
+        await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      );
+      expect(imported.kiro.sandbox).toEqual({
+        enabled: true,
+        networkAccess: "DEFAULT_BLOCKED",
+        mcpSandboxing: true,
+      });
     },
   );
 
@@ -937,6 +970,45 @@ describe("E2E: permissions", () => {
     expect(rulesContent).toContain('decision = "prompt"');
     expect(rulesContent).toContain('pattern = ["rm", "-rf"]');
     expect(rulesContent).toContain('decision = "forbidden"');
+  });
+
+  it("should round-trip a codexcli profile without a base, its glob depth and its network", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const source = {
+      permission: {
+        read: { ".": "allow", "**/*.pem": "deny" },
+        edit: { ".": "allow", "**/*.pem": "deny" },
+      },
+      codexcli: {
+        approval_policy: "on-request",
+        approvals_reviewer: "auto_review",
+        base_permission_profile: "none",
+        glob_scan_max_depth: 256,
+        network_enabled: true,
+      },
+    };
+    await writeFileContent(permissionsPath, JSON.stringify(source));
+
+    await runGenerate({ target: "codexcli", features: "permissions" });
+
+    const configPath = join(testDir, ".codex", "config.toml");
+    const generated = await readFileContent(configPath);
+    expect(toTable(toTable(smolToml.parse(generated)).permissions).rulesync).toEqual({
+      filesystem: {
+        ":minimal": "read",
+        glob_scan_max_depth: 256,
+        ":workspace_roots": { ".": "write", "**/*.pem": "deny" },
+      },
+      network: { enabled: true },
+    });
+
+    await removeFile(permissionsPath);
+    await runImport({ target: "codexcli", features: "permissions" });
+    expect(JSON.parse(await readFileContent(permissionsPath))).toEqual(source);
+
+    await runGenerate({ target: "codexcli", features: "permissions" });
+    expect(await readFileContent(configPath)).toBe(generated);
   });
 
   it("should generate Codex-only settings from JSONC when shared permissions are empty", async () => {
@@ -3942,6 +4014,53 @@ describe("E2E: permissions (global mode)", () => {
     expect(generated.deniedUrls).toEqual(["https://evil.example.com/*"]);
   });
 
+  it("should fail only the copilotcli target on an unknown sandbox key, also under --silent and --check", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const settingsPath = join(homeDir, ".copilot", "settings.json");
+    const settings = JSON.stringify({ sandbox: { enabled: true } }, null, 2);
+    await writeFileContent(settingsPath, settings);
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { bash: { "git *": "allow" } },
+        copilotcli: {
+          sandbox: {
+            userPolicy: { filesystem: { readwritePaths: ["/data"], deniedPath: ["~/.ssh"] } },
+          },
+        },
+      }),
+    );
+    const generate = (...flags: string[]) =>
+      execFileAsync(
+        rulesyncCmd,
+        [
+          ...rulesyncArgs,
+          "generate",
+          "--targets",
+          "copilotcli,claudecode",
+          "--features",
+          "permissions",
+          "--global",
+          ...flags,
+        ],
+        { env: { ...process.env, HOME_DIR: homeDir, NODE_ENV: "e2e" } },
+      );
+    const failure = {
+      code: 1,
+      stderr: expect.stringContaining('"copilotcli.sandbox.userPolicy.filesystem.deniedPath"'),
+    };
+
+    await expect(generate("--silent")).rejects.toMatchObject(failure);
+
+    // The other target is generated, and Copilot CLI's file is untouched.
+    const claude = JSON.parse(await readFileContent(join(homeDir, ".claude", "settings.json")));
+    expect(claude.permissions.allow).toEqual(["Bash(git *)"]);
+    expect(await readFileContent(settingsPath)).toBe(settings);
+    await expect(generate("--check")).rejects.toMatchObject(failure);
+    await expect(generate("--check", "--silent")).rejects.toMatchObject(failure);
+  });
+
   it("should generate codebuddy permissions in home directory with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -4216,6 +4335,26 @@ describe("E2E: permissions (global mode)", () => {
         { decision: "allow", pattern: "Read", scope: "user" },
       ],
     });
+
+    await runImport({
+      target: "kimi-code",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported["kimi-code"]).toEqual({
+      defaultPermissionMode: "manual",
+      rules: [
+        { decision: "deny", pattern: "Bash(rm *)", scope: "user" },
+        { decision: "allow", pattern: "Bash(git status *)", scope: "user" },
+        { decision: "allow", pattern: "Read", scope: "user" },
+      ],
+      skills: { config: [{ name: "review-pr", enabled: false }] },
+    });
   });
 
   it("should generate and import continue permissions in ~/.continue/permissions.yaml (global-only)", async () => {
@@ -4308,7 +4447,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported["kimi-code"].tools).toEqual({
       enabled: ["Bash", "Read"],
@@ -5304,6 +5443,78 @@ describe("E2E: permissions (global mode)", () => {
     await generate(true);
   });
 
+  it("should not loosen the source when importing Vibe config.d fragments", async () => {
+    const homeDir = getHomeDir();
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const fragment = join(homeDir, ".vibe", "config.d", "10-a.toml");
+    const run = {
+      target: "vibe",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    } as const;
+    const source = {
+      permission: { external_directory: { "*": "deny" }, bash: { "*": "deny" } },
+    };
+    await writeFileContent(sourcePath, JSON.stringify(source));
+    await writeFileContent(
+      join(homeDir, ".vibe", "config.toml"),
+      '[tools.bash]\npermission = "always"\n',
+    );
+
+    // The fragment's ask is no reason to drop the source's deny, and its
+    // disabled bash keeps the deny the config.toml alone would loosen.
+    await writeFileContent(fragment, 'outside_workdir = "ask"\ndisabled_tools = ["bash"]\n');
+    await runImport(run);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+
+    // Without a fragment it can read, the import does not go on without it.
+    await writeFileContent(fragment, "disabled_tools = [");
+    await runImport(run).catch(() => undefined);
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual(source.permission);
+  });
+
+  it("should not freeze the rules fx generation restated when importing an edited fx file", async () => {
+    const homeDir = getHomeDir();
+    // A global import writes the user-level source, so generate reads it too.
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const settingsPath = join(homeDir, ".fx", "settings.json");
+    const run = { target: "fx", features: "permissions", global: true, env: { HOME_DIR: homeDir } };
+    const canonical = {
+      "*": { "*": "ask", ".env": "deny" },
+      read: { "src/**": "allow" },
+      mcp__x: { "*": "deny" },
+      mcp__x__t: { "*": "allow" },
+    };
+    await writeFileContent(sourcePath, JSON.stringify({ permission: canonical }));
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    const edited = JSON.parse(await readFileContent(settingsPath));
+    edited.permission.bash = { "npm *": "allow" };
+    await writeFileContent(settingsPath, JSON.stringify(edited));
+
+    // Only the edit comes back, not the denies restated into `read` and the
+    // MCP keys, and a second round changes nothing.
+    await runImport(run);
+    const imported = await readFileContent(sourcePath);
+    expect(JSON.parse(imported)).toEqual({
+      permission: { ...canonical, bash: { "npm *": "allow" } },
+    });
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    await runImport(run);
+    expect(await readFileContent(sourcePath)).toBe(imported);
+
+    // So loosening the source loosens fx everywhere.
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({ permission: { read: { "*": "allow" }, mcp__x: { "*": "allow" } } }),
+    );
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    expect(JSON.parse(await readFileContent(settingsPath)).permission).toEqual({
+      read: { "*": "allow" },
+      "mcp_x_*": { "*": "allow" },
+    });
+  });
+
   it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -5358,7 +5569,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported.permission).toEqual({
       bash: { "git *": "allow", "rm *": "deny" },
@@ -5573,7 +5784,7 @@ describe("E2E: permissions (global mode)", () => {
       JSON.stringify(
         {
           permission: {
-            bash: { "*": "ask", "git status": "allow", "rm -rf .*": "deny" },
+            bash: { "*": "ask", "git status": "allow", "rm *": "deny" },
             read: { "*": "allow" },
             edit: { "*": "deny" },
           },
@@ -5601,11 +5812,12 @@ describe("E2E: permissions (global mode)", () => {
     const root = toTable(parsed);
     const toolPermissions = toTable(root.toolPermissions);
     const bash = toTable(toolPermissions.bash);
-    // `bash` catch-all -> bash.default; other patterns -> bash.commands.
+    // `bash` catch-all -> bash.default; other patterns -> bash.commands, where
+    // Rovo Dev expects regular expressions.
     expect(bash.default).toBe("ask");
     expect(bash.commands).toEqual([
+      { command: "^rm( [\\s\\S]*)?$", permission: "deny" },
       { command: "git status", permission: "allow" },
-      { command: "rm -rf .*", permission: "deny" },
     ]);
     // `read` -> inspection tools, `edit` -> mutation tools, nested under
     // `toolPermissions.tools` where Rovo Dev reads them.
@@ -5615,6 +5827,21 @@ describe("E2E: permissions (global mode)", () => {
     // Unrelated user settings preserved by the non-destructive merge.
     expect(toTable(root.agent).model).toBe("claude");
     expect(toTable(root.sessions).retention).toBe(30);
+
+    await runImport({
+      target: "rovodev",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission.bash).toEqual({
+      "*": "ask",
+      "git status": "allow",
+      "rm *": "deny",
+    });
   });
 
   it("should generate and import rovo permissions in ~/.rovo/config.yml next to the mcp block", async () => {

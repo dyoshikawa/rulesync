@@ -518,7 +518,8 @@ describe("Goose models mapping", () => {
     const files = {
       discover: { models: [model], dynamic_models: true },
       fixed: { models: [model], dynamic_models: false },
-      unset: { models: [model], dynamic_models: null },
+      desktop: { models: [model], dynamic_models: null },
+      unset: { models: [model] },
       catalog: { dynamic_models: false },
     };
     for (const [name, fields] of Object.entries(files)) {
@@ -529,16 +530,24 @@ describe("Goose models mapping", () => {
     }
     const goose = await GooseModels.fromFile({ outputRoot: testDir, global: true });
     const json = goose.toRulesyncModels().getJson();
-    expect(Object.keys(json.providers)).toEqual(["catalog", "discover", "fixed", "unset"]);
+    expect(Object.keys(json.providers)).toEqual([
+      "catalog",
+      "desktop",
+      "discover",
+      "fixed",
+      "unset",
+    ]);
     expect(json.providers.discover).not.toHaveProperty("dynamic_models");
     expect(json.goose).toEqual({
       providers: {
         catalog: { ...json.providers.catalog, dynamic_models: false },
         discover: { ...json.providers.discover, dynamic_models: true },
+        desktop: { ...json.providers.desktop, dynamic_models: true },
       },
     });
 
-    // Generating from the import writes the same booleans back; the unset
+    // Generating from the import writes the same booleans back, and `true` for
+    // the `null` of Goose Desktop, which Goose reads the same way. The unset
     // provider, which has models, gets the default `false`.
     const written = await GooseModels.getAuxiliaryFiles({
       outputRoot: join(testDir, "fresh"),
@@ -553,7 +562,7 @@ describe("Goose models mapping", () => {
           return [content.name, content.dynamic_models];
         }),
       ),
-    ).toEqual({ catalog: false, discover: true, fixed: false, unset: false });
+    ).toEqual({ catalog: false, desktop: true, discover: true, fixed: false, unset: false });
   });
 
   it("imports a provider under the name Goose registers, and warns when the file name differs", async () => {

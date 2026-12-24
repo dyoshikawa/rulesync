@@ -773,7 +773,7 @@ function orderKey({
 }
 
 /** An array-index-like key, which JavaScript (and so JSON) objects list before every other key. */
-function isIntegerLikeKey(key: string): boolean {
+export function isIntegerLikeKey(key: string): boolean {
   return /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) < 2 ** 32 - 1;
 }
 

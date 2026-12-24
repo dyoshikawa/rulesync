@@ -70,6 +70,7 @@ import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { GitHubClient, GitHubClientError } from "./github-client.js";
 import {
   isGitHubNotFoundError,
+  getListedFileContent,
   listDirectoryRecursive,
   MAX_RECURSION_DEPTH,
   resolveExecutablePaths,
@@ -1820,7 +1821,7 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
   // may have already written files. This behavior is consistent with sequential execution,
   // but the window for partial writes is larger with parallel execution.
   const writeResults = await Promise.all(
-    filesToFetch.map(async ({ remotePath, relativePath }) => {
+    filesToFetch.map(async ({ remotePath, relativePath, size }) => {
       const localPath = join(outputBasePath, relativePath);
       const exists = await fileExists(localPath);
 
@@ -1830,7 +1831,13 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
       }
 
       const content = await withSemaphore(semaphore, () =>
-        client.getFileContent(parsed.owner, parsed.repo, remotePath, ref),
+        getListedFileContent({
+          client,
+          owner: parsed.owner,
+          repo: parsed.repo,
+          file: { path: remotePath, size },
+          ref,
+        }),
       );
       await writeFileContent(localPath, content);
       if (isSkillSupportingPath(relativePath) && executablePaths.has(remotePath)) {
@@ -2071,7 +2078,7 @@ async function fetchAndConvertToolFiles(params: {
     const toolPaths = getToolPathMapping(target);
 
     await Promise.all(
-      filesToFetch.map(async ({ remotePath, relativePath }) => {
+      filesToFetch.map(async ({ remotePath, relativePath, size }) => {
         // Map the relative path to tool-specific structure
         const toolRelativePath = mapToToolPath(relativePath, toolPaths);
         checkPathTraversal({
@@ -2082,7 +2089,13 @@ async function fetchAndConvertToolFiles(params: {
 
         // Fetch file content with concurrency control, then write locally
         const content = await withSemaphore(semaphore, () =>
-          client.getFileContent(parsed.owner, parsed.repo, remotePath, ref),
+          getListedFileContent({
+            client,
+            owner: parsed.owner,
+            repo: parsed.repo,
+            file: { path: remotePath, size },
+            ref,
+          }),
         );
         await writeFileContent(localPath, content);
         logger.debug(`Fetched to temp: ${quoteForLog(toolRelativePath)}`);
