@@ -32,6 +32,7 @@ import {
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
   readFileContent,
+  readFileContentOrNull,
   relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
@@ -47,6 +48,7 @@ import {
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { SkillsProcessor } from "../skills/skills-processor.js";
 import { SubagentsProcessor } from "../subagents/subagents-processor.js";
+import { AmpRule } from "./amp-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
 import { ClaudecodeRule } from "./claudecode-rule.js";
 import {
@@ -229,11 +231,27 @@ const getRuleSelectionName = (rule: RulesyncRule): string =>
  */
 export type ClaudecodeRulesCoTarget = {
   featureOptions?: FeatureOptions;
+  /**
+   * claudecode is not part of this run, only of the configuration file: a rule
+   * counts as written by it only when its file is there with the content
+   * claudecode would write now.
+   */
+  onlyFilesOnDisk?: boolean;
 };
 
 type RuleConversion = {
   toolRule: ToolRule;
   rulesyncRule: RulesyncRule;
+};
+
+/** How many of the rules each output path holds, before any are composed. */
+const countOutputPaths = (convertedRules: readonly RuleConversion[]): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const { toolRule } of convertedRules) {
+    const path = toolRule.getFilePath();
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  return counts;
 };
 
 const allToolTargetKeys = [...toolRuleFactories.keys()];
@@ -497,6 +515,7 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly deleteOrphans: boolean;
   private readonly preserveUnmanagedContent: boolean;
   private readonly claudecodeRulesCoTarget: ClaudecodeRulesCoTarget | undefined;
+  private readonly sharesOutputRootWithAmp: boolean;
   /**
    * Whether the last `loadRulesyncFiles` call's `include` option left out a
    * rule that targets this tool.
@@ -524,6 +543,7 @@ export class RulesProcessor extends FeatureProcessor {
     delete: deleteOrphans = false,
     preserveUnmanagedContent = false,
     claudecodeRulesCoTarget,
+    sharesOutputRootWithAmp = false,
     dryRun = false,
     logger,
   }: {
@@ -568,6 +588,12 @@ export class RulesProcessor extends FeatureProcessor {
      * `.claude/rules/` (`meta.readsClaudecodeRulesDir`) consults it.
      */
     claudecodeRulesCoTarget?: ClaudecodeRulesCoTarget;
+    /**
+     * Set when the `amp` target writes project rules into this output root
+     * too. A file both write (`.agents/memories/<name>.md` of `agentsmd`) then
+     * gets Amp's form, whichever of the two writes it last.
+     */
+    sharesOutputRootWithAmp?: boolean;
     dryRun?: boolean;
     logger: Logger;
   }) {
@@ -591,6 +617,7 @@ export class RulesProcessor extends FeatureProcessor {
     this.deleteOrphans = deleteOrphans;
     this.preserveUnmanagedContent = preserveUnmanagedContent;
     this.claudecodeRulesCoTarget = claudecodeRulesCoTarget;
+    this.sharesOutputRootWithAmp = sharesOutputRootWithAmp;
   }
 
   /**
@@ -673,15 +700,23 @@ export class RulesProcessor extends FeatureProcessor {
         return { toolRule, rulesyncRule };
       })
       .filter((rule): rule is RuleConversion => rule !== null);
-    const convertedRules = this.leaveRulesToClaudecode({
+    const convertedRules = await this.leaveRulesToClaudecode({
       convertedRules: allConvertedRules,
       factory,
     });
 
+    const outputPathCounts = countOutputPaths(convertedRules);
     this.mergeRulesByOutputPath({
       convertedRules,
       collisionPolicy: meta.collisionPolicy ?? "preserve",
     });
+    // Only now: the frontmatter would keep rules that share a path from being
+    // composed. Amp has one gate per file, so a composed file gets none.
+    for (const conversion of convertedRules) {
+      if (outputPathCounts.get(conversion.toolRule.getFilePath()) === 1) {
+        this.useAmpContentForSharedFile(conversion);
+      }
+    }
     const toolRules = convertedRules.map(({ toolRule }) => toolRule);
 
     this.applyLocalRootRules({ toolRules, localRootRules, factory });
@@ -716,6 +751,43 @@ export class RulesProcessor extends FeatureProcessor {
   }
 
   /**
+   * Give a non-root file the `amp` target also writes the content Amp gives it.
+   * Amp puts the rule's `globs` into frontmatter, as the gate it loads the file
+   * by; written without it by the other target, the file would change on every
+   * generate, never pass `--check`, and lose the gate when that target comes
+   * last. A tool that reads the plain file only sees the globs above it.
+   */
+  private useAmpContentForSharedFile({ toolRule, rulesyncRule }: RuleConversion): void {
+    if (
+      !this.sharesOutputRootWithAmp ||
+      this.global ||
+      toolRule.isRoot() ||
+      toolRule.getFileContent().trim() !== rulesyncRule.getBody().trim() ||
+      !AmpRule.isTargetedByRulesyncRule(rulesyncRule)
+    ) {
+      return;
+    }
+    const ampRule = AmpRule.fromRulesyncRule({ outputRoot: this.outputRoot, rulesyncRule });
+    if (!ampRule.isRoot() && ampRule.getFilePath() === toolRule.getFilePath()) {
+      toolRule.setFileContent(ampRule.getFileContent());
+    }
+  }
+
+  /**
+   * Whether `.claude/rules/` already holds the file claudecode writes for the
+   * rule, with the same content.
+   */
+  private async hasClaudecodeRuleOnDisk(rulesyncRule: RulesyncRule): Promise<boolean> {
+    const expected = ClaudecodeRule.fromRulesyncRule({
+      outputRoot: this.outputRoot,
+      rulesyncRule,
+      validate: false,
+    });
+    const content = await readFileContentOrNull(expected.getFilePath());
+    return content !== null && content === addTrailingNewline(expected.getFileContent());
+  }
+
+  /**
    * Drop the non-root rules the `claudecode` target writes to `.claude/rules/`
    * in the same output root, for a tool that reads that directory itself
    * (`meta.readsClaudecodeRulesDir`, Amp): its own copy under its non-root
@@ -728,13 +800,13 @@ export class RulesProcessor extends FeatureProcessor {
    * a subdirectory stay, since the tool is documented to read the directory
    * only, and a rule with `agentsmd.subprojectPath` stays in its subtree file.
    */
-  private leaveRulesToClaudecode({
+  private async leaveRulesToClaudecode({
     convertedRules,
     factory,
   }: {
     convertedRules: RuleConversion[];
     factory: ToolRuleFactory;
-  }): RuleConversion[] {
+  }): Promise<RuleConversion[]> {
     const coTarget = this.claudecodeRulesCoTarget;
     if (!factory.meta.readsClaudecodeRulesDir || this.global || coTarget === undefined) {
       return convertedRules;
@@ -754,18 +826,22 @@ export class RulesProcessor extends FeatureProcessor {
     }
 
     const leftRules: RulesyncRule[] = [];
-    const keptRules = convertedRules.filter(({ toolRule, rulesyncRule }) => {
+    const keptRules: RuleConversion[] = [];
+    for (const convertedRule of convertedRules) {
+      const { toolRule, rulesyncRule } = convertedRule;
       const leave =
         !toolRule.isRoot() &&
         toolRule.getRelativeDirPath() === nonRootDirPath &&
         dirname(toPosixPath(rulesyncRule.getRelativeFilePath())) === "." &&
         ClaudecodeRule.writesModularRuleGatedByGlobs(rulesyncRule) &&
-        (includedNames === undefined || includedNames.has(getRuleSelectionName(rulesyncRule)));
+        (includedNames === undefined || includedNames.has(getRuleSelectionName(rulesyncRule))) &&
+        (coTarget.onlyFilesOnDisk !== true || (await this.hasClaudecodeRuleOnDisk(rulesyncRule)));
       if (leave) {
         leftRules.push(rulesyncRule);
+      } else {
+        keptRules.push(convertedRule);
       }
-      return !leave;
-    });
+    }
     if (leftRules.length > 0) {
       const nonRootDir = toPosixPath(nonRootDirPath);
       this.logger.info(
