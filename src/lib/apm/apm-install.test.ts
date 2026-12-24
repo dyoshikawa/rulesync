@@ -101,7 +101,7 @@ describe("installApm", () => {
               name: "security.instructions.md",
               path: ".apm/instructions/security.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -121,7 +121,7 @@ describe("installApm", () => {
               name: "SKILL.md",
               path: ".apm/skills/git-commit/SKILL.md",
               type: "file",
-              size: 50,
+              size: 1,
             },
           ];
         }
@@ -176,7 +176,7 @@ describe("installApm", () => {
                 name: "security.instructions.md",
                 path: ".apm/instructions/security.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -216,7 +216,7 @@ describe("installApm", () => {
                 name: "x.instructions.md",
                 path: ".apm/instructions/x.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -258,7 +258,7 @@ describe("installApm", () => {
                 name: "x.instructions.md",
                 path: ".apm/instructions/x.instructions.md",
                 type: "file",
-                size: 100,
+                size: 1,
               },
             ];
           }
@@ -434,7 +434,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -544,13 +544,13 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
             {
               name: "b.instructions.md",
               path: ".apm/instructions/b.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -574,7 +574,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -608,7 +608,7 @@ describe("installApm", () => {
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -652,7 +652,7 @@ describe("installApm", () => {
               name: "s.instructions.md",
               path: "packages/security/.apm/instructions/s.instructions.md",
               type: "file",
-              size: 20,
+              size: 1,
             },
           ];
         }
@@ -853,7 +853,7 @@ dependencies:
                 name: "a.instructions.md",
                 path: ".apm/instructions/a.instructions.md",
                 type: "file",
-                size: 10,
+                size: 1,
               },
             ];
           }
@@ -861,7 +861,7 @@ dependencies:
             return [{ name: "s", path: ".apm/skills/s", type: "dir", size: 0 }];
           }
           if (path === ".apm/skills/s") {
-            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 10 }];
+            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 1 }];
           }
           return [];
         },
@@ -957,7 +957,7 @@ dependencies:
               name: "a.instructions.md",
               path: ".apm/instructions/a.instructions.md",
               type: "file",
-              size: 100,
+              size: 1,
             },
           ];
         }
@@ -993,7 +993,7 @@ dependencies:
               name: "escape.md",
               path: "../escape.md",
               type: "file",
-              size: 10,
+              size: 1,
             },
           ];
         }
@@ -1197,7 +1197,7 @@ ${lockEntry("first", ".github/instructions/a.instructions.md")}${lockEntry("seco
                 name: "a.instructions.md",
                 path: ".apm/instructions/a.instructions.md",
                 type: "file",
-                size: 10,
+                size: 1,
               },
             ];
           }
@@ -1205,7 +1205,7 @@ ${lockEntry("first", ".github/instructions/a.instructions.md")}${lockEntry("seco
             return [{ name: "s", path: ".apm/skills/s", type: "dir", size: 0 }];
           }
           if (repo === "second" && path === ".apm/skills/s") {
-            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 10 }];
+            return [{ name: "SKILL.md", path: ".apm/skills/s/SKILL.md", type: "file", size: 1 }];
           }
           return [];
         },
