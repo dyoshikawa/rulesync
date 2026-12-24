@@ -436,8 +436,6 @@ describe("FxPermissions", () => {
         `mcp_${"a".repeat(60)}_send_message`,
         `mcp_${"a".repeat(43)}_c4f370ec0522d66d`,
       ],
-      // fx may call the first tool mcp_f_r_p_<16 hex>.
-      ["an MCP tool and a wildcard that can match its hashed alias", "mcp_f_r_p", "mcp_f_r_p_*"],
     ])("should restate a deny between %s", (_, restricted, allowed) => {
       for (const keys of [
         { [restricted]: "deny", [allowed]: "allow" },
@@ -453,6 +451,38 @@ describe("FxPermissions", () => {
         const last = Object.entries(permission).at(-1);
         expect(last?.[1]).toEqual({ "*": "deny" });
         expect(permission[restricted]).toEqual({ "*": "deny" });
+      }
+    });
+
+    it("should write a restricted MCP tool after a wildcard that can match its hashed alias", () => {
+      // fx may call the tool mcp_gh_list_<16 hex>, which the wildcard matches:
+      // its allow asks there, and would replace the deny when written last.
+      const convert = (permission: Record<string, Rules>) =>
+        Object.entries(convertToFxPermission({ permission, home: HOME }));
+
+      for (const action of ["deny", "ask"] as const) {
+        for (const names of [
+          ["mcp_gh_list", "mcp_gh_list_*"],
+          ["mcp_gh_list_*", "mcp_gh_list"],
+        ]) {
+          const permission = Object.fromEntries(
+            names.map((name) => [name, { "*": name.endsWith("*") ? "allow" : action } as Rules]),
+          );
+          expect(convert(permission)).toEqual([
+            ["mcp_gh_list_*", { "*": "allow" }],
+            ["mcp_gh_list", { "*": action }],
+          ]);
+        }
+      }
+
+      // A wildcard deny beside a looser rule of the tool keeps its place, where
+      // it holds for the hashed alias.
+      for (const action of ["allow", "ask"] as const) {
+        const denied: Record<string, Rules> = {
+          mcp_gh_list: { "*": action },
+          "mcp_gh_list_*": { "*": "deny" },
+        };
+        expect(convert(denied)).toEqual(Object.entries(denied));
       }
     });
 

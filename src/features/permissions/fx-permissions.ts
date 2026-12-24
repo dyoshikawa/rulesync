@@ -453,7 +453,13 @@ function cutAliasOverlaps({ alias, key }: { alias: string; key: string }): boole
 /**
  * Whether the wildcard key can match the hashed alias of the MCP tool the
  * literal key names (`mcp_f_read_*` and `mcp_f_read`): whether fx gives the
- * tool one depends on the other servers.
+ * tool one depends on the other servers. An allow written that way only asks in
+ * fx, because it does not match the tool's permission name, so all it can do is
+ * turn a deny of the literal key before it into an ask. Writing the literal key
+ * last prevents that (see `orderBroadBeforeNarrow`), and nothing is restated:
+ * for every other tool the two keys have nothing in common.
+ *
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/permissions/permissions.zig (`mcpAllowStands`)
  */
 function matchesHashedAliasOf({
   wildcardKey,
@@ -489,9 +495,7 @@ function keysOverlap(left: string, right: string): boolean {
   }
   if (
     cutAliasOverlaps({ alias: left, key: right }) ||
-    cutAliasOverlaps({ alias: right, key: left }) ||
-    matchesHashedAliasOf({ wildcardKey: left, literalKey: right }) ||
-    matchesHashedAliasOf({ wildcardKey: right, literalKey: left })
+    cutAliasOverlaps({ alias: right, key: left })
   ) {
     return true;
   }
@@ -516,14 +520,30 @@ function strictlyCovers(broad: string, narrow: string): boolean {
  * The keys with every key written before the keys it strictly covers (the
  * all-tools `*` key first), keeping the given order otherwise. fx applies the
  * last matching rule, so a narrow key written after a broad one decides its
- * own calls.
+ * own calls. A key also comes after a wildcard key that can match its tool's
+ * hashed alias (see `matchesHashedAliasOf`) when it is stricter than every rule
+ * of that key; a stricter wildcard key keeps its place, since it holds there.
  */
-function orderBroadBeforeNarrow(keys: readonly string[]): string[] {
-  const remaining = [...keys];
+function orderBroadBeforeNarrow(rulesByKey: ReadonlyMap<string, Rules>): string[] {
+  // fx matches an MCP rule's pattern against the tool's name, not its input, so
+  // the key's `*` pattern is the one that decides its calls.
+  const isStricterThan = (key: string, other: string): boolean => {
+    const action = rulesByKey.get(key)?.[CATCH_ALL_PATTERN];
+    return (
+      action !== undefined &&
+      Object.values(rulesByKey.get(other) ?? {}).every((existing) =>
+        isStricterAction({ action, existing }),
+      )
+    );
+  };
+  const comesBefore = (other: string, key: string): boolean =>
+    strictlyCovers(other, key) ||
+    (isStricterThan(key, other) && matchesHashedAliasOf({ wildcardKey: other, literalKey: key }));
+  const remaining = [...rulesByKey.keys()];
   const ordered: string[] = [];
   while (remaining.length > 0) {
     const index = remaining.findIndex(
-      (key) => !remaining.some((other) => other !== key && strictlyCovers(other, key)),
+      (key) => !remaining.some((other) => other !== key && comesBefore(other, key)),
     );
     ordered.push(...remaining.splice(index === -1 ? 0 : index, 1));
   }
@@ -565,7 +585,7 @@ function restateOverlappingRestrictions(keys: Map<string, Rules>): {
   keys: Map<string, Rules>;
   restated: string[];
 } {
-  const order = orderBroadBeforeNarrow([...keys.keys()]);
+  const order = orderBroadBeforeNarrow(keys);
   const position = new Map(order.map((key, index) => [key, index]));
   const overlap = createGlobsOverlap();
   const restated: string[] = [];
