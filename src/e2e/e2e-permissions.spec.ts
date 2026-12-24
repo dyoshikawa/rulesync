@@ -4156,6 +4156,26 @@ describe("E2E: permissions (global mode)", () => {
         { decision: "allow", pattern: "Read", scope: "user" },
       ],
     });
+
+    await runImport({
+      target: "kimi-code",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported["kimi-code"]).toEqual({
+      defaultPermissionMode: "manual",
+      rules: [
+        { decision: "deny", pattern: "Bash(rm *)", scope: "user" },
+        { decision: "allow", pattern: "Bash(git status *)", scope: "user" },
+        { decision: "allow", pattern: "Read", scope: "user" },
+      ],
+      skills: { config: [{ name: "review-pr", enabled: false }] },
+    });
   });
 
   it("should generate and import continue permissions in ~/.continue/permissions.yaml (global-only)", async () => {
@@ -4248,7 +4268,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported["kimi-code"].tools).toEqual({
       enabled: ["Bash", "Read"],
@@ -5244,6 +5264,47 @@ describe("E2E: permissions (global mode)", () => {
     await generate(true);
   });
 
+  it("should not freeze the rules fx generation restated when importing an edited fx file", async () => {
+    const homeDir = getHomeDir();
+    // A global import writes the user-level source, so generate reads it too.
+    const sourcePath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const settingsPath = join(homeDir, ".fx", "settings.json");
+    const run = { target: "fx", features: "permissions", global: true, env: { HOME_DIR: homeDir } };
+    const canonical = {
+      "*": { "*": "ask", ".env": "deny" },
+      read: { "src/**": "allow" },
+      mcp__x: { "*": "deny" },
+      mcp__x__t: { "*": "allow" },
+    };
+    await writeFileContent(sourcePath, JSON.stringify({ permission: canonical }));
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    const edited = JSON.parse(await readFileContent(settingsPath));
+    edited.permission.bash = { "npm *": "allow" };
+    await writeFileContent(settingsPath, JSON.stringify(edited));
+
+    // Only the edit comes back, not the denies restated into `read` and the
+    // MCP keys, and a second round changes nothing.
+    await runImport(run);
+    const imported = await readFileContent(sourcePath);
+    expect(JSON.parse(imported)).toEqual({
+      permission: { ...canonical, bash: { "npm *": "allow" } },
+    });
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    await runImport(run);
+    expect(await readFileContent(sourcePath)).toBe(imported);
+
+    // So loosening the source loosens fx everywhere.
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({ permission: { read: { "*": "allow" }, mcp__x: { "*": "allow" } } }),
+    );
+    await runGenerate({ ...run, inputRoots: [join(homeDir, RULESYNC_RELATIVE_DIR_PATH)] });
+    expect(JSON.parse(await readFileContent(settingsPath)).permission).toEqual({
+      read: { "*": "allow" },
+      "mcp_x_*": { "*": "allow" },
+    });
+  });
+
   it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -5298,7 +5359,7 @@ describe("E2E: permissions (global mode)", () => {
     });
 
     const imported = JSON.parse(
-      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+      await readFileContent(join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
     expect(imported.permission).toEqual({
       bash: { "git *": "allow", "rm *": "deny" },

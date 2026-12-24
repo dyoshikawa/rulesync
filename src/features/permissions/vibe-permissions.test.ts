@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { writeVibeConfigFragment } from "../../test-utils/vibe-config-fragment.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -4339,10 +4340,8 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
   let testDir: string;
   let cleanup: () => Promise<void>;
 
-  const writeFragment = async (fileName: string, lines: string[]): Promise<void> => {
-    await ensureDir(join(testDir, ".vibe", "config.d"));
-    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), lines.join("\n"));
-  };
+  const writeFragment = (fileName: string, lines: string[]): Promise<void> =>
+    writeVibeConfigFragment({ homeDir: testDir, fileName, lines });
 
   const rulesyncPermissions = (): RulesyncPermissions =>
     new RulesyncPermissions({
@@ -4367,7 +4366,7 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
     await cleanup();
   });
 
-  it("warns on global import that fragment permission keys are not imported", async () => {
+  it("imports the fragment keys that only restrict and warns about the others", async () => {
     await ensureDir(join(testDir, ".vibe"));
     await writeFileContent(
       join(testDir, ".vibe", "config.toml"),
@@ -4381,14 +4380,49 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
       logger,
     });
 
+    // The fragment's `ls` allow stays out; its disabled tool comes in.
     expect(vibePermissions.toRulesyncPermissions().getJson().permission).toEqual({
       read: { "*": "allow" },
+      websearch: { "*": "deny" },
     });
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain('"10-perms.toml" (tools, disabled_tools)');
-    expect(message).not.toContain("20-other.toml");
-    expect(message).toContain("not imported");
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([
+      expect.stringContaining('that only restrict: "10-perms.toml" (disabled_tools).'),
+      expect.stringContaining('"10-perms.toml" (tools). They are not imported'),
+    ]);
+  });
+
+  it("merges the fragments' restrictions the way Vibe does", async () => {
+    await writeFragment("30-early.toml", [
+      "enable_subagents = false",
+      'outside_workdir = "deny"',
+      'disabled_tools = ["write_file"]',
+    ]);
+    const importPermissions = async (): Promise<unknown> =>
+      (await VibePermissions.fromFile({ outputRoot: testDir, global: true }))
+        .toRulesyncPermissions()
+        .getJson().permission;
+
+    // Without a config.toml the fragments alone decide.
+    expect(await importPermissions()).toEqual({
+      websearch: { "*": "deny" },
+      write: { "*": "deny" },
+      agent: { "*": "deny" },
+      external_directory: { "*": "deny" },
+    });
+
+    // A later layer replaces a single value and adds to the list.
+    await writeFragment("40-late.toml", ["enable_subagents = true"]);
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ['outside_workdir = "ask"', 'disabled_tools = ["edit"]'].join("\n"),
+    );
+    expect(await importPermissions()).toEqual({
+      websearch: { "*": "deny" },
+      write: { "*": "deny" },
+      edit: { "*": "deny" },
+      external_directory: { "*": "ask" },
+    });
   });
 
   it("warns on global generate that fragment permission keys still apply", async () => {

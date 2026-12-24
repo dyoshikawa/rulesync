@@ -4,9 +4,10 @@ import { FX_DIR, FX_SETTINGS_FILE_NAME } from "../../constants/fx-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { isPermissionAction, type PermissionAction } from "../../types/permissions.js";
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
-import { globsIntersect } from "../../utils/glob.js";
+import { globsIntersect, matchesGlob } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -17,12 +18,12 @@ import {
   PERMISSION_MAP_ORDERED_KEYS,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
-import { orderIntegerLikeRestrictionsLast } from "./last-match-restate.js";
+import { isIntegerLikeKey, orderIntegerLikeRestrictionsLast } from "./last-match-restate.js";
+import { createGlobsOverlap } from "./opencode-overlap-glob.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
-  createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
 } from "./shell-command-categories.js";
 import {
@@ -81,15 +82,14 @@ function hasWildcard(value: string): boolean {
   return /[*?]/.test(value);
 }
 
+/** An fx pattern as a glob of `glob.ts`, whose `[...]` classes fx reads literally. */
+function toLiteralBracketGlob(pattern: string): string {
+  return pattern.replaceAll("[", "[[]");
+}
+
 /** fx's wildcard: `*` matches any run of characters (`/` included), `?` one character. */
 function fxWildcardMatch(pattern: string, candidate: string): boolean {
-  const source = pattern
-    .split("")
-    .map((char) =>
-      char === "*" ? ".*" : char === "?" ? "." : char.replace(/[\\^$.|+()[\]{}]/g, "\\$&"),
-    )
-    .join("");
-  return new RegExp(`^${source}$`, "s").test(candidate);
+  return matchesGlob(toLiteralBracketGlob(pattern), candidate);
 }
 
 function addStricter(rules: Rules, pattern: string, action: PermissionAction): void {
@@ -104,11 +104,6 @@ function mergeStricter(base: Rules, incoming: Rules): Rules {
   const merged: Rules = { ...base };
   for (const [pattern, action] of Object.entries(incoming)) addStricter(merged, pattern, action);
   return merged;
-}
-
-/** An array-index-like key, which a JSON object always lists first. */
-function isIntegerLikeKey(key: string): boolean {
-  return /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) < 2 ** 32 - 1;
 }
 
 /**
@@ -397,8 +392,22 @@ const FX_BUILTIN_CALLS: ReadonlyArray<readonly [string, string]> = [
   ["web_search", "web_search"],
 ];
 
+/**
+ * fx's alias for an MCP tool whose plain name needs a change: up to 47 bytes of
+ * `mcp_<server>_<tool>`, `_` and 16 hex digits. A rule can name a tool by its
+ * alias or by its permission name, so both keys decide the same call.
+ *
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/mcp/tool_names.zig (`hashedAlias`)
+ */
+const FX_HASHED_ALIAS_PATTERN = /^(mcp_.+)_[0-9a-f]{16}$/;
+const FX_HASHED_ALIAS_START_LENGTH = 47;
+
 /** The calls a key without wildcards decides. */
 function callsOfLiteralKey(key: string): ReadonlyArray<readonly [string, string]> {
+  const permissionStart = FX_HASHED_ALIAS_PATTERN.exec(key)?.[1];
+  if (permissionStart !== undefined && permissionStart.length < FX_HASHED_ALIAS_START_LENGTH) {
+    return [[permissionStart, key]];
+  }
   const builtin = FX_BUILTIN_CALLS.filter(
     ([permission, tool]) => permission === key || tool === key,
   );
@@ -426,17 +435,45 @@ function keyCovers(broad: string, narrow: string): boolean {
   return hasWildcard(broad) && !broad.includes("?") && fxWildcardMatch(broad, narrow);
 }
 
-/** Whether two keys can both decide one call. */
+/**
+ * Whether `alias` is a hashed MCP alias that keeps only the start of the tool's
+ * name, and `key` can name that tool: which name it was cut from is not known.
+ */
+function cutAliasOverlaps({ alias, key }: { alias: string; key: string }): boolean {
+  const start = FX_HASHED_ALIAS_PATTERN.exec(alias)?.[1];
+  return (
+    start !== undefined &&
+    start.length >= FX_HASHED_ALIAS_START_LENGTH &&
+    globsIntersect(toLiteralBracketGlob(key), `${start}*`)
+  );
+}
+
+/**
+ * Whether two keys can both decide one call. fx matches a key against the
+ * permission name and the tool name, so two wildcard keys share a built-in
+ * call one matches by either name (`b*` and `run_*`), and any other call when
+ * one name matches both.
+ */
 function keysOverlap(left: string, right: string): boolean {
   if (left === ALL_TOOLS_PERMISSION_CATEGORY || right === ALL_TOOLS_PERMISSION_CATEGORY) {
     return true;
   }
-  if (hasWildcard(left) && hasWildcard(right)) return globsIntersect(left, right);
-  if (hasWildcard(left)) return callsOfLiteralKey(right).some((call) => keyDecidesCall(left, call));
-  if (hasWildcard(right))
-    return callsOfLiteralKey(left).some((call) => keyDecidesCall(right, call));
-  return callsOfLiteralKey(left).some(([permission, tool]) =>
-    callsOfLiteralKey(right).some(([p, t]) => p === permission && t === tool),
+  if (
+    cutAliasOverlaps({ alias: left, key: right }) ||
+    cutAliasOverlaps({ alias: right, key: left })
+  ) {
+    return true;
+  }
+  const decides = (key: string) => (call: readonly [string, string]) => keyDecidesCall(key, call);
+  if (hasWildcard(left) && hasWildcard(right)) {
+    return (
+      globsIntersect(toLiteralBracketGlob(left), toLiteralBracketGlob(right)) ||
+      FX_BUILTIN_CALLS.filter(decides(left)).some(decides(right))
+    );
+  }
+  return (
+    (!hasWildcard(right) && callsOfLiteralKey(right).some(decides(left))) ||
+    (!hasWildcard(left) && callsOfLiteralKey(left).some(decides(right)))
   );
 }
 
@@ -460,21 +497,6 @@ function orderBroadBeforeNarrow(keys: readonly string[]): string[] {
     ordered.push(...remaining.splice(index === -1 ? 0 : index, 1));
   }
   return ordered;
-}
-
-function createPatternsOverlap(): (restriction: string, other: string) => boolean {
-  const tests = new Map<string, (pattern: string) => string[]>();
-  return (restriction, other) => {
-    if (restriction === other || restriction === CATCH_ALL_PATTERN) return true;
-    let test = tests.get(restriction);
-    if (test === undefined) {
-      test = createShadowingRestrictionsTest([
-        { pattern: restriction, fromAllToolsCategory: true },
-      ]);
-      tests.set(restriction, test);
-    }
-    return test(other).length > 0;
-  };
 }
 
 /**
@@ -514,7 +536,7 @@ function restateOverlappingRestrictions(keys: Map<string, Rules>): {
 } {
   const order = orderBroadBeforeNarrow([...keys.keys()]);
   const position = new Map(order.map((key, index) => [key, index]));
-  const overlap = createPatternsOverlap();
+  const overlap = createGlobsOverlap();
   const restated: string[] = [];
   const result = new Map<string, Rules>();
   for (const key of order) {
@@ -984,6 +1006,7 @@ export class FxPermissions extends ToolPermissions {
       home: toPosixPath(outputRoot),
       logger,
     });
+    warnAboutWorkspacesInRestrictedFolders({ existingContent, permission, logger });
 
     return new FxPermissions({
       outputRoot,
@@ -1070,6 +1093,60 @@ export class FxPermissions extends ToolPermissions {
   }
 }
 
+/** The `workspaces` entries of the settings file, keyed by the workspace's absolute path. */
+function readWorkspaceEntries(existingContent: string): Array<[string, unknown]> {
+  if (existingContent.trim() === "") return [];
+  try {
+    const { workspaces } = parseSharedConfig({ format: "json", fileContent: existingContent });
+    return isRecord(workspaces) ? Object.entries(workspaces) : [];
+  } catch {
+    // The write itself reports an unparseable file.
+    return [];
+  }
+}
+
+/**
+ * fx matches a path inside the workspace relative to its root, so a deny or
+ * ask on a folder (`~/.config/**`) does not reach the files of a workspace
+ * inside that folder (`~/.config/editor`). fx knows its workspaces only by
+ * running in them, so only those the settings file already lists are checked.
+ */
+function warnAboutWorkspacesInRestrictedFolders({
+  existingContent,
+  permission,
+  logger,
+}: {
+  existingContent: string;
+  permission: Record<string, Rules>;
+  logger?: Logger;
+}): void {
+  const restrictions = Object.entries(permission).flatMap(([key, rules]) =>
+    FX_PATH_KEYS.has(key) || key === ALL_TOOLS_PERMISSION_CATEGORY
+      ? Object.entries(rules)
+          .filter(
+            ([pattern, action]) =>
+              action !== "allow" &&
+              pattern.startsWith("/") &&
+              // A catch-all as strict reaches the workspace's files already.
+              isStricterAction({ action, existing: rules[CATCH_ALL_PATTERN] }),
+          )
+          .map(([pattern, action]) => ({ key, pattern, action }))
+      : [],
+  );
+  for (const [workspace, entry] of readWorkspaceEntries(existingContent)) {
+    // Its own rules replace these ones; `warnAboutWorkspacePermissions` says so.
+    if (isRecord(entry) && Object.hasOwn(entry, FX_PERMISSION_KEY)) continue;
+    // A file name no pattern spells out: only a rule on the folder matches it.
+    const anyFile = `${workspace.replace(/\/+$/, "")}/\u0000`;
+    const missed = restrictions.filter(({ pattern }) => fxWildcardMatch(pattern, anyFile));
+    if (missed.length > 0) {
+      logger?.warn(
+        `The fx workspace ${quoteForLog(workspace)} is inside a folder these rules restrict, but fx matches the files of a workspace relative to it, so they do not apply there: ${missed.map(({ key, pattern, action }) => `${key} ${quoteForLog(pattern)} (${action})`).join(", ")}. Give that workspace its own "permission" in fx if it needs them.`,
+      );
+    }
+  }
+}
+
 /**
  * A workspace entry with its own `permission` object replaces the global rules
  * in that folder, so the rules Rulesync writes do not apply there.
@@ -1083,20 +1160,11 @@ function warnAboutWorkspacePermissions({
   filePath: string;
   logger?: Logger;
 }): void {
-  if (!logger || existingContent.trim() === "") return;
-  let workspaces: unknown;
-  try {
-    workspaces = parseSharedConfig({ format: "json", fileContent: existingContent }).workspaces;
-  } catch {
-    // The write itself reports an unparseable file.
-    return;
-  }
-  if (!isRecord(workspaces)) return;
-  const shadowed = Object.entries(workspaces)
+  const shadowed = readWorkspaceEntries(existingContent)
     .filter(([, entry]) => isRecord(entry) && Object.hasOwn(entry, FX_PERMISSION_KEY))
     .map(([workspace]) => workspace);
   if (shadowed.length > 0) {
-    logger.warn(
+    logger?.warn(
       `${filePath} sets its own "permission" for ${shadowed.length} workspace(s) (${shadowed.join(", ")}), which replaces the global fx permission rules Rulesync writes in those folders.`,
     );
   }

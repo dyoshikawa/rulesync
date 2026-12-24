@@ -148,6 +148,35 @@ describe("FxPermissions", () => {
     expect(JSON.parse(permissions.getFileContent())).toEqual({ permission_mode: "auto" });
   });
 
+  it("should warn about a known workspace inside a restricted folder", async () => {
+    const workspaces = {
+      [`${toPosixPath(testDir)}/.config/editor`]: { model: "x" },
+      [`${toPosixPath(testDir)}/.config/own`]: { permission: { read: "deny" } },
+      [`${toPosixPath(testDir)}/src/app`]: {},
+    };
+    await ensureDir(join(testDir, ".fx"));
+    await writeFileContent(join(testDir, ".fx", "settings.json"), JSON.stringify({ workspaces }));
+    const warningsFor = async (read: Rules): Promise<string[]> => {
+      const logger = createMockLogger();
+      await FxPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission: { read } }),
+        global: true,
+        logger,
+      });
+      return logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("inside a folder"));
+    };
+
+    const warnings = await warningsFor({ "~/.config/**": "deny", "**/.env": "deny" });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("editor");
+    expect(warnings[0]).toContain("(deny)");
+    // A catch-all of the same key reaches the workspace's files too.
+    expect(await warningsFor({ "*": "deny", "~/.config/**": "ask" })).toEqual([]);
+  });
+
   it("should apply the fx tool-scoped block over the shared one", async () => {
     const permissions = await FxPermissions.fromRulesyncPermissions({
       outputRoot: testDir,
@@ -387,6 +416,49 @@ describe("FxPermissions", () => {
         ["edit", { "src/**": "allow" }],
         ["write_file", { "*": "deny" }],
       ]);
+    });
+
+    it.each([
+      // `b*` matches the permission name `bash`, `run_*` the tool `run_command`.
+      ["two wildcard keys that match one built-in call by different names", "b*", "run_*"],
+      ["a wildcard key and a literal key", "ed*", "write_file"],
+      [
+        "an MCP permission name and the tool's hashed alias",
+        "mcp_files_read_page",
+        "mcp_files_read_page_1ab767d02ee36b6a",
+      ],
+      [
+        "an MCP permission name and a hashed alias that cuts it short",
+        `mcp_${"a".repeat(60)}_send_message`,
+        `mcp_${"a".repeat(43)}_c4f370ec0522d66d`,
+      ],
+    ])("should restate a deny between %s", (_, restricted, allowed) => {
+      for (const keys of [
+        { [restricted]: "deny", [allowed]: "allow" },
+        { [allowed]: "allow", [restricted]: "deny" },
+      ] as Array<Record<string, PermissionAction>>) {
+        const permission = convertToFxPermission({
+          permission: Object.fromEntries(
+            Object.entries(keys).map(([key, action]) => [key, { "*": action }]),
+          ),
+          home: HOME,
+        });
+
+        const last = Object.entries(permission).at(-1);
+        expect(last?.[1]).toEqual({ "*": "deny" });
+        expect(permission[restricted]).toEqual({ "*": "deny" });
+      }
+    });
+
+    it("should not restate between keys that share no call", () => {
+      const permission = {
+        "run_*": { "*": "deny" },
+        "web_*": { "*": "allow" },
+        "mcp_[a]_*": { "*": "allow" },
+        mcp_a_read: { "*": "deny" },
+      } as const;
+
+      expect(convertToFxPermission({ permission, home: HOME })).toEqual(permission);
     });
 
     it("should skip categories fx has no key for", () => {

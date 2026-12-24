@@ -20,6 +20,7 @@ import {
   describeVibeConfigFragmentsSettingKeys,
   readVibeConfigFragmentsForWarning,
   VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH,
+  type VibeConfigFragment,
 } from "../shared/vibe-config-fragments.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -269,8 +270,10 @@ export class VibePermissions extends ToolPermissions {
   }: ToolPermissionsFromFileParams): Promise<VibePermissions> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
-    const fileContent = (await readFileContentOrNull(filePath)) ?? smolToml.stringify({});
-    await warnOnVibePermissionFragments({ outputRoot, global, direction: "import", logger });
+    const configContent = (await readFileContentOrNull(filePath)) ?? smolToml.stringify({});
+    const fragments = global ? await readVibeConfigFragmentsForWarning({ outputRoot, logger }) : [];
+    warnOnImportedVibePermissionFragments({ fragments, logger });
+    const fileContent = withFragmentRestrictions({ configContent, fragments });
 
     return new VibePermissions({
       outputRoot,
@@ -293,7 +296,7 @@ export class VibePermissions extends ToolPermissions {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     const config = parseExistingVibeConfig({ fileContent: existingContent, filePath });
-    await warnOnVibePermissionFragments({ outputRoot, global, direction: "generate", logger });
+    await warnOnGeneratedVibePermissionFragments({ outputRoot, global, logger });
 
     // Vibe has no all-tools table: `*` restrictions reach `bash` and withhold
     // the allows they cover in the other categories. Vibe has no pattern-level
@@ -663,37 +666,98 @@ export class VibePermissions extends ToolPermissions {
   }
 }
 
-/** The top-level `config.toml` keys the permissions feature reads and writes. */
-const VIBE_PERMISSION_CONFIG_KEYS = [
-  "tools",
-  "enabled_tools",
+/**
+ * The top-level keys an import takes from the fragments too: each only narrows
+ * what Vibe allows, so reading one never imports a permission Vibe does not
+ * grant, while leaving it out would hand a looser rule to the other tools.
+ */
+const VIBE_FRAGMENT_RESTRICTION_KEYS = [
   "disabled_tools",
   "enable_subagents",
   "outside_workdir",
 ] as const;
 
+/** The top-level keys rulesync reads from `config.toml` only; see the import below. */
+const VIBE_CONFIG_ONLY_PERMISSION_KEYS = ["tools", "enabled_tools"] as const;
+
 /**
- * Vibe v3.2.4+ merges the user config fragments (`~/.vibe/config.d/*.toml`)
- * below `~/.vibe/config.toml`: `[tools.*]` key by key, `disabled_tools`
- * appended, the rest replaced. rulesync reads and writes `config.toml` only —
- * reproducing Vibe's merge of the `[tools.*]` tables (`allowlist_extra`, the
- * `web_fetch` policy) on import would risk importing a permission Vibe does
- * not grant — so a fragment that sets a permission key is reported instead:
- * on import it is not read, and on generate it still applies beneath what
- * rulesync writes.
+ * `config.toml` with the restrictions of the user config fragments, the way
+ * Vibe v3.2.4+ merges the fragments (`~/.vibe/config.d/*.toml`) below it: the
+ * `disabled_tools` lists are concatenated, and the last file that sets another
+ * key decides it. `[tools.*]` and `enabled_tools` are left to `config.toml`:
+ * reproducing Vibe's merge of those (`allowlist_extra`, the `web_fetch`
+ * policy) would risk importing a permission Vibe does not grant.
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/config/layers/fragments.py
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/config/builder.py
  */
-async function warnOnVibePermissionFragments({
+function withFragmentRestrictions({
+  configContent,
+  fragments,
+}: {
+  configContent: string;
+  fragments: readonly VibeConfigFragment[];
+}): string {
+  const setsRestriction = fragments.some(({ config }) =>
+    VIBE_FRAGMENT_RESTRICTION_KEYS.some((key) => Object.hasOwn(config, key)),
+  );
+  if (!setsRestriction) {
+    return configContent;
+  }
+  const config = parseVibeConfig(configContent);
+  const layers = [...fragments.map((fragment) => fragment.config), config];
+  const disabledTools = layers.flatMap((layer) => toStringArray(layer.disabled_tools));
+  const merged: Record<string, unknown> = { ...config };
+  if (disabledTools.length > 0) {
+    merged.disabled_tools = [...new Set(disabledTools)];
+  }
+  for (const key of ["enable_subagents", "outside_workdir"] as const) {
+    const value = layers.findLast((layer) => Object.hasOwn(layer, key))?.[key];
+    if (value !== undefined) {
+      merged[key] = value;
+    }
+  }
+  return smolToml.stringify(merged);
+}
+
+function warnOnImportedVibePermissionFragments({
+  fragments,
+  logger,
+}: {
+  fragments: VibeConfigFragment[];
+  logger?: Logger;
+}): void {
+  const where = `Vibe config fragments in ${VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH} set permission keys`;
+  const imported = describeVibeConfigFragmentsSettingKeys({
+    fragments,
+    keys: VIBE_FRAGMENT_RESTRICTION_KEYS,
+  });
+  if (imported.length > 0) {
+    logger?.warn(
+      `${where} that only restrict: ${imported.join(", ")}. They are imported as Vibe merges ` +
+        "them; the fragments keep applying in Vibe whatever rulesync generates later.",
+    );
+  }
+  const skipped = describeVibeConfigFragmentsSettingKeys({
+    fragments,
+    keys: VIBE_CONFIG_ONLY_PERMISSION_KEYS,
+  });
+  if (skipped.length > 0) {
+    logger?.warn(
+      `${where}: ${skipped.join(", ")}. They are not imported: rulesync reads those keys from ` +
+        "~/.vibe/config.toml only. Move them into config.toml to import them.",
+    );
+  }
+}
+
+/** A fragment still applies beneath what rulesync writes into `config.toml`. */
+async function warnOnGeneratedVibePermissionFragments({
   outputRoot,
   global,
-  direction,
   logger,
 }: {
   outputRoot: string;
   /** Vibe reads fragments only beside the user config. */
   global: boolean;
-  direction: "import" | "generate";
   logger?: Logger;
 }): Promise<void> {
   if (!global) {
@@ -702,19 +766,16 @@ async function warnOnVibePermissionFragments({
   const fragments = await readVibeConfigFragmentsForWarning({ outputRoot, logger });
   const described = describeVibeConfigFragmentsSettingKeys({
     fragments,
-    keys: VIBE_PERMISSION_CONFIG_KEYS,
+    keys: [...VIBE_CONFIG_ONLY_PERMISSION_KEYS, ...VIBE_FRAGMENT_RESTRICTION_KEYS],
   });
   if (described.length === 0) {
     return;
   }
-  const where = `Vibe config fragments in ${VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH} set permission keys: ${described.join(", ")}.`;
   logger?.warn(
-    direction === "import"
-      ? `${where} They are not imported: rulesync reads permissions from ~/.vibe/config.toml ` +
-          "only. Move them into config.toml to import them."
-      : `${where} They still apply: rulesync writes only ~/.vibe/config.toml, and Vibe v3.2.4+ ` +
-          "merges the fragments below it ([tools.*] key by key, disabled_tools appended), so " +
-          "they can widen or narrow what rulesync generates.",
+    `Vibe config fragments in ${VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH} set permission keys: ` +
+      `${described.join(", ")}. They still apply: rulesync writes only ~/.vibe/config.toml, and ` +
+      "Vibe v3.2.4+ merges the fragments below it ([tools.*] key by key, disabled_tools " +
+      "appended), so they can widen or narrow what rulesync generates.",
   );
 }
 

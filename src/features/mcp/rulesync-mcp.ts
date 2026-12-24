@@ -69,6 +69,21 @@ const toolScopedMcpSchema = v.looseObject({
 });
 
 /**
+ * Upper bound of Kimi Code's `[mcp] startup_wait_ms`, which Kimi validates as a
+ * 32-bit signed integer (0 to 2147483647).
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
+
+/**
+ * Upper bound of Kimi Code's `[mcp] max_stdio_message_bytes`: Node's
+ * `buffer.constants.MAX_STRING_LENGTH` on 64-bit platforms, which Kimi uses as
+ * the cap because one message is decoded into a single string.
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STDIO_MESSAGE_BYTES = 536870888;
+
+/**
  * Kimi Code's tool-scoped block also carries the `[mcp]` defaults from its
  * shared user config: connect and per-tool-call timeouts that apply to *every*
  * MCP server, including ones rulesync did not write, `startupWaitMs` (Kimi Code
@@ -95,11 +110,16 @@ const kimiCodeScopedMcpSchema = v.looseObject({
   ...toolScopedMcpSchema.entries,
   startupTimeoutMs: v.optional(v.number()),
   startupWaitMs: v.optional(
-    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(2147483647)),
+    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(KIMI_CODE_MAX_STARTUP_WAIT_MS)),
   ),
   toolTimeoutMs: v.optional(v.number()),
   maxStdioMessageBytes: v.optional(
-    v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(536870888)),
+    v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(KIMI_CODE_MAX_STDIO_MESSAGE_BYTES),
+    ),
   ),
   defaultDeferred: v.optional(v.boolean()),
   reconnectInitialDelayMs: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
