@@ -130,10 +130,10 @@ function canonicalToDeepcodeMatcher({
 }): string {
   if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return normalizeExactNamesMatcher(matcher);
   // A list DeepCode already matched in part as a regex (`Edit, Write|mcp__srv`)
-  // comes back as a group and stays a regex, so `mcp__srv__tool` keeps matching.
+  // comes back with a group and stays a regex, so `mcp__srv__tool` keeps matching.
   const joined = joinUnmatchableNameList({ matcher, eventName });
   const translated = rewriteMatcherNames({
-    matcher: joined.startsWith("(") ? joined : normalizeExactNamesMatcher(matcher),
+    matcher: joined.includes("(") ? joined : normalizeExactNamesMatcher(matcher),
     names: CANONICAL_TO_DEEPCODE_TOOL_NAMES,
   });
   const unmatched = capitalizedMatcherNames(translated);
