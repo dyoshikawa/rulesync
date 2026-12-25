@@ -1448,10 +1448,12 @@ describe("AmpPermissions", () => {
       const fastestRun = async (command: string): Promise<number> => {
         let fastest = Number.POSITIVE_INFINITY;
         for (let run = 0; run < 3; run++) {
-          const started = performance.now();
+          // CPU time, so that waiting for a core on a busy machine does not count.
+          const started = process.cpuUsage();
           commandCandidates(command);
           await handler(shellCall(command), noUi());
-          fastest = Math.min(fastest, performance.now() - started);
+          const used = process.cpuUsage(started);
+          fastest = Math.min(fastest, (used.user + used.system) / 1000);
         }
         return fastest;
       };
