@@ -203,6 +203,9 @@ async function loadCommandSkillDirPaths({
     const isGenerated = addTrailingNewline(existing) === addTrailingNewline(file.getFileContent());
     if (
       isGenerated ||
+      // Converted only for a directory that carries the marker of a codexcli
+      // command, so an out-of-date one is known to be Rulesync's as well.
+      params.toolTarget === "codexcli" ||
       (!keepsUnownedSkills && (await listDirectoryEntryNames(dirPath)).length === 1)
     ) {
       dirPaths.add(dirPath);

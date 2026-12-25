@@ -466,6 +466,7 @@ describe("generate with retireTargets", () => {
       ["zed", ".agents"],
       ["antigravity-ide", ".agents"],
       ["antigravity-cli", ".agents"],
+      ["codexcli", ".agents"],
     ] as const;
 
     it.each(TOOLS)("removes the command directories of a retired %s", async (tool, dir) => {
@@ -567,6 +568,29 @@ describe("generate with retireTargets", () => {
         });
 
         expect(await readFileContent(join(skillDir, "SKILL.md"))).toBe(ZED_LIKE);
+      },
+    );
+
+    it.each([false, true])(
+      "removes an out-of-date codexcli command, but not one with added files (preserve %j)",
+      async (preserveUnownedSkills) => {
+        await writeFileContent(join(testDir, ".rulesync", "commands", "extended.md"), COMMAND);
+        await generateWith({ targets: ["codexcli"] });
+        const skillsDir = join(testDir, ".agents", "skills");
+        await writeFileContent(join(skillsDir, "extended", "notes.md"), "mine");
+        await writeFileContent(
+          join(testDir, ".rulesync", "commands", "deploy.md"),
+          COMMAND.replace("Do it.\n", "Do it now.\n"),
+        );
+
+        await generateWith({
+          targets: ["claudecode"],
+          retireTargets: ["codexcli"],
+          preserveUnownedSkills,
+        });
+
+        expect(await isPathAbsent(join(skillsDir, "deploy"))).toBe(true);
+        expect(await fileExists(join(skillsDir, "extended", "notes.md"))).toBe(true);
       },
     );
 
