@@ -57,6 +57,7 @@ import { HermesagentMcp } from "./hermesagent-mcp.js";
 import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
+import { KimchiMcp } from "./kimchi-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
 import { KimiCodePluginMcp } from "./kimi-code-plugin-mcp.js";
 import { KiroCliMcp } from "./kiro-cli-mcp.js";
@@ -758,6 +759,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         supportsGlobal: true,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "kimchi",
+    {
+      // `mcpServers` of `.kimchi/mcp.json` (project) and
+      // `~/.config/kimchi/harness/mcp.json` (user). The per-server filters are
+      // called `includeTools` and `excludeTools` there.
+      // https://docs.kimchi.dev/docs/coding-mcp-servers.md
+      class: KimchiMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: true,
+        supportsDisabledTools: true,
       },
     },
   ],

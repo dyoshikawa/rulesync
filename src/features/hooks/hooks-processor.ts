@@ -29,6 +29,7 @@ import {
   JCODE_HOOK_EVENTS,
   JCODE_NATIVE_ONLY_HOOK_EVENTS,
   KILO_HOOK_EVENTS,
+  KIMCHI_MATCHER_HOOK_EVENTS,
   KIMI_CODE_HOOK_EVENTS,
   KIRO_HOOK_EVENTS,
   KIRO_IDE_HOOK_EVENTS,
@@ -111,6 +112,7 @@ import { HermesagentHooks } from "./hermesagent-hooks.js";
 import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
 import { KiloHooks } from "./kilo-hooks.js";
+import { KimchiHooks } from "./kimchi-hooks.js";
 import { KimiCodeHooks } from "./kimi-code-hooks.js";
 import { KimiCodePluginHooks } from "./kimi-code-plugin-hooks.js";
 import { KiroCliHooks } from "./kiro-cli-hooks.js";
@@ -1282,6 +1284,19 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       dropsUnknownOverrideEvents: true,
       overrideOnlyEvents: JCODE_NATIVE_ONLY_HOOK_EVENTS,
+    },
+  ],
+  [
+    "kimchi",
+    {
+      class: KimchiHooks,
+      // Kimchi reads the Claude-Code-shaped `hooks` of `.kimchi/hooks.json` in
+      // a trusted folder, command hooks only. It has no user hooks file.
+      // https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/kimchi-hooks/definition.ts
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+      ...converterCapabilities(KimchiHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: KIMCHI_MATCHER_HOOK_EVENTS,
     },
   ],
   [

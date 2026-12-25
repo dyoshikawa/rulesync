@@ -126,6 +126,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | bb                        |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
 | Cline                     |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Kilo Code                 |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
+| Kimchi                    |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Kimi Code                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Kimi Code plugin          |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Roo Code ⚠️               |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |       |     ✅      |        |           |

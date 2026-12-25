@@ -288,6 +288,7 @@ const skillsGenerateTargets = [
     target: "vibe",
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
+  { target: "kimchi", outputPath: join(".agents", "skills", "test-skill", "SKILL.md") },
   { target: "maki", outputPath: join(".maki", "skills", "test-skill", "SKILL.md") },
   { target: "aiderdesk", outputPath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
   {
@@ -652,6 +653,7 @@ describe("E2E: skills (import)", () => {
     // GitLab Duo also reads the project-root `skills/`, imported but never written.
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
+    { target: "kimchi", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "maki", sourcePath: join(".maki", "skills", "test-skill", "SKILL.md") },
     { target: "aiderdesk", sourcePath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "skill", "test-skill", "SKILL.md") },
@@ -1547,6 +1549,10 @@ const skillsGlobalTargets = [
   {
     target: "trae",
     outputPath: join(".trae", "skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "kimchi",
+    outputPath: join(".config", "kimchi", "harness", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "maki",

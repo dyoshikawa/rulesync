@@ -3627,6 +3627,7 @@ Content that would fail parsing`;
         "grokbuild",
         "junie",
         "kilo",
+        "kimchi",
         "kimi-code",
         "kiro",
         "kiro-cli",
@@ -3742,7 +3743,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("aiderdesk");
       expect(globalTargets).toContain("rovo");
       expect(globalTargets).toContain("traecn");
-      expect(globalTargets.length).toBe(63);
+      expect(globalTargets).toContain("kimchi");
+      expect(globalTargets.length).toBe(64);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -7492,6 +7494,7 @@ targets: ["factorydroid"]
         "gitlabduo",
         // `grokbuild` left this list when it gained `.grok/rules/`.
         "junie",
+        "kimchi",
         "kimi-code",
         "maki",
         "openclaw",

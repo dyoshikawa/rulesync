@@ -65,7 +65,7 @@ export const RulesyncSkillFrontmatterSchema = v.looseObject({
   targets: v.optional(RulesyncTargetsSchema, ["*"]),
   // Default for tools that support the flag (claudecode, codebuddy, copilot, copilotcli, crush,
   // cursor, zed, pi, omp, gajaecode, qwencode, vibe, grokbuild, factorydroid, dsh, reasonix, commandcode,
-  // lettacode, opencode, opencodev1, mimocode, xum, openclaw, freehand).
+  // lettacode, opencode, opencodev1, mimocode, xum, openclaw, freehand; kimchi in its user folder only).
   // A target-section value of the same key overrides this default.
   // `devin` also consumes this root value (mapping `true` onto a user-only
   // `triggers` list); it has no section key of the same name, but a

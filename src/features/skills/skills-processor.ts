@@ -92,6 +92,7 @@ import { HermesagentSkill } from "./hermesagent-skill.js";
 import { JcodeSkill } from "./jcode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
 import { KiloSkill } from "./kilo-skill.js";
+import { KimchiSkill } from "./kimchi-skill.js";
 import { KimiCodePluginSkill } from "./kimi-code-plugin-skill.js";
 import { KimiCodeSkill } from "./kimi-code-skill.js";
 import { KiroCliSkill } from "./kiro-cli-skill.js";
@@ -730,6 +731,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // `.agents/skills/` root (project) and `~/.letta/skills/` (user).
       // https://docs.letta.com/configuration/skills/index.md
       class: LettacodeSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "kimchi",
+    {
+      // The shared `.agents/skills/` (project), which Kimchi reads beside its
+      // own `.kimchi/skills/`, and `~/.config/kimchi/harness/skills/` (user).
+      // https://docs.kimchi.dev/docs/coding-skills.md
+      class: KimchiSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],

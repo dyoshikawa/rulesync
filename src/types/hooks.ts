@@ -1210,6 +1210,56 @@ export const COMMANDCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = inve
   CANONICAL_TO_COMMANDCODE_EVENT_NAMES,
 );
 
+/**
+ * Map canonical events to Kimchi's hook events, in the Claude Code spelling
+ * except `StopFail`.
+ *
+ * Kimchi's `TaskCompleted` is left out on purpose: it fires at the end of every
+ * turn, not when a task is completed, so a canonical `taskCompleted` hook would
+ * run far too often. It and Kimchi's own events (`TurnStart`, `MessageStart`,
+ * `MessageEnd`, `ModelSelect`, `UserBash`) can be written under their native
+ * names in the `kimchi.hooks` block.
+ *
+ * @see https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/hook-adapters/discovery.ts
+ * @see https://github.com/getkimchi/kimchi/blob/v1.70.1/docs/hooks.md#claude-code-adapter
+ */
+export const CANONICAL_TO_KIMCHI_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "SessionStart",
+  sessionEnd: "SessionEnd",
+  preToolUse: "PreToolUse",
+  postToolUse: "PostToolUse",
+  postToolUseFailure: "PostToolUseFailure",
+  postToolBatch: "PostToolBatch",
+  beforeSubmitPrompt: "UserPromptSubmit",
+  stop: "Stop",
+  stopFailure: "StopFail",
+  subagentStart: "SubagentStart",
+  subagentStop: "SubagentStop",
+  preCompact: "PreCompact",
+  postCompact: "PostCompact",
+  notification: "Notification",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Canonical hook events the Kimchi adapter emits. */
+export const KIMCHI_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_KIMCHI_EVENT_NAMES);
+
+/**
+ * Kimchi events that test a `matcher`: the tool name, the session source, or
+ * the compaction trigger. Every other event runs all its hooks.
+ */
+export const KIMCHI_MATCHER_HOOK_EVENTS: readonly HookEvent[] = [
+  "sessionStart",
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "preCompact",
+  "postCompact",
+];
+
+export const KIMCHI_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_KIMCHI_EVENT_NAMES,
+);
+
 export const CANONICAL_TO_LETTACODE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -1529,6 +1579,7 @@ export const HooksConfigSchema = v.looseObject({
   codewhale: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   reasonix: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   grokbuild: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  kimchi: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   "kimi-code": v.optional(
     v.looseObject({
       hooks: v.optional(hooksRecordSchema),

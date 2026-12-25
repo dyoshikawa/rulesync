@@ -16,6 +16,7 @@ export default defineConfig({
     env: {
       HERMES_HOME: "",
       KIMI_CODE_HOME: "",
+      KIMCHI_CODING_AGENT_DIR: "",
       DEEPAGENTS_HOME: "",
       DSH_HOME: "",
       FREEHAND_HOME: "",

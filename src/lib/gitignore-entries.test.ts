@@ -155,6 +155,10 @@ describe("registry derivation", () => {
       // scope writes `.cortex/settings.json` instead), so project derivation
       // never yields it.
       "**/.snowflake/cortex/hooks.json",
+      // Kimchi user files: emitted in GLOBAL scope only (project scope writes
+      // to `.kimchi/` instead), so project derivation never yields them.
+      "**/.config/kimchi/harness/mcp.json",
+      "**/.config/kimchi/harness/permissions.json",
       // Rovo CLI user files: the rovo target is GLOBAL-only, so project
       // derivation never yields them. They stay listed so a global generate
       // with no servers does not create an empty `~/.rovo/mcp.json`.
