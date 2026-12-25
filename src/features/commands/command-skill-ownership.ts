@@ -7,10 +7,16 @@ import { RulesyncCommand } from "./rulesync-command.js";
 
 /**
  * Slug used for the per-command `<slug>/SKILL.md` directory when a tool's
- * commands are emitted onto its skills surface (Devin, Hermes Agent).
+ * commands are emitted onto its skills surface (Devin, Warp, Kimi Code).
+ *
+ * Letters of any script are kept: replacing them would give `検証` and `設計`
+ * the same slug, so one command would overwrite the other. The slug is NFC,
+ * which is how Git on macOS commits the directory.
  */
 export function commandSlug(relativeFilePath: string): string {
-  return basename(relativeFilePath, ".md").replace(/[^a-zA-Z0-9_-]/g, "-");
+  return basename(relativeFilePath, ".md")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}_-]/gu, "-");
 }
 
 /**
@@ -43,6 +49,8 @@ export async function rulesyncCommandSlugExists({
   dirName: string;
   toolTarget?: ToolTarget;
 }): Promise<boolean> {
+  // macOS can return a directory name decomposed (NFD), while the slug is NFC.
+  const normalizedDirName = dirName.normalize("NFC");
   const perRoot = await Promise.all(
     inputRoots.map(async (root) => {
       const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
@@ -52,7 +60,7 @@ export async function rulesyncCommandSlugExists({
   );
   const matching = perRoot
     .flat()
-    .filter(({ filePath }) => commandSlug(basename(filePath)) === dirName);
+    .filter(({ filePath }) => commandSlug(basename(filePath)) === normalizedDirName);
   if (toolTarget === undefined) {
     return matching.length > 0;
   }
