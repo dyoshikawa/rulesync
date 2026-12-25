@@ -584,12 +584,45 @@ describe("QwencodeMcp remote transports (issue #4508)", () => {
   it.each([
     [{ type: "ws", url: "wss://example.com/mcp" }, "WebSocket"],
     [{ url: "wss://example.com/mcp" }, "WebSocket"],
+    [{ type: "http", url: "wss://example.com/mcp" }, "WebSocket"],
+    [{ type: "sse", url: "ws://example.com/mcp" }, "WebSocket"],
     [{ type: "http" }, "without a url"],
+    [{ type: "http", url, disabled: true }, "disabled: true"],
+    [{ type: "sse", url, disabled: true }, "disabled: true"],
+    [{ url, disabled: true }, "disabled: true"],
+    [{ type: "stdio", command: "node", disabled: true }, "disabled: true"],
   ])("skips %j with a warning", async (source, reason) => {
     const { servers, logger } = await generate({ broken: source, ok: { command: "node" } });
 
     expect(servers).toEqual({ ok: { command: "node" } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+  });
+
+  it("removes a server from settings.json once it is disabled, leaving mcp.excluded alone", async () => {
+    await writeFileContent(
+      join(testDir, ".qwen", "settings.json"),
+      JSON.stringify({ mcpServers: { tracker: { httpUrl: url } }, mcp: { excluded: ["mine"] } }),
+    );
+
+    const { content } = await generate({ tracker: { type: "http", url, disabled: true } });
+
+    expect(JSON.parse(content)).toEqual({ mcp: { excluded: ["mine"] } });
+  });
+
+  it("writes a server with disabled: false", async () => {
+    const { servers } = await generate({ tracker: { type: "http", url, disabled: false } });
+
+    expect(servers).toEqual({ tracker: { httpUrl: url, disabled: false } });
+  });
+
+  it("keeps a command server that states a remote type as stdio and warns", async () => {
+    const { servers, logger } = await generate({ local: { type: "http", command: "node" } });
+
+    expect(servers).toEqual({ local: { type: "http", command: "node" } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"local" states the "http" transport but has a "command"'),
+    );
   });
 
   it("replaces the old type/url form in an existing file and is stable afterwards", async () => {

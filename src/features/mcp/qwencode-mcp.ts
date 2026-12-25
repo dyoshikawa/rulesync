@@ -18,7 +18,9 @@ import {
 } from "../shared/shared-config-gateway.js";
 import {
   type McpServerConfig,
+  REMOTE_TRANSPORTS,
   resolveHttpOrSseRemoteType,
+  resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
@@ -32,19 +34,23 @@ import {
   ToolMcpSettablePaths,
 } from "./tool-mcp.js";
 
-const REMOTE_TYPES: ReadonlySet<unknown> = new Set(["http", "streamable-http", "sse", "ws"]);
-
 /**
  * Write a remote server the way Qwen Code reads its transport: from the field
  * that holds the URL (`httpUrl` is Streamable HTTP, `url` is SSE), never from
  * `type`, so the canonical `type` / `transport` select the field and are left
  * out. A stdio server is returned as it is, and a server Qwen Code cannot reach
- * is skipped with a warning (`null`).
+ * or cannot keep off is skipped with a warning (`null`).
  *
  * A bare `url` stays a `url`: Qwen Code has always read it as SSE, so moving it
  * to `httpUrl` would break a working SSE server. The other choice is as likely
  * to be meant, hence the warning.
  * https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/core/src/tools/mcp-client.ts#L3491
+ *
+ * The harness engine Qwen Code is preparing (private and unused at v0.31.1)
+ * reads a `url` without `type: "sse"` as Streamable HTTP and calls `httpUrl`
+ * deprecated. When it ships, SSE servers need `type: "sse"` here and the import
+ * of a bare `url` has to follow.
+ * https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/harness/core/src/mcp/connector/transport/url.ts#L47
  */
 function toQwencodeTransport({
   serverName,
@@ -56,13 +62,31 @@ function toQwencodeTransport({
   logger?: Logger;
 }): Record<string, unknown> | null {
   const { type, transport, url, httpUrl, ...rest } = serverConfig;
+  // Qwen Code reads no per-server `disabled`, only the `mcp.excluded` list,
+  // which also holds names the user put there.
+  // https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/core/src/config/config.ts#L9389
+  if (serverConfig.disabled === true) {
+    return warnAndSkipMcpServer({
+      toolName: "Qwen Code",
+      serverName,
+      reason: "disabled: true, which Qwen Code does not read (the server would still run)",
+      logger,
+    });
+  }
+
   const stated = type ?? transport;
-  if (stated === undefined ? !url && !httpUrl : !REMOTE_TYPES.has(stated)) {
+  if (stated === undefined ? !url && !httpUrl : !REMOTE_TRANSPORTS.has(stated)) {
     return { ...serverConfig };
   }
 
-  const resolvedUrl = resolveRemoteMcpUrl(serverConfig);
-  if (!resolvedUrl) {
+  const urlOfRemote = resolveRemoteMcpUrl(serverConfig);
+  if (!urlOfRemote && resolveLocalMcpCommand(serverConfig).length > 0) {
+    logger?.warn(
+      `Qwen Code MCP: ${quoteValueForWarning(serverName)} states the "${stated}" transport but has a "command" and no "url", so Qwen Code starts it as a local process.`,
+    );
+    return { ...serverConfig };
+  }
+  if (!urlOfRemote) {
     return warnAndSkipMcpServer({
       toolName: "Qwen Code",
       serverName,
@@ -70,8 +94,10 @@ function toQwencodeTransport({
       logger,
     });
   }
+  // Qwen Code prefers `httpUrl` when a server holds both fields.
+  const resolvedUrl = stated === "sse" ? urlOfRemote : httpUrl || urlOfRemote;
   const remoteType = resolveHttpOrSseRemoteType({ stated, url: resolvedUrl });
-  if (remoteType === undefined) {
+  if (remoteType === undefined || /^wss?:\/\//i.test(resolvedUrl)) {
     return warnAndSkipMcpServer({
       toolName: "Qwen Code",
       serverName,
@@ -82,9 +108,8 @@ function toQwencodeTransport({
   if (remoteType === "sse") {
     return { ...rest, url: resolvedUrl };
   }
-  // Qwen Code prefers `httpUrl` when a server holds both fields.
   if (stated !== undefined || httpUrl) {
-    return { ...rest, httpUrl: httpUrl || resolvedUrl };
+    return { ...rest, httpUrl: resolvedUrl };
   }
   logger?.warn(
     `Qwen Code MCP: ${quoteValueForWarning(serverName)} has a "url" but no "type", so Qwen Code connects to it over SSE. Set "type" to "http" for a Streamable HTTP server, or to "sse" to keep SSE.`,
@@ -138,7 +163,7 @@ function fromQwencodeTransport(server: Record<string, unknown>): Record<string, 
   if (typeof httpUrl === "string" && httpUrl !== "") {
     return { ...rest, type: "http", url: httpUrl };
   }
-  if (typeof rest.url !== "string" || rest.url === "" || REMOTE_TYPES.has(type ?? transport)) {
+  if (typeof rest.url !== "string" || rest.url === "" || REMOTE_TRANSPORTS.has(type ?? transport)) {
     return server;
   }
   return { ...rest, type: "sse" };

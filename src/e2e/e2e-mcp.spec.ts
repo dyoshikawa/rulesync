@@ -303,6 +303,15 @@ describe("E2E: mcp", () => {
     });
 
     await runImport({ target: "qwencode", features: "mcp" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.mcpServers).toEqual({
+      tracker: { type: "http", url, versionNegotiation: "auto" },
+      events: { type: "sse", url },
+    });
+
     await runGenerate({ target: "cursor", features: "mcp" });
 
     const cursor = JSON.parse(await readFileContent(join(testDir, ".cursor", "mcp.json")));
