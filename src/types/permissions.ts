@@ -551,7 +551,10 @@ const KimiCodePermissionsOverrideSchema = v.looseObject({
    * default `true`). Since Kimi Code 2.3.0, `false` turns off every built-in
    * guard confirmation policy: dangerous commands (`rm -rf`, `shutdown` and the
    * like), sensitive-file access (`.env`, `id_rsa`, ...) and git control-path
-   * access. Before 2.3.0 it only covered dangerous commands.
+   * access. Before 2.3.0 it only covered dangerous commands. A matching `allow`
+   * rule outranks the guards (dangerous commands since 2.11.0), so an authored
+   * `true` keeps canonical catch-all allows of the guarded tools out of the
+   * generated rules.
    *
    * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#permission
    * @see https://github.com/MoonshotAI/kimi-code/pull/4250
