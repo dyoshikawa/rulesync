@@ -138,6 +138,72 @@ describe("generate with diff and linked sources", () => {
     },
   );
 
+  it.each([
+    { extra: [".rulesync/skills/demo/data"] },
+    { extra: [".rulesync/skills/demo/data/x"] },
+    { extra: ["./.rulesync//skills/./demo/data"] },
+    { extra: ["."] },
+    { extra: [".", ".rulesync/skills/demo/data"] },
+    { extra: ["<cwd>/.rulesync/skills/demo/data"] },
+    { extra: ["shared", "other"] },
+    { extra: ["alias/skills/demo/data"] },
+  ])(
+    "should not let configured input roots vouch for a link in the sources ($extra)",
+    async ({ extra }) => {
+      await writeFileContent(inProject("private", "notes.txt"), SECRET);
+      await writeFileContent(inProject("shared", "rules", "s.md"), rule("Shared"));
+      await writeFileContent(
+        inProject(RULESYNC_SKILLS_RELATIVE_DIR_PATH, "demo", "SKILL.md"),
+        skill("demo"),
+      );
+      await link(
+        inProject(RULESYNC_SKILLS_RELATIVE_DIR_PATH, "demo", "data"),
+        inProject("private"),
+      );
+      await link(inProject("alias"), inProject(RULESYNC_RELATIVE_DIR_PATH));
+      await link(inProject("other"), inProject("shared"));
+      await writeFileContent(
+        inProject(RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({
+          inputRoots: [".rulesync", ...extra.map((root) => root.replace("<cwd>", inProject()))],
+        }),
+      );
+
+      const diffs = await diffsOf(CLAUDE);
+
+      expect(diffs[".claude/skills/demo/data/notes.txt"]).toContain("not shown");
+      expect(diffs[".claude/skills/demo/SKILL.md"]).toContain("+Body");
+    },
+  );
+
+  it("should not let inputRoot vouch for a .rulesync linked out of the project", async () => {
+    await writeFileContent(outside("rules", "root.md"), rule(SECRET, true));
+    await link(inProject(RULESYNC_RELATIVE_DIR_PATH), outside());
+
+    const diffs = await diffsOf({ ...CLAUDE, inputRoot: "." });
+
+    expect(diffs["CLAUDE.md"]).toContain("(outside the working directory)");
+  });
+
+  it("should judge the .rulesyncignore beside an input root like the root", async () => {
+    await writeFileContent(outside(".rulesync", "rules", "root.md"), rule("R", true));
+    await writeFileContent(outside(".rulesyncignore"), "dist/");
+    const options: GenerateOptions = { targets: ["cursor"], features: ["ignore"] };
+    const inputRoots = [outside(".rulesync")];
+
+    const byRoots = await diffsOf({ ...options, inputRoots });
+    const byParent = await diffsOf({ ...options, inputRoot: outside() });
+    await writeFileContent(
+      inProject(RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ inputRoots }),
+    );
+    const configured = await diffsOf(options);
+
+    expect(byRoots[".cursorignore"]).toContain("+dist/");
+    expect(byParent[".cursorignore"]).toContain("+dist/");
+    expect(configured[".cursorignore"]).toContain("not shown");
+  });
+
   it("should show an input root linked to a directory inside the project", async () => {
     await writeFileContent(inProject("shared", "rules", "root.md"), rule("Shared", true));
     await link(inProject(RULESYNC_RELATIVE_DIR_PATH), inProject("shared"));

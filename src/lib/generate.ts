@@ -1229,7 +1229,12 @@ export async function generate({
    * itself, which decide whether files outside the working directory are shown,
    * and whether content from input roots outside it is.
    */
-  diff?: { global?: boolean; outputRoots?: unknown; inputRoots?: unknown; inputRoot?: unknown };
+  diff?: {
+    global?: boolean;
+    outputRoots?: unknown;
+    inputRoots?: readonly string[];
+    inputRoot?: string;
+  };
 }): Promise<GenerateResult> {
   if (diff !== undefined && !params.config.isPreviewMode()) {
     throw new CLIError(
@@ -1251,7 +1256,7 @@ export async function generate({
     const { config, logger } = params;
     const { result, linkedSources } = await runPreviewFindingLinkedSources({
       inputRoots: config.getInputRoots(),
-      areInputRootsNamed: diff.inputRoots !== undefined || diff.inputRoot !== undefined,
+      namedInputRoots: diff.inputRoots ?? (diff.inputRoot === undefined ? [] : [diff.inputRoot]),
       run,
       logger,
     });

@@ -235,7 +235,7 @@ export type LinkedRead = { filePath: string; rootPath: string; reason: "link" | 
 /**
  * Run `operation` with every read below `rootPaths` refused that a symbolic
  * link below its root leads to, wherever that link leads, and every read below
- * a root for which `isRootAllowed` answers `false` for its real path. A path
+ * a root for which `isRootAllowed` answers `false`. A path
  * below several roots is judged by the innermost one. With `observeOnly` the
  * reads go through, and are only reported.
  */
@@ -246,7 +246,7 @@ export async function withLinkedReadsRefused<T>({
   operation,
 }: {
   rootPaths: readonly string[];
-  isRootAllowed: (realRootPath: string) => boolean;
+  isRootAllowed: (root: { rootPath: string; realRootPath: string }) => boolean;
   observeOnly?: boolean;
   operation: () => Promise<T>;
 }): Promise<{ result: T; linkedReads: readonly LinkedRead[] }> {
@@ -254,7 +254,7 @@ export async function withLinkedReadsRefused<T>({
     .toSorted((a, b) => b.length - a.length)
     .map((rootPath): ConfinedRoot => {
       const root = confineRoot({ rootPath, allows: "unlinked" });
-      return isRootAllowed(root.realRootPath) ? root : { ...root, allows: "nothing" };
+      return isRootAllowed(root) ? root : { ...root, allows: "nothing" };
     });
   const refusingRoots = new Set(
     roots.filter(({ allows }) => allows === "nothing").map(({ rootPath }) => rootPath),
