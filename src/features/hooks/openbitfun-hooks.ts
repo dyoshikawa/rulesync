@@ -213,6 +213,9 @@ export const OPENBITFUN_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     toTool: canonicalToOpenbitfunMatcher,
     toCanonical: openbitfunToCanonicalMatcher,
   },
+  // OpenBitFun tests `matcher` as `^(?:...)$`.
+  // https://github.com/openBitFun/OpenBitFun/blob/main/src/crates/execution/agent-runtime/src/native_hooks/settings.rs
+  joinsUnmatchableNameLists: true,
 };
 
 /**

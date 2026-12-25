@@ -83,6 +83,9 @@ export const JUNIE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     { canonical: "async", tool: "async" },
     { canonical: "strictJsonOutput", tool: "strictJsonOutput" },
   ],
+  // Junie tests `matcher` as a regex.
+  // https://junie.jetbrains.com/docs/junie-cli-hooks.html
+  joinsUnmatchableNameLists: true,
 };
 
 export class JunieHooks extends ToolHooks {

@@ -12,6 +12,7 @@ import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { exactMatcherNames } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -61,6 +62,43 @@ const VIBE_STRICT_EVENTS: ReadonlySet<string> = new Set([
   "post_llm",
 ]);
 
+/** Marks a Vibe `match` as a regex the whole name must match. */
+const VIBE_REGEX_PREFIX = "re:";
+
+/**
+ * Write a list of exact names (`Edit, Write`, `Edit|Write`) as the regex
+ * `re:Edit|Write`. Without the prefix Vibe reads `match` as one glob, where
+ * neither `,` nor `|` separates names, so the hook would never run. Any other
+ * matcher is returned as written. `expand` gives the Vibe names of one name.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.9/vibe/core/utils/matching.py
+ */
+function toVibeNameList(
+  matcher: string,
+  expand: (name: string) => string[] = (name) => [name],
+): string {
+  const authored = exactMatcherNames(matcher);
+  if (authored === undefined) return matcher;
+  const names = [...new Set(authored.flatMap(expand))];
+  if (names.length > 1) return `${VIBE_REGEX_PREFIX}${names.join("|")}`;
+  return /[|,]/.test(matcher) ? (names[0] ?? matcher) : matcher;
+}
+
+/** Reverse {@link toVibeNameList}: only a regex that is a plain list of names. */
+function fromVibeNameList(match: string): string {
+  if (!match.startsWith(VIBE_REGEX_PREFIX)) return match;
+  const list = match.slice(VIBE_REGEX_PREFIX.length);
+  return /^[\w-]+(?:\|[\w-]+)+$/.test(list) ? list : match;
+}
+
+/**
+ * {@link fromVibeNameList} for agent names. A list with the reserved `main`
+ * stays a regex: canonical `subagentStop` has no name for the main agent.
+ */
+function fromVibeOptionalNameList(match: string): string {
+  const matcher = fromVibeNameList(match);
+  return matcher.toLowerCase().split("|").includes(VIBE_MAIN_AGENT_MATCH) ? match : matcher;
+}
+
 /** The canonical matcher for a `pre_agent` hook that runs for every agent. */
 const VIBE_ANY_AGENT_MATCHER = "*";
 
@@ -97,13 +135,14 @@ function toVibeSubagentMatch({
     );
     return null;
   }
-  if (matcher.toLowerCase() === VIBE_MAIN_AGENT_MATCH) {
+  const names = exactMatcherNames(matcher) ?? [matcher];
+  if (names.some((name) => name.toLowerCase() === VIBE_MAIN_AGENT_MATCH)) {
     logger?.warn(
-      'Vibe hooks: skipping a "subagentStop" hook whose matcher is "main". Vibe reserves "main" for the main agent; use a "stop" hook instead.',
+      'Vibe hooks: skipping a "subagentStop" hook whose matcher names "main". Vibe reserves "main" for the main agent; use a "stop" hook instead.',
     );
     return null;
   }
-  return matcher;
+  return toVibeNameList(matcher);
 }
 
 const SUPPORTED_VIBE_EVENTS: ReadonlySet<string> = new Set(VIBE_HOOK_EVENTS);
@@ -116,14 +155,17 @@ const SUPPORTED_VIBE_EVENTS: ReadonlySet<string> = new Set(VIBE_HOOK_EVENTS);
  * every background command. The upstream README's own example is this regex.
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.0.2/README.md
  */
-const VIBE_SHELL_HOOK_MATCH = "re:bash|process_start";
+const VIBE_SHELL_NAMES = ["bash", "process_start"];
+const VIBE_SHELL_HOOK_MATCH = `${VIBE_REGEX_PREFIX}${VIBE_SHELL_NAMES.join("|")}`;
 
 /** Translate a canonical tool matcher into Vibe's `match` value. */
 function toVibeHookMatch(matcher: unknown): string {
   if (typeof matcher !== "string" || matcher === "") {
     return "*";
   }
-  return matcher.toLowerCase() === "bash" ? VIBE_SHELL_HOOK_MATCH : matcher;
+  return toVibeNameList(matcher, (name) =>
+    name.toLowerCase() === "bash" ? VIBE_SHELL_NAMES : [name],
+  );
 }
 
 /** Reverse {@link toVibeHookMatch}; `undefined` means "any tool". */
@@ -131,7 +173,15 @@ function fromVibeHookMatch(match: unknown): string | undefined {
   if (typeof match !== "string" || match === "" || match === "*") {
     return undefined;
   }
-  return match.toLowerCase() === VIBE_SHELL_HOOK_MATCH ? "Bash" : match;
+  if (match.toLowerCase() === VIBE_SHELL_HOOK_MATCH) return "Bash";
+  const matcher = fromVibeNameList(match);
+  const names = matcher.split("|");
+  const isShell = (name: string) => VIBE_SHELL_NAMES.includes(name.toLowerCase());
+  // A list with both shell names is a `Bash` widened by generate.
+  if (matcher === match || names.filter(isShell).length !== VIBE_SHELL_NAMES.length) return matcher;
+  return names
+    .flatMap((name) => (isShell(name) ? (name.toLowerCase() === "bash" ? ["Bash"] : []) : [name]))
+    .join("|");
 }
 
 /**
@@ -143,6 +193,12 @@ function toVibeOptionalMatch(matcher: unknown): string | undefined {
     return undefined;
   }
   return matcher;
+}
+
+/** {@link toVibeOptionalMatch} for generate, with a list of names as a regex. */
+function toVibeOptionalNameList(matcher: unknown): string | undefined {
+  const match = toVibeOptionalMatch(matcher);
+  return match === undefined ? undefined : toVibeNameList(match);
 }
 
 /**
@@ -182,12 +238,12 @@ function toVibeEntryMatch({
     if (typeof matcher !== "string" || matcher === "") {
       return VIBE_MAIN_AGENT_MATCH;
     }
-    return toVibeOptionalMatch(matcher);
+    return toVibeOptionalNameList(matcher);
   }
   // `pre_llm` / `post_llm` match the agent, `session_start` the source,
   // `session_end` the reason and `notification` the notification type.
   // Without a matcher the key is left out, so the hook runs for all.
-  return toVibeOptionalMatch(matcher);
+  return toVibeOptionalNameList(matcher);
 }
 
 /**
@@ -205,7 +261,9 @@ function fromVibeEntryMatch({
   if (VIBE_TOOL_EVENTS.has(vibeEvent)) {
     return { canonicalEvent, matcher: fromVibeHookMatch(match) };
   }
-  const optionalMatch = toVibeOptionalMatch(match);
+  const verbatimMatch = toVibeOptionalMatch(match);
+  const optionalMatch =
+    verbatimMatch === undefined ? undefined : fromVibeOptionalNameList(verbatimMatch);
   const isMainAgent =
     optionalMatch === undefined || optionalMatch.toLowerCase() === VIBE_MAIN_AGENT_MATCH;
   if (vibeEvent === VIBE_POST_AGENT_EVENT) {

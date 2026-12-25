@@ -30,6 +30,7 @@ import {
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -174,7 +175,7 @@ function resolveExportMatcherPart({
     return {};
   }
   if (matcherSupported) {
-    return { matcher };
+    return { matcher: joinUnmatchableNameList({ matcher, eventName }) };
   }
   logger?.warn(
     `Copilot CLI hook matchers are only honored on ${COPILOTCLI_MATCHER_EVENTS_LABEL}; dropping matcher "${matcher}" on '${eventName}'.`,

@@ -20,6 +20,7 @@ import {
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig, isSafeEnvEntry } from "./tool-hooks-converter.js";
 import {
@@ -61,6 +62,9 @@ function sanitizeEnv({
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }
+
+/** The Tabnine events that test `matcher` as a regex (the others compare it as one string). */
+const TABNINE_REGEX_MATCHER_EVENTS: ReadonlySet<string> = new Set(["BeforeTool", "AfterTool"]);
 
 /**
  * Build one Tabnine hook configuration from a canonical command definition.
@@ -134,7 +138,12 @@ function canonicalToTabnineHooks({
         );
         continue;
       }
-      const key = def.matcher === undefined || def.matcher === "*" ? "" : def.matcher;
+      const matcher = def.matcher === undefined || def.matcher === "*" ? "" : def.matcher;
+      // Only the tool events read the matcher as a regex; a lifecycle event
+      // compares it as one string, so no list can match there.
+      const key = TABNINE_REGEX_MATCHER_EVENTS.has(tabnineEventName)
+        ? joinUnmatchableNameList({ matcher, eventName })
+        : matcher;
       const list = byMatcher.get(key);
       if (list) list.push(def);
       else byMatcher.set(key, [def]);

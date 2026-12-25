@@ -71,6 +71,9 @@ export const DEVIN_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // carried on every hook entry.
   // https://docs.devin.ai/cli/changelog/stable
   booleanPassthroughFields: [{ canonical: "failClosed", tool: "fail_closed" }],
+  // Devin tests `matcher` as a regex.
+  // https://docs.devin.ai/cli/extensibility/hooks/overview
+  joinsUnmatchableNameLists: true,
 };
 
 /**

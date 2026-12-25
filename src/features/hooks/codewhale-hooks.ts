@@ -31,6 +31,7 @@ import {
   CODEWHALE_CONFIG_SHARED_FILE_KEY,
   parseSharedConfig,
 } from "../shared/shared-config-gateway.js";
+import { normalizeExactNamesMatcher } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -128,7 +129,8 @@ export function normalizeCodewhaleOverrideEventKeys({
 }
 
 /**
- * A matcher Codewhale can express: `|`-separated tool names, each of which may
+ * A matcher Codewhale can express: tool names separated by `|` (or, without a
+ * glob, by commas), each of which may
  * use the `*` glob that `tool_name` conditions support. Anything else (regex
  * syntax such as `.`, `(`, `[`) has no `tool_name` equivalent.
  */
@@ -140,7 +142,7 @@ const TOOL_NAME_PATTERN = /^[A-Za-z0-9_*-]+$/;
  * matches every tool (no condition needed).
  */
 function matcherToCondition(matcher: string): CodewhaleCondition | undefined | null {
-  const trimmed = matcher.trim();
+  const trimmed = normalizeExactNamesMatcher(matcher).trim();
   if (trimmed === "" || trimmed === "*" || trimmed === ".*") {
     return undefined;
   }

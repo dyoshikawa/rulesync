@@ -129,6 +129,10 @@ export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   skippedWhenFields: ["if"],
   stringPassthroughFields: [{ canonical: "if", tool: "if" }],
   noMatcherEvents: GROKBUILD_NO_MATCHER_EVENTS,
+  // Grok Build reads a matcher of `[A-Za-z0-9_|]` as exact names and any other as
+  // a regex.
+  // https://github.com/xai-org/grok-build/blob/2bdd1d6/crates/codegen/xai-grok-hooks/src/matcher.rs
+  joinsUnmatchableNameLists: true,
 };
 
 /** Calls `visit` with every handler in a Grok event map. */

@@ -368,6 +368,26 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       expect(regex?.source).toBe("^Wr");
     });
 
+    it("translates whole names only, and reads a list with a hyphenated name as exact names", () => {
+      const content = generate({
+        hooks: {
+          preToolUse: [
+            { command: "mcp.sh", matcher: "mcp__my-Read" },
+            { command: "list.sh", matcher: "Edit|my-server" },
+            { command: "server.sh", matcher: "Edit|my-server_.*" },
+          ],
+        },
+      });
+
+      const [mcp, list, server] = embeddedMatchers(content);
+      expect(mcp?.source).toBe("mcp__my-Read");
+      expect(list?.source).toBe("^(?:edit|my-server)$");
+      expect(list?.test("my-server_create_issue")).toBe(false);
+      // The documented way to guard every tool of a server.
+      expect(server?.test("my-server_create_issue")).toBe(true);
+      expect(server?.test("edit")).toBe(true);
+    });
+
     it("drops matcher-carrying definitions on hook points with nothing to match", () => {
       const content = generate({
         hooks: {

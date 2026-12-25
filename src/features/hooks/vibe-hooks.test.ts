@@ -154,7 +154,7 @@ describe("VibeHooks", () => {
       ]);
     });
 
-    it.each([undefined, "", "*", "main", "MAIN"])(
+    it.each([undefined, "", "*", "main", "MAIN", "reviewer, main"])(
       "should skip a subagentStop hook with matcher %s and warn",
       async (matcher) => {
         const rulesyncHooks = new RulesyncHooks(
@@ -202,6 +202,37 @@ describe("VibeHooks", () => {
         expect(vibeHooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe("Bash");
       },
     );
+
+    it.each([
+      ["preToolUse", "Edit, Write", "re:Edit|Write", "Edit|Write"],
+      ["preToolUse", "Edit|Write", "re:Edit|Write", "Edit|Write"],
+      ["preToolUse", "Bash, Edit", "re:bash|process_start|Edit", "Bash|Edit"],
+      ["preToolUse", "Edit,", "Edit", "Edit"],
+      ["preToolUse", "mcp_srv.*", "mcp_srv.*", "mcp_srv.*"],
+      ["subagentStop", "reviewer, explorer", "re:reviewer|explorer", "reviewer|explorer"],
+      ["beforeSubmitPrompt", "main, reviewer", "re:main|reviewer", "re:main|reviewer"],
+      ["sessionStart", "startup, resume", "re:startup|resume", "startup|resume"],
+    ])("should write the %s matcher %j as %j", async (event, matcher, match, imported) => {
+      const generate = (config: unknown) =>
+        VibeHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({ fileContent: JSON.stringify(config) }),
+          ),
+        });
+      const vibeHooks = await generate({
+        hooks: { [event]: [{ command: "./guard", matcher }] },
+      });
+
+      const parsed = smolToml.parse(vibeHooks.getFileContent()) as {
+        hooks: Array<Record<string, unknown>>;
+      };
+      expect(parsed.hooks[0]?.match).toBe(match);
+      const config = vibeHooks.toRulesyncHooks().getJson();
+      const hooks = { ...config.hooks, ...config.vibe?.hooks };
+      expect(hooks[event]?.[0]?.matcher).toBe(imported);
+      expect((await generate(config)).getFileContent()).toBe(vibeHooks.getFileContent());
+    });
 
     it("should keep any other matcher verbatim, including a broader shell regex", async () => {
       const rulesyncHooks = new RulesyncHooks(

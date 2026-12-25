@@ -31,6 +31,7 @@ import {
   parseSharedConfig,
   stringifySharedConfig,
 } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -151,7 +152,12 @@ function definitionsToHermesEntries({
     const entry: HermesHookEntry = { command: definition.command };
     if (typeof definition.matcher === "string" && definition.matcher !== "") {
       if (supportsMatcher) {
-        entry.matcher = definition.matcher;
+        // Hermes trims the matcher and needs the regex to match the whole name.
+        // https://github.com/NousResearch/hermes-agent/blob/v1.1.1/agent/shell_hooks/spec.py
+        entry.matcher = joinUnmatchableNameList({
+          matcher: definition.matcher,
+          eventName: sourceEvent,
+        });
       } else {
         logger?.warn(
           `matcher "${definition.matcher}" on "${sourceEvent}" hook will be ignored — Hermes Agent only supports matchers on pre_tool_call/on_tool_start/post_tool_call`,

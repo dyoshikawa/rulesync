@@ -29,6 +29,7 @@ import {
   parseSharedConfig,
   stringifySharedConfig,
 } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -112,7 +113,9 @@ function resolveMatcherPart({
     return {};
   }
   if (!KIMI_CODE_NO_MATCHER_EVENTS.has(nativeEvent)) {
-    return { matcher };
+    // Kimi Code tests the matcher as an unanchored regex.
+    // https://github.com/MoonshotAI/kimi-code/blob/3e05f21/packages/agent-core-v2/src/features/externalHooks/internal/matchHooks.ts
+    return { matcher: joinUnmatchableNameList({ matcher, eventName: nativeEvent }) };
   }
   logger?.warn(
     `matcher "${matcher}" on "${nativeEvent}" hook will be ignored — this event does not support matchers`,

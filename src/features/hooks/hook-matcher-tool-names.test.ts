@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   capitalizedMatcherNames,
+  joinUnmatchableNameList,
   normalizeExactNamesMatcher,
   replaceMatcherNames,
 } from "./hook-matcher-tool-names.js";
@@ -15,6 +16,17 @@ describe("replaceMatcherNames", () => {
 
   it("should leave names inside longer identifiers alone", () => {
     expect(replaceMatcherNames("mcp__srv__Bash|BashTool", NAMES)).toBe("mcp__srv__Bash|BashTool");
+  });
+
+  it("should not replace part of a hyphenated name", () => {
+    expect(replaceMatcherNames("mcp__my-Read|Read|Read-only", NAMES)).toBe(
+      "mcp__my-Read|read|Read-only",
+    );
+    expect(replaceMatcherNames("Read-.*|.*-Read", NAMES)).toBe("Read-.*|.*-Read");
+  });
+
+  it("should replace a name whose hyphen is optional", () => {
+    expect(replaceMatcherNames("Read-?", NAMES)).toBe("read-?");
   });
 
   it("should replace names next to escapes but not the escapes themselves", () => {
@@ -81,4 +93,51 @@ describe("normalizeExactNamesMatcher surroundings", () => {
   it("should not let a trailing separator match every tool", () => {
     expect(normalizeExactNamesMatcher("Edit|")).toBe("Edit");
   });
+});
+
+describe("joinUnmatchableNameList", () => {
+  const join = (matcher: string, eventName = "preToolUse") =>
+    joinUnmatchableNameList({ matcher, eventName });
+
+  it.each([
+    ["Edit, Write", "Edit|Write"],
+    ["Edit,Write", "Edit|Write"],
+    ["Edit | Write", "Edit|Write"],
+    [",Edit", "Edit"],
+    ["Edit, my-server", "Edit|my-server"],
+    ["Edit,\u00a0Write", "Edit|Write"],
+  ])("should join %j, which no regex search matches", (matcher, expected) => {
+    expect(join(matcher)).toBe(expected);
+  });
+
+  it.each([
+    ["Edit, Write|mcp__srv", "(?:Edit|Write|mcp__srv)"],
+    ["Edit |Write", "(?:Edit|Write)"],
+  ])("should keep %j a regex, since a part of it matched as one", (matcher, expected) => {
+    expect(join(matcher)).toBe(expected);
+  });
+
+  it.each([
+    "Edit",
+    "Edit|Write",
+    "Edit|my-server",
+    " Edit ",
+    "Edit|",
+    "Edit, Write|",
+    "Edit||Write",
+    "mcp__.*",
+    "^(Edit|Write)$",
+    "Edit, mcp__.*",
+    "*",
+    "",
+  ])("should return %j byte for byte", (matcher) => {
+    expect(join(matcher)).toBe(matcher);
+  });
+
+  it.each(["beforeShellExecution", "beforeSubmitPrompt", "UserPromptSubmit", "fileChanged"])(
+    "should leave a comma on %s, whose matcher is not tested against a name",
+    (eventName) => {
+      expect(join("rm, mv", eventName)).toBe("rm, mv");
+    },
+  );
 });

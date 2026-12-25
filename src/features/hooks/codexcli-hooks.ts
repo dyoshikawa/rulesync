@@ -132,6 +132,10 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
       ignoredWhenFlags: ["async"],
     },
   ],
+  // Codex reads a matcher of `[A-Za-z0-9_|]` as exact names and any other as a
+  // regex, so a comma or a space makes a list one that never matches.
+  // https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/hooks/src/engine/matcher.rs
+  joinsUnmatchableNameLists: true,
 };
 
 /**

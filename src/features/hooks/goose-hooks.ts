@@ -47,6 +47,9 @@ export const GOOSE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
       events: new Set(["preToolUse"]),
     },
   ],
+  // Goose tests `matcher` as an unanchored regex.
+  // https://github.com/aaif-goose/goose/blob/v1.64.0/crates/goose/src/hooks/mod.rs
+  joinsUnmatchableNameLists: true,
 };
 
 /**
