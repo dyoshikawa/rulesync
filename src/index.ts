@@ -70,6 +70,8 @@ export type GenerateOptions = BaseOptions & {
   simulateSkills?: boolean;
   dryRun?: boolean;
   check?: boolean;
+  /** With `check` or `dryRun`, also return `diffs` on the result. */
+  diff?: boolean;
 };
 
 /**
@@ -165,7 +167,7 @@ async function runGenerate(options: GenerateOptions): Promise<GenerateResult> {
   // relative to `config.getInputRoots()`. Empty source roots are allowed so
   // `generate --delete --check` can still detect orphaned outputs.
   await validateInputRoots(config.getInputRoots());
-  return coreGenerate({ config, logger });
+  return coreGenerate({ config, logger, diff: options.diff ? options : undefined });
 }
 
 async function validateInputRoots(inputRoots: readonly string[]): Promise<void> {

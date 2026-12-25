@@ -66,6 +66,7 @@ Generates configuration files for the specified targets and features.
 | `simulateSkills`    | `boolean`      | `false`             | Generate simulated skills                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `dryRun`            | `boolean`      | `false`             | Show changes without writing files                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `check`             | `boolean`      | `false`             | Exit with code 1 if files are not up to date                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `diff`              | `boolean`      | `false`             | With `check` or `dryRun`, also return what would change in each file as `diffs`                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 > **Unreadable sources do not throw here.** Unlike the CLI, which exits
 > non-zero, `generate()` resolves and reports the problem on the result:
@@ -81,6 +82,12 @@ Generates configuration files for the specified targets and features.
 > you named that renders nothing at all is listed once, without a `feature`: an unknown one, one without an output root in the object form of the
 > configuration file's `outputRoots`, or a plugin packaging target with `global: true`. `unknownFeatures` lists the selected features that do not
 > exist. The CLI's `--strict` option turns either non-empty list into a non-zero exit; check both yourself before treating a run as complete.
+
+With `diff: true` and `check` or `dryRun`, the result's `diffs` lists what would
+change in each file, as `{ path, diff }` entries sorted by path. The diffs are
+file content, so they can include secrets, also from sources outside the project.
+[Dry Run](../guide/dry-run.md#--diff) says which files are only named; the
+options `global: true` and `outputRoots` count like the flags there.
 
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as

@@ -51,6 +51,36 @@ describe("MCP Generate Tools", () => {
       expect(result.success).toBe(true);
     });
 
+    it("should not show the content of files outside the working directory in diffs", async () => {
+      const home = await setupTestDirectory({ home: true });
+      vi.stubEnv("HOME_DIR", home.testDir);
+      try {
+        await writeFileContent(
+          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+          "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+        );
+        const options = { targets: ["claudecode"], features: ["rules"], check: true };
+
+        const project = await executeGenerate({ ...options, diff: true });
+        const global = await executeGenerate({ ...options, diff: true, global: true });
+        const withoutDiff = await executeGenerate(options);
+
+        expect(project.diffs).toEqual([
+          { path: "CLAUDE.md", diff: "--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1 @@\n+# Overview" },
+        ]);
+        expect(global.diffs).toEqual([
+          {
+            path: expect.stringContaining("CLAUDE.md"),
+            diff: expect.stringMatching(/^Diff of .* not shown: outside the working directory$/),
+          },
+        ]);
+        expect(withoutDiff).not.toHaveProperty("diffs");
+      } finally {
+        vi.unstubAllEnvs();
+        await home.cleanup();
+      }
+    });
+
     it("should fail with strict when a requested target skips a feature", async () => {
       await ensureDir(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH));
       await writeFileContent(

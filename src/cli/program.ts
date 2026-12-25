@@ -393,6 +393,10 @@ export function createProgram(): Command {
     .option("--dry-run", "Dry run: show changes without writing files")
     .option("--check", "Check if files are up to date (exits with code 1 if changes needed)")
     .option(
+      "--diff",
+      "With --check or --dry-run, also show what would change in each file as a unified diff. It prints file content, and MCP configs can hold tokens: think twice before using it where logs are public",
+    )
+    .option(
       "--strict",
       "Exit with code 1 when a target you named skips a feature you named, or a feature you named does not exist (targets or features that came only from '*' or a default do not count); other warnings do not change the exit code",
     )

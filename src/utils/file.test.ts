@@ -30,6 +30,7 @@ import {
   isFileNotFoundError,
   isPermissionError,
   isFileSystemError,
+  isPathAbsent,
   isPresentButUnresolvable,
   isSameFileOnDisk,
   landingEntersVcsMetadata,
@@ -3083,6 +3084,27 @@ describe("file utilities", () => {
         await symlink(join(testDir, "gone"), linkPath);
 
         expect(await isPresentButUnresolvable(linkPath)).toBe(true);
+      },
+    );
+  });
+
+  describe("isPathAbsent", () => {
+    it("should return true when nothing is at the path or its parent is a file", async () => {
+      const filePath = join(testDir, "present.md");
+      await writeFileContent(filePath, "content");
+
+      expect(await isPathAbsent(join(testDir, "absent"))).toBe(true);
+      expect(await isPathAbsent(join(filePath, "child"))).toBe(true);
+      expect(await isPathAbsent(filePath)).toBe(false);
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should return false for a broken symlink",
+      async () => {
+        const linkPath = join(testDir, "broken");
+        await symlink(join(testDir, "gone"), linkPath);
+
+        expect(await isPathAbsent(linkPath)).toBe(false);
       },
     );
   });

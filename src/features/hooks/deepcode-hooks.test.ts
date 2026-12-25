@@ -110,6 +110,47 @@ describe("DeepcodeHooks", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it("should translate a comma list of names as alternatives", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash, Edit" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("bash|edit|apply_patch");
+  });
+
+  it("should read a no-break space inside a list as names rather than a regex", async () => {
+    const { parsed, warnSpy } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Edit,\u00a0Write" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("edit|apply_patch|write");
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["Edit, my-server", "Edit|my-server"])(
+    "should write %s as the regex DeepCode reads a hyphenated name as",
+    async (matcher) => {
+      const { parsed, warnSpy } = await generate(testDir, {
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
+      });
+
+      expect(parsed.hooks.PreToolUse[0].matcher).toBe("(?:edit|apply_patch)|my-server");
+      expect(warnSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("should write a comma list on a lifecycle event with |", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { sessionStart: [{ command: "start.sh", matcher: "startup, resume" }] },
+    });
+
+    expect(parsed.hooks.SessionStart[0].matcher).toBe("startup|resume");
+  });
+
   it("should cover apply_patch for Edit, Write and MultiEdit, grouping it inside a regex", async () => {
     const { parsed } = await generate(testDir, {
       version: 1,
@@ -252,6 +293,7 @@ describe("DeepcodeHooks", () => {
   it.each([
     ["Write", "write|apply_patch", "Write"],
     ["Edit|Write", "edit|apply_patch|write", "Edit|Write"],
+    ["Edit|my-server", "(?:edit|apply_patch)|my-server", "Edit|my-server"],
     ["MultiEdit", "edit|apply_patch", "Edit"],
     ["^(Write|Read)$", "^((?:write|apply_patch)|read)$", "^(Write|Read)$"],
     ["^Edit$", "^(?:edit|apply_patch)$", "^Edit$"],

@@ -517,6 +517,21 @@ describe("AntigravityHooks", () => {
         );
       });
 
+      it("should translate a comma list of names as alternatives", async () => {
+        const { matcher, warnSpy } = await generate("Bash, Read");
+
+        expect(matcher).toBe("run_command|(?:read_file|view_file)");
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it("should drop a trailing separator instead of matching every tool", async () => {
+        const { matcher, warnSpy } = await generate("Edit|");
+
+        expect(matcher).toBe("(?:edit_file|replace_file_content)");
+        expect(new RegExp(matcher).test("run_command")).toBe(false);
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
       it("should round-trip the alternation groups back to canonical names", async () => {
         const generated = await HooksClass.fromRulesyncHooks({
           outputRoot: testDir,

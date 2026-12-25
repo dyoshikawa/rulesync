@@ -16,8 +16,20 @@ describe("commandSlug", () => {
     expect(commandSlug("deep/nested/review_pr.md")).toBe("review_pr");
   });
 
-  it("should replace characters outside [a-zA-Z0-9_-] with dashes", () => {
+  it("should replace characters other than letters, digits, _ and - with dashes", () => {
     expect(commandSlug("my command!.md")).toBe("my-command-");
+    expect(commandSlug("検証 v1.2.md")).toBe("検証-v1-2");
+  });
+
+  it("should give non-ASCII command names their own slugs", () => {
+    expect(["検証.md", "設計.md"].map(commandSlug)).toEqual(["検証", "設計"]);
+  });
+
+  it("should normalize a decomposed file name to NFC", () => {
+    const decomposed = "デプロイ.md".normalize("NFD");
+
+    expect(decomposed).not.toBe("デプロイ.md");
+    expect(commandSlug(decomposed)).toBe("デプロイ");
   });
 });
 
@@ -57,6 +69,31 @@ describe("rulesyncCommandSlugExists", () => {
       await rulesyncCommandSlugExists({
         inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
         dirName: "my-command",
+      }),
+    ).toBe(true);
+  });
+
+  it("should only match a non-ASCII command by its own name", async () => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "検証.md"),
+      "Review.",
+    );
+
+    const inputRoots = [join(testDir, RULESYNC_RELATIVE_DIR_PATH)];
+    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "検証" })).toBe(true);
+    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "--" })).toBe(false);
+  });
+
+  it("should match a command whose directory name is decomposed on disk", async () => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "デプロイ.md"),
+      "Deploy.",
+    );
+
+    expect(
+      await rulesyncCommandSlugExists({
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        dirName: "デプロイ".normalize("NFD"),
       }),
     ).toBe(true);
   });

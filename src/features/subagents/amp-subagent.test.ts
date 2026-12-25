@@ -127,6 +127,27 @@ describe("AmpSubagent", () => {
       ]);
     });
 
+    it("registers subagents with non-ASCII names under their own tool names", () => {
+      const logger = makeLogger();
+      const [plugin] = AmpSubagent.fromRulesyncSubagents({
+        outputRoot: testDir,
+        rulesyncSubagents: ["検証", "設計"].map((name) =>
+          makeRulesyncSubagent({
+            testDir,
+            relativeFilePath: `${name}.md`,
+            frontmatter: { targets: ["amp"], name, amp: { model: "openai/gpt-5.5" } },
+          }),
+        ),
+        logger,
+      });
+
+      expect(parseSubagents(plugin!.getFileContent()).map((subagent) => subagent.tool)).toEqual([
+        "agent-30f9a0e7_subagent",
+        "agent-19f4b272_subagent",
+      ]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("lets amp-specific values take precedence over the shared ones", () => {
       const [subagent] = AmpSubagent.fromRulesyncSubagents({
         rulesyncSubagents: [

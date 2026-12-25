@@ -7,6 +7,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
+  isPathAbsent,
   readFileContentOrNull,
   removeFileWithoutFollowingSymlinks,
   tryRemoveFile,
@@ -32,6 +33,8 @@ vi.mock("../utils/file.js", async () => {
   return {
     ...actual,
     getHomeDirectory: vi.fn().mockReturnValue("/home/test-user"),
+    // Most cases below sweep made-up paths and mock the removal itself.
+    isPathAbsent: vi.fn().mockResolvedValue(false),
     readFileContentOrNull: vi.fn().mockResolvedValue(null),
     removeFileWithoutFollowingSymlinks: vi.fn(),
     tryRemoveFile: vi.fn(),
@@ -208,6 +211,35 @@ describe("FeatureProcessor", () => {
       expect(realProcessor.getRemovedPaths()).toEqual(expected);
       expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith("/path/to/orphan.md");
     });
+
+    it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+      "should not report a file that does not exist as removed (dryRun: $dryRun)",
+      async ({ dryRun }) => {
+        const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
+        const missing = join(testDir, "missing.md");
+        const brokenLink = join(testDir, "broken-link.md");
+        await symlink(join(testDir, "moved-away.md"), brokenLink);
+        vi.mocked(isPathAbsent)
+          .mockImplementationOnce(actual.isPathAbsent)
+          .mockImplementationOnce(actual.isPathAbsent);
+        const logger = createMockLogger();
+        const processor = new TestProcessor({ logger, outputRoot: testDir, dryRun });
+
+        const count = await processor.removeOrphanAiFiles(
+          [
+            createMockFile(missing, { outputRoot: testDir }),
+            createMockFile(brokenLink, { outputRoot: testDir }),
+          ],
+          [],
+        );
+
+        // The broken link is still an entry on disk, so it is swept.
+        expect(count).toBe(1);
+        expect(processor.getRemovedPaths()).toEqual([{ path: brokenLink, kind: "file" }]);
+        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("missing.md"));
+        expect(tryRemoveFile).not.toHaveBeenCalledWith(missing);
+      },
+    );
 
     it("should strip control characters from the deletion log", async () => {
       const logger = createMockLogger();

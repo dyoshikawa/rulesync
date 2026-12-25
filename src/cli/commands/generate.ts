@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { ConfigResolver, type ConfigResolverResolveParams } from "../../config/config-resolver.js";
 import type { Config } from "../../config/config.js";
 import {
@@ -35,6 +37,8 @@ export type GenerateOptions = ConfigResolverResolveParams & {
   watch?: boolean;
   /** Exit non-zero when a target the user named skips a feature the user named. */
   strict?: boolean;
+  /** With `--check` or `--dry-run`, also show what would change in each file. */
+  diff?: boolean;
 };
 
 /**
@@ -48,15 +52,18 @@ class SourceLoadFailedError extends CLIError {
     message,
     features,
     plan,
+    diffs,
   }: {
     message: string;
     features: readonly string[];
     /** What the rest of the run wrote and deleted, which a failing JSON document would otherwise drop. */
     plan?: GeneratePlan;
+    diffs?: GenerateResult["diffs"];
   }) {
     super(message, ErrorCodes.GENERATION_FAILED, 1, {
       sourceLoadFailedFeatures: [...features],
       ...(plan === undefined ? {} : { plan }),
+      ...(diffs === undefined ? {} : { diffs }),
     });
     this.name = "SourceLoadFailedError";
   }
@@ -106,6 +113,32 @@ function logFeatureResult(
       logger.info(`    ${p}`);
     }
   }
+}
+
+/**
+ * Report the diffs, when `--diff` asked for them, and return them for the
+ * details of a failure, which carry them wherever they carry the plan. GitHub
+ * Actions runs a log line such as `::error::…` or `##[…]` as a command, and
+ * these lines come from the checkout, so commands are switched off around them
+ * there.
+ */
+function reportDiffs({
+  logger,
+  diffs,
+}: {
+  logger: Logger;
+  diffs: GenerateResult["diffs"];
+}): Pick<GenerateResult, "diffs"> {
+  if (diffs === undefined) return {};
+  if (logger.jsonMode) {
+    logger.captureData("diffs", diffs);
+  } else if (diffs.length > 0) {
+    const text = diffs.map(({ diff }) => diff).join("\n");
+    const token = randomUUID();
+    const inActions = process.env.GITHUB_ACTIONS === "true";
+    logger.info(inActions ? `\n::stop-commands::${token}\n${text}\n::${token}::\n` : `\n${text}\n`);
+  }
+  return { diffs };
 }
 
 const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
@@ -186,7 +219,7 @@ async function generateOnce(
 
   logFeatureDebugMessages(logger, features);
 
-  const result = await generate({ config, logger });
+  const result = await generate({ config, logger, diff: options.diff ? options : undefined });
 
   const totalGenerated = calculateTotalCount(result);
 
@@ -235,6 +268,7 @@ async function generateOnce(
     logger.captureData("plan", plan);
     logger.captureData("refused", refused);
   }
+  const diffDetails = reportDiffs({ logger, diffs: result.diffs });
 
   // A source file that failed to load was already reported as an error, but
   // every counter above reads zero for it — the same as "nothing to do". Fail
@@ -246,6 +280,7 @@ async function generateOnce(
       message: sourceLoadFailureMessage,
       features: result.sourceLoadFailedFeatures,
       plan,
+      ...diffDetails,
     });
   }
 
@@ -260,6 +295,7 @@ async function generateOnce(
     hasDiff: result.hasDiff,
     plan,
     refused,
+    ...diffDetails,
   };
 
   // Check mode must fail even when the change is delete-only and no files are written.
@@ -269,7 +305,11 @@ async function generateOnce(
       // on `error.details` — exactly the run a consumer most needs it for.
       const notUpToDateMessage = "Files are not up to date. Run 'rulesync generate' to update.";
       throw strictFailureMessage === undefined
-        ? new CLIError(notUpToDateMessage, ErrorCodes.GENERATION_FAILED, 1, { plan, refused })
+        ? new CLIError(notUpToDateMessage, ErrorCodes.GENERATION_FAILED, 1, {
+            plan,
+            refused,
+            ...diffDetails,
+          })
         : new CLIError(
             `${strictFailureMessage}\n${notUpToDateMessage}`,
             ErrorCodes.GENERATION_FAILED,
