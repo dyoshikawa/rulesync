@@ -2478,6 +2478,7 @@ describe("E2E: hooks (global mode)", () => {
           preToolUse: [
             { type: "command", command: ".rulesync/hooks/audit.sh", matcher: "terminal" },
           ],
+          postToolUse: [{ type: "command", command: ".rulesync/hooks/lint.sh", asyncRewake: true }],
           // Not part of Hermes's VALID_HOOKS mapping table — must be dropped.
           worktreeCreate: [{ command: ".rulesync/hooks/wt.sh" }],
         },
@@ -2505,6 +2506,7 @@ describe("E2E: hooks (global mode)", () => {
     expect(generatedContent).toContain(".rulesync/hooks/session-start.sh");
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
     expect(generatedContent).toContain("matcher: terminal");
+    expect(generatedContent).toContain("async_rewake: true");
     expect(generatedContent).not.toContain(".rulesync/hooks/wt.sh");
   });
 

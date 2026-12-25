@@ -53,6 +53,52 @@ describe("AntigravityIdePermissions", () => {
   });
 
   describe("fromRulesyncPermissions", () => {
+    it("does not start to approve an imported download_url(domain:*)", async () => {
+      const imported = new AntigravityIdePermissions({
+        relativeDirPath: ".antigravity",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({ permissions: { allow: ["download_url(domain:*)"] } }),
+      }).toRulesyncPermissions();
+      const perms = await AntigravityIdePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: imported,
+      });
+      expect(JSON.parse(perms.getFileContent())).toEqual({ permissions: {} });
+    });
+
+    it("replaces the URL entries an earlier release wrote", async () => {
+      await ensureDir(join(testDir, ".antigravity"));
+      await writeFileContent(
+        join(testDir, ".antigravity", "settings.json"),
+        JSON.stringify({
+          permissions: {
+            allow: ["execute_url(localhost)", "read_url(kept.com)"],
+            deny: ["download_url(domain:evil.com)"],
+          },
+        }),
+      );
+      const perms = await AntigravityIdePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          execute_url: { "http://localhost:3000/*": "allow" },
+          download_url: { "domain:evil.com": "deny" },
+        }),
+      });
+      expect(JSON.parse(perms.getFileContent()).permissions).toEqual({
+        allow: ["execute_url(localhost:3000)", "read_url(kept.com)"],
+        deny: ["download_url(evil.com)"],
+      });
+
+      // The new entries import and generate unchanged.
+      const again = await AntigravityIdePermissions.fromRulesyncPermissions({
+        outputRoot: join(testDir, "other"),
+        rulesyncPermissions: perms.toRulesyncPermissions(),
+      });
+      expect(JSON.parse(again.getFileContent()).permissions).toEqual(
+        JSON.parse(perms.getFileContent()).permissions,
+      );
+    });
+
     it("maps canonical categories to IDE action(target) entries", async () => {
       const perms = await AntigravityIdePermissions.fromRulesyncPermissions({
         outputRoot: testDir,

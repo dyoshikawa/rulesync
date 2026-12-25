@@ -314,7 +314,7 @@ describe("DeepcodeHooks", () => {
     });
 
     const matcher = parsed.hooks.PreToolUse[0].matcher;
-    expect(matcher).toBe("(?:bash|read|mcp__srv)");
+    expect(matcher).toBe("(?:bash|read)|mcp__srv");
     expect(new RegExp(matcher).test("mcp__srv__run")).toBe(true);
   });
 

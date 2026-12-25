@@ -49,15 +49,17 @@ type HermesHookEntry = {
   matcher?: string;
   timeout?: number;
   fail_closed?: boolean;
+  async_rewake?: boolean;
+  max_consecutive_wakes?: number;
 };
 
 /**
  * Hermes tool-call events, the only ones whose shell-hook entries honour a
- * `matcher` (upstream's `_TOOL_EVENTS` in `agent/shell_hooks.py`; v1.0.0 added
+ * `matcher` (upstream's `_TOOL_EVENTS` in `agent/shell_hooks/spec.py`; v1.0.0 added
  * `on_tool_start`). Every other event is a lifecycle event, on which Hermes
  * warns about and ignores a `matcher`.
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/agent/shell_hooks.py
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/agent/shell_hooks/spec.py
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
  */
 const HERMESAGENT_MATCHER_EVENTS: ReadonlySet<string> = new Set([
   "pre_tool_call",
@@ -69,9 +71,26 @@ const HERMESAGENT_MATCHER_EVENTS: ReadonlySet<string> = new Set([
  * The only Hermes event that can block, and therefore the only one whose
  * entries accept `fail_closed`. Upstream warns and ignores the key on every
  * other event ("only blocking-capable events can fail closed").
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
  */
 const HERMESAGENT_FAIL_CLOSED_EVENT = "pre_tool_call";
+
+/**
+ * The events that accept `async_rewake` (upstream's `REWAKE_EVENTS`, Hermes
+ * Agent v1.0.8+): the ones fired inside a turn of the session they name. On any
+ * other event Hermes refuses the whole entry, so the flag must never be written
+ * there. Releases before v1.0.8 ignore the key and run the hook in the
+ * foreground.
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/agent/shell_hooks/spec.py
+ */
+const HERMESAGENT_REWAKE_EVENTS: ReadonlySet<string> = new Set([
+  "on_session_start",
+  "post_tool_call",
+  "post_llm_call",
+  "on_session_end",
+  "subagent_stop",
+]);
+
 const HERMESAGENT_CANONICAL_EVENTS: ReadonlySet<string> = new Set(HERMESAGENT_HOOK_EVENTS);
 const HERMESAGENT_NATIVE_EVENTS: ReadonlySet<string> = new Set(HERMESAGENT_NATIVE_HOOK_EVENTS);
 const HERMESAGENT_SHELL_UNSUPPORTED_EVENTS: ReadonlySet<string> = new Set(
@@ -81,6 +100,7 @@ const HERMESAGENT_SHELL_UNSUPPORTED_EVENTS: ReadonlySet<string> = new Set(
 /** The Hermes release that added a shell-unsupported event, where it is recent. */
 const SHELL_UNSUPPORTED_SINCE: Readonly<Record<string, string>> = {
   pre_background_review: "v1.0.5",
+  llm_http_response: "v1.1.0",
 };
 
 /**
@@ -113,6 +133,46 @@ function isHermesHookEventEntry(key: string, value: unknown): boolean {
 }
 
 /**
+ * The background fields of an entry. `asyncRewake` is written only on the
+ * events that accept it; on any other one the hook is kept without the flag, as
+ * it ran before Hermes had it, because Hermes would refuse the entry and a
+ * guard hook would silently stop running.
+ */
+function rewakeFields({
+  event,
+  sourceEvent,
+  definition,
+  logger,
+}: {
+  event: string;
+  sourceEvent: string;
+  definition: HookDefinition;
+  logger?: Logger;
+}): Pick<HermesHookEntry, "async_rewake" | "max_consecutive_wakes"> {
+  const fields: Pick<HermesHookEntry, "async_rewake" | "max_consecutive_wakes"> = {};
+  const supported = HERMESAGENT_REWAKE_EVENTS.has(event);
+  if (typeof definition.asyncRewake === "boolean") {
+    if (supported) {
+      fields.async_rewake = definition.asyncRewake;
+    } else if (definition.asyncRewake) {
+      logger?.warn(
+        `asyncRewake on "${sourceEvent}" hook will be ignored — Hermes Agent only supports async_rewake on ${[...HERMESAGENT_REWAKE_EVENTS].join("/")} and refuses the hook elsewhere, so it is written as a normal hook: Hermes waits for it, for at most 300 seconds`,
+      );
+    }
+  }
+  if (typeof definition.maxConsecutiveWakes === "number") {
+    if (fields.async_rewake === true) {
+      fields.max_consecutive_wakes = definition.maxConsecutiveWakes;
+    } else {
+      logger?.warn(
+        `maxConsecutiveWakes on "${sourceEvent}" hook will be ignored — Hermes Agent only reads it on async_rewake hooks`,
+      );
+    }
+  }
+  return fields;
+}
+
+/**
  * Convert the canonical hooks config into Hermes's native
  * `hooks: { <event>: [{ matcher?, command, timeout? }] }` shape.
  *
@@ -124,7 +184,8 @@ function isHermesHookEventEntry(key: string, value: unknown): boolean {
  * warning, mirroring how other adapters (e.g. AugmentCode) handle
  * matcher-less lifecycle events. The canonical `failClosed` field (shared with
  * Cursor, whose semantics Hermes copied) becomes `fail_closed`, which upstream
- * only honours on `pre_tool_call`.
+ * only honours on `pre_tool_call`; `asyncRewake` becomes `async_rewake` (see
+ * {@link rewakeFields}).
  */
 function definitionsToHermesEntries({
   event,
@@ -178,6 +239,7 @@ function definitionsToHermesEntries({
         );
       }
     }
+    Object.assign(entry, rewakeFields({ event, sourceEvent, definition, logger }));
     entries.push(entry);
   }
   return entries;
@@ -269,7 +331,7 @@ function canonicalToHermesHooks({
       );
     } else if (!HERMESAGENT_NATIVE_EVENTS.has(nativeEvent)) {
       logger?.warn(
-        `Hermes hook event "${nativeEvent}" is not documented by Hermes Agent v1.0.7; preserving it for forward compatibility.`,
+        `Hermes hook event "${nativeEvent}" is not documented by Hermes Agent v1.1.1; preserving it for forward compatibility.`,
       );
     }
     setHermesHookEntries({ result, event: nativeEvent, definitions, logger });
@@ -312,6 +374,30 @@ function readHermesFailClosed(entry: Record<string, unknown>): unknown {
 }
 
 /**
+ * Reads an entry's `async_rewake` / `max_consecutive_wakes`. As upstream does,
+ * `async_rewake` wins over the `asyncRewake` spelling whenever it is present,
+ * and a value that is not a boolean means a foreground hook. The flag is kept
+ * on an event Hermes refuses it on: the hook was meant for the background, and
+ * the next generate says what becomes of it.
+ */
+function readHermesRewake(
+  entry: Record<string, unknown>,
+): Pick<HookDefinition, "asyncRewake" | "maxConsecutiveWakes"> {
+  const asyncRewake = readHermesFlag(
+    Object.hasOwn(entry, "async_rewake") ? entry.async_rewake : entry.asyncRewake,
+  );
+  if (typeof asyncRewake !== "boolean") return {};
+  const limit = entry.max_consecutive_wakes;
+  return {
+    asyncRewake,
+    ...(asyncRewake &&
+      typeof limit === "number" &&
+      Number.isSafeInteger(limit) &&
+      limit >= 0 && { maxConsecutiveWakes: limit }),
+  };
+}
+
+/**
  * Converts one serialized Hermes hook entry back into a canonical definition,
  * or `undefined` when it is not a hook rulesync models (no string `command`).
  * `matcher` and `fail_closed` are read only on the events upstream honours them
@@ -349,6 +435,7 @@ function hermesEntryToDefinition({
       def.failClosed = failClosed as boolean;
     }
   }
+  Object.assign(def, readHermesRewake(entry));
   return def;
 }
 
@@ -435,7 +522,7 @@ function mergeHermesHooksBlock({
  * `VALID_HOOKS` keys and merges the resulting `hooks:` block into the existing
  * config instead of overwriting it, since that file also holds other Hermes
  * settings (model, `mcp_servers`, `command_allowlist`, ...).
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
  */
 export class HermesagentHooks extends ToolHooks {
   static getSettablePaths({ global = false }: { global?: boolean } = {}) {

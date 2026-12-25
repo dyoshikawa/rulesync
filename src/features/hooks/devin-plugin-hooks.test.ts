@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { DevinHooks } from "./devin-hooks.js";
@@ -256,5 +257,144 @@ describe("DevinPluginHooks", () => {
         failClosed: true,
       }),
     ]);
+  });
+
+  describe("the manifest's hooks field", () => {
+    const eventMap = (command: string) => ({
+      PreToolUse: [{ matcher: "exec", hooks: [{ type: "command", command }] }],
+    });
+
+    const writeJson = (path: string, value: unknown) =>
+      writeFileContent(join(testDir, ...path.split("/")), JSON.stringify(value));
+
+    const importCommands = async () => {
+      const logger = createMockLogger();
+      const hooks = await DevinPluginHooks.fromFile({ outputRoot: testDir, logger });
+      return {
+        commands: (hooks.toRulesyncHooks().getJson().hooks.preToolUse ?? []).map(
+          (hook) => hook.command,
+        ),
+        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+
+    beforeEach(async () => {
+      await writeJson("hooks.json", eventMap("root"));
+      await writeJson("hooks/hooks.json", { hooks: eventMap("nested") });
+      await writeJson("devin/hooks.json", eventMap("named"));
+      await writeJson("devin/extra.json", eventMap("extra"));
+    });
+
+    it.each([
+      { hooks: undefined, expected: ["root", "nested"] },
+      { hooks: "devin/hooks.json", expected: ["root", "nested", "named"] },
+      {
+        hooks: ["devin/hooks.json", "./devin/extra.json", "./hooks.json", "devin/hooks.json"],
+        expected: ["root", "nested", "named", "extra"],
+      },
+      { hooks: { paths: ["devin/hooks.json"], exclusive: true }, expected: ["named"] },
+      { hooks: { paths: ["devin/hooks.json"] }, expected: ["root", "nested", "named"] },
+      { hooks: eventMap("inline"), expected: ["root", "nested"] },
+    ])("imports $expected for $hooks", async ({ hooks, expected }) => {
+      await writeJson(".devin-plugin/plugin.json", { name: "p", hooks });
+
+      const { commands, warnings } = await importCommands();
+
+      expect(commands).toEqual(expected);
+      expect(warnings).toEqual([expect.stringContaining("Imported Devin plugin hooks from")]);
+    });
+
+    it("drops paths outside the plugin and reports missing files", async () => {
+      await writeJson(".devin-plugin/plugin.json", {
+        name: "p",
+        hooks: {
+          paths: [
+            "../outside.json",
+            "/etc/hooks.json",
+            "~/hooks.json",
+            "C:\\hooks.json",
+            "gone.json",
+          ],
+          exclusive: true,
+        },
+      });
+
+      const { commands, warnings } = await importCommands();
+
+      expect(commands).toEqual([]);
+      expect(warnings).toHaveLength(5);
+      expect(warnings.filter((warning) => warning.includes("outside the plugin"))).toHaveLength(4);
+      expect(warnings[4]).toContain('"gone.json"');
+    });
+
+    it("skips a directory and a non-string entry but keeps the other files", async () => {
+      await writeJson(".devin-plugin/plugin.json", {
+        name: "p",
+        hooks: ["devin", 5, "devin/hooks.json"],
+      });
+
+      const { commands, warnings } = await importCommands();
+
+      expect(commands).toEqual(["root", "nested", "named"]);
+      expect(warnings).toEqual([
+        expect.stringContaining("that are not strings"),
+        expect.stringContaining('"devin", which cannot be read'),
+        expect.stringContaining("Imported Devin plugin hooks from"),
+      ]);
+    });
+
+    it("imports a hook that several files repeat once", async () => {
+      await writeJson("hooks.json", eventMap('"${DEVIN_PLUGIN_ROOT:?}"/check.sh'));
+      await writeJson("hooks/hooks.json", { hooks: eventMap('"$CLAUDE_PLUGIN_ROOT"/check.sh') });
+
+      expect((await importCommands()).commands).toEqual(["./check.sh"]);
+    });
+
+    it("keeps the root hooks when the manifest or another file is not valid JSON", async () => {
+      await writeFileContent(join(testDir, ".devin-plugin", "plugin.json"), "{ nope");
+      await writeFileContent(join(testDir, "hooks", "hooks.json"), "{ nope");
+
+      const { commands, warnings } = await importCommands();
+
+      expect(commands).toEqual(["root"]);
+      expect(warnings).toHaveLength(2);
+    });
+
+    it("fails when the root hooks.json is not valid JSON", async () => {
+      await writeFileContent(join(testDir, "hooks.json"), "{ nope");
+
+      await expect(importCommands()).rejects.toThrow(/Failed to parse Devin hooks content/);
+    });
+
+    it("warns on generate when an exclusive manifest leaves hooks.json out", async () => {
+      const generate = async () => {
+        const logger = createMockLogger();
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            version: 1,
+            hooks: { preToolUse: [{ matcher: "exec", command: "./guard.sh" }] },
+          }),
+        });
+        await DevinPluginHooks.fromRulesyncHooks({ outputRoot: testDir, rulesyncHooks, logger });
+        return logger.warn.mock.calls.map(([message]) => String(message));
+      };
+
+      await writeJson(".devin-plugin/plugin.json", {
+        name: "p",
+        hooks: { paths: ["devin/hooks.json"], exclusive: true },
+      });
+      expect(await generate()).toEqual([
+        expect.stringContaining("Devin does not run the hooks Rulesync writes there"),
+      ]);
+
+      await writeJson(".devin-plugin/plugin.json", {
+        name: "p",
+        hooks: { paths: ["./hooks.json"], exclusive: true },
+      });
+      expect(await generate()).toEqual([]);
+    });
   });
 });

@@ -186,6 +186,46 @@ describe("e2e: models", () => {
     expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
   });
 
+  it("generates Factory Droid custom models beside the user's own, and imports them back", async () => {
+    const testDir = getTestDir();
+    const own = { model: "mine", baseUrl: "https://mine.example/v1", provider: "openai" };
+    await writeFileContent(
+      join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify(SOURCE),
+    );
+    await writeFileContent(
+      join(testDir, ".factory", "settings.json"),
+      JSON.stringify({ enableDroidShield: true, customModels: [own] }),
+    );
+
+    await runGenerate({ target: "factorydroid", features: "models" });
+
+    expect(JSON.parse(await readFileContent(join(testDir, ".factory", "settings.json")))).toEqual({
+      enableDroidShield: true,
+      customModels: [
+        own,
+        {
+          id: "custom:rulesync/local/qwen3-coder",
+          model: "qwen3-coder",
+          baseUrl: "http://127.0.0.1:5678/v1",
+          apiKey: "${LOCAL_MODELS_KEY}",
+          provider: "generic-chat-completion-api",
+          maxOutputTokens: 16384,
+          maxContextLimit: 114688,
+        },
+      ],
+      model: "custom:rulesync/local/qwen3-coder",
+    });
+
+    await runImport({ target: "factorydroid", features: "models" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(Object.keys(imported.providers)).toEqual(["local", "mine-example"]);
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
   it("imports opencode provider config back into models.jsonc", async () => {
     const testDir = getTestDir();
     await writeFileContent(
@@ -256,7 +296,12 @@ describe("e2e: models", () => {
   it("covers every models target in the generate matrix", () => {
     assertGenerateMatrixCoversTargets({
       processor: ModelsProcessor,
-      testedTargets: [...modelsGenerateTargets.map(({ target }) => target), "junie", "qwencode"],
+      testedTargets: [
+        ...modelsGenerateTargets.map(({ target }) => target),
+        "factorydroid",
+        "junie",
+        "qwencode",
+      ],
     });
   });
 });
@@ -265,6 +310,7 @@ describe("e2e: models (global mode)", () => {
   const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
 
   const modelsGlobalTargets = [
+    { target: "factorydroid", outputPath: join(".factory", "settings.json") },
     {
       target: "goose",
       outputPath: join(".config", "goose", "custom_providers", "local_models.json"),

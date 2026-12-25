@@ -296,21 +296,56 @@ describe("DeepagentsMcp", () => {
       });
     });
 
-    it("should omit oauth with a warning on a non-Slack server or one without auth: oauth", async () => {
+    it("should keep oauth on any remote server with auth: oauth", async () => {
       const { mcp, logger } = await generate({
-        other: { url: "https://example.com/mcp", oauth: { clientId: "abc" } },
-        noAuth: { url: "https://mcp.slack.com/mcp", oauth: { clientId: "abc" } },
-        lookalike: { url: "https://evilslack.com/mcp", auth: "oauth", oauth: { clientId: "abc" } },
+        home: {
+          url: "https://homebase.example.com/mcp",
+          auth: "oauth",
+          oauth: { clientId: "lsc_app", client_secret: "${HOME_SECRET}" },
+        },
+        lookalike: {
+          url: "https://api.githubcopilot.com.example.com/mcp",
+          auth: "oauth",
+          oauth: { clientId: "abc" },
+        },
+        fromEnv: { url: "${MCP_URL}", auth: "oauth", oauth: { clientId: "abc" } },
       });
 
       expect(mcp.getJson().mcpServers).toEqual({
-        other: { url: "https://example.com/mcp" },
-        noAuth: { url: "https://mcp.slack.com/mcp" },
-        lookalike: { url: "https://evilslack.com/mcp", auth: "oauth" },
+        home: {
+          url: "https://homebase.example.com/mcp",
+          auth: "oauth",
+          oauth: { client_id: "lsc_app", client_secret: "${HOME_SECRET}" },
+        },
+        lookalike: {
+          url: "https://api.githubcopilot.com.example.com/mcp",
+          auth: "oauth",
+          oauth: { client_id: "abc" },
+        },
+        fromEnv: { url: "${MCP_URL}", auth: "oauth", oauth: { client_id: "abc" } },
       });
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"other"'));
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"noAuth"'));
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"lookalike"'));
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should omit oauth with a warning without auth: oauth or on a stdio server", async () => {
+      const { mcp, logger } = await generate({
+        noAuth: {
+          url: "https://mcp.slack.com/mcp",
+          oauth: { clientId: "abc", client_secret: "app-secret" },
+        },
+        local: { command: "server", auth: "oauth", oauth: { clientId: "abc" } },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        noAuth: { url: "https://mcp.slack.com/mcp" },
+        local: { command: "server", auth: "oauth" },
+      });
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toEqual([
+        expect.stringContaining('"noAuth"; deepagents reads it only on a remote server'),
+        expect.stringContaining('"local"; deepagents reads it only on a remote server'),
+      ]);
+      expect(warnings.join()).not.toContain("app-secret");
     });
 
     it("should fall back to clientId when the native client_id is unusable", async () => {
@@ -339,32 +374,28 @@ describe("DeepagentsMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("oauth.client_secret"));
     });
 
-    it("should check the parsed host, case-insensitively, and honor httpUrl", async () => {
+    it("should omit oauth on GitHub's host, case-insensitively and through httpUrl", async () => {
       const { mcp, logger } = await generate({
-        suffix: {
-          url: "https://slack.com.evil.example/mcp",
+        github: {
+          url: "https://API.githubcopilot.com/mcp/",
           auth: "oauth",
           oauth: { clientId: "a" },
         },
-        upper: { url: "https://MCP.SLACK.COM/mcp", auth: "oauth", oauth: { clientId: "a" } },
         viaHttpUrl: {
-          httpUrl: "https://mcp.slack.com/mcp",
+          httpUrl: "https://api.githubcopilot.com/mcp/",
           auth: "oauth",
           oauth: { clientId: "a" },
         },
       });
 
       expect(mcp.getJson().mcpServers).toEqual({
-        suffix: { url: "https://slack.com.evil.example/mcp", auth: "oauth" },
-        upper: { url: "https://MCP.SLACK.COM/mcp", auth: "oauth", oauth: { client_id: "a" } },
-        viaHttpUrl: {
-          url: "https://mcp.slack.com/mcp",
-          type: "http",
-          auth: "oauth",
-          oauth: { client_id: "a" },
-        },
+        github: { url: "https://API.githubcopilot.com/mcp/", auth: "oauth" },
+        viaHttpUrl: { url: "https://api.githubcopilot.com/mcp/", type: "http", auth: "oauth" },
       });
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"suffix"'));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"github"; deepagents signs in to api.githubcopilot.com'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"viaHttpUrl"'));
     });
 
     it("should omit a non-object oauth", async () => {
