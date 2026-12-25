@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { matchesGlob } from "../../utils/glob.js";
 import { toRecord } from "../../utils/type-guards.js";
 import { parseSharedConfig } from "../shared/shared-config-gateway.js";
 import { HermesagentPermissions } from "./hermesagent-permissions.js";
@@ -120,6 +121,52 @@ describe("Hermes Agent approvals.tools (#4503)", () => {
         [`mcp__server__${"a".repeat(42)}_cfdb976d`]: "deny",
         "mcp__jira__*": "deny",
       });
+    });
+
+    it("reaches the names Hermes cuts when an MCP glob starts with a long server name", () => {
+      const server = "plugin-acme-integrations-portable-acme-integrations-github";
+      // `mcp_prefixed_tool_name(server, "delete_repo")` at v1.1.1.
+      const registered = "mcp__plugin_acme_integrations_portable_acme_integration_15ab6edc";
+      const cut = "mcp__plugin_acme_integrations_portable_acme_integration*";
+      for (const category of [
+        `mcp__${server}`,
+        `mcp__${server}__`,
+        `mcp__${server}*`,
+        `mcp__${server}?`,
+        `mcp__${server}__*`,
+        `mcp__${server}__delete_*`,
+      ]) {
+        const tools = toolsOf(
+          generate({ source: { permission: { [category]: { "*": "deny" } } } }),
+        );
+        expect(tools).toEqual({ [cut]: "deny" });
+      }
+      expect(matchesGlob(cut, registered)).toBe(true);
+      expect(
+        toolsOf(
+          generate({
+            source: { permission: { [`mcp__${server}__delete_repo`]: { "*": "deny" } } },
+          }),
+        ),
+      ).toEqual({ [registered]: "deny" });
+    });
+
+    it("warns that a whole-tool rule overrides the narrower allows beside it", () => {
+      const logger = createMockLogger();
+      const content = generate({
+        source: {
+          permission: {
+            read: { "*": "ask", "docs/**": "allow", "src/**": "allow" },
+            grep: { "*": "allow", "src/**": "allow" },
+          },
+        },
+        logger,
+      });
+      expect(toolsOf(content)).toEqual({ read_file: "ask" });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("'read' '*' ask rule holds for docs/**, src/** too"),
+      );
     });
 
     it("skips patterns that narrow a tool, and categories without one, with a warning", () => {
@@ -271,6 +318,28 @@ describe("Hermes Agent approvals.tools (#4503)", () => {
       },
     );
 
+    it("says when a user's row is stricter than the source, and names every unreadable row", () => {
+      const generated = HermesagentPermissions.fromRulesyncPermissions({
+        outputRoot: ".",
+        rulesyncPermissions: new RulesyncPermissions({
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({
+            permission: { read: { "*": "ask" }, websearch: { "*": "deny" } },
+          }),
+        }),
+      });
+      generated.setFileContent(
+        "approvals:\n  tools: { read_file: deny, web_search: ask, memory: no way, x(: ask }\n",
+      );
+      const warning = generated.describeWriteWarning({
+        generatedContent: generated.getFileContent(),
+      });
+      expect(warning).toContain("keeps your own row(s) for read_file, which");
+      expect(warning).toContain('"memory" (');
+      expect(warning).toContain('"x(" (');
+    });
+
     it("treats a generated row the user edited as the user's", () => {
       const source = { permission: { read: { "*": "ask" } } };
       const edited = withTools(generate({ source, existing: "" }), () => ({ read_file: "deny" }));
@@ -383,6 +452,41 @@ describe("Hermes Agent approvals.tools (#4503)", () => {
         grep: { "*": "ask" },
         // The other half of the split rule is still in force.
         "mcp__*hub__*": { "*": "ask" },
+      });
+    });
+
+    it("keeps an edited rule under its own category", () => {
+      const generated = generate({
+        source: {
+          permission: {
+            "mcp__my-server__t": { "*": "deny" },
+            "mcp__my-server__u": { "*": "deny" },
+            "mcp__my-server__v": { "*": "ask" },
+            "mcp__*hub": { "*": "ask" },
+            grep: { "*": "ask" },
+          },
+          hermes: { approvals: { tools: { search_files: "deny" } } },
+        },
+      });
+      const edited = withTools(generated, (tools) => {
+        delete tools.mcp__my_server__u;
+        return {
+          ...tools,
+          mcp__my_server__t: "ask",
+          mcp__my_server__v: "allow",
+          "mcp__*hub": "deny",
+          "mcp__*hub__*": "deny",
+          search_files: "ask",
+        };
+      });
+      const imported = importFrom(edited);
+      expect(imported.permission).toEqual({
+        "mcp__my-server__t": { "*": "ask" },
+        "mcp__*hub": { "*": "deny" },
+        grep: { "*": "ask" },
+      });
+      expect(imported.hermes).toEqual({
+        approvals: { tools: { mcp__my_server__v: "allow", search_files: "ask" } },
       });
     });
 

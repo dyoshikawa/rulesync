@@ -489,6 +489,20 @@ function warnAboutUnexpressedHermesRestrictions({
 }): void {
   for (const category of foreignRestrictingCategories) {
     const isWebfetch = category === WEBFETCH_PERMISSION_CATEGORY;
+    const wholeToolAction = permissionBlock[category]?.[CATCH_ALL_PATTERN];
+    const overriddenAllows = patternsByAction(permissionBlock[category], "allow");
+    if (
+      hasToolPolicyMapping(category) &&
+      isRestricting(wholeToolAction) &&
+      overriddenAllows.length > 0
+    ) {
+      warnWithFallback(
+        logger,
+        `Hermes Agent's approvals.tools takes the whole tool, so the '${category}' '*' ` +
+          `${wholeToolAction} rule holds for ${overriddenAllows.join(", ")} too: the allow ` +
+          `rule(s) there are not honoured.`,
+      );
+    }
     const skippedPatterns = Object.entries(permissionBlock[category] ?? {})
       .filter(([pattern, action]) =>
         isWebfetch
@@ -627,6 +641,8 @@ export class HermesagentPermissions extends ToolPermissions {
     return true;
   }
 
+  private stricterUserRules: readonly string[] = [];
+
   setFileContent(fileContent: string): void {
     const patch = parseSharedConfig({ format: "yaml", fileContent: this.fileContent });
     const existing = parseSharedConfig({ format: "yaml", fileContent });
@@ -665,7 +681,11 @@ export class HermesagentPermissions extends ToolPermissions {
     existing: Record<string, unknown>;
   }): void {
     const { tools: policy, ...approvals } = toRecord(patch.approvals);
-    const { tools, record } = mergeToolPolicy({ existing, policy: toRecord(policy) });
+    const { tools, record, stricterUserRules } = mergeToolPolicy({
+      existing,
+      policy: toRecord(policy),
+    });
+    this.stricterUserRules = stricterUserRules;
     if (tools !== null) approvals.tools = tools.patch;
     if (Object.keys(approvals).length > 0) {
       patch.approvals = approvals;
@@ -686,9 +706,16 @@ export class HermesagentPermissions extends ToolPermissions {
   }: {
     generatedContent: string;
   }): string | undefined {
-    return describeUnreadableToolPolicy(
-      parseSharedConfig({ format: "yaml", fileContent: generatedContent }),
-    );
+    const warnings = [
+      describeUnreadableToolPolicy(
+        parseSharedConfig({ format: "yaml", fileContent: generatedContent }),
+      ),
+      this.stricterUserRules.length > 0
+        ? `approvals.tools keeps your own row(s) for ${this.stricterUserRules.join(", ")}, which ` +
+          `are stricter than the rules in the permissions source.`
+        : undefined,
+    ].filter((warning) => warning !== undefined);
+    return warnings.length > 0 ? warnings.join(" ") : undefined;
   }
 
   toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {

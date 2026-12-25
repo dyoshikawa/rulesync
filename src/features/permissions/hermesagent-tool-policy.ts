@@ -5,6 +5,7 @@ import {
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
+import { uniq } from "../../utils/array.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -46,6 +47,8 @@ const MCP_NAME_SEPARATOR = "__";
 /** Upstream's limit on a registered MCP tool name, and the hash it shortens with. */
 const MCP_TOOL_NAME_MAX_LENGTH = 64;
 const MCP_TOOL_NAME_HASH_LENGTH = 8;
+/** How much of a name over the limit survives in front of `_<hash>`. */
+const MCP_TOOL_NAME_KEPT_LENGTH = MCP_TOOL_NAME_MAX_LENGTH - MCP_TOOL_NAME_HASH_LENGTH - 1;
 
 /** Whether `approvals.tools` can carry a whole-tool rule of this category. */
 export function hasToolPolicyMapping(category: string): boolean {
@@ -54,6 +57,18 @@ export function hasToolPolicyMapping(category: string): boolean {
     category.startsWith(MCP_CATEGORY_PREFIX) ||
     Object.hasOwn(CATEGORY_TO_TOOL, category)
   );
+}
+
+/**
+ * A glob whose literal start is longer than what a cut name keeps would miss
+ * every cut name, so it is shortened to that part: it then matches at least as
+ * much. A literal behind a wildcard cannot be saved this way, since the cut
+ * drops the end of the name.
+ */
+function reachCutNames(glob: string): string {
+  return glob.search(/[*?]/) > MCP_TOOL_NAME_KEPT_LENGTH
+    ? `${glob.slice(0, MCP_TOOL_NAME_KEPT_LENGTH)}*`
+    : glob;
 }
 
 /**
@@ -69,17 +84,18 @@ function mcpGlobToRuleNames(glob: string): string[] {
   const name = `${MCP_CATEGORY_PREFIX}${glob
     .replaceAll(/\[[^\]]+\]/gu, "?")
     .replaceAll(/[^A-Za-z0-9_*?]/gu, "_")}`;
-  if (glob.endsWith(MCP_NAME_SEPARATOR)) return [`${name}*`];
+  if (glob.endsWith(MCP_NAME_SEPARATOR)) return [reachCutNames(`${name}*`)];
   if (!glob.includes(MCP_NAME_SEPARATOR)) {
     // A whole server. A trailing `*` already reaches its tools, and any other
     // wildcard may also match a full `<server>__<tool>` name.
-    if (glob.endsWith("*")) return [name];
-    const wholeServer = `${name}${MCP_NAME_SEPARATOR}*`;
-    return /[*?]/.test(name) ? [name, wholeServer] : [wholeServer];
+    if (glob.endsWith("*")) return [reachCutNames(name)];
+    const wholeServer = reachCutNames(`${name}${MCP_NAME_SEPARATOR}*`);
+    return /[*?]/.test(name) ? uniq([reachCutNames(name), wholeServer]) : [wholeServer];
   }
-  if (name.length <= MCP_TOOL_NAME_MAX_LENGTH || /[*?]/.test(name)) return [name];
+  if (/[*?]/.test(name)) return [reachCutNames(name)];
+  if (name.length <= MCP_TOOL_NAME_MAX_LENGTH) return [name];
   const suffix = `_${createHash("sha256").update(name).digest("hex").slice(0, MCP_TOOL_NAME_HASH_LENGTH)}`;
-  return [`${name.slice(0, MCP_TOOL_NAME_MAX_LENGTH - suffix.length)}${suffix}`];
+  return [`${name.slice(0, MCP_TOOL_NAME_KEPT_LENGTH)}${suffix}`];
 }
 
 /**
@@ -330,17 +346,20 @@ export function mergeToolPolicy({
 }): {
   tools: { patch: Record<string, unknown> | undefined } | null;
   record: Pick<ToolPolicyRecord, "written" | "replaced">;
+  /** The rules whose user row is stricter than what rulesync would write. */
+  stricterUserRules: string[];
 } {
   const existingTools = toRecord(existing.approvals).tools;
   const written: Record<string, unknown> = {};
   const replaced: Record<string, unknown> = {};
+  const stricterUserRules: string[] = [];
   if (existingTools !== undefined && existingTools !== null && !isRecord(existingTools)) {
-    return { tools: null, record: { written, replaced } };
+    return { tools: null, record: { written, replaced }, stricterUserRules };
   }
 
   const rows = toRecord(existingTools);
   if (Object.keys(rows).length === 0 && Object.keys(policy).length === 0) {
-    return { tools: null, record: { written, replaced } };
+    return { tools: null, record: { written, replaced }, stricterUserRules };
   }
   const record = readToolPolicyRecord(existing);
   const patch: Record<string, unknown> = {};
@@ -355,12 +374,18 @@ export function mergeToolPolicy({
       patch[rule] = isUserRow ? stricterValue(source[rule], action) : action;
       written[rule] = patch[rule];
       if (isUserRow) replaced[rule] = source[rule];
+      const userAction = parseVerb(patch[rule]);
+      if (userAction !== undefined && userAction !== action) stricterUserRules.push(rule);
     } else {
       patch[rule] = isUserRow ? source[rule] : undefined;
     }
     hasRows ||= action !== undefined || isUserRow;
   }
-  return { tools: { patch: hasRows ? patch : undefined }, record: { written, replaced } };
+  return {
+    tools: { patch: hasRows ? patch : undefined },
+    record: { written, replaced },
+    stricterUserRules,
+  };
 }
 
 /** The warning for an `approvals.tools` in which Hermes cannot read something. */
@@ -371,19 +396,20 @@ export function describeUnreadableToolPolicy(config: Record<string, unknown>): s
   if (!isRecord(tools)) {
     return `approvals.tools is not a mapping of tool rules, so it was left as it is; ${consequence}.`;
   }
-  for (const [rule, value] of Object.entries(tools)) {
+  const problems = Object.entries(tools).flatMap(([rule, value]) => {
     const problem = describeInvalidRow(rule, value);
-    if (problem !== undefined) {
-      return `approvals.tools has an invalid entry ${JSON.stringify(rule)} (${problem}); ${consequence}.`;
-    }
-  }
-  return undefined;
+    return problem === undefined ? [] : [`${JSON.stringify(rule)} (${problem})`];
+  });
+  return problems.length === 0
+    ? undefined
+    : `approvals.tools has entries Hermes cannot read: ${problems.join(", ")}; ${consequence}.`;
 }
 
 /**
  * Read `approvals.tools` back. The rows are authoritative for the canonical
- * rules they were written from: a rule whose row was edited or removed is taken
- * out of `permission` (edited in place). A row rulesync did not write becomes
+ * rules they were written from: a rule whose row was changed to another
+ * restriction follows it, and one whose row was removed or loosened to `allow`
+ * is taken out of `permission` (edited in place). A row rulesync did not write becomes
  * the canonical `*` rule that says the same, or stays under
  * `hermes.approvals.tools` when there is none. An `allow` stays there too: in
  * the shared block it would grant the tool to every other target.
@@ -407,14 +433,28 @@ export function importToolPolicy({
 
   // The strictest canonical action behind each row, once the stale rules are out.
   const canonicalActions: ToolPolicy = {};
+  // The changed rows such a rule now follows.
+  const followedRows = new Set<string>();
   for (const { category, pattern, action, rules } of collectMappedRestrictions(permission)) {
     const wasWritten =
       record.isRecorded && rules.every((rule) => Object.hasOwn(record.written, rule));
-    if (wasWritten && !rules.every(isUnchanged)) {
-      delete permission[category]?.[pattern];
+    if (!wasWritten || rules.every(isUnchanged)) {
+      addStrictest({ policy: canonicalActions, rules, action });
       continue;
     }
-    addStrictest({ policy: canonicalActions, rules, action });
+    const [edited, ...others] = uniq(
+      rules.map((rule) => parseVerb(lookupOwn({ record: rows, key: rule }))),
+    );
+    const patterns = permission[category];
+    if (patterns === undefined) continue;
+    if (edited === undefined || edited === "allow" || others.length > 0) {
+      delete patterns[pattern];
+      continue;
+    }
+    // Kept under its own category: the row spells the name Hermes registers,
+    // which other targets may not know the tool by.
+    patterns[pattern] = edited;
+    for (const rule of rules) followedRows.add(rule);
   }
 
   const override: Record<string, unknown> = {};
@@ -435,6 +475,7 @@ export function importToolPolicy({
   };
   for (const [rule, value] of Object.entries(rows)) {
     if (isPrototypePollutionKey(rule)) continue;
+    if (followedRows.has(rule) && !Object.hasOwn(authoredOverride, rule)) continue;
     const canonical = isUnchanged(rule)
       ? lookupOwn({ record: canonicalActions, key: rule })
       : undefined;
