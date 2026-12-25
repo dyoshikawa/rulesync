@@ -217,7 +217,7 @@ Rulesync does not compare what a link out of the output root leads to, so the fi
 
   To leave out a single feature instead, generate that output root in a run of its own with `--output-roots` and `--features`.
 
-The `config.yaml` that enables Hermes Agent's project plugins is the user's own, not the project's. Its root is `HERMES_HOME` or, without it, the home directory, so a link may lead anywhere inside that.
+The `config.yaml` that enables Hermes Agent's project plugins is the user's own, not the project's. Its root is `HERMES_HOME` or, without it, the home directory, so a link may lead anywhere inside that. When `~/.hermes` itself is a link that leads out of the home directory, the file is refused as described above, even if it already enables the plugins. Set `HERMES_HOME` to `~/.hermes` or to the directory it links to: that directory is then the root, and Hermes reads the same variable.
 
 > **Note on `--check` and shared root files:** A root file that several targets
 > write, such as `AGENTS.md`, is compared against its owner's output. The owner
@@ -286,6 +286,10 @@ The `config.yaml` that enables Hermes Agent's project plugins is the user's own,
 >   normalization included; any other skill there is kept. With a list of skill names
 >   instead, it removes every skill of the retired tool except the named ones
 >   that the current sources do not generate.
+> - Some tools get commands as skills (`warp`, `devin`, `kimi-code`, `copilot`,
+>   `zed`, `antigravity-ide`, `antigravity-cli`). Name both features,
+>   `--features commands,skills`, to remove the directories of their current
+>   commands. With only one of the two, those directories stay.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the

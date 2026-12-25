@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import type { Config } from "../config/config.js";
+import { SKILL_FILE_NAME } from "../constants/general.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
@@ -43,8 +44,14 @@ type RetirementSpec =
   | {
       kind: "dir";
       supportedTargets: (config: Config) => ToolTarget[];
-      create: (params: ProcessorParams, config: Config) => DirFeatureProcessor;
+      create: (params: ProcessorParams, config: Config) => SkillsProcessor;
     };
+
+const createCommandsProcessor = (params: ProcessorParams, config: Config): CommandsProcessor =>
+  new CommandsProcessor({
+    ...params,
+    flattenedCommandNaming: config.getFlattenedCommandNaming(),
+  });
 
 // Each processor only has to locate the target's managed outputs, so it gets
 // the arguments that decide *where* those are and nothing about content.
@@ -91,11 +98,7 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     kind: "file",
     supportedTargets: (config) =>
       CommandsProcessor.getToolTargets({ includeSimulated: config.getSimulateCommands() }),
-    create: (params, config) =>
-      new CommandsProcessor({
-        ...params,
-        flattenedCommandNaming: config.getFlattenedCommandNaming(),
-      }),
+    create: createCommandsProcessor,
   },
   subagents: {
     kind: "file",
@@ -107,7 +110,15 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     kind: "dir",
     supportedTargets: (config) =>
       SkillsProcessor.getToolTargets({ includeSimulated: config.getSimulateSkills() }),
-    create: (params) => new SkillsProcessor(params),
+    create: (params, config) =>
+      new SkillsProcessor({
+        ...params,
+        // Only when the tool's commands are retired too: otherwise the
+        // directories its commands are written as are still in use.
+        ...(config.getRetireFeatures().includes("commands") && {
+          loadRetiredCommandDirPaths: () => loadCommandSkillDirPaths({ params, config }),
+        }),
+      }),
   },
   hooks: {
     kind: "file",
@@ -131,6 +142,38 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     create: (params) => new WorkflowsProcessor(params),
   },
 };
+
+/**
+ * The skill directories the current commands are written as for the tool, for
+ * one whose commands are skills (Warp, Zed, Antigravity, ...); empty for every
+ * other. Exactly the paths generation writes, so a directory of a command that
+ * only another tool gets is not among them. The conversion repeats every
+ * warning of a generate for a tool the run is removing, so its logger is silent.
+ */
+async function loadCommandSkillDirPaths({
+  params,
+  config,
+}: {
+  params: ProcessorParams;
+  config: Config;
+}): Promise<ReadonlySet<string>> {
+  if (!RETIREMENT_SPECS.commands.supportedTargets(config).includes(params.toolTarget)) {
+    return new Set();
+  }
+  const processor = createCommandsProcessor(
+    { ...params, logger: new ConsoleLogger({ verbose: false, silent: true }) },
+    config,
+  );
+  const commandFiles = await processor.convertRulesyncFilesToToolFiles(
+    await processor.loadRulesyncFiles(),
+  );
+  return new Set(
+    commandFiles
+      .map((file) => file.getFilePath())
+      .filter((filePath) => basename(filePath) === SKILL_FILE_NAME)
+      .map((filePath) => resolve(dirname(filePath))),
+  );
+}
 
 /**
  * Whether this run may retire anything. Retirement is the one place where
@@ -299,7 +342,7 @@ async function sweepDirs({
   preserveAll,
   preservedSkills,
 }: {
-  processor: DirFeatureProcessor;
+  processor: SkillsProcessor;
   sweepPlan: OrphanSweepPlan;
   /** Set only with `preserveUnownedSkills`, in either form; lists what the sources own. */
   ownershipProcessor: DirFeatureProcessor | undefined;
@@ -326,7 +369,9 @@ async function sweepDirs({
   // source) is therefore kept too: the safe side for an option whose purpose
   // is to keep other installers' skills.
   const owned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
-  const isDirOwned = (d: AiDir): boolean => owned?.(d.getDirPath()) ?? false;
+  // A directory listed for a retired command is one the sources write as well.
+  const isDirOwned = (d: AiDir): boolean =>
+    (owned?.(d.getDirPath()) ?? false) || processor.isRetiredCommandDir(d.getDirPath());
   // A candidate that names no file is never deleted by this sweep anyway.
   const isFlatFileOwned = (d: AiDir): boolean => {
     const flatFilePath = d.getFlatFilePath();

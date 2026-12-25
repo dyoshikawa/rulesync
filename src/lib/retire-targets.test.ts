@@ -417,6 +417,105 @@ describe("generate with retireTargets", () => {
     expect(await fileExists(unmanagedSkillFile)).toBe(true);
   });
 
+  describe("commands written as skills", () => {
+    const COMMAND = '---\ndescription: Do it\ntargets: ["*"]\n---\nDo it.\n';
+
+    beforeEach(async () => {
+      await writeFileContent(join(testDir, ".rulesync", "commands", "deploy.md"), COMMAND);
+    });
+
+    const generateWith = (params: Partial<ConfigParams>) =>
+      generate({
+        config: createConfig({ features: ["commands", "subagents", "skills"], ...params }),
+        logger: createMockLogger(),
+      });
+
+    const TOOLS = [
+      ["warp", ".warp"],
+      ["devin", ".devin"],
+      ["kimi-code", ".kimi-code"],
+      ["copilot", ".github"],
+      ["zed", ".agents"],
+      ["antigravity-ide", ".agents"],
+      ["antigravity-cli", ".agents"],
+    ] as const;
+
+    it.each(TOOLS)("removes the command directories of a retired %s", async (tool, dir) => {
+      await generateWith({ targets: [tool] });
+      const commandFile = join(testDir, dir, "skills", "deploy", "SKILL.md");
+      expect(await fileExists(commandFile)).toBe(true);
+      const retire = {
+        targets: ["claudecode"],
+        retireTargets: [tool],
+      } satisfies Partial<ConfigParams>;
+
+      const preview = await generateWith({ ...retire, dryRun: true });
+      expect(await fileExists(commandFile)).toBe(true);
+      const result = await generateWith(retire);
+
+      expect(result.deletedPathsByFeature).toEqual(preview.deletedPathsByFeature);
+      expect(result.deletedPathsByFeature.skills).toEqual([
+        { path: `${dir}/skills/deploy`, kind: "directory" },
+      ]);
+      expect(await isPathAbsent(join(testDir, dir, "skills", "deploy"))).toBe(true);
+      expect((await generateWith(retire)).hasDiff).toBe(false);
+    });
+
+    it("keeps a command directory another configured target still writes", async () => {
+      await generateWith({ targets: ["zed", "antigravity-cli"] });
+      const commandFile = join(testDir, ".agents", "skills", "deploy", "SKILL.md");
+
+      const result = await generateWith({ targets: ["antigravity-cli"], retireTargets: ["zed"] });
+
+      expect(result.deletedPathsByFeature.skills).toBeUndefined();
+      expect(await fileExists(commandFile)).toBe(true);
+    });
+
+    it("keeps the command directories when commands are not retired", async () => {
+      await generateWith({ targets: ["warp"] });
+
+      const result = await generateWith({
+        targets: ["claudecode"],
+        features: ["skills"],
+        retireTargets: ["warp"],
+      });
+
+      expect(result.deletedPathsByFeature.skills).toBeUndefined();
+      expect(await fileExists(join(testDir, ".warp", "skills", "deploy", "SKILL.md"))).toBe(true);
+    });
+
+    it("keeps a directory named after a command the retired tool does not get", async () => {
+      await writeFileContent(
+        join(testDir, ".rulesync", "commands", "other.md"),
+        COMMAND.replace('"*"', '"claudecode"'),
+      );
+      const otherSkill = join(testDir, ".warp", "skills", "other", "SKILL.md");
+      await writeFileContent(otherSkill, SKILL);
+
+      await generateWith({ targets: ["claudecode"], retireTargets: ["warp"] });
+
+      expect(await fileExists(otherSkill)).toBe(true);
+    });
+
+    it.each([[true], [["manual"]]])(
+      "removes them and keeps other skills with preserveUnownedSkills %j",
+      async (preserveUnownedSkills) => {
+        await generateWith({ targets: ["warp"] });
+        const manualSkill = join(testDir, ".warp", "skills", "manual", "SKILL.md");
+        await writeFileContent(manualSkill, "mine");
+
+        await generateWith({
+          targets: ["claudecode"],
+          retireTargets: ["warp"],
+          preserveUnownedSkills,
+        });
+
+        expect(await isPathAbsent(join(testDir, ".warp", "skills", "deploy"))).toBe(true);
+        expect(await fileExists(manualSkill)).toBe(true);
+      },
+    );
+  });
+
   it("retires every skill except the named ones with a preserveUnownedSkills list", async () => {
     await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
     await generate({

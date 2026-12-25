@@ -1477,13 +1477,23 @@ async function warnAboutGrantsFromUserConfig({
     accesses: isReadOnly ? ["write"] : ["read", "write"],
   });
   if (grants.length > 0) {
+    // The default carve-out a `--global` generate writes, which comes back with
+    // the next one when it is only removed from the file.
+    const isGitCarveOutInherited = Object.entries(CODEX_GIT_WRITE_RULES).some(([path, access]) =>
+      grants.includes(
+        `${quoteValueForWarning(CODEX_WORKSPACE_ROOTS_KEY)}.${quoteValueForWarning(path)} = "${access}"`,
+      ),
+    );
+    const gitCarveOutHint = isGitCarveOutInherited
+      ? ` "rulesync generate --global" writes the ".git/**" grant by default: set "codexcli.git_write_rules" to false in the permissions file that run reads to keep it out.`
+      : "";
     const listed = grants.slice(0, INHERITED_GRANT_WARNING_LIMIT).join(", ");
     const more =
       grants.length > INHERITED_GRANT_WARNING_LIMIT
         ? ` and ${grants.length - INHERITED_GRANT_WARNING_LIMIT} more`
         : "";
     logger?.warn(
-      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${profile.extends ?? CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.`,
+      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${profile.extends ?? CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.${gitCarveOutHint}`,
     );
   }
   // The project's own `extends` replaces the user-level one.
