@@ -41,4 +41,19 @@ describe("plugin-manifest-writer", () => {
     });
     expect(mergePluginManifestResults([toPluginManifestResult([])]).hasDiff).toBe(false);
   });
+
+  it("counts a refused manifest as a difference", () => {
+    expect(
+      mergePluginManifestResults([
+        toPluginManifestResult([]),
+        toPluginManifestResult([], ["plugin.json"]),
+      ]),
+    ).toEqual({
+      count: 0,
+      paths: [],
+      refusedPaths: ["plugin.json"],
+      hasDiff: true,
+      sourceLoadFailed: false,
+    });
+  });
 });

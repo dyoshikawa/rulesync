@@ -166,7 +166,7 @@ The `generate` command reads source files from one or more rulesync source trees
 | `--dry-run`                 | Show what would change without writing files                                                                                                                                                                                                                                                                                                                                              | `false`               |
 | `--check`                   | Like `--dry-run` but exits with code 1 if files are not up to date                                                                                                                                                                                                                                                                                                                        | `false`               |
 | `--diff`                    | With `--check` or `--dry-run`, also show what would change in each file; prints file content, which can include tokens (see [Dry Run](../guide/dry-run.md#--diff))                                                                                                                                                                                                                        | `false`               |
-| `--strict`                  | Exit with code 1 when a target you named skips a feature you named, or a feature you named does not exist; other warnings do not change the exit code (see below)                                                                                                                                                                                                                         | `false`               |
+| `--strict`                  | Exit with code 1 when a target you named skips a feature you named, a target you named renders nothing at all, or a feature you named does not exist; other warnings do not change the exit code (see below)                                                                                                                                                                              | `false`               |
 | `--global`                  | Generate for global (user-scope) configuration files                                                                                                                                                                                                                                                                                                                                      | `false`               |
 | `--simulate-commands`       | Generate simulated commands for tools that do not support them natively                                                                                                                                                                                                                                                                                                                   | `false`               |
 | `--simulate-subagents`      | Generate simulated subagents for tools that do not support them natively                                                                                                                                                                                                                                                                                                                  | `false`               |
@@ -200,7 +200,24 @@ The `generate` command reads source files from one or more rulesync source trees
 
 #### Refused writes
 
-`generate` leaves a file as it is, with a warning, when writing it could lose something: the project-root `AGENTS.md` while its Codex review section markers are malformed, or Muse Code's `settings.json` while its lock cannot be held. Such a file stays out of date, so the run writes everything else and then exits 1 with an error that names the files. `convert` does the same. A `--dry-run` only reports it and exits 0 (it does not try to take a lock, so it lists the write of Muse Code's file even where the lock then cannot be held), and `--watch` logs it and keeps watching. The `generate` and `convert` MCP tools do not fail on it: they list the files as `refused`. A write whose path leads out of the output root through a symbolic link is not counted here: it is only warned about.
+`generate` leaves a file as it is, with a warning, when writing it could lose something: the project-root `AGENTS.md` while its Codex review section markers are malformed, Muse Code's `settings.json` while its lock cannot be held, or any file whose path leads out of the output root (or into version-control metadata such as `.git`) through a symbolic link. A skill directory is held back whole when any path in it is refused, and is listed by its `SKILL.md`. Such a file stays out of date, so the run writes everything else and then exits 1 with an error that names the files. `convert` does the same. A `--dry-run` only reports it and exits 0 (it does not try to take a lock, so it lists the write of Muse Code's file even where the lock then cannot be held), and `--watch` logs it and keeps watching. The `generate` and `convert` MCP tools do not fail on it: they list the files as `refused`.
+
+Rulesync does not compare what a link out of the output root leads to, so the file counts even if its content happens to match. There are three ways out:
+
+- Replace the link with a regular file, or remove it.
+- Point it inside the output root.
+- Leave the target out for that output root with the object form of `outputRoots`. In a monorepo that links `pkg/AGENTS.md -> ../AGENTS.md` on purpose, this generates `AGENTS.md` in the root only, and Claude Code's files in both:
+
+  ```jsonc
+  // rulesync.jsonc
+  {
+    "outputRoots": { "agentsmd": ".", "claudecode": [".", "pkg"] },
+  }
+  ```
+
+  To leave out a single feature instead, generate that output root in a run of its own with `--output-roots` and `--features`.
+
+The `config.yaml` that enables Hermes Agent's project plugins is the user's own, not the project's. Its root is `HERMES_HOME` or, without it, the home directory, so a link may lead anywhere inside that.
 
 > **Note on `--check` and shared root files:** A root file that several targets
 > write, such as `AGENTS.md`, is compared against its owner's output. The owner
@@ -471,7 +488,7 @@ With the global `--json` flag, `generate` reports the files it wrote, the manage
 - **Debouncing**: bursts of file-system events (editor save storms, `git checkout` switching many files) are coalesced into a single regeneration after a short quiet period. Changes that arrive while a generation is running trigger exactly one follow-up run.
 - **Errors keep the watcher alive**: a failing generation (e.g. invalid frontmatter saved mid-edit) is reported and watching continues; the process does not exit.
 - **Configuration changes**: editing the configuration file triggers a regeneration, and the new values apply to it because the configuration is re-resolved on every run. The **set of watched paths is fixed at startup**, so changing `inputRoot`/`inputRoots` (or the location of the configuration file itself) requires restarting the command. A warning is printed whenever the configuration file changes as a reminder.
-- **Incompatible flags**: `--watch` cannot be combined with `--check`, `--dry-run` or `--json`. The first two are one-shot verification modes and `--json` emits a single result document when the command exits, which never happens while watching.
+- **Incompatible flags**: `--watch` cannot be combined with `--check`, `--dry-run`, `--diff` or `--json`. The first two are one-shot verification modes, `--diff` only goes with one of them, and `--json` emits a single result document when the command exits, which never happens while watching.
 - **Stopping**: `Ctrl+C` (`SIGINT`) or `SIGTERM` closes the watchers and exits normally.
 
 ### Tool home overrides win over the output root in global scope
@@ -500,7 +517,11 @@ Rulesync falls back to rewriting the whole document when there is nothing to pre
 
 `rulesync import --targets <tool>` reads one tool's existing configuration and converts it into rulesync sources under `.rulesync/`.
 
-`--output-root <dir>` names the directory the tool files are read from. The imported sources are always written to `.rulesync/` in the current working directory, for every target and feature, never to `<dir>/.rulesync/`: that is where `rulesync generate` reads them by default. For example, `rulesync import --targets claudecode --output-root ./packages/app` reads `./packages/app/CLAUDE.md` and writes `./.rulesync/rules/CLAUDE.md`. In global mode (`--global`), the tool files are read from your home directory instead. To write the files back to the same directory after editing the imported sources, run `rulesync generate --targets <tool> --output-roots <dir>` (for example `--output-roots ./packages/app`), so the round trip reads and writes the same tree.
+`--output-root <dir>` names the directory the tool files are read from. In project mode, the imported sources are written to `.rulesync/` in the current working directory, for every target and feature, never to `<dir>/.rulesync/`: that is where `rulesync generate` reads them by default. For example, `rulesync import --targets claudecode --output-root ./packages/app` reads `./packages/app/CLAUDE.md` and writes `./.rulesync/rules/CLAUDE.md`. To write the files back to the same directory after editing the imported sources, run `rulesync generate --targets <tool> --output-roots <dir>` (for example `--output-roots ./packages/app`), so the round trip reads and writes the same tree.
+
+In global mode (`--global`), the tool files are read from your home directory and the sources of every feature are written to `~/.rulesync/`, whichever directory you run the command from. The output names that directory, and a warning tells you when `rulesync generate` would read another one in the current directory. See [Importing your user-scope files](../guide/global-mode.md#importing-your-user-scope-files).
+
+With `--json`, `destination` holds the path of the `.rulesync/` directory the sources were written to, in both modes.
 
 ## Gitignore Command
 

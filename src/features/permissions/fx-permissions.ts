@@ -521,19 +521,21 @@ function strictlyCovers(broad: string, narrow: string): boolean {
  * all-tools `*` key first), keeping the given order otherwise. fx applies the
  * last matching rule, so a narrow key written after a broad one decides its
  * own calls. A key also comes after a wildcard key that can match its tool's
- * hashed alias (see `matchesHashedAliasOf`) when it is stricter than every rule
- * of that key; a stricter wildcard key keeps its place, since it holds there.
+ * hashed alias (see `matchesHashedAliasOf`) when that key has a looser rule and
+ * no stricter one; a stricter wildcard key keeps its place, since it holds
+ * there.
  */
 function orderBroadBeforeNarrow(rulesByKey: ReadonlyMap<string, Rules>): string[] {
   // fx matches an MCP rule's pattern against the tool's name, not its input, so
-  // the key's `*` pattern is the one that decides its calls.
+  // the key's `*` pattern is the one that decides its calls. Which patterns of
+  // the other key match that name is not looked at, so all of them count.
   const isStricterThan = (key: string, other: string): boolean => {
     const action = rulesByKey.get(key)?.[CATCH_ALL_PATTERN];
+    if (action === undefined) return false;
+    const others = Object.values(rulesByKey.get(other) ?? {});
     return (
-      action !== undefined &&
-      Object.values(rulesByKey.get(other) ?? {}).every((existing) =>
-        isStricterAction({ action, existing }),
-      )
+      others.some((existing) => isStricterAction({ action, existing })) &&
+      !others.some((existing) => isStricterAction({ action: existing, existing: action }))
     );
   };
   const comesBefore = (other: string, key: string): boolean =>

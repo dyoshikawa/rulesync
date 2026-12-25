@@ -85,6 +85,7 @@ describe("importFromTool", () => {
     getInputRoots: ReturnType<typeof vi.fn>;
     getDeriveSubprojectPathFromGlobs: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
+    isConfigFileGlobal: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -99,6 +100,7 @@ describe("importFromTool", () => {
       getInputRoots: vi.fn().mockReturnValue(["."]),
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
+      isConfigFileGlobal: vi.fn().mockReturnValue(false),
     };
 
     vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["claudecode"]);
@@ -1484,11 +1486,11 @@ describe("importFromTool", () => {
       }
     });
 
-    it("should keep the adapter's output root for the converted sources in global mode", async () => {
+    it("should write the converted sources under the configured output root in global mode", async () => {
       const mockProcessor = createMockProcessor({
         convertedFiles: [
           new RulesyncIgnore({
-            outputRoot: "/home/user",
+            outputRoot: ".",
             relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
             relativeFilePath: ".aiignore",
             fileContent: "secret/",

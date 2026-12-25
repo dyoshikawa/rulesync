@@ -54,6 +54,33 @@ Every feature can be generated and imported in global mode — `rules`, `ignore`
 > - `rulesync.jsonc` is read the same way as in project mode: `targets`, `features`, `delete`, `sources`, `verbose`, and the other keys all apply. The exceptions are `outputRoots`, which is replaced by your home directory (or by a tool home override such as `HERMES_HOME`; see [CLI Commands](../reference/cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)), and the `simulateCommands` / `simulateSubagents` / `simulateSkills` options, which have no effect because simulated features are project-mode only. An explicit `inputRoot` / `inputRoots` in the configuration file also turns off `"global": true` from that file (pass `--global` to keep it); see [Separate Input Root](./separate-input-root.md).
 > - Multiple `root: true` files can target the same tool in project and global modes. Compatible root or plain-Markdown single-file outputs are combined with a blank line between files. Local rules are composed first in lexicographic source file path order, followed by non-overridden `.curated/` rules in lexicographic order, so filename prefixes control composition order within each set. Distinct native paths remain separate. Explicitly supported plain-Markdown modular path collisions are combined (fragments whose generated output carries its own frontmatter block stay separate), unsafe collisions involving a source root rule fail, and other exact or case-insensitive modular collisions warn that the last write wins wherever their paths collide.
 
+## Importing your user-scope files
+
+`rulesync import --global` turns one tool's existing user-scope files into rulesync sources. It always writes them to `~/.rulesync/`, whichever directory you run it from, and replaces sources of the same name there:
+
+```bash
+rulesync import --global --targets claudecode --features rules,commands,subagents
+# -> ~/.rulesync/rules/, ~/.rulesync/commands/, ~/.rulesync/subagents/
+```
+
+`rulesync generate` reads the `.rulesync/` directory of the current directory, so run it from your home directory to use the imported sources:
+
+```bash
+cd ~
+rulesync generate --global --targets claudecode --features rules,commands,subagents
+```
+
+If you keep your global sources in a separate directory such as `~/.aiglobal`, the import does not reach `~/.aiglobal/.rulesync/`, and Rulesync warns you about it. Before you run `rulesync generate` there again:
+
+1. Move the imported rules, commands, subagents, skills and other per-item files you want to keep from `~/.rulesync/` into `~/.aiglobal/.rulesync/`. Leave out what your own sources already generate: an imported root rule, for example, is added to your own root rule when the two have different file names.
+2. Merge the files that hold a whole feature by hand, such as `hooks.jsonc`, `permissions.jsonc`, `mcp.jsonc` and `.aiignore`. Copying the imported one over yours drops the entries only yours has.
+3. Run `rulesync generate --dry-run` in `~/.aiglobal` and check what it would write and delete, then run `rulesync generate`.
+
+> [!WARNING]
+> Do not run `rulesync generate` with `"delete": true` (or `--delete`) in `~/.aiglobal` before the imported files are in place. Generate does not see them in `~/.rulesync/`, so it deletes the very files you imported, such as `~/.claude/commands/*.md` and `~/.claude/agents/*.md`. Their content is still in `~/.rulesync/`.
+>
+> `--input-roots ~/.rulesync` is not a shortcut: it replaces the sources generate reads by default, so with `delete` everything generated only from `~/.aiglobal/.rulesync/` is removed. Listing both directories does not merge everything either: a file such as `permissions.jsonc` or `hooks.jsonc` in the last directory replaces the earlier one as a whole.
+
 ## Installing skills from external sources
 
 [Declarative sources](./declarative-sources.md) work in global mode too. Declare them in the global directory's `rulesync.jsonc`, run `rulesync install` there to fetch them into `.rulesync/skills/.curated/` (and `.rulesync/rules/.curated/`, `.rulesync/commands/.curated/` and `.rulesync/subagents/.curated/` for rules, commands and subagents), and `rulesync generate` writes them to the user-scope directories of every selected target:
@@ -105,10 +132,10 @@ My hand-written note above the fence
 # More hand-written notes below the fence
 ```
 
-- The first `generate` after opting in treats a file without the markers as Rulesync's own earlier output and replaces it with the fenced body only, so move any hand edits outside the fence after that run (or `rulesync import` them into `.rulesync/rules/` first).
+- The first `generate` after opting in treats a file without the markers as Rulesync's own earlier output and replaces it with the fenced body only, so move any hand edits outside the fence after that run (or run `rulesync import --global` first, which writes them to `~/.rulesync/rules/`; see [Importing your user-scope files](#importing-your-user-scope-files)).
 - Content outside the fence is not reported by `generate --check`.
 - When the generated body has no frontmatter, a frontmatter block at the top of the file is kept as hand-written content, even if Rulesync wrote it on an earlier run, because the two cannot be told apart. Remove a stale block by hand once; it is then gone for good.
-- `rulesync import` reads only the fenced part of a file that has both markers, so hand-written content stays in the file and is not copied into `.rulesync/rules/`.
+- `rulesync import` reads only the fenced part of a file that has both markers, so hand-written content stays in the file and is not copied into the imported rules.
 - Marker lines quoted inside a Markdown code block do not count as the fence.
 - When a root file stops being generated (`--delete`), only the fenced block is removed; the file is deleted only when nothing else is left in it. A root file without a fence (such as one written before the option was turned on) is left in place, so remove it by hand if you no longer want it.
 - The option works the same way in project mode. See [Configuration](./configuration.md) for details.

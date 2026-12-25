@@ -223,7 +223,10 @@ export function createProgram(): Command {
     )
     .option("-V, --verbose", "Verbose output")
     .option("-s, --silent", "Suppress all output")
-    .option("-g, --global", "Import for global(user scope) configuration files")
+    .option(
+      "-g, --global",
+      "Import for global(user scope) configuration files; the sources are written to ~/.rulesync/",
+    )
     .option(
       "-o, --output-root <path>",
       "Root directory containing the tool configuration to import",
@@ -398,11 +401,11 @@ export function createProgram(): Command {
     )
     .option(
       "--strict",
-      "Exit with code 1 when a target you named skips a feature you named, or a feature you named does not exist (targets or features that came only from '*' or a default do not count); other warnings do not change the exit code",
+      "Exit with code 1 when a target you named skips a feature you named, a target you named renders nothing at all, or a feature you named does not exist (targets or features that came only from '*' or a default do not count); other warnings do not change the exit code",
     )
     .option(
       "-w, --watch",
-      "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run or --json)",
+      "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run, --diff or --json)",
     )
     .action(
       wrapCommand("generate", ErrorCodes.GENERATION_FAILED, async (logger, options) => {

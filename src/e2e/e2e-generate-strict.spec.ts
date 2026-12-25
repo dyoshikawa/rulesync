@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -102,6 +103,34 @@ describe("E2E: generate --strict", () => {
       );
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "should fail a run and --check when a link leads an output out of the project",
+    async () => {
+      await writeSources();
+      const testDir = getTestDir();
+      const outside = await mkdtemp(join(dirname(testDir), "outside-"));
+      try {
+        await symlink(join(outside, "CLAUDE.md"), join(testDir, "CLAUDE.md"));
+
+        // Twice: once every other file is written, the refusal alone still fails.
+        for (const extraArgs of [[], [], ["--check"]]) {
+          const result = await runGenerate(extraArgs, { targets: "claudecode" });
+
+          expect(result.code).toBe(1);
+          expect(result.stderr).toMatch(/Refusing to write ".*CLAUDE\.md": it resolves outside/);
+          expect(result.stdout).not.toContain("up to date");
+          expect(result.stderr).toContain(
+            "Refused to write 1 file(s), which stay out of date: CLAUDE.md",
+          );
+          expect(result.stderr).not.toContain("Run 'rulesync generate'");
+        }
+        expect(await fileExists(join(outside, "CLAUDE.md"))).toBe(false);
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("should not fail --strict for targets or features that only came from *", async () => {
     await writeSources();

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -121,6 +122,43 @@ describe("E2E: generate --diff", () => {
     },
   );
 
+  it("should preview a file and a directory several targets sweep once, as the real run does", async () => {
+    await writeFileContent(
+      join(getTestDir(), ".rulesync", "mcp.json"),
+      JSON.stringify({ mcpServers: { demo: { type: "stdio", command: "demo" } } }),
+    );
+    await writeFileContent(skillPath("old", "SKILL.md"), skill("old"));
+    const args = ["--targets", "claudecode,codebuddy,codexcli,antigravity-ide"];
+    args.push("--features", "mcp,skills");
+    expect((await run(args)).code).toBe(0);
+    await removeFile(join(getTestDir(), ".rulesync", "mcp.json"));
+    await removeDirectory(skillPath("old"));
+
+    const preview = await run([...args, "--delete", "--dry-run", "--diff"]);
+    const planOf = (stdout: string) => JSON.parse(stdout).data.plan;
+    const json = { globalArgs: ["--json"] };
+    const previewPlan = planOf((await run([...args, "--delete", "--dry-run"], json)).stdout);
+    const previewed = [...preview.stdout.matchAll(/Would (delete(?: directory)?: .*)/g)].map(
+      (match) => match[1],
+    );
+    const applied = await run([...args, "--delete"]);
+    const deleted = [...applied.stdout.matchAll(/Deleted((?: directory)?: .*)/g)].map(
+      (match) => `delete${match[1]}`,
+    );
+
+    expect(previewed).toEqual(deleted);
+    expect(new Set(previewed).size).toBe(previewed.length);
+    expect(previewed.filter((line) => line?.includes(".mcp.json"))).toHaveLength(1);
+    expect(previewed.filter((line) => line?.includes("agents/skills/old"))).toHaveLength(1);
+    expect(previewPlan.operations.map(({ path }: { path: string }) => path)).toEqual(
+      expect.arrayContaining([".mcp.json", ".agents/skills/old", ".claude/skills/old"]),
+    );
+    expect(preview.stdout.split("--- a/.mcp.json\n+++ /dev/null\n")).toHaveLength(2);
+    expect(preview.stdout.split("--- a/.agents/skills/old/SKILL.md\n+++ /dev/null\n")).toHaveLength(
+      2,
+    );
+  });
+
   it("should put diffs in the JSON document only with the flag", async () => {
     await writeFileContent(rulePath("overview.md"), rule("# Style\n"));
     const json = { globalArgs: ["--json"] };
@@ -217,6 +255,38 @@ describe("E2E: generate --diff", () => {
     expect(countLines(plain.output)).toBe(lineCount);
     expect(plain.output).toMatch(/^::stop-commands::([\w-]{36})\n[^]*\n::\1::\n$/m);
     expect(countLines(JSON.parse(json.output).error.details.diffs[0].diff)).toBe(lineCount);
+  });
+
+  it("should escape the GitHub Actions commands a JSON document quotes", async () => {
+    await writeFileContent(rulePath("overview.md"), rule("##[error]forged\n"));
+
+    const { stderr } = await run([...TARGET, "--check", "--diff"], { globalArgs: ["--json"] });
+
+    expect(stderr).not.toContain("##[");
+    expect(JSON.parse(stderr).error.details.diffs[0].diff).toContain("+##[error]forged");
+  });
+
+  it("should not print what a linked source leads to", async () => {
+    await writeFileContent(join(getTestDir(), "local.txt"), "KEY=hunter2\n");
+    await writeFileContent(skillPath("demo", "SKILL.md"), skill("demo"));
+    await symlink("../../../local.txt", skillPath("demo", "notes.txt"));
+
+    const { stdout, stderr } = await run([...TARGET, "--check", "--diff"]);
+
+    expect(stdout).toContain(
+      "Diff of .claude/skills/demo/notes.txt not shown: it may hold content read through .rulesync/skills/demo/notes.txt (symbolic link)",
+    );
+    expect(stdout).toContain("+++ b/.claude/skills/demo/SKILL.md");
+    expect(stdout + stderr).not.toContain("hunter2");
+  });
+
+  it("should refuse --watch with --diff", async () => {
+    await writeFileContent(rulePath("overview.md"), rule("# Style\n"));
+
+    const { code, stderr } = await run([...TARGET, "--watch", "--diff"]);
+
+    expect(code).toBe(1);
+    expect(stderr).toContain("--watch cannot be combined with --diff.");
   });
 
   it("should refuse --diff without a preview and write nothing", async () => {

@@ -368,6 +368,10 @@ export type ConfigParams = Omit<InferredConfigParams, "targets" | "features"> & 
   // option, so it deliberately stays out of `ConfigParamsSchema` (and thus out
   // of the `rulesync.jsonc` schema).
   configFilePath?: string;
+  // The `global` value of the configuration file, whatever the run itself uses.
+  // Set by `ConfigResolver`; tells a directory of global sources from a project
+  // where only this run is global.
+  configFileGlobal?: boolean;
 };
 
 const PartialConfigParamsSchema = v.partial(ConfigParamsSchema);
@@ -680,6 +684,7 @@ export class Config {
    */
   private readonly inputRoots: [string, ...string[]];
   private readonly configFilePath: string;
+  private readonly configFileGlobal: boolean;
   private readonly sources: SourceEntry[];
 
   constructor({
@@ -706,6 +711,7 @@ export class Config {
     inputRoot,
     inputRoots,
     configFilePath,
+    configFileGlobal,
     sources,
     configFileTargets,
     configFileSelection,
@@ -804,6 +810,7 @@ export class Config {
       anchorDir: dirname(this.inputRoots[0]),
     });
 
+    this.configFileGlobal = configFileGlobal === true;
     this.sources = sources ?? [];
   }
 
@@ -1344,6 +1351,11 @@ export class Config {
    */
   public getConfigFilePath(): string {
     return this.configFilePath;
+  }
+
+  /** Whether the configuration file itself sets `global: true`. */
+  public isConfigFileGlobal(): boolean {
+    return this.configFileGlobal;
   }
 
   public getSources(): SourceEntry[] {

@@ -275,7 +275,7 @@ function extractNpmRemoteFiles(params: {
     }
     allFiles.push({
       relativePath: entry.relativePath,
-      content: entry.content.toString("utf8"),
+      content: entry.content,
       executable: entry.executable,
     });
   }
@@ -494,7 +494,7 @@ async function fetchNpmFiles(params: {
       }))
       .filter((file) => getFirstPathSeparatorIndex(file.relativePath) === -1),
     getFileName: (file) => file.relativePath,
-  }).map(({ candidate, name }) => ({ name, content: candidate.content }));
+  }).map(({ candidate, name }) => ({ name, content: candidate.content.toString() }));
   const resolvedNames = remoteFiles.map((file) => file.name);
   assertMatchingFilesFound({ feature, names: resolvedNames, source: packageName });
   const fetched = await replaceCuratedFiles({
@@ -553,6 +553,7 @@ async function canReuseLockedNpmArtifacts(params: {
         curatedDir: curatedSkillsDir,
         skills: locked.skills,
         presenceOnlySkillNames: alreadyFetchedSkillNames,
+        refuseDamagedFiles: !frozen,
       })));
   if (!skillsExist) {
     return false;
