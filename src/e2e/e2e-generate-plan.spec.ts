@@ -86,6 +86,24 @@ async function runGenerateJson(
 describe("E2E: generate --json mutation plan", () => {
   const { getTestDir } = useTestDirectory();
 
+  it.each([
+    { target: "opencode", feature: "hooks" },
+    { target: "claudecode", feature: "mcp" },
+    { target: "cursor", feature: "ignore" },
+  ])(
+    "should not plan to delete a $target $feature file that was never generated",
+    async ({ target, feature }) => {
+      await writeFileContent(
+        join(getTestDir(), RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        ROOT_RULE,
+      );
+
+      const check = await runGenerateJson(["--check"], { target, feature });
+      expect(check.success).toBe(true);
+      expect(check.data?.plan).toEqual({ version: 4, operations: [] });
+    },
+  );
+
   it("should report the same write and delete operations in preview, check and apply", async () => {
     const testDir = getTestDir();
     const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
