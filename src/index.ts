@@ -23,6 +23,7 @@ export type { ToolTarget } from "./types/tool-targets.js";
 export { ALL_FEATURES } from "./types/features.js";
 export { ALL_TOOL_TARGETS } from "./types/tool-targets.js";
 export type { GenerateResult } from "./lib/generate.js";
+export type { FileDiff } from "./lib/preview-diff.js";
 export type { ImportResult } from "./lib/import.js";
 export type { ConvertResult } from "./lib/convert.js";
 

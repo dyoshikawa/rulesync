@@ -1974,6 +1974,10 @@ describe("assertWatchModeCompatible", () => {
     { params: { isCheck: false, isDryRun: true, isJsonMode: false }, expected: "--dry-run" },
     { params: { isCheck: false, isDryRun: false, isJsonMode: true }, expected: "--json" },
     {
+      params: { isCheck: false, isDryRun: false, isDiff: true, isJsonMode: false },
+      expected: "--diff",
+    },
+    {
       params: { isCheck: false, isDryRun: false, isJsonMode: false, isRetiring: true },
       expected: "--retire-targets",
     },
