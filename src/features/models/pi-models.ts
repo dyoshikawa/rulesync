@@ -23,6 +23,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import {
@@ -54,6 +55,8 @@ const PiCostSchema = v.looseObject({
 });
 
 const PiModelSchema = v.looseObject({
+  // What the entry is for; absent means a chat model (Pi v1.11.0+).
+  type: v.optional(v.string()),
   id: v.optional(v.string()),
   name: v.optional(v.string()),
   reasoning: v.optional(v.boolean()),
@@ -122,6 +125,22 @@ const PI_INPUT_MODALITIES = ["text", "image"] as const;
 type PiInputModality = (typeof PI_INPUT_MODALITIES)[number];
 const isPiInputModality = (value: string): value is PiInputModality =>
   (PI_INPUT_MODALITIES as readonly string[]).includes(value);
+
+/**
+ * Provider keys for image and decision models. Rulesync has no slot for them,
+ * and they never apply to the chat models it writes, so generate keeps them.
+ */
+const PI_NON_CHAT_OVERRIDE_KEYS = ["imageModelOverrides", "classifierModelOverrides"] as const;
+
+/**
+ * Whether a `models` entry is something other than a chat model (`image` or
+ * `classifier`). Such an entry needs an `api` of its own and may share its `id`
+ * with a chat model, so it is a different model that Rulesync does not map.
+ *
+ * @see https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/models.md#declare-decision-and-image-models
+ */
+const isNonChatPiModel = (model: Record<string, unknown>): boolean =>
+  model.type !== undefined && model.type !== "chat";
 
 const isPositiveInteger = (value: number | undefined): value is number =>
   value !== undefined && Number.isSafeInteger(value) && value > 0;
@@ -227,6 +246,13 @@ function toPiModels({
       );
       continue;
     }
+    // `type` is not a models.dev field, but it passes the loose source schema.
+    if (isNonChatPiModel(model)) {
+      logger?.warn(
+        `Pi models: skipping model "${modelKey}" of provider "${providerId}": Rulesync writes chat models only, and its type is ${JSON.stringify(model.type)}. Declare it in ~/.pi/agent/models.json, where generate keeps it.`,
+      );
+      continue;
+    }
     out.push(toPiModel(model));
   }
   return out;
@@ -301,9 +327,24 @@ export function toPiProviders({
   return out;
 }
 
-function fromPiModels(models: PiModel[] | undefined): Record<string, RulesyncModel> {
+function fromPiModels({
+  providerId,
+  models,
+  logger,
+}: {
+  providerId: string;
+  models: PiModel[] | undefined;
+  logger?: Logger;
+}): Record<string, RulesyncModel> {
+  const skipped = (models ?? []).filter(isNonChatPiModel);
+  if (skipped.length > 0) {
+    logger?.warn(
+      `Pi models: not importing the non-chat model(s) of provider "${providerId}", which Rulesync cannot represent: ${skipped.map((model) => `${JSON.stringify(model.id ?? "")} (${JSON.stringify(model.type)})`).join(", ")}. Generate keeps them in ~/.pi/agent/models.json.`,
+    );
+  }
   const out: Record<string, RulesyncModel> = {};
   for (const model of models ?? []) {
+    if (isNonChatPiModel(model)) continue;
     if (model.id === undefined || model.id === "" || isPrototypePollutionKey(model.id)) continue;
     out[model.id] = fromPiModel({ ...model, id: model.id });
   }
@@ -335,7 +376,7 @@ function fromPiProvider({
   ) {
     return undefined;
   }
-  const models = fromPiModels(provider.models);
+  const models = fromPiModels({ providerId: id, models: provider.models, logger });
   // A literal `apiKey` or a `!command` is never imported; only a `$VAR` or
   // `${VAR}` reference is.
   const env = fromPiApiKey(provider.apiKey);
@@ -389,46 +430,100 @@ function fromPiProviders({
 }
 
 /**
- * Warns about the providers a write removes or changes in an existing
- * models.json: Rulesync owns `providers` outright, so hand-written entries
- * (or fields it has no slot for, such as `headers` or `modelOverrides`) do not
- * survive.
+ * The `providers` map of an existing models.json. Loose on purpose: an entry
+ * that fails the mapping schema is replaced too, so it must still be reported.
  */
-function warnReplacedPiProviders({
-  existingContent,
-  generated,
-  logger,
-}: {
-  existingContent: string;
-  generated: Record<string, PiProvider>;
-  logger?: Logger;
-}): void {
-  if (!logger || existingContent.trim() === "") return;
-  let existing: Record<string, unknown>;
+function readExistingPiProviders(existingContent: string): Record<string, unknown> {
+  if (existingContent.trim() === "") return {};
   try {
-    // Loose on purpose: an entry that fails the mapping schema is replaced
-    // too, so it must still be reported.
-    const parsed = v.safeParse(
-      v.looseObject({ providers: v.optional(v.record(v.string(), v.unknown())) }),
-      parseJsonc(existingContent),
-    );
-    existing = parsed.success ? (parsed.data.providers ?? {}) : {};
+    const parsed: unknown = parseJsonc(existingContent);
+    return isRecord(parsed) && isRecord(parsed.providers) ? parsed.providers : {};
   } catch {
     // The gateway reports an unparseable file itself.
-    return;
+    return {};
   }
-  const removed = Object.keys(existing).filter((id) => !Object.hasOwn(generated, id));
+}
+
+const nonChatModelsOf = (provider: Record<string, unknown>): Record<string, unknown>[] =>
+  Array.isArray(provider.models)
+    ? provider.models.filter((model) => isRecord(model) && isNonChatPiModel(model))
+    : [];
+
+/**
+ * Carries the image and decision models of an existing models.json, and the
+ * overrides for them, over to the generated providers: Rulesync cannot express
+ * them, so they are always hand-written. A provider the source does not
+ * declare is normally removed; one that holds such entries stays and loses
+ * only its chat `models`, because those entries need its URL and credentials.
+ */
+function withNonChatEntries({
+  existing,
+  generated,
+}: {
+  existing: Record<string, unknown>;
+  generated: Record<string, PiProvider>;
+}): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = { ...generated };
+  for (const [id, provider] of Object.entries(existing)) {
+    if (isPrototypePollutionKey(id) || !isRecord(provider)) continue;
+    const nonChatModels = nonChatModelsOf(provider);
+    const overrides = Object.fromEntries(
+      PI_NON_CHAT_OVERRIDE_KEYS.filter((key) => provider[key] !== undefined).map((key) => [
+        key,
+        provider[key],
+      ]),
+    );
+    if (nonChatModels.length === 0 && Object.keys(overrides).length === 0) continue;
+    const generatedProvider = Object.hasOwn(generated, id) ? generated[id] : undefined;
+    const { models: _models, ...existingFields } = provider;
+    const models = [...(generatedProvider?.models ?? []), ...nonChatModels];
+    out[id] = {
+      ...(generatedProvider ?? existingFields),
+      ...(models.length > 0 && { models }),
+      ...overrides,
+    };
+  }
+  return out;
+}
+
+/**
+ * Warns about the providers a write removes or changes in an existing
+ * models.json: apart from image and decision models (see
+ * {@link withNonChatEntries}) Rulesync owns `providers` outright, so
+ * hand-written entries (or fields it has no slot for, such as `headers` or
+ * `modelOverrides`) do not survive.
+ */
+function warnReplacedPiProviders({
+  existing,
+  declaredIds,
+  written,
+  logger,
+}: {
+  existing: Record<string, unknown>;
+  /** Providers the source declares, as opposed to ones only carried over. */
+  declaredIds: ReadonlySet<string>;
+  written: Record<string, Record<string, unknown>>;
+  logger?: Logger;
+}): void {
+  const removed = Object.keys(existing).filter((id) => !Object.hasOwn(written, id));
   const changed = Object.keys(existing).filter(
-    (id) => Object.hasOwn(generated, id) && !isDeepStrictEqual(existing[id], generated[id]),
+    (id) => Object.hasOwn(written, id) && !isDeepStrictEqual(existing[id], written[id]),
   );
+  const replaced = changed.filter((id) => declaredIds.has(id));
+  const reduced = changed.filter((id) => !declaredIds.has(id));
   if (removed.length > 0) {
-    logger.warn(
+    logger?.warn(
       `Pi models: removing provider(s) not in .rulesync/models.jsonc from ~/.pi/agent/models.json: ${removed.join(", ")}.`,
     );
   }
-  if (changed.length > 0) {
-    logger.warn(
-      `Pi models: replacing provider(s) in ~/.pi/agent/models.json with the generated entries (fields Rulesync has no slot for are dropped): ${changed.join(", ")}.`,
+  if (reduced.length > 0) {
+    logger?.warn(
+      `Pi models: removing the chat models of provider(s) not in .rulesync/models.jsonc from ~/.pi/agent/models.json (the rest is kept for their image and decision models): ${reduced.join(", ")}.`,
+    );
+  }
+  if (replaced.length > 0) {
+    logger?.warn(
+      `Pi models: replacing provider(s) in ~/.pi/agent/models.json with the generated entries (fields Rulesync has no slot for are dropped, except image and decision models): ${replaced.join(", ")}.`,
     );
   }
 }
@@ -578,7 +673,14 @@ export class PiModels extends ToolModels {
       toolTarget: "pi",
     });
     const generated = toPiProviders({ providers, logger });
-    warnReplacedPiProviders({ existingContent, generated, logger });
+    const existing = readExistingPiProviders(existingContent);
+    const written = withNonChatEntries({ existing, generated });
+    warnReplacedPiProviders({
+      existing,
+      declaredIds: new Set(Object.keys(generated)),
+      written,
+      logger,
+    });
     return new PiModels({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -589,7 +691,7 @@ export class PiModels extends ToolModels {
         fileKey: sharedConfigFileKey(paths),
         feature: "models",
         existingContent,
-        patch: { providers: generated },
+        patch: { providers: written },
         filePath,
         logger,
       }),
