@@ -96,6 +96,8 @@ const ROVODEV_TO_CANONICAL_TRANSPORT: Record<string, string> = {
   sse: "sse",
 };
 
+const REMOTE_TRANSPORTS: ReadonlySet<string> = new Set(["http", "streamable-http", "sse", "ws"]);
+
 // Own properties only: a server declaring `__proto__` would otherwise resolve to
 // `Object.prototype` and land in the config as a transport value.
 function lookupTransport(map: Record<string, string>, key: string): string | undefined {
@@ -386,9 +388,62 @@ async function resolveRovodevMcpImportPath({
   };
 }
 
-function disabledNamesOf(config: Record<string, unknown> | null): string[] {
+/**
+ * `mcp.disabledMcpServers` split into what rulesync understands (`names`) and
+ * what it has to leave as written: the non-string items of a list (`others`,
+ * e.g. an unquoted `- stdio:npx:`, which YAML reads as a mapping), or a value
+ * that is not a list at all (`unreadable`), which nothing can be merged into.
+ */
+function readDisabledList(config: Record<string, unknown> | null): {
+  names: string[];
+  others: unknown[];
+  unreadable: boolean;
+} {
   const mcpBlock = config && isRecord(config.mcp) ? config.mcp : {};
-  return isStringArray(mcpBlock.disabledMcpServers) ? mcpBlock.disabledMcpServers : [];
+  const value = mcpBlock.disabledMcpServers;
+  if (!Array.isArray(value)) {
+    return { names: [], others: [], unreadable: value !== undefined && value !== null };
+  }
+  return {
+    names: value.filter((item): item is string => typeof item === "string"),
+    others: value.filter((item) => typeof item !== "string"),
+    unreadable: false,
+  };
+}
+
+/**
+ * Puts the merged list back into the `mcp` block. What rulesync does not
+ * understand is the user's: it is never dropped or rewritten.
+ */
+function writeDisabledList({
+  mcpBlock,
+  names,
+  others,
+  unreadable,
+  productName,
+  logger,
+}: {
+  mcpBlock: Record<string, unknown>;
+  names: readonly string[];
+  others: readonly unknown[];
+  unreadable: boolean;
+  productName: string;
+  logger?: Logger;
+}): void {
+  if (unreadable || others.length > 0) {
+    logger?.warn(
+      `${productName} MCP: keeping ${unreadable ? "the value of" : "the non-string items in"} ` +
+        `mcp.disabledMcpServers as written — rulesync cannot read ${unreadable ? "it as a list" : "them"}.`,
+    );
+  }
+  if (unreadable) {
+    return;
+  }
+  if (names.length + others.length > 0) {
+    mcpBlock.disabledMcpServers = [...names, ...others];
+  } else {
+    delete mcpBlock.disabledMcpServers;
+  }
 }
 
 /**
@@ -400,7 +455,10 @@ function disabledNamesOf(config: Record<string, unknown> | null): string[] {
 function stdioServerIdentifierParts(
   server: Record<string, unknown>,
 ): { full: string; bare?: string } | null {
-  if (server.url !== undefined || server.httpUrl !== undefined) {
+  // An empty `url` is no endpoint, and a transport rulesync does not know is
+  // not proof of a remote one: reading either as remote would switch a disabled
+  // stdio server back on.
+  if ([server.url, server.httpUrl].some((url) => url !== undefined && url !== "")) {
     return null;
   }
   const declared =
@@ -409,10 +467,7 @@ function stdioServerIdentifierParts(
       : typeof server.type === "string"
         ? server.type
         : undefined;
-  if (
-    declared !== undefined &&
-    lookupTransport(CANONICAL_TO_ROVODEV_TRANSPORT, declared) !== "stdio"
-  ) {
+  if (declared !== undefined && REMOTE_TRANSPORTS.has(declared)) {
     return null;
   }
   const { command, args } = server;
@@ -1266,7 +1321,14 @@ export class RovodevMcp extends ToolMcp {
     // round-trips the toggle into the canonical config. A malformed config.yml
     // throws here (fail-closed): importing past it would re-enable every
     // disabled server in the canonical config.
-    const disabledEntries = disabledNamesOf(rovodevConfig);
+    const { names: disabledEntries, others, unreadable } = readDisabledList(rovodevConfig);
+    if (unreadable || others.length > 0) {
+      logger?.warn(
+        `${layout.productName} MCP: mcp.disabledMcpServers in ${ROVODEV_CONFIG_FILE_NAME} ` +
+          `${unreadable ? "is not a list" : "has items that are not strings (quote each entry)"}, ` +
+          `so servers it was meant to disable may be imported as enabled.`,
+      );
+    }
     if (disabledEntries.length > 0 && isMcpServers(newJson.mcpServers)) {
       const servers = newJson.mcpServers as Record<string, unknown>;
       if (layout.disablesServersByName) {
@@ -1323,13 +1385,17 @@ export class RovodevMcp extends ToolMcp {
     // definition must NOT be written either, or it would simply run
     // (fail-closed: restore the old skip for exactly those entries).
     let existingConfig: Record<string, unknown> | null = null;
-    let canWriteDisableToggle = true;
+    let blockedReason: string | null = null;
     try {
       existingConfig = await readRovodevConfigYaml({ outputRoot, layout });
     } catch {
-      canWriteDisableToggle = false;
+      blockedReason = "config.yml cannot be parsed";
     }
-    const existingDisabledSet = new Set(disabledNamesOf(existingConfig));
+    const disabledList = readDisabledList(existingConfig);
+    if (disabledList.unreadable) {
+      blockedReason = "mcp.disabledMcpServers in config.yml is not a list";
+    }
+    const existingDisabledSet = new Set(disabledList.names);
 
     // Use getMcpServers() (not getJson()) so rulesync-only fields and
     // codex-only fields (`envVars`) are stripped before writing the
@@ -1355,10 +1421,10 @@ export class RovodevMcp extends ToolMcp {
               rovodevEnableInstructions: enableInstructions,
             }),
           };
-          if (record.disabled === true && !canWriteDisableToggle) {
+          if (record.disabled === true && blockedReason !== null) {
             logger?.warn(
-              `${layout.productName} MCP: skipping disabled server ${quoteValueForWarning(name)} because config.yml cannot be ` +
-                `parsed, so mcp.disabledMcpServers cannot be written to switch it off.`,
+              `${layout.productName} MCP: skipping disabled server ${quoteValueForWarning(name)} because ${blockedReason}, ` +
+                `so mcp.disabledMcpServers cannot be written to switch it off.`,
             );
             return null;
           }
@@ -1450,9 +1516,7 @@ export class RovodevMcp extends ToolMcp {
     }
 
     const existingMcp = isRecord(existingParsed.mcp) ? { ...existingParsed.mcp } : {};
-    const existingDisabled = isStringArray(existingMcp.disabledMcpServers)
-      ? existingMcp.disabledMcpServers
-      : [];
+    const { names: existingDisabled, others, unreadable } = readDisabledList(existingParsed);
 
     let mergedDisabled: string[];
     let liveNames: string[];
@@ -1517,11 +1581,14 @@ export class RovodevMcp extends ToolMcp {
       }));
     }
 
-    if (mergedDisabled.length > 0) {
-      existingMcp.disabledMcpServers = mergedDisabled;
-    } else {
-      delete existingMcp.disabledMcpServers;
-    }
+    writeDisabledList({
+      mcpBlock: existingMcp,
+      names: mergedDisabled,
+      others,
+      unreadable,
+      productName: layout.productName,
+      logger,
+    });
 
     const wrotePointer = await applyMcpConfigPointer({
       existingMcp,
