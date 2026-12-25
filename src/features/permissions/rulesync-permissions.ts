@@ -235,6 +235,7 @@ export class RulesyncPermissions extends RulesyncFile {
     if (!skipsSharedBlock) {
       delete merged[ownOverrideKey];
     }
+    const warnings: string[] = [];
     let scopedImported: Record<string, unknown> = {};
     const importedJson = {
       ...imported,
@@ -256,7 +257,7 @@ export class RulesyncPermissions extends RulesyncFile {
               importedBlock: imported[ownOverrideKey],
               categoryScope,
               baseline: isRecord(baseline?.shared) ? baseline.shared : undefined,
-              context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, logger },
+              context: { toolTarget, blockKey: ownOverrideKey, skipsSharedBlock, warnings },
             });
         scopedImported = scoped;
         merged[key] = mergePermissionCategories({ existing: current, imported: shared });
@@ -298,8 +299,10 @@ export class RulesyncPermissions extends RulesyncFile {
       }
     }
     if (!skipsSharedBlock) {
+      // Fails the import for a block it cannot keep (an unknown sandbox key).
       keepUnreadBlockValues({ merged, existing, blockKey: ownOverrideKey, keptBlock });
     }
+    for (const warning of warnings) warnWithFallback(logger, warning);
     return keepLastMatchOrder({
       document: merged,
       existing,
@@ -844,7 +847,8 @@ type RouteContext = {
   toolTarget: ToolTarget;
   blockKey: string;
   skipsSharedBlock: boolean;
-  logger?: Logger;
+  /** Collects the warnings: they say what was imported, so they wait until the merge holds. */
+  warnings: string[];
 };
 
 /**
@@ -1298,8 +1302,7 @@ function warnLoosenedSharedCategory({
   loosened: readonly string[];
   context: RouteContext;
 }): void {
-  warnWithFallback(
-    context.logger,
+  context.warnings.push(
     `Importing ${context.toolTarget} loosened the shared "permission.${category}" rules every tool is generated from (${loosened.join(", ")}). If the looser rules are meant for ${context.toolTarget} alone, move them to "${context.blockKey}.permission.${overrideKey}" and restore the shared rules.`,
   );
 }
@@ -1323,8 +1326,7 @@ function warnKeptSharedCategory({
   const destination = context.skipsSharedBlock
     ? `was not imported: the "${context.blockKey}" block is shared with the ${context.blockKey} target, which reads its own settings file`
     : `went to "${target}" instead, where it stays: while it is there, ${context.toolTarget} keeps this copy, which can be lossy where ${context.toolTarget} merges categories, and changes to the shared "permission.${category}" no longer reach ${context.toolTarget}`;
-  warnWithFallback(
-    context.logger,
+  context.warnings.push(
     `Importing ${context.toolTarget} kept the shared "permission.${category}" rules: the imported ones are looser (${loosened.join(", ")}), and the "${context.blockKey}" block shapes what rulesync generates for ${context.toolTarget}, so they may be its own rules read back under this name. The imported value ${destination}. Move the rules to "permission.${category}" by hand if every tool should get them, or delete "${target}" if ${context.toolTarget} should follow the shared rules.`,
   );
 }

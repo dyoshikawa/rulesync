@@ -5235,6 +5235,17 @@ default_permissions = "rulesync"
         expect(global.warnings.filter(isInherited)).toHaveLength(0);
         const based = await generate({ source: { permission: source.permission } });
         expect(based.warnings.filter(isInherited)).toHaveLength(0);
+        // The read-only base reads everything, so only the write grant matters.
+        const readOnly = await generate({
+          source: {
+            permission: source.permission,
+            codexcli: { base_permission_profile: ":read-only" },
+          },
+        });
+        expect(readOnly.warnings.filter(isInherited)).toEqual([
+          expect.stringContaining('grants ":workspace_roots"."." = "write", '),
+        ]);
+        expect(readOnly.warnings.filter(isInherited)[0]).toContain('is ":read-only"');
       });
 
       it.each([
@@ -5355,7 +5366,7 @@ default_permissions = "rulesync"
         expect(preserved?.includes('set "codexcli.network_enabled" to false')).toBe(saysHow);
       });
 
-      it.each([":workspace", ":read-only", ":danger-full-access"])(
+      it.each([":workspace", ":read-only", ":danger-full-access", "mine"])(
         "does not open the network with the switch of a profile that %s left unused",
         async (builtin) => {
           const existing = `default_permissions = "${builtin}"\n[permissions.rulesync]\nextends = ":workspace"\n[permissions.rulesync.network]\nenabled = true\nmode = "limited"\n`;
@@ -5373,6 +5384,15 @@ default_permissions = "rulesync"
           expect(opened.warnings.join()).not.toContain("Not preserving");
         },
       );
+
+      it("keeps the network switch when the selected profile extends the managed one", async () => {
+        const { profile } = await generate({
+          source: { permission: {} },
+          existing: `default_permissions = "mine"\n[permissions.mine]\nextends = "rulesync"\n[permissions.rulesync.network]\nenabled = true\n`,
+        });
+
+        expect(profile.network).toEqual({ enabled: true });
+      });
 
       it("round-trips beside deny-only domains", async () => {
         const source: Source = {

@@ -314,7 +314,7 @@ export class CodexcliPermissions extends ToolPermissions {
     const existingProfile = withoutInactiveNetworkSwitch({
       existingProfile: parsedExistingProfile,
       newProfile,
-      defaultPermissions: existing.default_permissions,
+      existing,
       logger,
     });
     warnAboutPreservedProfileState({
@@ -1293,24 +1293,25 @@ function warnAboutPreservedProfileState({
 }
 
 // The existing profile without an `enabled = true` that is not in force: when
-// `default_permissions` selects a built-in, the profile left beside it opens
+// `default_permissions` selects another profile, the one left beside it opens
 // nothing, but this generate selects it again, and preserving the switch would
 // open the network then.
 function withoutInactiveNetworkSwitch({
   existingProfile,
   newProfile,
-  defaultPermissions,
+  existing,
   logger,
 }: {
   existingProfile: CodexPermissionProfile | undefined;
   newProfile: CodexPermissionProfile;
-  defaultPermissions: unknown;
+  existing: UnknownTable;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): CodexPermissionProfile | undefined {
+  const defaultPermissions = existing.default_permissions;
   if (
     existingProfile?.network?.enabled !== true ||
     typeof defaultPermissions !== "string" ||
-    !CODEX_SELECTABLE_BASELINES.has(defaultPermissions)
+    isManagedProfileInForce({ existing, selected: defaultPermissions })
   ) {
     return existingProfile;
   }
@@ -1321,6 +1322,26 @@ function withoutInactiveNetworkSwitch({
   }
   const { enabled: _enabled, ...network } = existingProfile.network;
   return { ...existingProfile, network };
+}
+
+// Whether the selected profile is the managed one, or reaches it through its
+// `extends` chain.
+function isManagedProfileInForce({
+  existing,
+  selected,
+}: {
+  existing: UnknownTable;
+  selected: string;
+}): boolean {
+  const profiles = toMutableTable(existing.permissions);
+  const seen = new Set<string>();
+  let name: unknown = selected;
+  while (typeof name === "string" && !seen.has(name)) {
+    if (name === RULESYNC_PROFILE_NAME) return true;
+    seen.add(name);
+    name = toMutableTable(profiles[name]).extends;
+  }
+  return false;
 }
 
 // An allow domain in a profile's network table is the signature of
@@ -1408,11 +1429,13 @@ const INHERITED_GRANT_WARNING_LIMIT = 10;
 function listInheritedFilesystemGrants({
   user,
   project,
+  accesses,
 }: {
   user: CodexFilesystem;
   project: CodexFilesystem;
+  accesses: readonly unknown[];
 }): string[] {
-  const isGrant = (access: unknown) => access === "read" || access === "write";
+  const isGrant = (access: unknown) => accesses.includes(access);
   return Object.entries(user).flatMap(([path, value]) => {
     const own = project[path];
     if (!isCodexFilesystemRuleTable(value)) {
@@ -1433,7 +1456,9 @@ function listInheritedFilesystemGrants({
 // config cannot unset an inherited key: a user-level "rulesync" profile gives
 // its `extends` (which a `--global` generate writes by default) and its
 // filesystem grants back to a project profile meant to hold only what the
-// project lists.
+// project lists. Beside `:read-only`, which reads everything anyway, only the
+// write grants count. A `:workspace` project layers on the user's own grants as
+// usual and is not warned about.
 // https://learn.chatgpt.com/docs/permissions
 async function warnAboutGrantsFromUserConfig({
   profile,
@@ -1442,12 +1467,14 @@ async function warnAboutGrantsFromUserConfig({
   profile: CodexPermissionProfile;
   logger?: Logger;
 }): Promise<void> {
-  if (profile.extends !== undefined) return;
+  const isReadOnly = profile.extends === CODEX_READ_ONLY_BASELINE;
+  if (profile.extends !== undefined && !isReadOnly) return;
   const userPermissions = toMutableTable((await readCodexUserConfig()).permissions);
   const { profile: userProfile } = toCodexProfile(userPermissions[RULESYNC_PROFILE_NAME]);
   const grants = listInheritedFilesystemGrants({
     user: userProfile?.filesystem ?? {},
     project: profile.filesystem ?? {},
+    accesses: isReadOnly ? ["write"] : ["read", "write"],
   });
   if (grants.length > 0) {
     const listed = grants.slice(0, INHERITED_GRANT_WARNING_LIMIT).join(", ");
@@ -1456,10 +1483,11 @@ async function warnAboutGrantsFromUserConfig({
         ? ` and ${grants.length - INHERITED_GRANT_WARNING_LIMIT} more`
         : "";
     logger?.warn(
-      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.`,
+      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${profile.extends ?? CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.`,
     );
   }
-  if (userProfile?.extends === undefined) return;
+  // The project's own `extends` replaces the user-level one.
+  if (isReadOnly || userProfile?.extends === undefined) return;
   logger?.warn(
     `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml extends ${quoteValueForWarning(userProfile.extends)}, and Codex merges it with the project's profile of the same name, so the project profile still gets that base although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove "extends" from the user-level profile, or generate it with the same setting.`,
   );

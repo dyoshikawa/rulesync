@@ -141,7 +141,15 @@ export class AmpRule extends ToolRule {
     // never enforces. Amp implicitly prefixes each glob with `**/` unless it
     // starts with `./` or `../`, so canonical globs pass through verbatim.
     // https://ampcode.com/news/globs-in-AGENTS.md
-    if (!params.root && params.globs !== undefined && params.globs.length > 0) {
+    // A body that opens with such a gate already (a hand-written one an import
+    // through another target kept as content) keeps it: a second block above it
+    // would replace the author's condition.
+    const hasGate = (): boolean =>
+      (parseAmpGlobsGate({
+        fileContent: rulesyncRule.getBody(),
+        filePath: rulesyncRule.getFilePath(),
+      }).globs?.length ?? 0) > 0;
+    if (!params.root && params.globs !== undefined && params.globs.length > 0 && !hasGate()) {
       params.fileContent = stringifyFrontmatter(params.fileContent, { globs: params.globs });
     }
     return new AmpRule(params);

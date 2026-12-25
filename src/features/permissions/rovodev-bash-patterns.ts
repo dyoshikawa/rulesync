@@ -79,6 +79,11 @@ function looksLikeRegex(pattern: string): boolean {
   return canBeRegex(pattern) && /^\^|\$$|\.[*+]|[\\|()[\]]/.test(pattern);
 }
 
+/** Whether a pattern has no glob and no regular expression syntax: both readings are the same. */
+function hasNoSyntax(pattern: string): boolean {
+  return !/[\\^$.|?*+()[\]{}]/.test(pattern);
+}
+
 /** Every `command` one canonical rule needs, without the restatement below. */
 function toCommands({
   pattern,
@@ -87,8 +92,7 @@ function toCommands({
   pattern: string;
   permission: PermissionAction;
 }): string[] {
-  // No glob and no regular expression syntax: both readings are the same.
-  if (!/[\\^$.|?*+()[\]{}]/.test(pattern)) {
+  if (hasNoSyntax(pattern)) {
     return [pattern];
   }
   const converted = globToCommandRegex({ glob: pattern, permission });
@@ -195,8 +199,9 @@ export function fromRovodevBashCommand({ command, permission }: RovodevBashComma
   }
   const written = toCommands({ pattern: glob, permission });
   // A pattern without any syntax is written without the anchors, which Rovo
-  // Dev's whole-command match implies.
-  const isPlain = written.length === 1 && written[0] === glob && command === `^${glob}$`;
+  // Dev's whole-command match implies. One with syntax can change its meaning
+  // without them: `^|b $` is no `|b `.
+  const isPlain = hasNoSyntax(glob) && command === `^${glob}$`;
   const isWritten = permission === "allow" ? written[0] === command : written.includes(command);
   return isPlain || isWritten ? glob : command;
 }

@@ -15,6 +15,7 @@ import { readFileContent } from "../../utils/file.js";
 import {
   generateOpencodeStylePluginCode,
   warnIgnoredFailClosed,
+  warnUnquotedWindowsPaths,
 } from "./opencode-style-generator.js";
 import { generateOpencodeV2PluginCode } from "./opencode-v2-plugin-generator.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -63,13 +64,15 @@ export class OpencodeHooks extends ToolHooks {
     logger,
   }: ToolHooksFromRulesyncHooksParams & { global?: boolean }): OpencodeHooks {
     const config = rulesyncHooks.getJson();
-    warnIgnoredFailClosed({
+    const warningParams = {
       config,
       supportedEvents:
         this.layout.configVersion === "v2" ? OPENCODE_V2_HOOK_EVENTS : OPENCODE_HOOK_EVENTS,
       toolConfigKey: this.layout.toolTarget,
       logger,
-    });
+    };
+    warnIgnoredFailClosed(warningParams);
+    warnUnquotedWindowsPaths(warningParams);
     // OpenCode 2.x only runs `{ id, setup }` plugins, while OpenCode 1.x and
     // its forks keep the V1 `RulesyncHooksPlugin` module.
     const fileContent =
