@@ -1410,7 +1410,8 @@ describe("DirFeatureProcessor", () => {
         expect(readFileContentOrNull).not.toHaveBeenCalledWith(join(linkedDir, "SKILL.md"));
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedDir)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1445,7 +1446,8 @@ describe("DirFeatureProcessor", () => {
         );
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedDir)}: it resolves to ` +
-            `${JSON.stringify(root)} itself through a symbolic link`,
+            `${JSON.stringify(root)} itself through a symbolic link` +
+            "; replace the link, or point it at a directory of its own",
         );
       },
     );
@@ -1479,7 +1481,8 @@ describe("DirFeatureProcessor", () => {
         expect(readFileContentOrNull).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(join(dirPath, "SKILL.md"))}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1520,7 +1523,8 @@ describe("DirFeatureProcessor", () => {
         expect(writeFileBuffer).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(join(dirPath, "scripts", "run.sh"))}: it resolves ` +
-            `outside ${JSON.stringify(root)} through a symbolic link`,
+            `outside ${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );

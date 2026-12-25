@@ -955,8 +955,8 @@ export function mergeByIdentity<T>({
 }
 
 /**
- * Why a write to `targetPath` has to be refused, or `null` when it may go
- * ahead: a link on the way there leads out of `rootPath`, or into
+ * Why a write to `targetPath` has to be refused, and what to do about it, or
+ * `null` when it may go ahead: a link on the way there leads out of `rootPath`, or into
  * version-control metadata that the path as spelled does not name.
  *
  * A checked-out repository can carry a symbolic link at an output path
@@ -972,10 +972,13 @@ export async function writeRefusalReason({
 }): Promise<string | null> {
   const relativeLanding = await relativeWriteLanding({ rootPath, targetPath });
   if (relativeLanding === null || pathEscapesRoot(relativeLanding)) {
-    return `it resolves outside ${quoteForLog(rootPath)} through a symbolic link`;
+    return (
+      `it resolves outside ${quoteForLog(rootPath)} through a symbolic link` +
+      "; replace the link, or point it inside that directory"
+    );
   }
   if (landingEntersVcsMetadata({ rootPath, targetPath, relativeLanding })) {
-    return "it resolves into version-control metadata through a symbolic link";
+    return "it resolves into version-control metadata through a symbolic link; replace the link";
   }
   return null;
 }
@@ -1176,7 +1179,8 @@ export async function refusesDirWriteOntoRoot({
   }
   logger.warn(
     `Refusing to write ${quoteForLog(dirPath)}: it resolves to ` +
-      `${quoteForLog(rootPath)} itself through a symbolic link`,
+      `${quoteForLog(rootPath)} itself through a symbolic link` +
+      "; replace the link, or point it at a directory of its own",
   );
   return true;
 }

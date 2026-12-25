@@ -120,11 +120,10 @@ describe("E2E: generate --strict", () => {
           expect(result.code).toBe(1);
           expect(result.stderr).toMatch(/Refusing to write ".*CLAUDE\.md": it resolves outside/);
           expect(result.stdout).not.toContain("up to date");
-          if (extraArgs.length === 0) {
-            expect(result.stderr).toContain(
-              "Refused to write 1 file(s), which stay out of date: CLAUDE.md",
-            );
-          }
+          expect(result.stderr).toContain(
+            "Refused to write 1 file(s), which stay out of date: CLAUDE.md",
+          );
+          expect(result.stderr).not.toContain("Run 'rulesync generate'");
         }
         expect(await fileExists(join(outside, "CLAUDE.md"))).toBe(false);
       } finally {

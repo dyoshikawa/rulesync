@@ -615,7 +615,8 @@ describe("FeatureProcessor", () => {
           expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Would rewrite"));
           expect(logger.warn).toHaveBeenCalledWith(
             `Refusing to write ${JSON.stringify(linkPath)}: it resolves outside ` +
-              `${JSON.stringify(root)} through a symbolic link`,
+              `${JSON.stringify(root)} through a symbolic link` +
+              "; replace the link, or point it inside that directory",
           );
         },
       );
@@ -891,7 +892,8 @@ describe("FeatureProcessor", () => {
         expect(readFileContentOrNull).not.toHaveBeenCalledWith(linkedPath);
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1133,7 +1135,8 @@ describe("FeatureProcessor", () => {
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves into ` +
-            `version-control metadata through a symbolic link`,
+            `version-control metadata through a symbolic link` +
+            "; replace the link",
         );
       },
     );
@@ -1188,7 +1191,8 @@ describe("FeatureProcessor", () => {
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
