@@ -60,6 +60,40 @@ describe("CodebuffHooks", () => {
     expect(parsed.hooks.PreToolUse[0].matcher).toBe("Edit|Write");
   });
 
+  it("should rewrite a matcher Freebuff cannot read: a tab or no-break space", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          { command: "tab.sh", matcher: "Read\t|\tWrite" },
+          { command: "nbsp.sh", matcher: "Edit,\u00a0Write" },
+        ],
+      },
+    });
+
+    expect(parsed.hooks.PreToolUse.map((group: { matcher: string }) => group.matcher)).toEqual([
+      "Read|Write",
+      "Edit|Write",
+    ]);
+  });
+
+  it("should leave a matcher Freebuff already reads as written", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          { command: "spaced.sh", matcher: "Edit | Write" },
+          { command: "trailing.sh", matcher: "Edit|" },
+        ],
+      },
+    });
+
+    expect(parsed.hooks.PreToolUse.map((group: { matcher: string }) => group.matcher)).toEqual([
+      "Edit | Write",
+      "Edit|",
+    ]);
+  });
+
   it("writes ~/.agents/hooks.json and never deletes it", async () => {
     expect(CodebuffHooks.getSettablePaths({ global: true })).toEqual({
       relativeDirPath: ".agents",

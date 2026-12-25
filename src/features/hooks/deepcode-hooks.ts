@@ -82,7 +82,7 @@ const DEEPCODE_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
 
 /** DeepCode's exact-matcher form: alternatives compared by equality. */
 function isExactMatcher(matcher: string): boolean {
-  return /^[A-Za-z0-9_|]+$/.test(matcher);
+  return /^[A-Za-z0-9_|-]+$/.test(matcher);
 }
 
 function uniqueAlternation(names: string[]): string {
@@ -124,7 +124,7 @@ function canonicalToDeepcodeMatcher({
   eventName: string;
   warn: (message: string) => void;
 }): string {
-  if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return matcher;
+  if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return normalizeExactNamesMatcher(matcher);
   const translated = rewriteMatcherNames({
     matcher: normalizeExactNamesMatcher(matcher),
     names: CANONICAL_TO_DEEPCODE_TOOL_NAMES,
