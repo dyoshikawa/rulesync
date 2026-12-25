@@ -111,10 +111,19 @@ describe("joinUnmatchableNameList", () => {
   });
 
   it.each([
-    ["Edit, Write|mcp__srv", "(?:Edit|Write|mcp__srv)"],
-    ["Edit |Write", "(?:Edit|Write)"],
+    ["Edit, Write|mcp__srv", "(?:Edit|Write)|mcp__srv"],
+    ["Edit |Write", "(?:Edit)|Write"],
+    ["mcp__a|Edit, Write|mcp__b|Read, Grep", "mcp__a|(?:Edit|Write)|mcp__b|(?:Read|Grep)"],
+    ["Edit|,", "(?:Edit)"],
+    ["Edit, Write|,|mcp__srv", "(?:Edit|Write)|mcp__srv"],
   ])("should keep %j a regex, since a part of it matched as one", (matcher, expected) => {
     expect(join(matcher)).toBe(expected);
+  });
+
+  it("should match what each part of a mixed list names, and nothing else", () => {
+    const regex = new RegExp(`^(?:${join("Edit, Write|mcp__srv__x")})$`);
+    expect(["Edit", "Write", "mcp__srv__x"].every((name) => regex.test(name))).toBe(true);
+    expect(["", "Read", "Edit, Write", "mcp__srv"].some((name) => regex.test(name))).toBe(false);
   });
 
   it.each([
