@@ -26,6 +26,7 @@ import {
 } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { formatParseErrorSafely } from "../../utils/parse-error.js";
+import { recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
@@ -321,6 +322,7 @@ export class RovodevCommand extends ToolCommand {
     await warnIfWriteFollowsLink(write);
     if (dryRun) {
       logger.info(`[DRY RUN] Would write: ${targetPath}`);
+      recordPreviewWrite({ filePath: targetPath, content: newContent });
     } else {
       await writeFileContent(targetPath, newContent);
     }

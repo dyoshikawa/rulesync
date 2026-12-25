@@ -8,6 +8,7 @@ import { createOrphanSweepPlan } from "../../lib/orphan-sweep.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import { getPreviewChanges, withPreviewWriteOverlay } from "../../utils/preview-write-overlay.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { CommandsProcessor } from "./commands-processor.js";
 import { RovodevCommand } from "./rovodev-command.js";
@@ -88,6 +89,28 @@ describe("RovodevCommand", () => {
         expect(await sweep({ toolTarget, global, dryRun: true })).toEqual([]);
       },
     );
+
+    it("records the pruned manifest of a dry run as the real run writes it", async () => {
+      const path = join(testDir, ".rovodev", "prompts.yml");
+      await writeFileContent(
+        path,
+        dump({
+          prompts: [
+            { name: "review", content_file: "prompts/review.md" },
+            { name: "inline", content: "custom" },
+          ],
+        }),
+      );
+      await writeFileContent(join(testDir, ".rovodev", "prompts", "review.md"), "body");
+
+      const previewed = await withPreviewWriteOverlay(async () => {
+        await sweep({ toolTarget: "rovodev", global: false, dryRun: true });
+        return getPreviewChanges().get(path);
+      });
+      await sweep({ toolTarget: "rovodev", global: false });
+
+      expect(previewed).toBe(await readFileContent(path));
+    });
 
     it("prunes an absolute content_file entry and keeps the other absolute entries", async () => {
       const promptsDir = join(testDir, ".rovodev", "prompts");
