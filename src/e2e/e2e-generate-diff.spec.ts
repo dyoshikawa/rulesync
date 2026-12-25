@@ -343,6 +343,8 @@ describe("E2E: generate --diff with a home directory", () => {
   it.each([
     { target: "goose", removed: /^-slash_commands:$/m },
     { target: "hermesagent", removed: /^- +- rulesync-commands$/m },
+    { target: "rovodev", removed: /^- +content_file: prompts\/hello\.md$/m },
+    { target: "rovo", removed: /^- +content_file: prompts\/hello\.md$/m },
   ])("should show the $target config a sweep rewrites", async ({ target, removed }) => {
     const commandPath = join(getProjectDir(), RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "hello.md");
     await writeFileContent(commandPath, '---\ndescription: "Hi"\n---\n\nSay hello.\n');
