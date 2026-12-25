@@ -376,7 +376,10 @@ describe("QwencodeMcp", () => {
       expect(exported.mcpServers.server.disabledTools).toEqual(["write"]);
       expect(exported.mcpServers.server.includeTools).toBeUndefined();
       expect(exported.mcpServers.server.excludeTools).toBeUndefined();
-      expect(exported.mcpServers.remote.httpUrl).toBe("https://example.com/mcp");
+      expect(exported.mcpServers.remote).toEqual({
+        type: "http",
+        url: "https://example.com/mcp",
+      });
       expect(rulesyncMcp.getRelativeDirPath()).toBe(RULESYNC_RELATIVE_DIR_PATH);
     });
 
@@ -479,5 +482,208 @@ describe("QwencodeMcp retraction (issue #2562)", () => {
     });
 
     expect(JSON.parse(mcp.getFileContent())).toEqual({ other: 1 });
+  });
+});
+
+describe("QwencodeMcp remote transports (issue #4508)", () => {
+  const url = "https://example.com/mcp";
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const generate = async (mcpServers: Record<string, unknown>) => {
+    const logger = createMockLogger();
+    const mcp = await QwencodeMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      }),
+      logger,
+    });
+    return { servers: mcp.getJson().mcpServers, content: mcp.getFileContent(), logger };
+  };
+
+  const importServers = (mcpServers: Record<string, unknown>) =>
+    JSON.parse(
+      new QwencodeMcp({
+        relativeDirPath: ".qwen",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      })
+        .toRulesyncMcp()
+        .getFileContent(),
+    ).mcpServers;
+
+  it.each([
+    [{ type: "http", url }, { httpUrl: url }],
+    [{ type: "streamable-http", url }, { httpUrl: url }],
+    [{ transport: "http", url }, { httpUrl: url }],
+    [{ type: "http", httpUrl: url }, { httpUrl: url }],
+    [{ httpUrl: url }, { httpUrl: url }],
+    [{ url: "https://example.com/sse", httpUrl: url }, { httpUrl: url }],
+    [{ type: "sse", url }, { url }],
+    [{ transport: "sse", url }, { url }],
+    [{ type: "sse", httpUrl: url }, { url }],
+    [
+      { type: "stdio", command: "node", args: ["s.js"] },
+      { type: "stdio", command: "node", args: ["s.js"] },
+    ],
+  ])("writes %j as %j without a warning", async (source, expected) => {
+    const { servers, logger } = await generate({ server: source });
+
+    expect(servers).toEqual({ server: expected });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the other fields of an HTTP server and maps its tool filters", async () => {
+    const { servers } = await generate({
+      tracker: {
+        type: "http",
+        url,
+        headers: { Authorization: "Bearer ${TOKEN}" },
+        versionNegotiation: "auto",
+        timeout: 5000,
+        enabledTools: ["read"],
+        disabledTools: ["write"],
+      },
+    });
+
+    expect(servers).toEqual({
+      tracker: {
+        httpUrl: url,
+        headers: { Authorization: "Bearer ${TOKEN}" },
+        versionNegotiation: "auto",
+        timeout: 5000,
+        includeTools: ["read"],
+        excludeTools: ["write"],
+      },
+    });
+  });
+
+  it("keeps a url without a type as SSE and warns without echoing the url", async () => {
+    const { servers, logger } = await generate({ bare: { url } });
+
+    expect(servers).toEqual({ bare: { url } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const warning = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
+    expect(warning).toContain('"bare" has a "url" but no "type"');
+    expect(warning).not.toContain(url);
+  });
+
+  it.each([
+    [{ type: "ws", url: "wss://example.com/mcp" }, "WebSocket"],
+    [{ url: "wss://example.com/mcp" }, "WebSocket"],
+    [{ type: "http", url: "wss://example.com/mcp" }, "WebSocket"],
+    [{ type: "sse", url: "ws://example.com/mcp" }, "WebSocket"],
+    [{ type: "http" }, "without a url"],
+    [{ type: "http", url, disabled: true }, "disabled: true"],
+    [{ type: "sse", url, disabled: true }, "disabled: true"],
+    [{ url, disabled: true }, "disabled: true"],
+    [{ type: "stdio", command: "node", disabled: true }, "disabled: true"],
+  ])("skips %j with a warning", async (source, reason) => {
+    const { servers, logger } = await generate({ broken: source, ok: { command: "node" } });
+
+    expect(servers).toEqual({ ok: { command: "node" } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+  });
+
+  it("removes a server from settings.json once it is disabled, leaving mcp.excluded alone", async () => {
+    await writeFileContent(
+      join(testDir, ".qwen", "settings.json"),
+      JSON.stringify({ mcpServers: { tracker: { httpUrl: url } }, mcp: { excluded: ["mine"] } }),
+    );
+
+    const { content } = await generate({ tracker: { type: "http", url, disabled: true } });
+
+    expect(JSON.parse(content)).toEqual({ mcp: { excluded: ["mine"] } });
+  });
+
+  it("writes a server with disabled: false", async () => {
+    const { servers } = await generate({ tracker: { type: "http", url, disabled: false } });
+
+    expect(servers).toEqual({ tracker: { httpUrl: url, disabled: false } });
+  });
+
+  it("keeps a command server that states a remote type as stdio and warns", async () => {
+    const { servers, logger } = await generate({ local: { type: "http", command: "node" } });
+
+    expect(servers).toEqual({ local: { type: "http", command: "node" } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"local" states the "http" transport but has a "command"'),
+    );
+  });
+
+  it("replaces the old type/url form in an existing file and is stable afterwards", async () => {
+    const filePath = join(testDir, ".qwen", "settings.json");
+    await writeFileContent(
+      filePath,
+      JSON.stringify({ theme: "dark", mcpServers: { tracker: { type: "http", url } } }),
+    );
+
+    const first = await generate({ tracker: { type: "http", url } });
+    expect(JSON.parse(first.content)).toEqual({
+      theme: "dark",
+      mcpServers: { tracker: { httpUrl: url } },
+    });
+
+    await writeFileContent(filePath, first.content);
+    const second = await generate({ tracker: { type: "http", url } });
+    expect(second.content).toBe(first.content);
+  });
+
+  it("states the transport on import", () => {
+    expect(
+      importServers({
+        http: { httpUrl: url, headers: { a: "b" }, versionNegotiation: "auto" },
+        both: { httpUrl: url, url: "https://example.com/sse" },
+        sse: { url },
+        // Written by rulesync up to v55.0.0; the type tells what was meant.
+        legacy: { type: "http", url },
+        legacyTransport: { transport: "streamable-http", url },
+        stdio: { command: "node" },
+      }),
+    ).toEqual({
+      http: { type: "http", url, headers: { a: "b" }, versionNegotiation: "auto" },
+      both: { type: "http", url },
+      sse: { type: "sse", url },
+      legacy: { type: "http", url },
+      legacyTransport: { transport: "streamable-http", url },
+      stdio: { command: "node" },
+    });
+  });
+
+  it("imports remote .mcp.json servers with the transport Qwen Code uses for them", async () => {
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { http: { type: "http", url }, bare: { url } } }),
+    );
+
+    const mcp = await QwencodeMcp.fromFile({ outputRoot: testDir });
+
+    expect(JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
+      http: { type: "http", url },
+      bare: { type: "sse", url },
+    });
+  });
+
+  it("round-trips Qwen Code's own remote servers", async () => {
+    const native = { http: { httpUrl: url }, sse: { url } };
+
+    const { servers, logger } = await generate(importServers(native));
+
+    expect(servers).toEqual(native);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

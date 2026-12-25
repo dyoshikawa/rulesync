@@ -5248,6 +5248,35 @@ default_permissions = "rulesync"
         expect(readOnly.warnings.filter(isInherited)[0]).toContain('is ":read-only"');
       });
 
+      it.each([[":read-only"], ["none"]])(
+        "names git_write_rules when the inherited grant is the default .git one, under %s",
+        async (base) => {
+          const userDir = join(testDir, "home", ".codex");
+          await ensureDir(userDir);
+          const writeUserConfig = (lines: string[]) =>
+            writeFileContent(join(userDir, "config.toml"), lines.join("\n"));
+          const source: Source = {
+            permission: { read: { "src/**": "allow" } },
+            codexcli: { base_permission_profile: base },
+          };
+          const grantWarnings = async () =>
+            (await generate({ source })).warnings.filter((line) =>
+              line.includes("~/.codex/config.toml grants"),
+            );
+
+          const roots = '[permissions.rulesync.filesystem.":workspace_roots"]';
+          await writeUserConfig([roots, '".git/**" = "write"']);
+          expect(await grantWarnings()).toEqual([
+            expect.stringMatching(/set "codexcli\.git_write_rules" to false/),
+          ]);
+
+          await writeUserConfig([roots, '"infra/**" = "write"']);
+          const other = await grantWarnings();
+          expect(other).toHaveLength(1);
+          expect(other[0]).not.toContain("git_write_rules");
+        },
+      );
+
       it.each([
         ["a read allow", { read: { ".": "allow" } }],
         ["a write allow", { write: { ".": "allow" } }],

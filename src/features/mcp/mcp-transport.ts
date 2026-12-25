@@ -25,7 +25,12 @@ export function declaresNoTransport(serverConfig: McpServerConfig): boolean {
 // adapter using this module speaks WebSocket; classifying it as local would
 // have such a server skipped for "no command", which is not why it cannot be
 // written.
-const REMOTE_TRANSPORTS = new Set(["sse", "http", "streamable-http", "ws"]);
+export const REMOTE_TRANSPORTS: ReadonlySet<unknown> = new Set([
+  "sse",
+  "http",
+  "streamable-http",
+  "ws",
+]);
 
 /**
  * Whether the server speaks over the network rather than over a spawned
