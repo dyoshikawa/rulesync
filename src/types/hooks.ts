@@ -259,9 +259,14 @@ export const HookDefinitionSchema = v.looseObject({
   // https://github.com/openai/codex/pull/66725
   includeWorkspaceRoots: v.optional(v.boolean()),
   // Claude Code command hooks: `asyncRewake` runs the hook in the background
-  // and wakes Claude on exit code 2 (it implies `async`).
+  // and wakes Claude on exit code 2 (it implies `async`). Hermes Agent reads it
+  // as `async_rewake` (v1.0.8+), on some events only.
   // https://code.claude.com/docs/en/hooks
   asyncRewake: v.optional(v.boolean()),
+  // Hermes Agent hooks paired with `asyncRewake`: how many times in a row the
+  // hook may wake the session (upstream default 20, 0 for no limit).
+  // https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
+  maxConsecutiveWakes: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
   // Qoder command hooks paired with `asyncRewake`: `rewakeMessage` overrides
   // the prefix of the system message injected when the hook exits with code 2,
   // and `rewakeSummary` overrides the one-line summary shown to the user and
@@ -1296,7 +1301,7 @@ export const CONTINUE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
  * observers, `gateway_platform_event` and `transform_api_error_classification`.
  * Shell hooks are gated on the same set.
  *
- * Verified against the tag `v1.0.7`: `VALID_HOOKS` holds 52 entries, grown
+ * Verified against the tag `v1.1.1`: `VALID_HOOKS` holds 54 entries, grown
  * from 23 at `v2026.8.3` (v0.20.0) and 37 at `v2026.8.16` (v0.20.2) — v0.21
  * added `agent_loop_stopped` and `on_room_member_activity`, v0.21.5 added
  * `pre_auxiliary_call` and `post_auxiliary_call`, v0.21.6 added
@@ -1304,12 +1309,13 @@ export const CONTINUE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
  * `on_human_input_resolved`, v0.22.3 added `on_session_delete` and
  * `post_compaction`, v0.23.1 added `on_session_open` and
  * `post_curator_run`, v0.23.4 added `on_session_prompt` and
- * `on_session_prompt_settled`, v1.0.0 added `on_tool_start`, and v1.0.5
- * added `pre_background_review` (v0.23.5 through v1.0.7 added nothing else).
- * This list holds 50 of them — see
- * {@link HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS} for the two exclusions.
+ * `on_session_prompt_settled`, v1.0.0 added `on_tool_start`, v1.0.5 added
+ * `pre_background_review`, and v1.1.0 added `on_steer_drained` and
+ * `llm_http_response` (v0.23.5 through v1.1.1 added nothing else).
+ * This list holds 51 of them — see
+ * {@link HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS} for the three exclusions.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/hermes_cli/plugins.py
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/hermes_cli/plugins.py
  */
 export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
   "pre_tool_call",
@@ -1324,6 +1330,7 @@ export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
   "on_stream_delta",
   "on_stream_end",
   "on_interim_message",
+  "on_steer_drained",
   "pre_verify",
   "pre_api_request",
   "post_api_request",
@@ -1375,14 +1382,16 @@ export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
  * {@link HERMESAGENT_NATIVE_HOOK_EVENTS} and warned about with their own message.
  * v1.0.5 added `pre_background_review` to both sets at once: the docs mark it
  * "Python plugins only", since only a plugin callback can return its
- * `{"action": "skip_skills"}` directive.
+ * `{"action": "skip_skills"}` directive. v1.1.0 did the same with
+ * `llm_http_response`, an observer for in-process Python plugins.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/agent/shell_hooks.py — `_parse_hooks_block`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/agent/shell_hooks/spec.py — `_parse_hooks`
  */
 export const HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS = [
   "transform_api_error_classification",
   "pre_background_review",
+  "llm_http_response",
 ] as const;
 
 /**
@@ -1403,11 +1412,11 @@ export const CANONICAL_TO_HERMESAGENT_EVENT_NAMES: Record<string, string> = {
 /**
  * Hook events supported by Hermes Agent's native Shell Hooks system.
  *
- * Hermes validates hook events against a fixed `VALID_HOOKS` set — 52 entries as
- * of v1.0.7 (tag `v1.0.7`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
+ * Hermes validates hook events against a fixed `VALID_HOOKS` set — 54 entries as
+ * of v1.1.1 (tag `v1.1.1`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
  * full list. Only the events with a clean 1:1 canonical equivalent are mapped
  * here. All other native events round-trip through `hermesagent.hooks`.
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
  */
 export const HERMESAGENT_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
   CANONICAL_TO_HERMESAGENT_EVENT_NAMES,
