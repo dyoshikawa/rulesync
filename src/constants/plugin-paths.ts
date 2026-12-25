@@ -65,6 +65,11 @@ export const DEVIN_PLUGIN_AGENTS_DIR = "agents";
 export const DEVIN_PLUGIN_SKILLS_DIR = "skills";
 export const DEVIN_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
 export const DEVIN_PLUGIN_MCP_FILE_NAME = ".mcp.json";
+// Hook files Devin also loads, next to the root `hooks.json` rulesync writes:
+// `hooks/hooks.json`, and the ones the manifest's `hooks` field names.
+export const DEVIN_PLUGIN_MANIFEST_DIR = ".devin-plugin";
+export const DEVIN_PLUGIN_MANIFEST_FILE_NAME = "plugin.json";
+export const DEVIN_PLUGIN_EXTRA_HOOKS_FILE_PATH = "hooks/hooks.json";
 
 // Kimi Code plugin components live directly under the plugin root. Only
 // `agents/` is auto-discovered; `skills`, `commands` and `systemPromptPath` must

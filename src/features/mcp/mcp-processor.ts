@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { RULESYNC_MCP_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
 import type { FeatureOptions } from "../../types/features.js";
@@ -5,10 +7,12 @@ import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { mcpProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
 import { AiderdeskMcp } from "./aiderdesk-mcp.js";
 import { AmpMcp } from "./amp-mcp.js";
@@ -1474,6 +1478,43 @@ function warnStrippedMcpServerFields({
   }
 }
 
+const DEVIN_PLUGIN_TARGET = "devin-plugin";
+
+/**
+ * Warn when `devin-plugin` and another plugin target write different content
+ * to one `.mcp.json` in the same run, so only the later target's servers stay.
+ *
+ * Devin reads flat OAuth fields and `transport`, Claude Code style loaders the
+ * nested `oauth` object and `type`, so no single file serves both once a server
+ * uses OAuth or SSE. Each target needs an output root of its own then.
+ */
+function warnIfDevinPluginBundleConflicts({
+  toolTarget,
+  file,
+  logger,
+}: {
+  toolTarget: string;
+  file: ToolFile;
+  logger: Logger;
+}): void {
+  if (!toolTarget.endsWith("-plugin")) return;
+  const key = `plugin-mcp:${resolve(file.getFilePath())}`;
+  const content = file.getFileContent();
+  // Pairs of target and content, one per plugin target that wrote the path.
+  const written = getRunSharedEntries(key) ?? [];
+  for (let index = 0; index < written.length; index += 2) {
+    const other = written[index];
+    const involvesDevin = toolTarget === DEVIN_PLUGIN_TARGET || other === DEVIN_PLUGIN_TARGET;
+    if (!involvesDevin || other === toolTarget || written[index + 1] === content) continue;
+    logger.warn(
+      `The ${other} and ${toolTarget} targets both write ${quoteForLog(file.getRelativePathFromCwd())} with ` +
+        `different MCP servers, so only the servers of ${toolTarget} stay in it. ` +
+        `Give each target its own output root.`,
+    );
+  }
+  recordRunSharedEntries(key, [...written, toolTarget, content]);
+}
+
 export class McpProcessor extends FeatureProcessor {
   private readonly toolTarget: McpProcessorToolTarget;
   private readonly global: boolean;
@@ -1643,6 +1684,12 @@ export class McpProcessor extends FeatureProcessor {
       logger: this.logger,
       featureOptions: this.featureOptions,
       preserveUnowned: this.preserveUnownedMcpServers,
+    });
+
+    warnIfDevinPluginBundleConflicts({
+      toolTarget: this.toolTarget,
+      file: toolMcp,
+      logger: this.logger,
     });
 
     // The unfiltered source: an auxiliary file reads the target's own override
