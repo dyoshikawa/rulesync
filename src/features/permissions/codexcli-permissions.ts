@@ -941,6 +941,32 @@ function addCodexFilesystemRules({
       logger,
     });
   }
+  respellRootGrants(filesystem);
+}
+
+// Codex strips the trailing `/**` of a read or write rule and rejects the whole
+// config when no absolute path is left, so `/**` is written as `:root` and
+// `C:/**` as `C:/`. `:root` names the same path as `/`, but Codex on Linux runs
+// no command beside `"/" = "write"`: it tries to protect a `/.git` it cannot
+// create. Codex lets a write rule win over a read rule for the same path, so
+// all spellings of the root become one entry with the most restrictive access.
+//
+// A deny stays a glob, which wins over every allow. Import does not turn
+// `:root`, `/` or `C:/` into `/**`: that would hand a Codex-only path to every
+// other tool, and could replace a deny on the glob beside it.
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/config/permissions.rs
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/permissions.rs
+function respellRootGrants(filesystem: CodexFilesystem): void {
+  for (const [pattern, access] of Object.entries(filesystem)) {
+    if (access !== "read" && access !== "write") continue;
+    if (!/^(?:[A-Za-z]:)?\/\*\*$/.test(pattern)) continue;
+    const path = pattern.slice(0, -"**".length);
+    const key = path === "/" ? ":root" : path;
+    const others = [filesystem[path], filesystem[key]].filter(isCodexFilesystemAccess);
+    delete filesystem[pattern];
+    delete filesystem[path];
+    filesystem[key] = others.reduce((a, b) => moreRestrictiveCodexAccess({ a, b }), access);
+  }
 }
 
 // Fill in the default `.git` carve-out after the user's rules so a
