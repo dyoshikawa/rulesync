@@ -473,6 +473,7 @@ rulesync.local.jsonc
 **/.kiro/agents/
 **/.letta/agents/
 **/.kilo/agents/
+**/.kimchi/agents/
 **/.kimi-code/agents/
 **/.mimocode/agents/
 **/.gjc/agents/
@@ -506,6 +507,7 @@ rulesync.local.jsonc
 **/.factory/mcp.json
 **/.agents/plugins/rulesync/.mcp.json
 **/.gitlab/duo/mcp.json
+**/.kimchi/mcp.json
 **/.kimi-code/mcp.json
 **/.kiro/settings/mcp.json
 **/.junie/mcp/mcp.json
@@ -539,6 +541,7 @@ rulesync.local.jsonc
 **/.fx/hooks.json
 **/.clinerules/hooks/rulesync-hooks.json
 **/.agents/plugins/rulesync/hooks/hooks.json
+**/.kimchi/hooks.json
 **/.deepagents/hooks.json
 **/.kiro/agents/default.json
 **/.kiro/hooks/rulesync.json

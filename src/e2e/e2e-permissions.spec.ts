@@ -95,6 +95,7 @@ const permissionsGenerateTargets = [
   "zcode",
   "deepcode",
   "maki",
+  "kimchi",
 ] as const;
 
 // Permissions targets exercised by the global-scope generate `it`s below.
@@ -148,6 +149,7 @@ const permissionsGlobalTargets = [
   "kiro-ide",
   "deepcode",
   "maki",
+  "kimchi",
 ] as const;
 
 describe("E2E: permissions", () => {
@@ -2296,6 +2298,43 @@ web_search_request = true
       expect(await readFileContent(sourcePath)).toBe(settled);
     },
   );
+
+  it("should generate kimchi permissions into .kimchi/permissions.json and import them back", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, ".kimchi", "permissions.json");
+    const sourcePath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      permissionsPath,
+      JSON.stringify({ defaultMode: "default", allow: ["lsp_rename"] }),
+    );
+    await writeFileContent(
+      sourcePath,
+      JSON.stringify({
+        permission: {
+          bash: { "git *": "allow", "git push *": "ask", "npm test": "allow", "rm -rf *": "deny" },
+          read: { ".env": "deny" },
+        },
+      }),
+    );
+
+    await runGenerate({ target: "kimchi", features: "permissions" });
+
+    // No `ask` key: Kimchi rejects the whole file over one it does not know.
+    // `git *` is withheld, since it would auto-approve `git push`.
+    expect(JSON.parse(await readFileContent(permissionsPath))).toEqual({
+      defaultMode: "default",
+      allow: ["lsp_rename", "bash(npm test)"],
+      deny: ["bash(rm -rf *)", "read(.env)", "read(**/.env)", "read(*(.|/)**/.env)"],
+    });
+
+    await removeFile(sourcePath);
+    await runImport({ target: "kimchi", features: "permissions" });
+    expect(JSON.parse(await readFileContent(sourcePath)).permission).toEqual({
+      bash: { "npm test": "allow", "rm -rf *": "deny" },
+      read: { ".env": "deny" },
+    });
+  });
 
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
     const testDir = getTestDir();
@@ -6510,6 +6549,27 @@ describe("E2E: permissions (global mode)", () => {
       accessPreset: "ask",
       permissions: { bash: { "rm -rf *": "deny" } },
     });
+  });
+
+  it("should generate kimchi permissions in the user config directory with --global", async () => {
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(getProjectDir(), RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "sudo *": "deny" } } }),
+    );
+
+    await runGenerate({
+      target: "kimchi",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(
+      JSON.parse(
+        await readFileContent(join(homeDir, ".config", "kimchi", "harness", "permissions.json")),
+      ),
+    ).toEqual({ deny: ["bash(sudo *)"] });
   });
 
   it("should generate maki permissions in the user config directory with --global", async () => {

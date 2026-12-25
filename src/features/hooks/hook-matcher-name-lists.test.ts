@@ -58,6 +58,7 @@ const REGEX_TARGETS = [
   "grokbuild",
   "hermesagent",
   "junie",
+  "kimchi",
   "kimi-code",
   "kimi-code-plugin",
   "lettacode",

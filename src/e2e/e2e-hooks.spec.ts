@@ -81,6 +81,9 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // .fx/hooks.json in both scopes; dot-relative commands are anchored with
   // `$FX_PROJECT_DIR`, other commands are written verbatim.
   fx: { sessionStart: "SessionStart", stop: "Stop" },
+  // Kimchi reads Claude-style PascalCase events from the `hooks` key of
+  // .kimchi/hooks.json (project only); commands are written verbatim.
+  kimchi: { sessionStart: "SessionStart", stop: "Stop" },
   // Freehand reads its four snake_case events from the `hooks` key of the user
   // ~/.freehand/config.json (global only); commands are written verbatim.
   freehand: { sessionStart: "on_session_start", stop: "post_turn" },
@@ -243,6 +246,7 @@ const hooksGenerateTargets = [
   { target: "cortexcode", outputPath: join(".cortex", "settings.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "kimchi", outputPath: join(".kimchi", "hooks.json") },
   { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
@@ -1396,6 +1400,17 @@ describe("E2E: hooks (import)", () => {
           SessionStart: [
             { hooks: [{ type: "command", command: "echo session started", timeout: 30 }] },
           ],
+        },
+      },
+    },
+    {
+      // Kimchi reads Claude-style PascalCase events from the `hooks` key of
+      // .kimchi/hooks.json.
+      target: "kimchi",
+      sourcePath: join(".kimchi", "hooks.json"),
+      sourceContent: {
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: "echo session started" }] }],
         },
       },
     },

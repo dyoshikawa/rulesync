@@ -2448,6 +2448,7 @@ export const PermissionsConfigSchema = v.looseObject({
   zoocode: v.optional(CanonicalPermissionsOverrideSchema),
   deepcode: v.optional(CanonicalPermissionsOverrideSchema),
   maki: v.optional(CanonicalPermissionsOverrideSchema),
+  kimchi: v.optional(CanonicalPermissionsOverrideSchema),
   zcode: v.optional(ZcodePermissionsOverrideSchema),
 });
 export type PermissionsConfig = v.InferOutput<typeof PermissionsConfigSchema>;

@@ -185,6 +185,7 @@ export const RulesyncMcpFileSchema = v.looseObject({
   jcode: v.optional(toolScopedMcpSchema),
   junie: v.optional(toolScopedMcpSchema),
   kilo: v.optional(toolScopedMcpSchema),
+  kimchi: v.optional(toolScopedMcpSchema),
   "kimi-code": v.optional(kimiCodeScopedMcpSchema),
   kiro: v.optional(toolScopedMcpSchema),
   maki: v.optional(toolScopedMcpSchema),

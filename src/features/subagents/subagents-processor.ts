@@ -72,6 +72,7 @@ import { GrokbuildSubagent } from "./grokbuild-subagent.js";
 import { HermesagentSubagent } from "./hermesagent-subagent.js";
 import { JunieSubagent } from "./junie-subagent.js";
 import { KiloSubagent } from "./kilo-subagent.js";
+import { KimchiSubagent } from "./kimchi-subagent.js";
 import { KimiCodePluginSubagent } from "./kimi-code-plugin-subagent.js";
 import { KimiCodeSubagent } from "./kimi-code-subagent.js";
 import { KiroCliSubagent } from "./kiro-cli-subagent.js";
@@ -893,6 +894,21 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     "kilo",
     {
       class: KiloSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "kimchi",
+    {
+      // `<name>.md` directly in `.kimchi/agents/` (project) and
+      // `~/.config/kimchi/harness/agents/` (user).
+      // https://github.com/getkimchi/kimchi/blob/v1.70.1/docs/agents.md
+      class: KimchiSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,
