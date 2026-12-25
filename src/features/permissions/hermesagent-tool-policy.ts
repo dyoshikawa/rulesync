@@ -406,6 +406,47 @@ export function describeUnreadableToolPolicy(config: Record<string, unknown>): s
 }
 
 /**
+ * Bring the canonical rules in line with the rows they were written to, editing
+ * `permission` in place.
+ */
+function followEditedRows({
+  permission,
+  rows,
+  record,
+}: {
+  permission: Record<string, Record<string, PermissionAction>>;
+  rows: Record<string, unknown>;
+  record: ToolPolicyRecord;
+}): { canonicalActions: ToolPolicy; followedRows: ReadonlySet<string> } {
+  // The strictest canonical action behind each row, once the stale rules are out.
+  const canonicalActions: ToolPolicy = {};
+  // The changed rows such a rule now follows.
+  const followedRows = new Set<string>();
+  for (const { category, pattern, action, rules } of collectMappedRestrictions(permission)) {
+    const wasWritten =
+      record.isRecorded && rules.every((rule) => Object.hasOwn(record.written, rule));
+    if (!wasWritten || rules.every((rule) => isUnchangedRow({ rows, record, rule }))) {
+      addStrictest({ policy: canonicalActions, rules, action });
+      continue;
+    }
+    const [edited, ...others] = uniq(
+      rules.map((rule) => parseVerb(lookupOwn({ record: rows, key: rule }))),
+    );
+    const patterns = permission[category];
+    if (patterns === undefined) continue;
+    if (edited === undefined || edited === "allow" || others.length > 0) {
+      delete patterns[pattern];
+      continue;
+    }
+    // Kept under its own category: the row spells the name Hermes registers,
+    // which other targets may not know the tool by.
+    patterns[pattern] = edited;
+    for (const rule of rules) followedRows.add(rule);
+  }
+  return { canonicalActions, followedRows };
+}
+
+/**
  * Read `approvals.tools` back. The rows are authoritative for the canonical
  * rules they were written from: a rule whose row was changed to another
  * restriction follows it, and one whose row was removed or loosened to `allow`
@@ -431,31 +472,7 @@ export function importToolPolicy({
   const isUnchanged = (rule: string) => isUnchangedRow({ rows, record, rule });
   const authoredOverride = overrideToolsOf(toRecord(toRecord(config.permissions).rulesync).hermes);
 
-  // The strictest canonical action behind each row, once the stale rules are out.
-  const canonicalActions: ToolPolicy = {};
-  // The changed rows such a rule now follows.
-  const followedRows = new Set<string>();
-  for (const { category, pattern, action, rules } of collectMappedRestrictions(permission)) {
-    const wasWritten =
-      record.isRecorded && rules.every((rule) => Object.hasOwn(record.written, rule));
-    if (!wasWritten || rules.every(isUnchanged)) {
-      addStrictest({ policy: canonicalActions, rules, action });
-      continue;
-    }
-    const [edited, ...others] = uniq(
-      rules.map((rule) => parseVerb(lookupOwn({ record: rows, key: rule }))),
-    );
-    const patterns = permission[category];
-    if (patterns === undefined) continue;
-    if (edited === undefined || edited === "allow" || others.length > 0) {
-      delete patterns[pattern];
-      continue;
-    }
-    // Kept under its own category: the row spells the name Hermes registers,
-    // which other targets may not know the tool by.
-    patterns[pattern] = edited;
-    for (const rule of rules) followedRows.add(rule);
-  }
+  const { canonicalActions, followedRows } = followEditedRows({ permission, rows, record });
 
   const override: Record<string, unknown> = {};
   const importRow = (rule: string, value: unknown) => {
