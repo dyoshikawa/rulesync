@@ -78,6 +78,18 @@ describe("BobSubagent", () => {
     expect(single.getRelativeDirPath()).toBe(join(".bob", "settings"));
   });
 
+  it("keeps subagents with non-ASCII file names as separate modes", () => {
+    const subagent = BobSubagent.fromRulesyncSubagents({
+      outputRoot: testDir,
+      rulesyncSubagents: [makeSubagent({}, "検証.md"), makeSubagent({}, "設計.md")],
+    });
+
+    expect(subagent.getModes().map((mode) => mode.slug)).toEqual([
+      "mode-30f9a0e7",
+      "mode-19f4b272",
+    ]);
+  });
+
   it("owns the project file outright: deletable and never merged", () => {
     const subagent = BobSubagent.fromRulesyncSubagents({
       outputRoot: testDir,

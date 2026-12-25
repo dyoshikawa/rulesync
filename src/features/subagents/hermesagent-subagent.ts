@@ -22,6 +22,7 @@ import {
   getHermesQueueUserMessagePython,
   hermesSlashName,
 } from "../shared/hermes-plugin-commands.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -37,7 +38,10 @@ type ToolSubagentsFromRulesyncSubagentsParams = {
 };
 
 function subagentSlug(relativeFilePath: string): string {
-  return basename(relativeFilePath, ".md").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return toAsciiSubagentId({
+    name: basename(relativeFilePath, ".md"),
+    sanitize: (name) => name.replace(/[^a-zA-Z0-9_-]/g, "_"),
+  });
 }
 
 function hermesCommandName(slug: string): string {
