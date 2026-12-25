@@ -67,6 +67,7 @@ describe("CodebuffHooks", () => {
         preToolUse: [
           { command: "tab.sh", matcher: "Read\t|\tWrite" },
           { command: "nbsp.sh", matcher: "Edit,\u00a0Write" },
+          { command: "wide.sh", matcher: "\u3000Edit" },
         ],
       },
     });
@@ -74,6 +75,7 @@ describe("CodebuffHooks", () => {
     expect(parsed.hooks.PreToolUse.map((group: { matcher: string }) => group.matcher)).toEqual([
       "Read|Write",
       "Edit|Write",
+      "Edit",
     ]);
   });
 

@@ -80,9 +80,12 @@ const DEEPCODE_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
   spawn_agent: "Agent",
 };
 
-/** DeepCode's exact-matcher form: alternatives compared by equality. */
+/**
+ * DeepCode's exact-matcher form: alternatives compared by equality. A hyphen
+ * makes it search the matcher as an unanchored regular expression instead.
+ */
 function isExactMatcher(matcher: string): boolean {
-  return /^[A-Za-z0-9_|-]+$/.test(matcher);
+  return /^[A-Za-z0-9_|]+$/.test(matcher);
 }
 
 function uniqueAlternation(names: string[]): string {

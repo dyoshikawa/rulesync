@@ -130,14 +130,14 @@ describe("DeepcodeHooks", () => {
   });
 
   it.each(["Edit, my-server", "Edit|my-server"])(
-    "should keep the hyphenated name in %s in an exact list instead of leaving it unanchored",
+    "should write %s as the regex DeepCode reads a hyphenated name as",
     async (matcher) => {
       const { parsed, warnSpy } = await generate(testDir, {
         version: 1,
         hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
       });
 
-      expect(parsed.hooks.PreToolUse[0].matcher).toBe("edit|apply_patch|my-server");
+      expect(parsed.hooks.PreToolUse[0].matcher).toBe("(?:edit|apply_patch)|my-server");
       expect(warnSpy).not.toHaveBeenCalled();
     },
   );
@@ -293,7 +293,7 @@ describe("DeepcodeHooks", () => {
   it.each([
     ["Write", "write|apply_patch", "Write"],
     ["Edit|Write", "edit|apply_patch|write", "Edit|Write"],
-    ["Edit|my-server", "edit|apply_patch|my-server", "Edit|my-server"],
+    ["Edit|my-server", "(?:edit|apply_patch)|my-server", "Edit|my-server"],
     ["MultiEdit", "edit|apply_patch", "Edit"],
     ["^(Write|Read)$", "^((?:write|apply_patch)|read)$", "^(Write|Read)$"],
     ["^Edit$", "^(?:edit|apply_patch)$", "^Edit$"],

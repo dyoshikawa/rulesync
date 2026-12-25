@@ -6,8 +6,8 @@
  */
 export const EXACT_NAMES_MATCHER_PATTERN = /^[A-Za-z0-9_\-, |]+$/;
 
-/** One tool name in an exact-names matcher (MCP tool names may have hyphens). */
-const EXACT_NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
+/** One trimmed name in an exact-names matcher (it may have hyphens, or a space inside). */
+const EXACT_NAME_PATTERN = /^[A-Za-z0-9_\- ]+$/;
 
 /** The names of an exact-names matcher, or `undefined` when the matcher is a regular expression. */
 export function exactMatcherNames(matcher: string): string[] | undefined {

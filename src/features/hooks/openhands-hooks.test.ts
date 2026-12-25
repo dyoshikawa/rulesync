@@ -111,6 +111,7 @@ describe("OpenhandsHooks", () => {
       ["github_.*", "github_.*"],
       ["glob|edit", "glob|edit"],
       ["*", "*"],
+      ["Bash Read", "*"],
       ["terminal", "terminal"],
     ])("should translate the preToolUse matcher %s to %s", async (matcher, expected) => {
       const hooks = await OpenhandsHooks.fromRulesyncHooks({
