@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir, rmdir } from "node:fs/promises";
+import { basename, join } from "node:path";
 
 import {
   CODEXCLI_OPENAI_YAML_RELATIVE_PATH,
@@ -8,13 +8,21 @@ import {
 } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
-import { isFileNotFoundError, readFileContent } from "../../utils/file.js";
+import {
+  directoryExists,
+  isFileNotFoundError,
+  listSubdirectoryNames,
+  readFileContent,
+} from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
-import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
+import { recordPreviewChange } from "../../utils/preview-write-overlay.js";
+import {
+  antigravityCommandSkillNameExists,
+  rulesyncSkillTakesPrecedence,
+} from "./antigravity-command-skill-name.js";
 import { commandSkillNameExists, commandSlug } from "./command-skill-ownership.js";
 
 const CODEXCLI_SIDECAR_DIR_NAME = "agents";
-const CODEXCLI_SIDECAR_FILE_NAME = "openai.yaml";
 
 /** The frontmatter keys a command writes into a `SKILL.md` of `.agents/skills/`. */
 const COMMAND_SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
@@ -47,6 +55,8 @@ type SkillDirInspection =
   | { kind: "missing" }
   /** Holds only what a `codexcli` command writes, marker included. */
   | { kind: "generated" }
+  /** Carries the marker, but files were added or `SKILL.md` was reshaped since. */
+  | { kind: "modified" }
   /** Holds only a `SKILL.md`, as a Zed or Antigravity command writes it. */
   | { kind: "skill-file-only"; content: string }
   /** Anything else, a symbolic link or an unreadable path included. */
@@ -82,6 +92,48 @@ function isCommandSkillContent({
   );
 }
 
+/** Whether `agents/openai.yaml` is a plain file starting with the marker of `dirName`. */
+async function hasCommandSkillMarker({
+  skillDirPath,
+  dirName,
+}: {
+  skillDirPath: string;
+  dirName: string;
+}): Promise<boolean> {
+  const sidecarDirStat = await lstatOrNull(join(skillDirPath, CODEXCLI_SIDECAR_DIR_NAME));
+  if (!sidecarDirStat?.isDirectory()) return false;
+  const sidecarPath = join(skillDirPath, CODEXCLI_OPENAI_YAML_RELATIVE_PATH);
+  if (!(await lstatOrNull(sidecarPath))?.isFile()) return false;
+  const [firstLine] = (await readFileContent(sidecarPath)).split(/\r?\n/, 1);
+  return firstLine === codexcliCommandSkillMarker(dirName);
+}
+
+/** Whether a marked directory holds no more than what a command writes. */
+async function holdsOnlyCommandFiles({
+  skillDirPath,
+  dirName,
+  entries,
+}: {
+  skillDirPath: string;
+  dirName: string;
+  entries: readonly string[];
+}): Promise<boolean> {
+  if (entries.some((entry) => entry !== SKILL_FILE_NAME && entry !== CODEXCLI_SIDECAR_DIR_NAME)) {
+    return false;
+  }
+  const sidecarEntries = await listVisibleEntries(join(skillDirPath, CODEXCLI_SIDECAR_DIR_NAME));
+  if (sidecarEntries.length !== 1) return false;
+  const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
+  const skillStat = await lstatOrNull(skillFilePath);
+  if (skillStat === null) return true;
+  if (!skillStat.isFile()) return false;
+  try {
+    return isCommandSkillContent({ content: await readFileContent(skillFilePath), dirName });
+  } catch {
+    return false;
+  }
+}
+
 async function inspectSkillDir({
   skillDirPath,
   dirName,
@@ -89,42 +141,34 @@ async function inspectSkillDir({
   skillDirPath: string;
   dirName: string;
 }): Promise<SkillDirInspection> {
-  const other: SkillDirInspection = { kind: "other" };
   try {
     const dirStat = await lstatOrNull(skillDirPath);
     if (dirStat === null) return { kind: "missing" };
-    if (!dirStat.isDirectory()) return other;
+    if (!dirStat.isDirectory()) return { kind: "other" };
 
     const entries = await listVisibleEntries(skillDirPath);
     if (entries.length === 0) return { kind: "missing" };
-    if (entries.some((entry) => entry !== SKILL_FILE_NAME && entry !== CODEXCLI_SIDECAR_DIR_NAME)) {
-      return other;
+
+    if (await hasCommandSkillMarker({ skillDirPath, dirName })) {
+      return {
+        kind: (await holdsOnlyCommandFiles({ skillDirPath, dirName, entries }))
+          ? "generated"
+          : "modified",
+      };
     }
 
     const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
-    const skillStat = await lstatOrNull(skillFilePath);
-    if (skillStat !== null && !skillStat.isFile()) return other;
-    const content = skillStat === null ? null : await readFileContent(skillFilePath);
-
-    if (!entries.includes(CODEXCLI_SIDECAR_DIR_NAME)) {
-      return content === null ? other : { kind: "skill-file-only", content };
+    if (
+      entries.length === 1 &&
+      entries[0] === SKILL_FILE_NAME &&
+      (await lstat(skillFilePath)).isFile()
+    ) {
+      return { kind: "skill-file-only", content: await readFileContent(skillFilePath) };
     }
-
-    const sidecarDirPath = join(skillDirPath, CODEXCLI_SIDECAR_DIR_NAME);
-    if (!(await lstat(sidecarDirPath)).isDirectory()) return other;
-    const sidecarEntries = await listVisibleEntries(sidecarDirPath);
-    if (sidecarEntries.length !== 1 || sidecarEntries[0] !== CODEXCLI_SIDECAR_FILE_NAME) {
-      return other;
-    }
-    const sidecarPath = join(skillDirPath, CODEXCLI_OPENAI_YAML_RELATIVE_PATH);
-    if (!(await lstat(sidecarPath)).isFile()) return other;
-    const [firstLine] = (await readFileContent(sidecarPath)).split(/\r?\n/, 1);
-    if (firstLine !== codexcliCommandSkillMarker(dirName)) return other;
-    if (content !== null && !isCommandSkillContent({ content, dirName })) return other;
-    return { kind: "generated" };
+    return { kind: "other" };
   } catch {
-    // Unreadable or malformed: nothing shows that Rulesync wrote it.
-    return other;
+    // Unreadable: nothing shows that Rulesync wrote it.
+    return { kind: "other" };
   }
 }
 
@@ -164,6 +208,13 @@ export async function codexcliCommandSkillDirWriteBlockReason({
   ) {
     return null;
   }
+  if (inspection.kind === "modified") {
+    return (
+      "its `.agents/skills/` directory holds files or frontmatter that rulesync did not write, " +
+      "so the command does not overwrite it and the generated files there stay as they are; " +
+      "move your additions out of that directory to update the command again"
+    );
+  }
   return (
     "Codex CLI loads a command only as a skill, and the shared `.agents/skills/` directory " +
     "already holds an entry of this name that rulesync did not generate from a codexcli " +
@@ -193,14 +244,35 @@ function isSameSkillContent({
   });
 }
 
+/** Whether a current command, one that cannot be read included, targets `codexcli` as `dirName`. */
+async function codexcliCommandExists(params: {
+  inputRoots: readonly string[];
+  dirName: string;
+}): Promise<boolean> {
+  return await commandSkillNameExists({
+    ...params,
+    toolTarget: "codexcli",
+    toSkillName: commandSlug,
+    countUnreadable: true,
+  });
+}
+
+type SkillDirOwnershipParams = {
+  outputRoot: string;
+  relativeDirPath: string;
+  dirName: string;
+  inputRoots: readonly string[];
+  global: boolean;
+};
+
 /**
  * Whether `.agents/skills/<dirName>/` is a directory the `codexcli` commands
- * feature generated and still generates: it holds what a command writes,
- * marker included, a rulesync command targeting `codexcli` has that name, and
- * no rulesync skill written to the same directory takes precedence over it.
- * Such a directory is not a skill for any target that shares the tree: it is
- * neither imported nor swept as an orphan. Once the command is gone it no
- * longer matches, and the skills sweep removes it like any other orphan.
+ * feature generated and still generates: it carries the marker a command
+ * writes, a rulesync command targeting `codexcli` has that name, and no
+ * rulesync skill written to the same directory takes precedence over it. Files
+ * the user added since do not change that. Such a directory is not a skill for
+ * any target that shares the tree: it is neither imported nor swept as an
+ * orphan.
  */
 export async function isCodexcliCommandSkillDir({
   outputRoot,
@@ -208,30 +280,19 @@ export async function isCodexcliCommandSkillDir({
   dirName,
   inputRoots,
   global,
-}: {
-  outputRoot: string;
-  relativeDirPath: string;
-  dirName: string;
-  inputRoots: readonly string[];
-  global: boolean;
-}): Promise<boolean> {
+}: SkillDirOwnershipParams): Promise<boolean> {
   if (relativeDirPath !== CODEXCLI_SKILLS_DIR_PATH) {
     return false;
   }
-  const inspection = await inspectSkillDir({
+  const { kind } = await inspectSkillDir({
     skillDirPath: join(outputRoot, relativeDirPath, dirName),
     dirName,
   });
-  if (inspection.kind !== "generated") {
+  if (kind !== "generated" && kind !== "modified") {
     return false;
   }
   return (
-    (await commandSkillNameExists({
-      inputRoots,
-      dirName,
-      toolTarget: "codexcli",
-      toSkillName: commandSlug,
-    })) &&
+    (await codexcliCommandExists({ inputRoots, dirName })) &&
     !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,
@@ -239,4 +300,123 @@ export async function isCodexcliCommandSkillDir({
       global,
     }))
   );
+}
+
+/**
+ * Whether `.agents/skills/<dirName>/` still holds just what a `codexcli`
+ * command wrote although no command of that name is among the sources, and no
+ * rulesync skill is written there. An import leaves it out: as an ordinary
+ * skill it would reach tools that may invoke it on their own.
+ */
+export async function isLeftoverCodexcliCommandSkillDir({
+  outputRoot,
+  relativeDirPath,
+  dirName,
+  inputRoots,
+  global,
+}: SkillDirOwnershipParams): Promise<boolean> {
+  if (relativeDirPath !== CODEXCLI_SKILLS_DIR_PATH) {
+    return false;
+  }
+  const { kind } = await inspectSkillDir({
+    skillDirPath: join(outputRoot, relativeDirPath, dirName),
+    dirName,
+  });
+  return (
+    kind === "generated" &&
+    !(await codexcliCommandExists({ inputRoots, dirName })) &&
+    !(await rulesyncSkillTakesPrecedence({
+      inputRoots,
+      dirName,
+      skillsRelativeDirPath: relativeDirPath,
+      global,
+    }))
+  );
+}
+
+/**
+ * The names of the `.agents/skills/` directories the `--delete` sweep of the
+ * commands feature may remove: the leftovers of removed `codexcli` commands,
+ * unless a command of another target is written to the same directory.
+ */
+export async function listOrphanCodexcliCommandSkillDirs({
+  outputRoot,
+  inputRoots,
+  global,
+}: Pick<SkillDirOwnershipParams, "outputRoot" | "inputRoots" | "global">): Promise<string[]> {
+  const relativeDirPath = CODEXCLI_SKILLS_DIR_PATH;
+  const skillsDirPath = join(outputRoot, relativeDirPath);
+  if (!(await directoryExists(skillsDirPath))) {
+    return [];
+  }
+  const orphans: string[] = [];
+  for (const dirName of await listSubdirectoryNames(skillsDirPath, {
+    followSymbolicLinks: false,
+  })) {
+    // Not a name a command is written under, whatever its marker says.
+    if (commandSlug(`${dirName}.md`) !== dirName.normalize("NFC")) continue;
+    if (
+      !(await isLeftoverCodexcliCommandSkillDir({
+        outputRoot,
+        relativeDirPath,
+        dirName,
+        inputRoots,
+        global,
+      }))
+    ) {
+      continue;
+    }
+    const isZedCommand = await commandSkillNameExists({
+      inputRoots,
+      dirName,
+      toolTarget: "zed",
+      toSkillName: (relativeFilePath) => basename(relativeFilePath, ".md"),
+      countUnreadable: true,
+    });
+    const isAntigravityCommand =
+      !global &&
+      (await antigravityCommandSkillNameExists({
+        inputRoots,
+        dirName,
+        toolTargets: ["antigravity-ide", "antigravity-cli"],
+        skillsRelativeDirPath: relativeDirPath,
+        global,
+      }));
+    if (!isZedCommand && !isAntigravityCommand) {
+      orphans.push(dirName);
+    }
+  }
+  return orphans;
+}
+
+/**
+ * Remove the directories the sweep emptied. A directory that still holds
+ * anything, a hidden file included, stays. In a preview, the removal is only
+ * remembered, so a skills sweep of the same run does not report it again.
+ */
+export async function removeEmptiedCommandSkillDir({
+  skillDirPath,
+  dryRun,
+}: {
+  skillDirPath: string;
+  dryRun: boolean;
+}): Promise<void> {
+  const sidecarDirPath = join(skillDirPath, CODEXCLI_SIDECAR_DIR_NAME);
+  if (!dryRun) {
+    try {
+      await rmdir(sidecarDirPath);
+      await rmdir(skillDirPath);
+    } catch {
+      // Not empty, or not removable: the generated files are gone either way.
+    }
+    return;
+  }
+  const isLeftWithNothing =
+    (await readdir(sidecarDirPath)).length === 1 &&
+    (await readdir(skillDirPath)).every(
+      (entry) => entry === SKILL_FILE_NAME || entry === CODEXCLI_SIDECAR_DIR_NAME,
+    );
+  if (isLeftWithNothing) {
+    recordPreviewChange({ filePath: skillDirPath, content: null });
+  }
 }

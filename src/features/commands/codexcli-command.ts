@@ -6,11 +6,12 @@ import {
   CODEXCLI_SKILLS_DIR_PATH,
 } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
+import type { AiFile } from "../../types/ai-file.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
@@ -21,12 +22,16 @@ import {
 import {
   codexcliCommandSidecarContent,
   codexcliCommandSkillDirWriteBlockReason,
+  listOrphanCodexcliCommandSkillDirs,
+  removeEmptiedCommandSkillDir,
 } from "./codexcli-command-skill-ownership.js";
 import { commandSlug } from "./command-skill-ownership.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
   ToolCommand,
+  ToolCommandAfterOrphanSweepParams,
+  ToolCommandAfterOrphanSweepResult,
   ToolCommandFromRulesyncCommandParams,
   ToolCommandSettablePaths,
 } from "./tool-command.js";
@@ -59,7 +64,9 @@ export type CodexcliCommandFrontmatter = v.InferOutput<typeof CodexcliCommandFro
  * - a rulesync skill written to the same directory takes precedence, and a
  *   skill rulesync did not generate from a command is never overwritten;
  * - the skills feature of every target sharing the tree leaves the directory
- *   alone while the command exists (`isCodexcliCommandSkillDir`);
+ *   alone while the command exists (`isCodexcliCommandSkillDir`), and once it
+ *   is gone the `--delete` sweep of this feature removes the generated files
+ *   (see {@link CodexcliCommand.loadOrphanSkillFiles});
  * - `SKILL.md` also carries `disable-model-invocation: true` for the other
  *   tools reading it, which makes it the same file `ZedCommand` writes.
  *
@@ -298,6 +305,71 @@ export class CodexcliCommand extends FrontmatterMarkdownToolCommand<CodexcliComm
       );
     }
     return deletable;
+  }
+
+  /**
+   * The files of the skill directories removed commands left behind (see
+   * {@link listOrphanCodexcliCommandSkillDirs}), so the commands feature cleans
+   * up on its own: the skills sweep would also take hand-installed skills.
+   */
+  static async loadOrphanSkillFiles({
+    outputRoot,
+    inputRoots,
+    global,
+  }: {
+    outputRoot: string;
+    inputRoots: readonly string[];
+    global: boolean;
+  }): Promise<ToolCommand[]> {
+    const dirNames = await listOrphanCodexcliCommandSkillDirs({ outputRoot, inputRoots, global });
+    return dirNames.flatMap((dirName) =>
+      // The marked file last: if a run stops in between, the next one still
+      // recognizes the directory.
+      [SKILL_FILE_NAME, CODEXCLI_OPENAI_YAML_RELATIVE_PATH].map((relativeFilePath) =>
+        this.forDeletion({
+          outputRoot,
+          relativeDirPath: join(CODEXCLI_SKILLS_DIR_PATH, dirName),
+          relativeFilePath,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * `files` without those of a skill directory another target of the run
+   * claims a part of: removing only the rest would leave a skill there without
+   * its invocation policy.
+   */
+  static rejectPartlyClaimedDirs(files: AiFile[]): AiFile[] {
+    const isSkillFile = (file: AiFile) => file.getRelativeDirPath() !== CODEXCLI_PROMPTS_DIR_PATH;
+    const countByDir = new Map<string, number>();
+    for (const file of files.filter(isSkillFile)) {
+      const dirPath = file.getRelativeDirPath();
+      countByDir.set(dirPath, (countByDir.get(dirPath) ?? 0) + 1);
+    }
+    return files.filter(
+      (file) => !isSkillFile(file) || countByDir.get(file.getRelativeDirPath()) === 2,
+    );
+  }
+
+  static override async afterOrphanSweep({
+    dryRun,
+    existingFiles,
+    removedPaths,
+  }: ToolCommandAfterOrphanSweepParams): Promise<ToolCommandAfterOrphanSweepResult> {
+    const removed = new Set(removedPaths.map(({ path }) => toPosixPath(path)));
+    for (const file of existingFiles) {
+      if (
+        file.getRelativeFilePath() === CODEXCLI_OPENAI_YAML_RELATIVE_PATH &&
+        removed.has(toPosixPath(file.getRelativePathFromCwd()))
+      ) {
+        await removeEmptiedCommandSkillDir({
+          skillDirPath: join(file.getOutputRoot(), file.getRelativeDirPath()),
+          dryRun,
+        });
+      }
+    }
+    return { paths: [], keyOperations: [] };
   }
 
   /** The `~/.codex/prompts/<name>.md` content rulesync v55 and earlier wrote. */

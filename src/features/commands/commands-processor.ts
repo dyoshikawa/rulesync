@@ -184,6 +184,23 @@ type ToolCommandFactory = {
       outputRoot: string;
       logger?: Logger;
     }): Promise<ToolCommand[]>;
+    /**
+     * Optional hook for a tool whose commands live in a tree another feature
+     * owns but can be recognized there (Codex CLI's marked `.agents/skills/`
+     * directories): the files removed commands left behind, for the `--delete`
+     * sweep. Asked in either scope, whether or not the tree is scanned.
+     */
+    loadOrphanSkillFiles?(params: {
+      outputRoot: string;
+      inputRoots: readonly string[];
+      global: boolean;
+    }): Promise<ToolCommand[]>;
+    /**
+     * Optional filter over what the sweep is about to remove, after the files
+     * other targets claim were dropped, for a tool whose commands are several
+     * files that must go together.
+     */
+    rejectPartlyClaimedDirs?(files: AiFile[]): AiFile[];
     canDeleteAuxiliaryFiles?(params: {
       outputRoot: string;
       global?: boolean;
@@ -1723,6 +1740,33 @@ export class CommandsProcessor extends FeatureProcessor {
     return skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion });
   }
 
+  /** See the factory's `loadOrphanSkillFiles`. */
+  private async loadOrphanSkillFiles(factory: ToolCommandFactory): Promise<ToolCommand[]> {
+    const files = await factory.class.loadOrphanSkillFiles?.({
+      outputRoot: this.outputRoot,
+      inputRoots: this.inputRoots,
+      global: this.global,
+    });
+    return files ?? [];
+  }
+
+  /** See the factory's `selectDeletableFiles`. */
+  private async selectDeletableFiles({
+    factory,
+    candidates,
+  }: {
+    factory: ToolCommandFactory;
+    candidates: ToolCommand[];
+  }): Promise<ToolCommand[]> {
+    const selected = await factory.class.selectDeletableFiles?.({
+      toolCommands: candidates,
+      rulesyncCommands: this.emittedRulesyncCommands,
+      outputRoot: this.outputRoot,
+      logger: this.logger,
+    });
+    return selected ?? candidates;
+  }
+
   /**
    * Implementation of abstract method from FeatureProcessor
    * Load tool-specific command configurations and parse them into ToolCommand instances
@@ -1733,8 +1777,9 @@ export class CommandsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
+    const orphanSkillFiles = forDeletion ? await this.loadOrphanSkillFiles(factory) : [];
     if (this.skipsToolFileScan({ factory, forDeletion })) {
-      return [];
+      return orphanSkillFiles;
     }
     const paths = factory.class.getSettablePaths({ global: this.global });
 
@@ -1759,14 +1804,7 @@ export class CommandsProcessor extends FeatureProcessor {
           }),
         )
         .filter((cmd) => cmd.isDeletable());
-      const toolCommands = factory.class.selectDeletableFiles
-        ? await factory.class.selectDeletableFiles({
-            toolCommands: candidates,
-            rulesyncCommands: this.emittedRulesyncCommands,
-            outputRoot: this.outputRoot,
-            logger: this.logger,
-          })
-        : candidates;
+      const toolCommands = await this.selectDeletableFiles({ factory, candidates });
 
       const hasOwnershipGuard = factory.class.canDeleteAuxiliaryFiles !== undefined;
       const canDelete =
@@ -1787,7 +1825,9 @@ export class CommandsProcessor extends FeatureProcessor {
       this.logger.debug(
         `Successfully loaded ${toolCommands.length} ${paths.relativeDirPath} commands`,
       );
-      return [...toolCommands, ...(auxiliaryFiles ?? [])].filter((file) => file.isDeletable());
+      return [...toolCommands, ...orphanSkillFiles, ...(auxiliaryFiles ?? [])].filter((file) =>
+        file.isDeletable(),
+      );
     }
 
     const toolCommands = (
@@ -1890,10 +1930,11 @@ export class CommandsProcessor extends FeatureProcessor {
   }
 
   override async removeOrphanAiFiles(
-    existingFiles: AiFile[],
+    candidateFiles: AiFile[],
     generatedFiles: AiFile[],
   ): Promise<number> {
     const factory = this.getFactory(this.toolTarget);
+    const existingFiles = factory.class.rejectPartlyClaimedDirs?.(candidateFiles) ?? candidateFiles;
     const blockingIndexPath = await factory.class.findIndexBlockingOrphanSweep?.({
       outputRoot: this.outputRoot,
       global: this.global,

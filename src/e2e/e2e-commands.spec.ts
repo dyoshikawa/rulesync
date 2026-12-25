@@ -643,8 +643,34 @@ describe("E2E: codexcli commands on the skills surface", () => {
       env,
     });
     expect(await fileExists(join(homeDir, ".agents", "skills", "deploy", "SKILL.md"))).toBe(true);
-    await runImport({ target: "codexcli", features: "commands,skills", global: true, env });
+    const again = await runImport({
+      target: "codexcli",
+      features: "commands,skills",
+      global: true,
+      env: { ...env, NODE_ENV: "e2e" },
+    });
     expect(await fileExists(join(homeDir, ".rulesync", "skills", "deploy"))).toBe(false);
+    expect(again.stderr).toContain("every skill directory found (1) was generated from a command");
+  });
+
+  it("should import the skill of a missing command only once its marker is removed", async () => {
+    const projectDir = getProjectDir();
+    const commandPath = join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md");
+    await writeFileContent(commandPath, "---\ntargets: [codexcli]\n---\nDeploy it.\n");
+    await runGenerate({ target: "codexcli", features: "commands" });
+    await removeFile(commandPath);
+    const importSkills = () =>
+      runImport({ target: "agentsskills", features: "skills", env: { NODE_ENV: "e2e" } });
+    const importedPath = join(projectDir, ".rulesync", "skills", "deploy", "SKILL.md");
+
+    expect((await importSkills()).stderr).toContain("whose source is missing here");
+    expect(await fileExists(importedPath)).toBe(false);
+
+    const sidecarPath = join(projectDir, ".agents", "skills", "deploy", "agents", "openai.yaml");
+    const sidecar = await readFileContent(sidecarPath);
+    await writeFileContent(sidecarPath, sidecar.slice(sidecar.indexOf("\n") + 1));
+    await importSkills();
+    expect(await readFileContent(importedPath)).toContain("disable-model-invocation: true");
   });
 });
 

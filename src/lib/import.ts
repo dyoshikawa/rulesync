@@ -409,7 +409,13 @@ async function importSkillsCore(params: {
     load: () => skillsProcessor.loadToolDirs(),
   });
   if (toolDirs.length === 0) {
-    logger.warn(`No skill directories found for ${tool}. Skipping import.`);
+    const skippedCount = skillsProcessor.getSkippedDirCount();
+    logger.warn(
+      skippedCount > 0
+        ? `No skills to import for ${tool}: every skill directory found (${skippedCount}) was ` +
+            "generated from a command or belongs to another feature. Skipping import."
+        : `No skill directories found for ${tool}. Skipping import.`,
+    );
     return 0;
   }
 

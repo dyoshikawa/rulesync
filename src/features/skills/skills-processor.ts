@@ -41,7 +41,10 @@ import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
-import { isCodexcliCommandSkillDir } from "../commands/codexcli-command-skill-ownership.js";
+import {
+  isCodexcliCommandSkillDir,
+  isLeftoverCodexcliCommandSkillDir,
+} from "../commands/codexcli-command-skill-ownership.js";
 import {
   isZedCommandSkillFile,
   zedCommandSkillNameExists,
@@ -1198,6 +1201,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private readonly global: boolean;
   private readonly getFactory: GetFactory;
   private settablePathsPromise: Promise<ToolSkillSettablePaths> | undefined;
+  private skippedDirCount = 0;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1646,6 +1650,26 @@ export class SkillsProcessor extends DirFeatureProcessor {
             dirName,
           }))
         ) {
+          this.skippedDirCount += 1;
+          continue;
+        }
+        if (
+          await isLeftoverCodexcliCommandSkillDir({
+            outputRoot: rootOutputRoot,
+            relativeDirPath,
+            dirName,
+            inputRoots: this.inputRoots,
+            global: this.global,
+          })
+        ) {
+          this.skippedDirCount += 1;
+          warnOnceWithFallback(
+            this.logger,
+            `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: rulesync generated it from ` +
+              "a codexcli command whose source is missing here, and as an ordinary skill other " +
+              "tools could invoke it on their own. Restore the command in .rulesync/commands/, " +
+              "or delete the first line of its agents/openai.yaml to import it as a skill.",
+          );
           continue;
         }
         ownedDirNames.push(dirName);
@@ -1755,6 +1779,15 @@ export class SkillsProcessor extends DirFeatureProcessor {
       `Successfully loaded ${toolSkills.length} skills from ${roots.length} root(s)`,
     );
     return toolSkills;
+  }
+
+  /**
+   * How many directories {@link loadToolDirs} left out because a command, or
+   * another feature, generated them. Lets an import that found nothing else say
+   * so instead of claiming there are no directories.
+   */
+  getSkippedDirCount(): number {
+    return this.skippedDirCount;
   }
 
   /**

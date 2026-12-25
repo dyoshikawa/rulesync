@@ -95,18 +95,22 @@ export async function rulesyncCommandSlugExists({
  * target. Commands are merged across input roots by relative path with the
  * last root winning, as in the commands feature. Nested commands are flattened
  * before they are named, either to their basename or to their dash-joined path
- * depending on configuration, so both spellings count.
+ * depending on configuration, so both spellings count. A command that cannot be
+ * read has no known targets: it counts only with `countUnreadable`, for a
+ * caller that would otherwise treat its output as an orphan.
  */
 export async function commandSkillNameExists({
   inputRoots,
   dirName,
   toolTarget,
   toSkillName,
+  countUnreadable = false,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   toolTarget: ToolTarget;
   toSkillName: (relativeFilePath: string) => string;
+  countUnreadable?: boolean;
 }): Promise<boolean> {
   // macOS can return a directory name decomposed (NFD).
   const normalizedDirName = dirName.normalize("NFC");
@@ -146,6 +150,7 @@ export async function commandSkillNameExists({
       targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
     } catch {
       // An unreadable command is reported by the commands feature itself.
+      if (countUnreadable) return true;
       continue;
     }
     if (targets.includes("*") || targets.includes(toolTarget)) {

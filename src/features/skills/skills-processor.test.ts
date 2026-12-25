@@ -3069,7 +3069,7 @@ Global skill content`;
     "should neither import nor delete a directory a codexcli command generated (global: %s)",
     async (global) => {
       const inputRoot = join(testDir, ".rulesync");
-      for (const name of ["deploy", "sub/検証", ".curated/fetched", "hand", "both"]) {
+      for (const name of ["deploy", "sub/検証", ".curated/fetched", "extended", "hand", "both"]) {
         await writeFileContent(
           join(inputRoot, "commands", `${name}.md`),
           "---\ntargets: ['codexcli']\n---\nDo it.\n",
@@ -3085,7 +3085,16 @@ Global skill content`;
         "---\nname: both\ndescription: d\ntargets: ['zed']\n---\nbody\n",
       );
       // "gone" is the directory of a removed command: an ordinary orphan.
-      for (const name of ["deploy", "検証", "fetched", "hand", "both", "other", "gone"]) {
+      for (const name of [
+        "deploy",
+        "検証",
+        "fetched",
+        "extended",
+        "hand",
+        "both",
+        "other",
+        "gone",
+      ]) {
         const skillDir = join(testDir, ".agents", "skills", name);
         await writeFileContent(
           join(skillDir, "SKILL.md"),
@@ -3099,6 +3108,12 @@ Global skill content`;
         );
       }
 
+      // A file added to a command's directory must not turn it into an orphan.
+      await writeFileContent(
+        join(testDir, ".agents", "skills", "extended", "notes.md"),
+        "My notes.\n",
+      );
+
       for (const toolTarget of ["codexcli", "agentsskills", "zed"] as const) {
         const processor = new SkillsProcessor({
           logger: createMockLogger(),
@@ -3109,9 +3124,16 @@ Global skill content`;
         });
         const names = (dirs: { getDirName(): string }[]) =>
           dirs.map((dir) => dir.getDirName()).toSorted();
-        const expected = ["both", "gone", "hand", "other"];
-        expect(names(await processor.loadToolDirs())).toEqual(expected);
-        expect(names(await processor.loadToolDirsToDelete())).toEqual(expected);
+        // An import leaves the directories of missing commands out: as ordinary
+        // skills, other tools could invoke them on their own.
+        expect(names(await processor.loadToolDirs())).toEqual(["both", "hand"]);
+        expect(processor.getSkippedDirCount()).toBe(6);
+        expect(names(await processor.loadToolDirsToDelete())).toEqual([
+          "both",
+          "gone",
+          "hand",
+          "other",
+        ]);
       }
     },
   );

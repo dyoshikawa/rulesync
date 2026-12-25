@@ -3,11 +3,19 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { Config, type ConfigParams } from "../../config/config.js";
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { generate } from "../../lib/generate.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import {
+  ensureDir,
+  fileExists,
+  isPathAbsent,
+  removeFile,
+  writeFileContent,
+} from "../../utils/file.js";
 import { CodexcliCommand } from "./codexcli-command.js";
 import { CommandsProcessor } from "./commands-processor.js";
 import { RulesyncCommand } from "./rulesync-command.js";
@@ -327,23 +335,26 @@ It can be multiline.`;
     });
 
     it.each([
-      ["no marker", "policy:\n  allow_implicit_invocation: false\n", undefined],
-      ["the marker of another directory", SIDECAR.replace("review-pr", "original"), undefined],
-      ["a companion file", SIDECAR, "reference.md"],
-    ])(
-      "should not overwrite a user-invoked Codex skill with %s",
-      async (_label, sidecar, companion) => {
-        await writeFileContent(
-          join(skillDir(), "SKILL.md"),
-          "---\nname: review-pr\ndescription: Mine\ndisable-model-invocation: true\n---\nMine.\n",
-        );
-        await writeFileContent(join(skillDir(), "agents", "openai.yaml"), sidecar);
-        if (companion !== undefined) {
-          await writeFileContent(join(skillDir(), companion), "x");
-        }
-        expect(await reasonFor()).toContain("did not generate");
-      },
-    );
+      ["no marker", "policy:\n  allow_implicit_invocation: false\n"],
+      ["the marker of another directory", SIDECAR.replace("review-pr", "original")],
+    ])("should not overwrite a user-invoked Codex skill with %s", async (_label, sidecar) => {
+      await writeFileContent(
+        join(skillDir(), "SKILL.md"),
+        "---\nname: review-pr\ndescription: Mine\ndisable-model-invocation: true\n---\nMine.\n",
+      );
+      await writeFileContent(join(skillDir(), "agents", "openai.yaml"), sidecar);
+      expect(await reasonFor()).toContain("did not generate");
+    });
+
+    it("should not overwrite a generated directory the user added a file to", async () => {
+      await writeFileContent(
+        join(skillDir(), "SKILL.md"),
+        "---\nname: review-pr\ndescription: Old\ndisable-model-invocation: true\n---\nOld.\n",
+      );
+      await writeFileContent(join(skillDir(), "agents", "openai.yaml"), SIDECAR);
+      await writeFileContent(join(skillDir(), "notes.md"), "x");
+      expect(await reasonFor()).toContain("move your additions out");
+    });
 
     it.skipIf(process.platform === "win32")("should not write through a symlink", async () => {
       await ensureDir(join(testDir, "dotfiles"));
@@ -369,6 +380,136 @@ It can be multiline.`;
       expect(await reasonFor({ runToolTargets: ["codexcli", "zed"] })).toContain(
         "did not generate",
       );
+    });
+  });
+
+  describe("skill directories of removed commands", () => {
+    const COMMAND = "---\ntargets: [codexcli]\n---\nDo it.\n";
+    const commandPath = (name: string) =>
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, `${name}.md`);
+    const skillPath = (...segments: string[]) => join(testDir, SKILLS_DIR, ...segments);
+
+    const run = async (params: Partial<ConfigParams> = {}) => {
+      const logger = createMockLogger();
+      const result = await generate({
+        config: new Config({
+          outputRoots: [testDir],
+          inputRoots: [join(testDir, ".rulesync")],
+          targets: ["codexcli"],
+          features: ["commands"],
+          verbose: false,
+          delete: true,
+          ...params,
+        }),
+        logger,
+      });
+      return { result, logger };
+    };
+
+    it.each([
+      { global: false, features: ["commands"], preserveUnownedSkills: false },
+      { global: true, features: ["commands"], preserveUnownedSkills: false },
+      { global: false, features: ["commands", "skills"], preserveUnownedSkills: true },
+      { global: false, features: ["commands", "skills"], preserveUnownedSkills: false },
+    ] as const)("should be removed by the commands sweep (%o)", async (params) => {
+      const config = { ...params, features: [...params.features] };
+      await writeFileContent(commandPath("old"), COMMAND);
+      await writeFileContent(commandPath("extended"), COMMAND);
+      await writeFileContent(commandPath("current"), COMMAND);
+      await run(config);
+      await writeFileContent(skillPath("extended", "notes.md"), "My notes.\n");
+      if (!params.features.includes("skills" as never) || params.preserveUnownedSkills) {
+        await writeFileContent(
+          skillPath("mine", "SKILL.md"),
+          "---\nname: mine\ndescription: Mine\n---\nMine.\n",
+        );
+      }
+      await removeFile(commandPath("old"));
+
+      const deleted = [
+        { path: ".agents/skills/old/SKILL.md", kind: "file" },
+        { path: ".agents/skills/old/agents/openai.yaml", kind: "file" },
+      ];
+      for (const mode of [{ dryRun: true }, { check: true }]) {
+        const { result } = await run({ ...config, ...mode });
+        expect(result.hasDiff).toBe(true);
+        expect(result.deletedPathsByFeature).toEqual({ commands: deleted });
+        expect(await fileExists(skillPath("old", "SKILL.md"))).toBe(true);
+      }
+      const { result } = await run(config);
+      expect(result.deletedPathsByFeature).toEqual({ commands: deleted });
+      expect(await isPathAbsent(skillPath("old"))).toBe(true);
+      expect(await fileExists(skillPath("current", "SKILL.md"))).toBe(true);
+      expect(await fileExists(skillPath("extended", "notes.md"))).toBe(true);
+      expect(await fileExists(skillPath("extended", "SKILL.md"))).toBe(true);
+      if (params.preserveUnownedSkills || params.features.length === 1) {
+        expect(await fileExists(skillPath("mine", "SKILL.md"))).toBe(true);
+      }
+      expect((await run(config)).result.hasDiff).toBe(false);
+    });
+
+    it("should stay when they hold added files or a hidden one", async () => {
+      await writeFileContent(commandPath("extended"), COMMAND);
+      await writeFileContent(commandPath("hidden"), COMMAND);
+      await run();
+      await writeFileContent(skillPath("extended", "notes.md"), "My notes.\n");
+      await writeFileContent(skillPath("hidden", ".notes"), "My notes.\n");
+      await removeFile(commandPath("extended"));
+      await removeFile(commandPath("hidden"));
+
+      await run();
+
+      expect(await fileExists(skillPath("extended", "SKILL.md"))).toBe(true);
+      expect(await fileExists(skillPath("hidden", "SKILL.md"))).toBe(false);
+      expect(await fileExists(skillPath("hidden", ".notes"))).toBe(true);
+    });
+
+    it.each([
+      { targets: "[zed]", file: "deploy" },
+      { targets: "[antigravity-cli]", file: "deploy" },
+      { targets: "[zed]", file: ".curated/deploy" },
+    ])(
+      "should stay whole while a command for $targets is written there",
+      async ({ targets, file }) => {
+        await writeFileContent(commandPath("deploy"), COMMAND);
+        await run();
+        await removeFile(commandPath("deploy"));
+        await writeFileContent(commandPath(file), COMMAND.replace("[codexcli]", targets));
+
+        // Neither in a run without that target nor in one with it.
+        for (const runTargets of [["codexcli"], ["codexcli", "zed", "antigravity-cli"]] as const) {
+          await run({ targets: [...runTargets] });
+          expect(await fileExists(skillPath("deploy", "SKILL.md"))).toBe(true);
+          expect(await fileExists(skillPath("deploy", "agents", "openai.yaml"))).toBe(true);
+        }
+      },
+    );
+
+    it("should drop a directory of which another target claims a part", () => {
+      const files = ["a", "b"].flatMap((name) =>
+        ["SKILL.md", join("agents", "openai.yaml")].map((relativeFilePath) =>
+          CodexcliCommand.forDeletion({
+            outputRoot: testDir,
+            relativeDirPath: join(SKILLS_DIR, name),
+            relativeFilePath,
+          }),
+        ),
+      );
+      const kept = CodexcliCommand.rejectPartlyClaimedDirs(files.slice(1));
+      expect(kept).toEqual(files.slice(2));
+    });
+
+    it("should be kept when the command exists but cannot be read", async () => {
+      await writeFileContent(commandPath("deploy"), COMMAND);
+      await run();
+      await writeFileContent(commandPath("deploy"), "---\ntargets: 5\n---\nDo it.\n");
+      expect(
+        await CodexcliCommand.loadOrphanSkillFiles({
+          outputRoot: testDir,
+          inputRoots: [join(testDir, ".rulesync")],
+          global: false,
+        }),
+      ).toEqual([]);
     });
   });
 
