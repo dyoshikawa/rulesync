@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
-import { basename, join, posix } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 
 import { dump } from "js-yaml";
 
@@ -248,8 +248,13 @@ export class RovodevCommand extends ToolCommand {
         logger,
       });
       if (existing !== null) {
-        if (!Array.isArray(existing.prompts) || existing.prompts.length === 0) return undefined;
-        await access(targetPath, constants.W_OK);
+        const staleEntries = await findEntriesOfRemovedFiles({
+          entries: existing.prompts,
+          manifestDir: dirname(targetPath),
+          manifestRelativeDir: dirname(relativePath),
+          removedPaths: existingFiles.map((file) => file.getRelativePathFromCwd()),
+        });
+        if (staleEntries.size > 0) await access(targetPath, constants.W_OK);
         return undefined;
       }
     } catch (error) {
@@ -260,7 +265,7 @@ export class RovodevCommand extends ToolCommand {
     logger.warn(
       `${this.displayName}: not deleting ${existingFiles.length} prompt file(s) with no matching rulesync ` +
         `command, because their ${manifestLabel} entries cannot be removed with them. Fix ${manifestLabel} ` +
-        `and run generate --delete again.`,
+        `and run the command again.`,
     );
     return targetPath;
   }
@@ -297,34 +302,20 @@ export class RovodevCommand extends ToolCommand {
     });
     if (!Array.isArray(existing?.prompts)) return unchanged;
 
-    const removedContentFiles = new Set(
-      removedPaths.map(({ path }) => posix.relative(toPosixPath(dir), toPosixPath(path))),
-    );
-    const existingPrompts: unknown[] = existing.prompts;
-    // Match on a relativized copy, so an absolute `content_file` is recognized,
-    // but write the entries that stay back as they were.
-    const relativized = await Promise.all(
-      existingPrompts.map((entry) =>
-        relativizeContentFile({
-          entry,
-          manifestDir: join(outputRoot, dir),
-          generatedContentFiles: removedContentFiles,
-        }),
-      ),
-    );
-    const originals = new Map<unknown, unknown>(
-      relativized.map((entry, index) => [entry, existingPrompts[index]]),
-    );
-
-    const prompts = reconcilePromptsEntries({
-      existingPrompts: relativized,
-      generatedPrompts: [],
-      removedContentFiles,
+    const staleEntries = await findEntriesOfRemovedFiles({
+      entries: existing.prompts,
+      manifestDir: join(outputRoot, dir),
+      manifestRelativeDir: dir,
+      removedPaths: removedPaths.map(({ path }) => path),
+    });
+    if (staleEntries.size === 0) return unchanged;
+    warnDroppedPrompts({
+      droppedLabels: new Set([...staleEntries].map(formatDroppedPromptLabel)),
       displayName: this.displayName,
       manifestLabel,
       logger,
-    }).map((entry) => originals.get(entry));
-    if (prompts.length === existingPrompts.length) return unchanged;
+    });
+    const prompts = existing.prompts.filter((entry: unknown) => !staleEntries.has(entry));
 
     const newContent = dump({ ...existing, prompts });
     await warnIfWriteFollowsLink(write);
@@ -518,14 +509,12 @@ function parseExistingPromptsManifest({
 function reconcilePromptsEntries({
   existingPrompts,
   generatedPrompts,
-  removedContentFiles,
   displayName,
   manifestLabel,
   logger,
 }: {
   existingPrompts: unknown[];
   generatedPrompts: GeneratedPromptEntry[];
-  removedContentFiles?: ReadonlySet<string>;
   displayName: string;
   manifestLabel: string;
   logger?: Logger;
@@ -541,10 +530,6 @@ function reconcilePromptsEntries({
       const normalizedContentFile = posix.normalize(
         toPosixPath((entry.content_file as string).trim()),
       );
-      if (removedContentFiles && !removedContentFiles.has(normalizedContentFile)) {
-        preserved.push(entry);
-        continue;
-      }
       const matchesGenerated =
         generatedContentFiles.has(normalizedContentFile) ||
         (typeof entry.name === "string" && generatedNames.has(entry.name));
@@ -578,15 +563,64 @@ function reconcilePromptsEntries({
     );
   }
 
-  if (droppedLabels.size > 0) {
-    const noun = droppedLabels.size === 1 ? "entry" : "entries";
-    warnWithFallback(
-      logger,
-      `${displayName}: dropped ${droppedLabels.size} ${manifestLabel} ${noun} under prompts/ with no matching rulesync command: ${[...droppedLabels].join(", ")}.`,
-    );
-  }
+  warnDroppedPrompts({ droppedLabels, displayName, manifestLabel, logger });
 
   return [...generatedPrompts, ...preserved];
+}
+
+function warnDroppedPrompts({
+  droppedLabels,
+  displayName,
+  manifestLabel,
+  logger,
+}: {
+  droppedLabels: ReadonlySet<string>;
+  displayName: string;
+  manifestLabel: string;
+  logger?: Logger;
+}): void {
+  if (droppedLabels.size === 0) return;
+  const noun = droppedLabels.size === 1 ? "entry" : "entries";
+  warnWithFallback(
+    logger,
+    `${displayName}: dropped ${droppedLabels.size} ${manifestLabel} ${noun} under prompts/ with no matching rulesync command: ${[...droppedLabels].join(", ")}.`,
+  );
+}
+
+/**
+ * The `prompts` entries whose content file is one of `removedPaths` (relative
+ * to the output root, like `manifestRelativeDir`), whichever way they spell it.
+ */
+async function findEntriesOfRemovedFiles({
+  entries,
+  manifestDir,
+  manifestRelativeDir,
+  removedPaths,
+}: {
+  entries: unknown;
+  manifestDir: string;
+  manifestRelativeDir: string;
+  removedPaths: readonly string[];
+}): Promise<Set<unknown>> {
+  if (!Array.isArray(entries)) return new Set();
+  const removedContentFiles = new Set(
+    removedPaths.map((path) => posix.relative(toPosixPath(manifestRelativeDir), toPosixPath(path))),
+  );
+  const matches = await Promise.all(
+    entries.map(async (entry: unknown) => {
+      const relativized = await relativizeContentFile({
+        entry,
+        manifestDir,
+        generatedContentFiles: removedContentFiles,
+      });
+      return (
+        isRecord(relativized) &&
+        typeof relativized.content_file === "string" &&
+        removedContentFiles.has(posix.normalize(toPosixPath(relativized.content_file.trim())))
+      );
+    }),
+  );
+  return new Set(entries.filter((_, index) => matches[index]));
 }
 
 /**

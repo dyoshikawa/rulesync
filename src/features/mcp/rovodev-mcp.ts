@@ -334,7 +334,7 @@ async function resolveRovodevMcpImportPath({
   const mcp = config && isRecord(config.mcp) ? config.mcp : {};
   const configuredPath = mcp.mcpConfigPath;
 
-  if (configuredPath === undefined) {
+  if (configuredPath === undefined || configuredPath === null) {
     // Without a pointer Rovo CLI reads the global `mcp.json` anyway, so the
     // fallback is the right file and there is nothing to caution about.
     if (!pointerRestatesDefault({ global, layout })) {
@@ -1039,8 +1039,9 @@ function normalizeMcpConfigPathValue(value: string): string {
 }
 
 /**
- * Every way one of Rovo Dev's home-directory MCP files can be spelled and still
- * resolve to that file. In global scope `outputRoot` *is* the home directory,
+ * Every way one of Rovo Dev's MCP files can be spelled and still resolve to
+ * that file. In project scope that is the repo-relative path and the absolute
+ * one. In global scope `outputRoot` *is* the home directory,
  * so an already-expanded absolute path is recognized without asking the OS,
  * alongside the `~` form Atlassian's own documented default uses. Treating
  * either as "somewhere else" would report a file as unread while Rovo Dev is
@@ -1064,7 +1065,7 @@ function mcpFileSpellings({
 }): string[] {
   const tail = posix.join(layout.dir, fileName);
   if (!global) {
-    return [tail];
+    return [tail, posix.join(toPosixPath(resolve(outputRoot)), tail)];
   }
   const home = toPosixPath(outputRoot).replace(/\/+$/, "");
   return [posix.join("~", tail), posix.join(home || "/", tail)];
@@ -1114,7 +1115,8 @@ export function classifyExistingPointer({
   outputRoot: string;
   layout?: RovodevMcpLayout;
 }): ExistingPointerClassification {
-  if (existing === undefined) return { kind: "unset" };
+  // `mcpConfigPath:` with no value is a YAML null.
+  if (existing === undefined || existing === null) return { kind: "unset" };
 
   const normalized =
     typeof existing === "string" ? normalizeMcpConfigPathValue(existing) : undefined;

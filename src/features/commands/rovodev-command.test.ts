@@ -179,6 +179,9 @@ describe("RovodevCommand", () => {
           expect(hasDiff).toBe(true);
           expect(refused).toEqual([expect.stringContaining("prompts.yml")]);
           expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not deleting 1 "));
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining("run the command again"),
+          );
         }
         expect(await readFileContent(body)).toBe("body");
 
@@ -210,6 +213,21 @@ describe("RovodevCommand", () => {
         await sweepWithPlan({ dryRun: false });
         expect(await fileExists(body)).toBe(false);
         expect(load(await readFileContent(path))).toEqual({ prompts: [] });
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "deletes the content files under a read-only manifest that has no entry for them",
+      async () => {
+        const manifest = dump({ prompts: [{ name: "mine", content_file: "custom/mine.md" }] });
+        const { path, body } = await writeReviewPrompt(manifest);
+        await chmod(path, 0o444);
+
+        const { refused, logger } = await sweepWithPlan({ dryRun: false });
+        expect(refused).toBeUndefined();
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(await fileExists(body)).toBe(false);
+        expect(await readFileContent(path)).toBe(manifest);
       },
     );
 

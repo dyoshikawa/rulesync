@@ -419,10 +419,13 @@ describe("RovoMcp", () => {
     },
   );
 
-  it("should remove a re-enabled server's identifier while mcpConfigPath is unset", async () => {
+  it.each([
+    ["unset", {}],
+    ["null", { mcpConfigPath: null }],
+  ])("should remove a re-enabled server's identifier while mcpConfigPath is %s", async (_, mcp) => {
     await writeFileContent(
       join(testDir, ".rovo", "config.yml"),
-      JSON.stringify({ mcp: { disabledMcpServers: ["stdio:on:"] } }),
+      JSON.stringify({ mcp: { ...mcp, disabledMcpServers: ["stdio:on:"] } }),
     );
 
     const [config] = await RovoMcp.getAuxiliaryFiles({
@@ -434,6 +437,15 @@ describe("RovoMcp", () => {
     expect(load(config!.getFileContent())).toEqual({
       mcp: { mcpConfigPath: "~/.rovo/mcp.json" },
     });
+  });
+
+  it("should import without a warning while mcpConfigPath is null", async () => {
+    await writeFileContent(join(testDir, ".rovo", "config.yml"), "mcp:\n  mcpConfigPath:\n");
+    const logger = createMockLogger();
+
+    await RovoMcp.fromFile({ outputRoot: testDir, global: true, logger });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should keep a shared identifier when another managed server with that identifier stays disabled", async () => {

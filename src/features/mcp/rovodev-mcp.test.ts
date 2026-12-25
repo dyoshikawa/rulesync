@@ -1620,6 +1620,32 @@ describe("RovodevMcp", () => {
       });
     });
 
+    it("removes a re-enabled server's name when mcpConfigPath is the absolute path of the generated file", async () => {
+      const mcpConfigPath = join(testDir, ".rovodev", "mcp.json");
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".rovodev", "config.yml"),
+        JSON.stringify({ mcp: { mcpConfigPath, disabledMcpServers: ["other", "srv"] } }),
+      );
+
+      const [config] = await RovodevMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        rulesyncMcp: new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({ mcpServers: { srv: { command: "node" } } }),
+        }),
+        logger,
+      });
+
+      expect(load(config!.getFileContent())).toEqual({
+        mcp: { mcpConfigPath, disabledMcpServers: ["other"] },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('re-enabling "srv"'));
+    });
+
     it("keeps the disabled names of enabled servers while mcpConfigPath names another file", async () => {
       const logger = createMockLogger();
       const mcp = { mcpConfigPath: "mine.json", disabledMcpServers: ["other", "srv"] };
