@@ -796,6 +796,64 @@ describe("generate with retireTargets", () => {
 
     expect(await fileExists(stale)).toBe(true);
   });
+
+  it("keeps a user file inside a retired reasonix subagent directory and matches dry-run deletions", async () => {
+    const subagentSkillMd = join(testDir, ".reasonix", "skills", "reviewer", "SKILL.md");
+    const userNote = join(testDir, ".reasonix", "skills", "reviewer", "notes.txt");
+    const regularSkillMd = join(testDir, ".reasonix", "skills", "demo", "SKILL.md");
+    await writeFileContent(
+      subagentSkillMd,
+      "---\nname: reviewer\ndescription: Reviewer subagent\ninvocation: manual\nrunAs: subagent\n---\nReview code.\n",
+    );
+    await writeFileContent(userNote, "keep me");
+    await writeFileContent(
+      regularSkillMd,
+      "---\nname: demo\ndescription: Demo skill\n---\nDemo body.\n",
+    );
+
+    const preview = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: true,
+      }),
+      logger: createMockLogger(),
+    });
+    const real = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: false,
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(real.deletedPathsByFeature).toEqual(preview.deletedPathsByFeature);
+    expect(real.deletedPathsByFeature.subagents).toEqual([
+      { path: ".reasonix/skills/reviewer/SKILL.md", kind: "file" },
+    ]);
+    expect(real.deletedPathsByFeature.skills).toEqual([
+      { path: ".reasonix/skills/demo", kind: "directory" },
+    ]);
+    expect(await fileExists(subagentSkillMd)).toBe(false);
+    expect(await fileExists(userNote)).toBe(true);
+    expect(await fileExists(regularSkillMd)).toBe(false);
+
+    // Rerunning retirement stays idempotent and keeps the user's file.
+    const rerun = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: false,
+      }),
+      logger: createMockLogger(),
+    });
+    expect(rerun.hasDiff).toBe(false);
+    expect(await fileExists(userNote)).toBe(true);
+  });
 });
 
 describe("Config retireTargets validation", () => {
