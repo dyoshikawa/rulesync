@@ -13,6 +13,8 @@ jobs:
   publish:
     name: Publish to NPM
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     # Bind the trigger to this repository's own Publish Assets run. The
     # `head_repository` check is what blocks forks: a fork PR could otherwise
     # add a workflow named "Publish Assets", or edit publish-assets.yml in
@@ -81,6 +83,7 @@ jobs:
         run: pnpm publish --registry="$PNPM_CONFIG_REGISTRY"
 
       - name: Publish target draft release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -91,6 +94,18 @@ jobs:
             exit 1
           fi
           gh release edit "$TAG" --draft=false --latest
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  publish-winget:
+    name: Submit WinGet update
+    needs: publish
+    uses: ./.github/workflows/publish-winget.yml
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+    secrets:
+      WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+    permissions:
+      contents: read
 
   # The Homebrew tap formula (Formula/rulesync.rb) is no longer updated by a
   # dedicated CI job here. The `goal-release` skill regenerates it from the
