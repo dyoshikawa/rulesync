@@ -5,6 +5,7 @@ import {
   FACTORYDROID_HOOKS_FILE_NAME,
   FACTORYDROID_LEGACY_HOOKS_DIR_PATH,
   FACTORYDROID_SETTINGS_FILE_NAME,
+  FACTORYDROID_SETTINGS_LOCAL_FILE_NAME,
 } from "../../constants/factorydroid-paths.js";
 import {
   FACTORYDROID_HOOK_EVENTS,
@@ -15,8 +16,10 @@ import type { ToolFile } from "../../types/tool-file.js";
 import {
   FACTORYDROID_HOOK_SWITCH_KEYS,
   type FactorydroidHookSwitches,
+  holdsOnlyHookSwitches,
   pickFactorydroidHookSwitches,
   readFactorydroidHooksFileSwitches,
+  readFactorydroidSettingsHooksDisabled,
 } from "../../utils/factorydroid-hook-switches.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
@@ -247,9 +250,7 @@ function declaresHooksKey(fileContent: string): boolean {
     return true;
   }
   if (!isRecord(parsed) || !isRecord(parsed["hooks"])) return false;
-  const keys = Object.keys(parsed["hooks"]);
-  const switches: readonly string[] = FACTORYDROID_HOOK_SWITCH_KEYS;
-  return keys.length === 0 || keys.some((key) => !switches.includes(key));
+  return !holdsOnlyHookSwitches(parsed["hooks"]);
 }
 
 /**
@@ -262,6 +263,26 @@ function readHookSwitches(parsed: Record<string, unknown>): FactorydroidHookSwit
   const nested = pickFactorydroidHookSwitches(parsed.hooks);
   const isWrapped = isRecord(parsed.hooks) && !hasFactorydroidEventKey(parsed);
   return isWrapped ? { ...top, ...nested } : { ...nested, ...top };
+}
+
+/** The settings with the switches of `hooks.json`, which Droid reads first. */
+function withHookSwitches({
+  settingsContent,
+  switches,
+}: {
+  settingsContent: string;
+  switches: FactorydroidHookSwitches;
+}): string {
+  let settings: unknown;
+  try {
+    settings = JSON.parse(settingsContent);
+  } catch {
+    // Reported when the content is imported.
+    return settingsContent;
+  }
+  return isRecord(settings) && isRecord(settings.hooks)
+    ? JSON.stringify({ ...settings, hooks: { ...settings.hooks, ...switches } }, null, 2)
+    : settingsContent;
 }
 
 /**
@@ -384,9 +405,9 @@ async function resolveHookSwitches({
   authored: FactorydroidHookSwitches;
   logger?: Logger;
 }): Promise<FactorydroidHookSwitches> {
-  const hooksFile = await readFactorydroidHooksFileSwitches({ outputRoot });
-  if (hooksFile === undefined) return authored;
-  const { relativePath, switches: existing } = hooksFile;
+  const { relativePath, switches: existing } = (await readFactorydroidHooksFileSwitches({
+    outputRoot,
+  })) ?? { relativePath: "", switches: {} };
   if (existing.hooksDisabled === true && authored.hooksDisabled === undefined) {
     logger?.warn(
       `Factory Droid hooks: ${relativePath} sets "hooksDisabled" to true, which Rulesync keeps, so Droid does not run the generated hooks. To run them, set \`factorydroid.hooksDisabled\` to false in .rulesync/hooks.jsonc or turn hooks on in Droid with \`/hooks\`.`,
@@ -397,7 +418,37 @@ async function resolveHookSwitches({
       `Factory Droid hooks: \`factorydroid.hooksDisabled\` is false, so the "hooksDisabled": true of ${relativePath} is replaced and Droid runs its hooks again.`,
     );
   }
-  return { ...existing, ...authored };
+  const switches: FactorydroidHookSwitches = { ...existing, ...authored };
+  await warnOnSettingsHooksDisabled({ outputRoot, inHooksFile: switches.hooksDisabled, logger });
+  return switches;
+}
+
+/**
+ * Warn when a settings file keeps the generated hooks from running. Droid
+ * reads `settings.local.json` before `hooks.json`, and `settings.json` after
+ * it. The permissions override may have written the latter, and taking it out
+ * of the source leaves it in the file.
+ */
+async function warnOnSettingsHooksDisabled({
+  outputRoot,
+  inHooksFile,
+  logger,
+}: {
+  outputRoot: string;
+  /** The value `hooks.json` is written with. */
+  inHooksFile: boolean | undefined;
+  logger?: Logger;
+}): Promise<void> {
+  const { base, local } = await readFactorydroidSettingsHooksDisabled({ outputRoot });
+  if (local === true) {
+    logger?.warn(
+      `Factory Droid hooks: ${join(FACTORYDROID_DIR, FACTORYDROID_SETTINGS_LOCAL_FILE_NAME)} sets "hooksDisabled" to true, so Droid does not run the generated hooks on this machine. To run them, set it to false in that file.`,
+    );
+  } else if (local === undefined && inHooksFile === undefined && base === true) {
+    logger?.warn(
+      `Factory Droid hooks: ${join(FACTORYDROID_DIR, FACTORYDROID_SETTINGS_FILE_NAME)} sets "hooksDisabled" to true, so Droid does not run the generated hooks. Rulesync never removes that switch, also when \`factorydroid.hooksDisabled\` is taken out of .rulesync/permissions.jsonc. To run them, set \`factorydroid.hooksDisabled\` to false there and generate the permissions.`,
+    );
+  }
 }
 
 export class FactorydroidHooks extends ToolHooks {
@@ -435,7 +486,15 @@ export class FactorydroidHooks extends ToolHooks {
     // because Droid renames it to `hooks.migrated.json` once it has migrated
     // the file, so a copy still sitting there is the least likely to be live.
     // https://docs.factory.com/harness/hooks
-    let fileContent = await readFileContentOrNull(filePath);
+    const hooksFileContent = await readFileContentOrNull(filePath);
+    // A `hooks.json` with nothing but switches declares no hooks, so Droid runs
+    // those of `settings.json` under its switches.
+    const hooksFile =
+      hooksFileContent === null
+        ? undefined
+        : await readFactorydroidHooksFileSwitches({ outputRoot });
+    const switchesOnly = hooksFile !== undefined && holdsOnlyHookSwitches(hooksFile.hooks);
+    let fileContent = switchesOnly ? null : hooksFileContent;
     if (fileContent === null) {
       // Probed quietly: the overlay warns about whatever the machine-local
       // file contributed, and that warning would be a false alarm when the
@@ -462,8 +521,13 @@ export class FactorydroidHooks extends ToolHooks {
           baseFileName: FACTORYDROID_SETTINGS_FILE_NAME,
           logger,
         });
+        if (fileContent !== null && hooksFile !== undefined) {
+          fileContent = withHookSwitches({ settingsContent: fileContent, ...hooksFile });
+        }
       }
     }
+    // The pre-1.0 file is not read while `hooks.json` exists.
+    fileContent ??= hooksFileContent;
     if (fileContent === null) {
       fileContent = await readFileContentOrNull(
         join(outputRoot, FACTORYDROID_LEGACY_HOOKS_DIR_PATH, FACTORYDROID_HOOKS_FILE_NAME),
@@ -549,9 +613,11 @@ export class FactorydroidHooks extends ToolHooks {
   static override async getDeletableAuxiliaryFiles({
     outputRoot = process.cwd(),
     global = false,
+    logger,
   }: {
     outputRoot?: string;
     global?: boolean;
+    logger?: Logger;
   }): Promise<ToolFile[]> {
     const paths = this.getSettablePaths({ global });
     const hooksFile = await readFactorydroidHooksFileSwitches({ outputRoot });
@@ -559,6 +625,11 @@ export class FactorydroidHooks extends ToolHooks {
       hooksFile?.relativePath === join(paths.relativeDirPath, paths.relativeFilePath) &&
       hooksFile.switches.hooksDisabled === true
     ) {
+      if (!holdsOnlyHookSwitches(hooksFile.hooks)) {
+        logger?.warn(
+          `Factory Droid hooks: not deleting ${hooksFile.relativePath}, because its "hooksDisabled": true may keep other hooks off. The hooks in it stay in the file, switched off. Delete it by hand if you need neither.`,
+        );
+      }
       return [];
     }
     return [

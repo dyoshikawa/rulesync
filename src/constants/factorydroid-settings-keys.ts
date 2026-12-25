@@ -1,4 +1,10 @@
 /**
+ * The ID prefix of the `customModels` entries the models feature writes, which
+ * tells them apart from the entries users add.
+ */
+export const FACTORYDROID_RULESYNC_MODEL_ID_PREFIX = "custom:rulesync/";
+
+/**
  * Keys of Factory Droid's `settings.json` that rulesync reads and writes without
  * a canonical equivalent. They live here rather than beside the permissions
  * adapter so the settings reader in `src/utils/` can name the same list without

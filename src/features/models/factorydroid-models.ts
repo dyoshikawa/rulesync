@@ -16,6 +16,7 @@ import {
   FACTORYDROID_DIR,
   FACTORYDROID_SETTINGS_FILE_NAME,
 } from "../../constants/factorydroid-paths.js";
+import { FACTORYDROID_RULESYNC_MODEL_ID_PREFIX } from "../../constants/factorydroid-settings-keys.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
@@ -52,8 +53,6 @@ const LABEL = "Factory Droid models";
 
 /** Droid reads a custom model's ID "exactly as written" and wants this prefix. */
 const DROID_CUSTOM_ID_PREFIX = "custom:";
-/** The IDs of the entries Rulesync writes: `custom:rulesync/<provider>/<model key>`. */
-const RULESYNC_ID_PREFIX = `${DROID_CUSTOM_ID_PREFIX}rulesync/`;
 
 /** The Droid `provider` (API type) for each models.dev `npm` package it speaks. */
 const DROID_PROVIDER_BY_NPM: Readonly<Record<string, string>> = {
@@ -122,7 +121,9 @@ function isSameEndpoint(a: DroidEntry, b: DroidEntry): boolean {
 
 function isRulesyncEntry(entry: unknown): entry is DroidEntry & { id: string } {
   return (
-    isPlainObject(entry) && typeof entry.id === "string" && entry.id.startsWith(RULESYNC_ID_PREFIX)
+    isPlainObject(entry) &&
+    typeof entry.id === "string" &&
+    entry.id.startsWith(FACTORYDROID_RULESYNC_MODEL_ID_PREFIX)
   );
 }
 
@@ -271,7 +272,7 @@ function toDroidEntries({
         );
         continue;
       }
-      const id = `${RULESYNC_ID_PREFIX}${providerId}/${modelKey}`;
+      const id = `${FACTORYDROID_RULESYNC_MODEL_ID_PREFIX}${providerId}/${modelKey}`;
       out.push({
         providerId,
         modelKey,
@@ -322,7 +323,9 @@ function mergeRulesyncEntry({
  * The index of a user's own entry for the same model at the same endpoint, or
  * -1. Writing a second one would list the model twice, which is what an import
  * followed by a generate would do. An entry with another key variable is
- * another account, not the same model.
+ * another account, not the same model. An entry with the very same `apiKey`
+ * comes before one whose key Rulesync cannot compare (a literal, a helper or
+ * none), so a default never moves to another account.
  */
 function findUserEntry({
   existing,
@@ -331,15 +334,18 @@ function findUserEntry({
   existing: readonly unknown[];
   generated: DroidEntry;
 }): number {
-  return existing.findIndex(
-    (entry) =>
-      isPlainObject(entry) &&
-      !isRulesyncEntry(entry) &&
-      entry.model === generated.model &&
-      entry.provider === generated.provider &&
-      isSameEndpoint(entry, generated) &&
-      !(isEnvReference(entry.apiKey) && entry.apiKey !== generated.apiKey),
+  const isSameModel = (entry: unknown): entry is DroidEntry =>
+    isPlainObject(entry) &&
+    !isRulesyncEntry(entry) &&
+    entry.model === generated.model &&
+    entry.provider === generated.provider &&
+    isSameEndpoint(entry, generated);
+  const exact = existing.findIndex(
+    (entry) => isSameModel(entry) && entry.apiKey === generated.apiKey,
   );
+  return exact !== -1
+    ? exact
+    : existing.findIndex((entry) => isSameModel(entry) && !isEnvReference(entry.apiKey));
 }
 
 type MergedDroidModels = {
@@ -493,7 +499,7 @@ function providerIdFromBaseUrl({
 
 /** The provider ID and model key in the ID of an entry Rulesync wrote. */
 function fromRulesyncId(id: string): ImportedModel | undefined {
-  const rest = id.slice(RULESYNC_ID_PREFIX.length);
+  const rest = id.slice(FACTORYDROID_RULESYNC_MODEL_ID_PREFIX.length);
   const index = rest.indexOf("/");
   if (index <= 0 || index === rest.length - 1) return undefined;
   const [providerId, modelKey] = [rest.slice(0, index), rest.slice(index + 1)];
@@ -752,7 +758,7 @@ export class FactorydroidModels extends ToolModels {
     if (
       model === undefined &&
       typeof existing.model === "string" &&
-      existing.model.startsWith(RULESYNC_ID_PREFIX) &&
+      existing.model.startsWith(FACTORYDROID_RULESYNC_MODEL_ID_PREFIX) &&
       !customModels.some((entry) => isRulesyncEntry(entry) && entry.id === existing.model)
     ) {
       logger?.warn(

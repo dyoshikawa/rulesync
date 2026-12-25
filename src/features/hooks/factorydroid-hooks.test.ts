@@ -1504,17 +1504,78 @@ describe("FactorydroidHooks", () => {
       expect(parsed.hooks.Stop).toEqual([]);
     });
 
-    it("should read a local hooksDisabled without losing the committed hooks", async () => {
+    it("should leave a local hooksDisabled out and keep the committed hooks", async () => {
       await writeFactoryFile("settings.json", { hooks: { Stop: stopHooks("stop.sh") } });
       await writeFactoryFile("settings.local.json", { hooks: { hooksDisabled: true } });
+      const logger = createMockLogger();
+
+      const imported = (
+        await FactorydroidHooks.fromFile({ outputRoot: testDir, logger })
+      ).toRulesyncHooks();
+
+      expect(imported.getJson().hooks.stop?.[0]?.command).toBe("stop.sh");
+      expect(imported.getJson().factorydroid).toBeUndefined();
+      expect(logger.warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining('not importing "hooksDisabled"'),
+      ]);
+    });
+
+    it("should import the settings hooks beside a hooks.json that only holds a switch", async () => {
+      await writeFactoryFile("hooks.json", { hooksDisabled: false });
+      await writeFactoryFile("settings.json", {
+        hooks: { hooksDisabled: true, Stop: stopHooks("stop.sh") },
+      });
 
       const imported = (
         await FactorydroidHooks.fromFile({ outputRoot: testDir })
       ).toRulesyncHooks();
 
       expect(imported.getJson().hooks.stop?.[0]?.command).toBe("stop.sh");
-      expect(imported.getJson().factorydroid).toEqual({ hooksDisabled: true });
+      expect(imported.getJson().factorydroid).toEqual({ hooksDisabled: false });
     });
+
+    it.each([
+      ["settings.json turns them off", { base: true }, {}, "to false there"],
+      ["hooks.json overrides settings.json", { base: true, file: false }, {}, undefined],
+      ["the source overrides settings.json", { base: true }, { hooksDisabled: false }, undefined],
+      ["the local file overrides settings.json", { base: true, local: false }, {}, undefined],
+      ["the local file turns them off", { local: true, file: false }, {}, "on this machine"],
+    ])(
+      "should say whether the generated hooks run when %s",
+      async (
+        _label,
+        files: { base?: boolean; local?: boolean; file?: boolean },
+        override,
+        warns,
+      ) => {
+        const { base, local, file } = files;
+        if (base !== undefined) {
+          await writeFactoryFile("settings.json", { hooks: { hooksDisabled: base } });
+        }
+        if (local !== undefined) {
+          await writeFactoryFile("settings.local.json", { hooks: { hooksDisabled: local } });
+        }
+        if (file !== undefined) await writeFactoryFile("hooks.json", { hooksDisabled: file });
+        const logger = createMockLogger();
+
+        await FactorydroidHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          logger,
+          rulesyncHooks: new RulesyncHooks({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({
+              hooks: { stop: [{ command: "stop.sh" }] },
+              factorydroid: override,
+            }),
+          }),
+        });
+
+        expect(logger.warn.mock.calls.map(([message]) => String(message))).toEqual(
+          warns === undefined ? [] : [expect.stringContaining(warns)],
+        );
+      },
+    );
 
     it("should not let a settings hooks key that only holds a switch hide the pre-1.0 hooks", async () => {
       await writeFactoryFile("settings.json", { hooks: { hooksDisabled: true } });
@@ -1611,6 +1672,13 @@ describe("FactorydroidHooks", () => {
       expect(await deletable()).toEqual([join(".factory", "hooks.json")]);
       await writeFactoryFile("hooks.json", { hooksDisabled: true });
       expect(await deletable()).toEqual([]);
+
+      await writeFactoryFile("hooks.json", { hooksDisabled: true, Stop: stopHooks("old.sh") });
+      const logger = createMockLogger();
+      expect(
+        await FactorydroidHooks.getDeletableAuxiliaryFiles({ outputRoot: testDir, logger }),
+      ).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not deleting"));
     });
 
     it("should fall back to the pre-1.0 .factory/hooks/hooks.json last", async () => {

@@ -185,6 +185,7 @@ type ToolHooksFactory = {
     getDeletableAuxiliaryFiles: (params: {
       outputRoot?: string;
       global?: boolean;
+      logger?: Logger;
     }) => ToolFile[] | Promise<ToolFile[]>;
   };
   meta: {
@@ -1908,6 +1909,8 @@ export class HooksProcessor extends FeatureProcessor {
   }
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly refuseNonBooleanFailClosed: boolean;
+  /** Whether this run generated hooks, so the sweep has nothing of its own to report. */
+  private hasGenerated = false;
 
   /**
    * `refuseNonBooleanFailClosed` is for `rulesync import` and `rulesync
@@ -2007,6 +2010,7 @@ export class HooksProcessor extends FeatureProcessor {
         const auxiliaryFiles = await factory.class.getDeletableAuxiliaryFiles({
           outputRoot: this.outputRoot,
           global: this.global,
+          ...(!this.hasGenerated && { logger: this.logger }),
         });
         const list = [
           ...(toolHooks.isDeletable() ? [toolHooks] : []),
@@ -2047,6 +2051,7 @@ export class HooksProcessor extends FeatureProcessor {
     if (!rulesyncHooks) {
       throw new Error(`No ${RULESYNC_HOOKS_RELATIVE_FILE_PATH} found.`);
     }
+    this.hasGenerated = true;
 
     const factory = toolHooksFactories.get(this.toolTarget);
     if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);

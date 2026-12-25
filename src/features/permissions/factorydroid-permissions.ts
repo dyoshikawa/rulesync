@@ -1,10 +1,14 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   FACTORYDROID_DIR,
   FACTORYDROID_SETTINGS_FILE_NAME,
 } from "../../constants/factorydroid-paths.js";
-import { FACTORYDROID_OVERRIDE_KEYS } from "../../constants/factorydroid-settings-keys.js";
+import {
+  FACTORYDROID_OVERRIDE_KEYS,
+  FACTORYDROID_RULESYNC_MODEL_ID_PREFIX,
+} from "../../constants/factorydroid-settings-keys.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
@@ -12,6 +16,7 @@ import { readFactorydroidHooksFileSwitches } from "../../utils/factorydroid-hook
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { withoutKeys } from "../../utils/object.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { applyFactorydroidPermissions } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -144,7 +149,12 @@ export class FactorydroidPermissions extends ToolPermissions {
     // The `factorydroid` override authors Factory-specific security keys
     // (commandBlocklist, networkPolicy, sandbox, ...); overlay them here (the
     // override wins), before setting the managed allow/deny lists below.
-    const override: Record<string, unknown> = config.factorydroid ?? {};
+    const override = withoutModelsFeatureKeys({
+      override: config.factorydroid ?? {},
+      settings,
+      relativeFilePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
     const merged = applyFactorydroidPermissions({ settings, override, allow, deny });
     await warnOnConflictingHooksFile({
       outputRoot,
@@ -205,6 +215,40 @@ export class FactorydroidPermissions extends ToolPermissions {
 function readHooksDisabled(settings: FactorydroidSettingsJson): unknown {
   const nested = isPlainObject(settings.hooks) ? settings.hooks.hooksDisabled : undefined;
   return nested ?? settings.hooksDisabled;
+}
+
+/**
+ * The loose override without a `customModels` or `model` that the models
+ * feature writes in this file, as its entry IDs show. Models are written
+ * first, so laying the override over them would undo them on every run.
+ */
+function withoutModelsFeatureKeys({
+  override,
+  settings,
+  relativeFilePath,
+  logger,
+}: {
+  override: Record<string, unknown>;
+  settings: FactorydroidSettingsJson;
+  relativeFilePath: string;
+  logger?: Logger;
+}): Record<string, unknown> {
+  const hasRulesyncId = (id: unknown): boolean =>
+    typeof id === "string" && id.startsWith(FACTORYDROID_RULESYNC_MODEL_ID_PREFIX);
+  const skipped = [
+    ...(Array.isArray(settings.customModels) &&
+    settings.customModels.some((entry) => isPlainObject(entry) && hasRulesyncId(entry.id))
+      ? ["customModels"]
+      : []),
+    ...(hasRulesyncId(settings.model) ? ["model"] : []),
+  ].filter(
+    (key) => override[key] !== undefined && !isDeepStrictEqual(override[key], settings[key]),
+  );
+  if (skipped.length === 0) return override;
+  logger?.warn(
+    `Factory Droid permissions: not writing ${skipped.map((key) => `\`factorydroid.${key}\``).join(" and ")} to ${relativeFilePath}, because the models feature writes ${skipped.length === 1 ? "that setting" : "those settings"} there. Declare models and the default in .rulesync/models.jsonc instead.`,
+  );
+  return withoutKeys(override, skipped);
 }
 
 /**

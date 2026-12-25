@@ -628,6 +628,37 @@ describe("FactorydroidPermissions", () => {
       expect(settings).not.toHaveProperty("hooksDisabled");
     });
 
+    it("leaves customModels and model to the models feature once it writes them", async () => {
+      const customModels = [{ id: "custom:rulesync/p/m", model: "m" }];
+      const generate = async (settings: unknown, logger = createMockLogger()) => {
+        await writeFileContent(
+          join(testDir, ".factory", "settings.json"),
+          JSON.stringify(settings),
+        );
+        const permissions = await FactorydroidPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          logger,
+          rulesyncPermissions: buildRulesyncPermissions({
+            permission: {},
+            factorydroid: { customModels: [{ model: "x" }], model: "glm" },
+          }),
+        });
+        return JSON.parse(permissions.getFileContent());
+      };
+      const logger = createMockLogger();
+
+      const settings = { customModels, model: "custom:rulesync/p/m" };
+      expect(await generate(settings, logger)).toEqual(settings);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("not writing `factorydroid.customModels` and `factorydroid.model`"),
+      );
+
+      expect(await generate({ model: "opus" })).toEqual({
+        customModels: [{ model: "x" }],
+        model: "glm",
+      });
+    });
+
     describe("hooksDisabled", () => {
       const generate = (hooksDisabled: boolean, logger = createMockLogger()) =>
         FactorydroidPermissions.fromRulesyncPermissions({

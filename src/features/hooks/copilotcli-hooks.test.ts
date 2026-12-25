@@ -142,6 +142,12 @@ describe("CopilotcliHooks", () => {
       ["github[-/]create_issue", false],
       ["github(?:/|-)create_issue", false],
       ["github/create_issue|github-create_issue", false],
+      ["(github/x|github-x)", false],
+      ["^(?:github/x|github-x|bash)$", false],
+      ["(github/(a|b)|github-(a|b))", false],
+      ["(github/x|bash)", true],
+      ["(github/x)|github-x", true],
+      ["github/(a|b)|github-(a|c)", true],
       ["github-create_issue", false],
       ["bash", false],
     ])("writes the permissionRequest matcher %s as is (warns: %s)", async (matcher, warns) => {

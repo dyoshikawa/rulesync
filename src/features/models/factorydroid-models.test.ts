@@ -187,6 +187,39 @@ describe("Factory Droid models mapping", () => {
     expect((await generate()).customModels).toHaveLength(2);
   });
 
+  it("prefers the entry with the same key variable to an earlier one with a literal key", async () => {
+    const entry = {
+      model: "m",
+      baseUrl: "https://gw.example/v1",
+      provider: "generic-chat-completion-api",
+    };
+    const settings = {
+      customModels: [
+        { ...entry, displayName: "Private", apiKey: "sk-literal" },
+        { ...entry, displayName: "Team", apiKey: "${TEAM_KEY}" },
+      ],
+      model: "custom:Team-0",
+    };
+    await writeSettings(settings);
+
+    expect(await generate({ source: await importModels() })).toEqual(settings);
+  });
+
+  it("keeps the committed models when a machine-local file adds its own", async () => {
+    await writeSettings({ customModels: [LOCAL_ENTRY], model: LOCAL_ID });
+    await writeFileContent(
+      join(testDir, ".factory", "settings.local.json"),
+      JSON.stringify({
+        customModels: [{ model: "mine", baseUrl: "https://mine.example/v1", provider: "openai" }],
+      }),
+    );
+
+    const imported = await importModels();
+
+    expect(Object.keys(imported.providers)).toEqual(["local", "mine-example"]);
+    expect((await generate({ source: imported })).customModels).toHaveLength(2);
+  });
+
   it("does not write a default Droid cannot select, and removes a stale one of its own", async () => {
     await writeSettings({ customModels: [LOCAL_ENTRY], model: LOCAL_ID });
     const logger = createMockLogger();

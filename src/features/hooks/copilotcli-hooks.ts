@@ -159,24 +159,37 @@ function filterSupportedCopilotCliHooks(hooks: HooksConfig["hooks"]): HooksConfi
 const EITHER_SEPARATOR_PATTERN =
   /\[(?=[^\]]*\/)(?=[^\]]*-)(?!\^)[^\]]*\]|\((?:\?:)?(?:\\?\/\|-|-\|\\?\/)\)/g;
 
+/** A group without another group in it, and what it holds after `?:`, `?!` or the like. */
+const INNERMOST_GROUP_PATTERN = /\((?:\?(?:<[=!]|[:=!]))?([^()]*)\)/;
+
 /**
  * Whether a `permissionRequest` matcher names an MCP tool only as
  * `server/tool`. Copilot CLI up to v1.0.129 names it that way on this event;
  * the v1.0.130 pre-releases use `server-tool`, as the tool-use events do. No
  * built-in tool name has a `/`. An alternative that also appears with `-` in
- * place of `/`, or that accepts either character, works on both versions.
+ * place of `/`, or that accepts either character, works on both versions. The
+ * alternatives of a group are compared within the group, innermost first, so
+ * that `(github/x|github-x)` counts as naming both.
  * @see https://github.com/github/copilot-cli/releases/tag/v1.0.130-0
  */
 function matchesOnlySlashMcpNames(matcher: string): boolean {
-  const alternatives = matcher
-    .replace(EITHER_SEPARATOR_PATTERN, "")
-    .replaceAll("\\/", "/")
-    .split("|")
-    .map((alternative) => alternative.trim());
-  return alternatives.some(
-    (alternative) =>
-      alternative.includes("/") && !alternatives.includes(alternative.replaceAll("/", "-")),
-  );
+  const namesOnlySlash = (text: string): boolean => {
+    const alternatives = text.split("|").map((alternative) => alternative.trim());
+    return alternatives.some(
+      (alternative) =>
+        alternative.includes("/") && !alternatives.includes(alternative.replaceAll("/", "-")),
+    );
+  };
+  let rest = matcher.replace(EITHER_SEPARATOR_PATTERN, "").replaceAll("\\/", "/");
+  for (;;) {
+    const group = INNERMOST_GROUP_PATTERN.exec(rest);
+    if (group === null) return namesOnlySlash(rest);
+    const [text, body = ""] = group;
+    if (namesOnlySlash(body)) return true;
+    // Kept as a plain marker, so alternatives around it still compare by it.
+    const marker = `<${body.replaceAll("|", ",").replaceAll("/", "-")}>`;
+    rest = `${rest.slice(0, group.index)}${marker}${rest.slice(group.index + text.length)}`;
+  }
 }
 
 /**
