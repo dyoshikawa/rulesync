@@ -733,6 +733,7 @@ export class ConfigResolver {
       // configuration file (e.g. `generate --watch`) never have to re-derive
       // it and risk diverging from this resolution.
       configFilePath: validatedConfigPath,
+      configFileGlobal: configByFile.global,
       sources: configByFile.sources ?? getDefaults().sources,
       flattenedCommandNaming:
         configByFile.flattenedCommandNaming ?? getDefaults().flattenedCommandNaming,

@@ -46,6 +46,7 @@ describe("importCommand", () => {
       getInputRoots: vi.fn().mockReturnValue(["."]),
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
+      isConfigFileGlobal: vi.fn().mockReturnValue(false),
     };
 
     vi.mocked(ConfigResolver.resolve).mockResolvedValue(mockConfig);

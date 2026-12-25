@@ -73,14 +73,18 @@ rulesync generate --global --targets claudecode --features rules,commands,subage
 If you keep your global sources in a separate directory such as `~/.aiglobal`, the import does not reach `~/.aiglobal/.rulesync/`, and Rulesync warns you about it. Either:
 
 - move the imported files you want to keep from `~/.rulesync/` into `~/.aiglobal/.rulesync/` and run `rulesync generate` there as before, or
-- point generate at the imported sources. `--input-roots` takes the `.rulesync/` directory itself, and needs `--global` beside it because `"global": true` in `rulesync.jsonc` is ignored when input roots are set:
+- list both directories in `~/.aiglobal`. `--input-roots` takes the `.rulesync/` directories themselves and replaces the ones generate reads by default, so keep your own directory in the list; when both hold a source of the same path, the last one wins. It needs `--global` beside it because `"global": true` in `rulesync.jsonc` is ignored when input roots are set:
 
   ```bash
-  rulesync generate --global --input-roots ~/.rulesync
+  cd ~/.aiglobal
+  rulesync generate --global --input-roots ~/.aiglobal/.rulesync ~/.rulesync --dry-run
+  # then the same command without --dry-run
   ```
 
+  The imported files may repeat what your own sources already generate: an imported root rule, for example, is added to your own root rule when the two have different file names. Remove one of the copies.
+
 > [!WARNING]
-> Do not run `rulesync generate` with `"delete": true` (or `--delete`) in `~/.aiglobal` between the import and one of these steps. Generate does not see the imported sources there, so it deletes the very files you imported, such as `~/.claude/commands/*.md` and `~/.claude/agents/*.md`. Their content is still in `~/.rulesync/`. The same holds the other way round: with `--input-roots ~/.rulesync`, generated files whose sources are only in `~/.aiglobal/.rulesync/` are deleted. Run `rulesync generate --dry-run` with the same options first to see what would be removed.
+> Do not run `rulesync generate` with `"delete": true` (or `--delete`) in `~/.aiglobal` between the import and one of these steps. Generate does not see the imported sources there, so it deletes the very files you imported, such as `~/.claude/commands/*.md` and `~/.claude/agents/*.md`. Their content is still in `~/.rulesync/`. The same holds the other way round: with `--input-roots ~/.rulesync` alone, or when you run it from your home directory, generated files whose sources are only in `~/.aiglobal/.rulesync/` are deleted. Run `rulesync generate --dry-run` with the same options first to see what would be removed.
 
 ## Installing skills from external sources
 
