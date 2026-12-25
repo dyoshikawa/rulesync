@@ -95,8 +95,10 @@ When invoking `feature: "import"` with `operation: "run"`, pass `importOptions` 
 | `target`     | `string`   | One of   | The tool to import from (e.g. `"claudecode"`).                                                                                    |
 | `targets`    | `string[]` | One of   | The CLI-style form of `target`: a list holding exactly one tool. Pass either `target` or `targets`, not both.                     |
 | `features`   | `string[]` | No       | Features to import (e.g. `["rules", "commands"]` or `["*"]`).                                                                     |
-| `global`     | `boolean`  | No       | Import global (user-scope) configuration files.                                                                                   |
+| `global`     | `boolean`  | No       | Import global (user-scope) configuration files into `~/.rulesync/`.                                                               |
 | `outputRoot` | `string`   | No       | Root directory containing the tool configuration to import. Must stay inside the directory the server runs in, as for `generate`. |
+
+When something was imported, the result's `destination` is the path of the `.rulesync/` directory the sources were written to. Under `global` that is `~/.rulesync/`, usually outside the directory the server runs in; `warnings` then says that `generate` does not read it there.
 
 ### `convert` / `run` options
 

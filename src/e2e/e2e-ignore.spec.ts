@@ -515,7 +515,6 @@ describe("E2E: ignore (global mode)", () => {
   );
 
   it("should import the Zed user-level private_files list", async () => {
-    const projectDir = getProjectDir();
     const homeDir = getHomeDir();
     await writeFileContent(
       join(homeDir, getZedGlobalDir(), ZED_SETTINGS_FILE_NAME),
@@ -529,13 +528,12 @@ describe("E2E: ignore (global mode)", () => {
       env: { HOME_DIR: homeDir },
     });
 
-    const imported = await readFileContent(join(projectDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH));
+    const imported = await readFileContent(join(homeDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH));
     expect(imported).toContain("private/");
     expect(imported).toContain("*.pem");
   });
 
-  it("should import the Reasonix user-level read denies into the project", async () => {
-    const projectDir = getProjectDir();
+  it("should import the Reasonix user-level read denies into ~/.rulesync", async () => {
     const homeDir = getHomeDir();
     await writeFileContent(
       join(homeDir, REASONIX_GLOBAL_DIR, REASONIX_GLOBAL_PERMISSIONS_FILE_NAME),
@@ -549,16 +547,14 @@ describe("E2E: ignore (global mode)", () => {
       env: { HOME_DIR: homeDir },
     });
 
-    const imported = await readFileContent(join(projectDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH));
+    const imported = await readFileContent(join(homeDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH));
     expect(imported).toContain("private/");
     expect(imported).not.toContain("rm *");
-    expect(await fileExists(join(homeDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH))).toBe(false);
   });
 
   it.each(["kiro-cli", "kiro-ide"])(
     "should import the user-level kiroignore for %s",
     async (target) => {
-      const projectDir = getProjectDir();
       const homeDir = getHomeDir();
       await writeFileContent(
         join(homeDir, KIRO_SETTINGS_DIR_PATH, KIRO_GLOBAL_IGNORE_FILE_NAME),
@@ -572,9 +568,9 @@ describe("E2E: ignore (global mode)", () => {
         env: { HOME_DIR: homeDir },
       });
 
-      expect(
-        await readFileContent(join(projectDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH)),
-      ).toContain("private/");
+      expect(await readFileContent(join(homeDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH))).toContain(
+        "private/",
+      );
     },
   );
 

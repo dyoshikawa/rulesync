@@ -143,14 +143,14 @@ Runs your async function when [watched sources or configuration files](../refere
 
 Imports existing tool configurations into `.rulesync/` directory.
 
-| Option       | Type         | Default          | Description                               |
-| ------------ | ------------ | ---------------- | ----------------------------------------- |
-| `target`     | `ToolTarget` | (required)       | Tool to import configurations from        |
-| `features`   | `Feature[]`  | from config file | Features to import                        |
-| `configPath` | `string`     | auto-detected    | Path to `rulesync.jsonc`                  |
-| `verbose`    | `boolean`    | `false`          | Enable verbose logging                    |
-| `silent`     | `boolean`    | `true`           | Suppress all output                       |
-| `global`     | `boolean`    | `false`          | Import global (user scope) configurations |
+| Option       | Type         | Default          | Description                                                   |
+| ------------ | ------------ | ---------------- | ------------------------------------------------------------- |
+| `target`     | `ToolTarget` | (required)       | Tool to import configurations from                            |
+| `features`   | `Feature[]`  | from config file | Features to import                                            |
+| `configPath` | `string`     | auto-detected    | Path to `rulesync.jsonc`                                      |
+| `verbose`    | `boolean`    | `false`          | Enable verbose logging                                        |
+| `silent`     | `boolean`    | `true`           | Suppress all output                                           |
+| `global`     | `boolean`    | `false`          | Import global (user scope) configurations into `~/.rulesync/` |
 
 ## `convertFromTool(options)`
 

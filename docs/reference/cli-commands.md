@@ -517,7 +517,11 @@ Rulesync falls back to rewriting the whole document when there is nothing to pre
 
 `rulesync import --targets <tool>` reads one tool's existing configuration and converts it into rulesync sources under `.rulesync/`.
 
-`--output-root <dir>` names the directory the tool files are read from. The imported sources are always written to `.rulesync/` in the current working directory, for every target and feature, never to `<dir>/.rulesync/`: that is where `rulesync generate` reads them by default. For example, `rulesync import --targets claudecode --output-root ./packages/app` reads `./packages/app/CLAUDE.md` and writes `./.rulesync/rules/CLAUDE.md`. In global mode (`--global`), the tool files are read from your home directory instead. To write the files back to the same directory after editing the imported sources, run `rulesync generate --targets <tool> --output-roots <dir>` (for example `--output-roots ./packages/app`), so the round trip reads and writes the same tree.
+`--output-root <dir>` names the directory the tool files are read from. In project mode, the imported sources are written to `.rulesync/` in the current working directory, for every target and feature, never to `<dir>/.rulesync/`: that is where `rulesync generate` reads them by default. For example, `rulesync import --targets claudecode --output-root ./packages/app` reads `./packages/app/CLAUDE.md` and writes `./.rulesync/rules/CLAUDE.md`. To write the files back to the same directory after editing the imported sources, run `rulesync generate --targets <tool> --output-roots <dir>` (for example `--output-roots ./packages/app`), so the round trip reads and writes the same tree.
+
+In global mode (`--global`), the tool files are read from your home directory and the sources of every feature are written to `~/.rulesync/`, whichever directory you run the command from. The output names that directory, and a warning tells you when `rulesync generate` would read another one in the current directory. See [Importing your user-scope files](../guide/global-mode.md#importing-your-user-scope-files).
+
+With `--json`, `destination` holds the path of the `.rulesync/` directory the sources were written to, in both modes.
 
 ## Gitignore Command
 

@@ -223,7 +223,10 @@ export function createProgram(): Command {
     )
     .option("-V, --verbose", "Verbose output")
     .option("-s, --silent", "Suppress all output")
-    .option("-g, --global", "Import for global(user scope) configuration files")
+    .option(
+      "-g, --global",
+      "Import for global(user scope) configuration files; the sources are written to ~/.rulesync/",
+    )
     .option(
       "-o, --output-root <path>",
       "Root directory containing the tool configuration to import",
