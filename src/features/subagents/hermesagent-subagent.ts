@@ -250,8 +250,8 @@ export class HermesagentSubagent extends ToolSubagent {
         id: hermesCommandName(subagentSlug(rulesyncSubagent.getRelativeFilePath())),
         path: rulesyncSubagent.getRelativeFilePath(),
       })),
-      describe: ({ id, earlier, later }) =>
-        `Subagents ${earlier} and ${later} both become the Hermes Agent command /${id}, so only one of them is available; rename one to keep both.`,
+      describe: ({ id, names }) =>
+        `Subagents ${names} become the same Hermes Agent command /${id}, so only one of them is available; rename them to keep them all.`,
       logger,
     });
     const pluginDirPath = getHermesagentRelativeDirPath({

@@ -388,10 +388,11 @@ export class CodewhaleSubagent extends ToolSubagent {
     warnAboutSharedSubagentIds({
       subagents: toolSubagents.map((toolSubagent) => ({
         id: toProfileId(toolSubagent.getRelativeFilePath()).toLowerCase(),
-        path: toolSubagent.getRelativeFilePath(),
+        // The source file, as in the warnings of the other targets.
+        path: toolSubagent.getRelativeFilePath().replace(/\.toml$/, ".md"),
       })),
-      describe: ({ id, earlier, later }) =>
-        `Codewhale agent profiles ${earlier} and ${later} both get the id "${id}" (compared case-insensitively); Codewhale refuses to select either of two profiles with the same id, so rename one of them.`,
+      describe: ({ id, names }) =>
+        `Subagents ${names} get the same Codewhale profile id "${id}" (compared case-insensitively); Codewhale refuses to select any of the profiles that share an id, so rename them.`,
       logger,
     });
     const dirPath = join(first.getOutputRoot(), first.getRelativeDirPath());
