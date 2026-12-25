@@ -69,8 +69,10 @@ describe("KiroIdeHooks", () => {
     });
     expect(byTrigger("SessionStart").enabled).toBe(true);
 
-    // matcher + timeout (seconds) + explicit name preserved.
-    expect(byTrigger("PreToolUse").matcher).toBe("Bash");
+    // matcher (in Kiro's tool IDs) + timeout (seconds) + explicit name preserved.
+    expect(byTrigger("PreToolUse").matcher).toBe(
+      "^(?:execute_bash|execute_pwsh|control_bash_process|control_pwsh_process)$",
+    );
     expect(byTrigger("PreToolUse").timeout).toBe(30);
     expect(byTrigger("PreToolUse").name).toBe("audit");
 
@@ -885,6 +887,56 @@ describe("KiroIdeHooks", () => {
 
       expect(entries[0]?.matcher).toBe("shell");
       expect(warnings).toEqual([expect.stringContaining('Dropped "sessionTypes"')]);
+    });
+
+    it.each(["preToolUse", "postToolUse", "permissionRequest"])(
+      "writes a list on %s as one entry per name and imports it back",
+      async (event) => {
+        const hook = { type: "command", command: "guard.sh", timeout: 5, name: "guard" };
+        const { hooks, entries, warnings } = await generate({
+          hooks: { [event]: [{ ...hook, matcher: "Edit, Write, @git" }] },
+        });
+
+        const ids = "^(?:str_replace|fs_write|fs_append)$";
+        expect(entries.map(({ matcher }) => matcher)).toEqual([ids, "@git"]);
+        for (const entry of entries) {
+          expect(entry).toMatchObject({
+            name: "guard",
+            timeout: 5,
+            enabled: true,
+            action: { type: "command", command: "guard.sh" },
+          });
+        }
+        expect(warnings).toEqual([]);
+
+        const imported = hooks.toRulesyncHooks().getJson();
+        expect(imported.hooks[event]).toEqual([
+          { ...hook, matcher: "Edit|Write" },
+          { ...hook, matcher: "@git" },
+        ]);
+        expect((await generate(imported)).entries).toEqual(entries);
+      },
+    );
+
+    it("translates a matcher under a native trigger of the kiro block too", async () => {
+      const { entries } = await generate({
+        hooks: {},
+        kiro: { hooks: { PreToolUse: [{ command: "a.sh", matcher: "Read" }] } },
+      });
+      expect(entries[0]?.matcher).toBe("^read_file$");
+    });
+
+    it("warns when a translated hook doubles one that already ran", async () => {
+      const { entries, warnings } = await generate({
+        hooks: {
+          preToolUse: [
+            { command: "a.sh", matcher: "Bash" },
+            { command: "a.sh", matcher: "shell" },
+          ],
+        },
+      });
+      expect(entries).toHaveLength(2);
+      expect(warnings).toEqual([expect.stringContaining("the action runs twice there")]);
     });
   });
 });
