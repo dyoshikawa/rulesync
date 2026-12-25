@@ -1,3 +1,5 @@
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
 
 import { dump } from "js-yaml";
@@ -8,9 +10,14 @@ import {
   ROVODEV_PROMPTS_FILE_NAME,
 } from "../../constants/rovodev-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
-import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
+import {
+  refusesWriteOutsideRoot,
+  warnIfWriteFollowsLink,
+  writeRefusalReason,
+} from "../../types/feature-processor.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { formatError } from "../../utils/error.js";
 import {
   readFileContent,
   readFileContentOrNull,
@@ -32,6 +39,7 @@ import {
   ToolCommandForDeletionParams,
   ToolCommandFromFileParams,
   ToolCommandFromRulesyncCommandParams,
+  ToolCommandIndexBlockingOrphanSweepParams,
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
@@ -211,6 +219,50 @@ export class RovodevCommand extends ToolCommand {
       validate: false,
       global,
     });
+  }
+
+  // Once the content files are gone, nothing tells a stale entry from one the
+  // user wrote. So they stay until the manifest can be updated with them.
+  static override async findIndexBlockingOrphanSweep({
+    outputRoot,
+    global,
+    logger,
+    existingFiles,
+    generatedFiles,
+  }: ToolCommandIndexBlockingOrphanSweepParams): Promise<string | undefined> {
+    if (generatedFiles.length > 0 || existingFiles.length === 0) return undefined;
+
+    const relativePath = join(this.getManifestDirPath({ global }), ROVODEV_PROMPTS_FILE_NAME);
+    const targetPath = join(outputRoot, relativePath);
+    // Not ours to update, so it holds nothing back; `afterOrphanSweep` warns.
+    if ((await writeRefusalReason({ rootPath: outputRoot, targetPath })) !== null) return undefined;
+
+    const manifestLabel = global
+      ? posix.join("~", toPosixPath(relativePath))
+      : toPosixPath(relativePath);
+    try {
+      const existing = parseExistingPromptsManifest({
+        existingContent: await readFileContentOrNull(targetPath),
+        displayName: this.displayName,
+        manifestLabel,
+        logger,
+      });
+      if (existing !== null) {
+        if (!Array.isArray(existing.prompts) || existing.prompts.length === 0) return undefined;
+        await access(targetPath, constants.W_OK);
+        return undefined;
+      }
+    } catch (error) {
+      logger.warn(
+        `${this.displayName}: ${manifestLabel} cannot be read and written: ${formatError(error)}`,
+      );
+    }
+    logger.warn(
+      `${this.displayName}: not deleting ${existingFiles.length} prompt file(s) with no matching rulesync ` +
+        `command, because their ${manifestLabel} entries cannot be removed with them. Fix ${manifestLabel} ` +
+        `and run generate --delete again.`,
+    );
+    return targetPath;
   }
 
   // With no commands left, generation emits no manifest. Reconcile it only

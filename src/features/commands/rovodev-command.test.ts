@@ -1,9 +1,10 @@
-import { symlink } from "node:fs/promises";
+import { chmod, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createOrphanSweepPlan } from "../../lib/orphan-sweep.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
@@ -134,6 +135,91 @@ describe("RovodevCommand", () => {
         expect(await readFileContent(path)).toBe(content);
       },
     );
+
+    async function sweepWithPlan({ dryRun }: { dryRun: boolean }) {
+      const logger = createMockLogger();
+      const processor = new CommandsProcessor({
+        outputRoot: testDir,
+        toolTarget: "rovodev",
+        dryRun,
+        logger,
+      });
+      const plan = createOrphanSweepPlan({ logger });
+      plan.forFeature("commands").defer({
+        sweep: async () =>
+          (await processor.removeOrphanAiFiles(
+            await processor.loadToolFiles({ forDeletion: true }),
+            [],
+          )) > 0,
+        reportWritten: () => processor.getSweepWrites(),
+      });
+      const hasDiff = await plan.run();
+      return { hasDiff, refused: plan.getRefusedPathsByFeature().get("commands"), logger };
+    }
+
+    async function writeReviewPrompt(manifest: string) {
+      const path = join(testDir, ".rovodev", "prompts.yml");
+      const body = join(testDir, ".rovodev", "prompts", "review.md");
+      await writeFileContent(path, manifest);
+      await writeFileContent(body, "body");
+      return { path, body };
+    }
+
+    const reviewManifest = dump({
+      prompts: [{ name: "review", content_file: "prompts/review.md" }],
+    });
+
+    it.each(["prompts: [", "- a\n", "prompts: {}\n"])(
+      "keeps the content files, and reports the run as pending, while the manifest is broken: %s",
+      async (content) => {
+        const { path, body } = await writeReviewPrompt(content);
+
+        for (const dryRun of [false, true]) {
+          const { hasDiff, refused, logger } = await sweepWithPlan({ dryRun });
+          expect(hasDiff).toBe(true);
+          expect(refused).toEqual([expect.stringContaining("prompts.yml")]);
+          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not deleting 1 "));
+        }
+        expect(await readFileContent(body)).toBe("body");
+
+        // Once it is fixed, the entry goes together with the file.
+        await writeFileContent(path, reviewManifest);
+        expect((await sweepWithPlan({ dryRun: false })).refused).toBeUndefined();
+        expect(await fileExists(body)).toBe(false);
+        expect(load(await readFileContent(path))).toEqual({ prompts: [] });
+        expect((await sweepWithPlan({ dryRun: true })).hasDiff).toBe(false);
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "keeps the content files while the manifest cannot be read or written",
+      async () => {
+        const { path, body } = await writeReviewPrompt(reviewManifest);
+
+        for (const mode of [0o000, 0o444]) {
+          await chmod(path, mode);
+          for (const dryRun of [true, false]) {
+            const { hasDiff, refused } = await sweepWithPlan({ dryRun });
+            expect(hasDiff).toBe(true);
+            expect(refused).toHaveLength(1);
+          }
+        }
+        expect(await fileExists(body)).toBe(true);
+
+        await chmod(path, 0o644);
+        await sweepWithPlan({ dryRun: false });
+        expect(await fileExists(body)).toBe(false);
+        expect(load(await readFileContent(path))).toEqual({ prompts: [] });
+      },
+    );
+
+    it("deletes the content files when there is no manifest", async () => {
+      const { path, body } = await writeReviewPrompt("");
+      await rm(path);
+      await sweepWithPlan({ dryRun: false });
+      expect(await fileExists(body)).toBe(false);
+      expect(await fileExists(path)).toBe(false);
+    });
   });
 
   describe("constructor", () => {
@@ -615,6 +701,21 @@ describe("RovodevCommand", () => {
 
       expect(prompts).toEqual([generatedEntry, ...external]);
       expect(warnings).toEqual([expect.stringContaining('"absolute", "alias"')]);
+    });
+
+    it("should recognize a content_file that reaches prompts/ through a ../ detour", async () => {
+      await writeFileContent(join(testDir, ".rovodev", "prompts", "live.md"), "Mine");
+      // No generated command has this file, but it is there: kept as authored.
+      const live = { name: "live", content_file: "../.rovodev/prompts/live.md" };
+
+      const { prompts, warnings } = await reconcile([
+        { ...generatedEntry, content_file: "../.rovodev/prompts/review-pr.md" },
+        { name: "gone", content_file: "../.rovodev/prompts/gone.md" },
+        live,
+      ]);
+
+      expect(prompts).toEqual([generatedEntry, live]);
+      expect(warnings).toEqual([expect.stringContaining('"gone"')]);
     });
 
     it("should leave an unparseable manifest unchanged and warn without leaking its content", async () => {

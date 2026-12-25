@@ -1,7 +1,7 @@
 import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
-import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
+import type { DeletedPath, KeyOperation, SweepWrites } from "../lib/orphan-sweep.js";
 import {
   type AdvisoryLockHandle,
   AdvisoryLockUnavailableError,
@@ -77,16 +77,24 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Files the `--delete` sweep rewrote rather than deleted (or would rewrite
    * under `--dry-run`/`--check`) — shared config that has to follow the
    * removed files — relative to the output root like the paths
-   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so the run's mutation plan lists every write.
+   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so
+   * the run's mutation plan lists every write. `refusedPaths` names the ones it
+   * had to leave as they are (see {@link WriteResult.refusedPaths}).
    */
-  protected readonly sweepWrites: { paths: string[]; keyOperations: KeyOperation[] } = {
+  protected readonly sweepWrites: {
+    paths: string[];
+    keyOperations: KeyOperation[];
+    refusedPaths: string[];
+  } = {
     paths: [],
     keyOperations: [],
+    refusedPaths: [],
   };
 
   /** See {@link FeatureProcessor.sweepWrites}. */
-  getSweepWrites(): { paths: readonly string[]; keyOperations: readonly KeyOperation[] } {
-    return this.sweepWrites;
+  getSweepWrites(): SweepWrites {
+    const { paths, keyOperations, refusedPaths } = this.sweepWrites;
+    return { paths, keyOperations, ...(refusedPaths.length > 0 && { refusedPaths }) };
   }
 
   /**
