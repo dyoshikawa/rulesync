@@ -8,7 +8,8 @@ export const EXACT_NAMES_MATCHER_PATTERN = /^[A-Za-z0-9_\-, |]+$/;
 
 /** The names of an exact-names matcher, or `undefined` when the matcher is a regular expression. */
 export function exactMatcherNames(matcher: string): string[] | undefined {
-  if (!EXACT_NAMES_MATCHER_PATTERN.test(matcher)) return undefined;
+  // Surrounding tabs or no-break spaces do not turn a list of names into a regex.
+  if (!EXACT_NAMES_MATCHER_PATTERN.test(matcher.trim())) return undefined;
   const names = matcher
     .split(/[|,]/)
     .map((name) => name.trim())

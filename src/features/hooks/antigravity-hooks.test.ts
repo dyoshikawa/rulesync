@@ -517,6 +517,26 @@ describe("AntigravityHooks", () => {
         );
       });
 
+      it("should translate a comma list of names as alternatives", async () => {
+        const generated = await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: {
+                  preToolUse: [{ type: "command", command: "echo pre", matcher: "Bash, Read" }],
+                },
+              }),
+            }),
+          ),
+          validate: true,
+        });
+
+        expect(generated.getFileContent()).not.toContain("run_command, ");
+        expect(generated.getFileContent()).toContain('"run_command|');
+      });
+
       it("should round-trip the alternation groups back to canonical names", async () => {
         const generated = await HooksClass.fromRulesyncHooks({
           outputRoot: testDir,

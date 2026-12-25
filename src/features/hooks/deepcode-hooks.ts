@@ -11,6 +11,7 @@ import {
   capitalizedMatcherNames,
   isMatcherName,
   MATCHER_TOKEN_PATTERN,
+  normalizeExactNamesMatcher,
 } from "./hook-matcher-tool-names.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -124,7 +125,10 @@ function canonicalToDeepcodeMatcher({
   warn: (message: string) => void;
 }): string {
   if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return matcher;
-  const translated = rewriteMatcherNames({ matcher, names: CANONICAL_TO_DEEPCODE_TOOL_NAMES });
+  const translated = rewriteMatcherNames({
+    matcher: normalizeExactNamesMatcher(matcher),
+    names: CANONICAL_TO_DEEPCODE_TOOL_NAMES,
+  });
   const unmatched = capitalizedMatcherNames(translated);
   if (unmatched.length > 0) {
     warn(
