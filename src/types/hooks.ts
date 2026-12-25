@@ -1154,8 +1154,9 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   teammateIdle: "TeammateIdle",
   setup: "Setup",
   // Added in Qoder CLI 1.1.98. Both fire only on an explicit session model
-  // change; the matcher is the destination model. Unlike Claude Code's,
-  // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
+  // change; the matcher is the destination model. A synchronous
+  // `PreModelSwitch` hook can block the switch since CLI 1.2.5 (before, it was
+  // notification-only); errors, timeouts and `async` hooks do not block it.
   preModelSwitch: "PreModelSwitch",
   postModelSwitch: "PostModelSwitch",
   // Fires once when a main-conversation request reaches its final outcome

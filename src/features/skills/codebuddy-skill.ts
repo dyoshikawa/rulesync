@@ -1,3 +1,4 @@
+import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { CODEBUDDY_SKILLS_DIR_PATH } from "../../constants/codebuddy-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
@@ -48,7 +49,8 @@ export type CodebuddySkillParams = {
  *
  * CodeBuddy Code discovers `<name>/SKILL.md` directories under
  * `.codebuddy/skills/` (project scope) and `~/.codebuddy/skills/` (user scope);
- * supporting files next to `SKILL.md` are carried along.
+ * supporting files next to `SKILL.md` are carried along. Since 2.192.0 it also
+ * reads the shared `.agents/skills/` (project) and `~/.agents/skills/` (user).
  *
  * @see https://www.codebuddy.ai/docs/cli/skills
  */
@@ -91,8 +93,15 @@ export class CodebuddySkill extends ToolSkill {
   } = {}): ToolSkillSettablePaths {
     // The same relative path serves both scopes; the processor supplies the
     // home directory as outputRoot in global mode (`~/.codebuddy/skills`).
+    //
+    // CodeBuddy Code 2.192.0+ also discovers the shared `.agents/skills` at both
+    // scopes, and its own directory wins a name clash within a scope. The shared
+    // tree belongs to other tools too, so it is only read on import: never
+    // written, and never swept by `--delete`.
+    // @see https://www.codebuddy.ai/docs/cli/release-notes/v2.192.0
     return {
       relativeDirPath: CODEBUDDY_SKILLS_DIR_PATH,
+      importOnlySkillRoots: [AGENTSMD_SKILLS_DIR_PATH],
     };
   }
 
