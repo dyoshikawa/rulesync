@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { Config, getRulesFeatureOptions } from "../config/config.js";
@@ -107,46 +106,15 @@ export function getImportDestination(params: { config: Config; tool: ToolTarget 
   return join(getImportDestinationRoot(params), RULESYNC_RELATIVE_DIR_PATH);
 }
 
-/** Quote a path for a command to copy, without letting a shell expand it. */
-function quotePath(path: string): string {
-  const text = stripControlCharacters(path);
-  return /["$`!]/.test(text) ? `'${text.replaceAll("'", String.raw`'\''`)}'` : `"${text}"`;
-}
-
-/**
- * How to generate from sources a global import wrote outside the directories
- * `generate` reads here. `--input-roots` replaces those directories, so for a
- * directory of global sources they are listed too: with `delete`, leaving them
- * out would remove everything they generated. The sources of an ordinary
- * project do not belong in the global output, so they are never listed.
- */
-function suggestGenerateForImport({
-  config,
-  tool,
-  destination,
-}: {
-  config: Config;
-  tool: ToolTarget;
-  destination: string;
-}): string {
-  const home = getImportDestinationRoot({ config, tool });
-  const command = "rulesync generate --global";
-  if (config.isConfigFileGlobal()) {
-    // The last root wins when both hold the same source path.
-    const roots = [...config.getInputRoots().filter((root) => existsSync(root)), destination];
-    return `run \`${command} --input-roots ${roots.map(quotePath).join(" ")}\` here`;
-  }
-  if (resolve(home) !== resolve(process.cwd())) {
-    return `run \`${command}\` from ${home}`;
-  }
-  return `run \`${command} --input-roots ${quotePath(destination)}\` here, which reads them instead of the current sources`;
-}
-
 /**
  * Warn, once per run, when a global import writes to a source tree that
  * `generate` would not read in the current directory. Generating there would
  * not see the imported sources, and with `delete` it would remove the tool
  * files they came from.
+ *
+ * It never suggests `--input-roots`: that replaces the sources read now, and
+ * even with both listed, the imported hooks and permissions files would
+ * replace the existing ones as a whole.
  */
 function warnIfGenerateReadsElsewhere({
   config,
@@ -171,10 +139,16 @@ function warnIfGenerateReadsElsewhere({
     return;
   }
   const readRoots = inputRoots.map((root) => stripControlCharacters(root)).join(", ");
-  const message =
-    `The imported sources go to ${destination}, but \`rulesync generate\` reads ${readRoots} when run from the current directory, so it does not see them. ` +
-    `To use them, ${suggestGenerateForImport({ config, tool, destination })}. ` +
-    `With 'delete' enabled, a generate that does not read them deletes the tool files you just imported, so check with --dry-run first.`;
+  const home = getImportDestinationRoot({ config, tool });
+  const isOrdinaryProject =
+    !config.isConfigFileGlobal() && resolve(home) !== resolve(process.cwd());
+  const message = isOrdinaryProject
+    ? `The imported sources are in ${destination}, which \`rulesync generate\` does not read in the current directory. ` +
+      `Run \`rulesync generate --global\` from ${home} to use them. ` +
+      `With 'delete' enabled, a global generate in the current directory would remove the tool files just imported.`
+    : `The imported sources are in ${destination}, but \`rulesync generate\` in the current directory reads ${readRoots}. ` +
+      `Before running it, move the imported files there, merging the hooks, permissions, mcp and ignore files by hand. ` +
+      `With 'delete' enabled, it would otherwise remove the tool files just imported. Check with \`rulesync generate --dry-run\` first.`;
   if (claimWarnOnce(message)) {
     logger.warn(message);
   }

@@ -70,21 +70,16 @@ cd ~
 rulesync generate --global --targets claudecode --features rules,commands,subagents
 ```
 
-If you keep your global sources in a separate directory such as `~/.aiglobal`, the import does not reach `~/.aiglobal/.rulesync/`, and Rulesync warns you about it. Either:
+If you keep your global sources in a separate directory such as `~/.aiglobal`, the import does not reach `~/.aiglobal/.rulesync/`, and Rulesync warns you about it. Before you run `rulesync generate` there again:
 
-- move the imported files you want to keep from `~/.rulesync/` into `~/.aiglobal/.rulesync/` and run `rulesync generate` there as before, or
-- list both directories in `~/.aiglobal`. `--input-roots` takes the `.rulesync/` directories themselves and replaces the ones generate reads by default, so keep your own directory in the list; when both hold a source of the same path, the last one wins. It needs `--global` beside it because `"global": true` in `rulesync.jsonc` is ignored when input roots are set:
-
-  ```bash
-  cd ~/.aiglobal
-  rulesync generate --global --input-roots ~/.aiglobal/.rulesync ~/.rulesync --dry-run
-  # then the same command without --dry-run
-  ```
-
-  The imported files may repeat what your own sources already generate: an imported root rule, for example, is added to your own root rule when the two have different file names. Remove one of the copies.
+1. Move the imported rules, commands, subagents, skills and other per-item files you want to keep from `~/.rulesync/` into `~/.aiglobal/.rulesync/`. Leave out what your own sources already generate: an imported root rule, for example, is added to your own root rule when the two have different file names.
+2. Merge the files that hold a whole feature by hand, such as `hooks.jsonc`, `permissions.jsonc`, `mcp.jsonc` and `.aiignore`. Copying the imported one over yours drops the entries only yours has.
+3. Run `rulesync generate --dry-run` in `~/.aiglobal` and check what it would write and delete, then run `rulesync generate`.
 
 > [!WARNING]
-> Do not run `rulesync generate` with `"delete": true` (or `--delete`) in `~/.aiglobal` between the import and one of these steps. Generate does not see the imported sources there, so it deletes the very files you imported, such as `~/.claude/commands/*.md` and `~/.claude/agents/*.md`. Their content is still in `~/.rulesync/`. The same holds the other way round: with `--input-roots ~/.rulesync` alone, or when you run it from your home directory, generated files whose sources are only in `~/.aiglobal/.rulesync/` are deleted. Run `rulesync generate --dry-run` with the same options first to see what would be removed.
+> Do not run `rulesync generate` with `"delete": true` (or `--delete`) in `~/.aiglobal` before the imported files are in place. Generate does not see them in `~/.rulesync/`, so it deletes the very files you imported, such as `~/.claude/commands/*.md` and `~/.claude/agents/*.md`. Their content is still in `~/.rulesync/`.
+>
+> `--input-roots ~/.rulesync` is not a shortcut: it replaces the sources generate reads by default, so with `delete` everything generated only from `~/.aiglobal/.rulesync/` is removed. Listing both directories does not merge everything either: a file such as `permissions.jsonc` or `hooks.jsonc` in the last directory replaces the earlier one as a whole.
 
 ## Installing skills from external sources
 

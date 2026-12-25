@@ -102,80 +102,45 @@ describe("global import destination", () => {
   );
 
   describe("warning about the directory generate reads", () => {
-    const HINT = "so it does not see them";
+    const HINT = "The imported sources are in";
 
     beforeEach(async () => {
       await writeFileContent(join(homeDir, ".claude", "CLAUDE.md"), "# Global\n");
     });
 
-    it("names both directories and how to go on when they differ", async () => {
+    const findHint = (warnings: string[]) => warnings.find((message) => message.includes(HINT));
+
+    it("sends an ordinary project to the home directory", async () => {
       const { warnings } = await importGlobally({ tool: "claudecode", features: ["rules"] });
 
-      const warning = warnings.find((message) => message.includes(HINT));
-      expect(warning).toContain(`The imported sources go to ${join(homeDir, ".rulesync")}`);
-      expect(warning).toContain(`reads ${join(projectDir, ".rulesync")} `);
-      // The sources of an ordinary project do not belong in the global output.
-      expect(warning).toContain(`\`rulesync generate --global\` from ${homeDir}`);
+      const warning = findHint(warnings);
+      expect(warning).toContain(`${HINT} ${join(homeDir, ".rulesync")}, which`);
+      expect(warning).toContain(`Run \`rulesync generate --global\` from ${homeDir} to use them.`);
+      expect(warning).toContain("would remove the tool files just imported");
+      expect(warning).not.toContain("move the imported files");
       expect(warning).not.toContain("--input-roots");
-      expect(warning).toContain("deletes the tool files you just imported");
-      expect(warning).toContain("--dry-run");
     });
 
-    it.each([{ hasSources: true }, { hasSources: false }])(
-      "lists the current sources too in a directory of global sources (existing: $hasSources)",
-      async ({ hasSources }) => {
-        const own = join(projectDir, ".rulesync");
-        const imported = join(homeDir, ".rulesync");
-        await writeFileContent(
-          join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
-          JSON.stringify({ global: true }),
-        );
-        if (hasSources) await ensureDir(own);
-
-        const { warnings } = await importGlobally({ tool: "claudecode", features: ["rules"] });
-
-        const roots = hasSources ? `"${own}" "${imported}"` : `"${imported}"`;
-        expect(warnings.find((message) => message.includes(HINT))).toContain(
-          `run \`rulesync generate --global --input-roots ${roots}\` here`,
-        );
-      },
-    );
-
-    it("keeps the files of both directories when the suggested roots are used with delete", async () => {
+    it.each([
+      { name: "a directory of global sources", inHome: false },
+      { name: "a home directory whose configuration reads elsewhere", inHome: true },
+    ])("asks to move the files into the sources read by $name", async ({ inHome }) => {
+      const cwd = inHome ? homeDir : projectDir;
+      vi.mocked(process.cwd).mockReturnValue(cwd);
       await writeFileContent(
-        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "own.md"),
-        '---\nname: own\ntargets: ["*"]\ndescription: Own\n---\nOwn.\n',
-      );
-      const own = join(homeDir, ".claude", "agents", "own.md");
-      const imported = join(homeDir, ".claude", "agents", "imported.md");
-      await writeFileContent(imported, "---\nname: imported\ndescription: I\n---\nImported.\n");
-      await importGlobally({ tool: "claudecode", features: ["subagents"] });
-
-      await generate({
-        targets: ["claudecode"],
-        features: ["subagents"],
-        global: true,
-        delete: true,
-        inputRoots: [join(projectDir, ".rulesync"), join(homeDir, ".rulesync")],
-      });
-
-      expect(await fileExists(own)).toBe(true);
-      expect(await fileExists(imported)).toBe(true);
-    });
-
-    it("suggests only --input-roots when the home configuration reads elsewhere", async () => {
-      vi.mocked(process.cwd).mockReturnValue(homeDir);
-      await writeFileContent(
-        join(homeDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
-        JSON.stringify({ inputRoots: ["shared"] }),
+        join(cwd, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify(inHome ? { inputRoots: ["shared"] } : { global: true }),
       );
 
       const { warnings } = await importGlobally({ tool: "claudecode", features: ["rules"] });
 
-      const warning = warnings.find((message) => message.includes(HINT));
-      expect(warning).toContain(`--input-roots "${join(homeDir, ".rulesync")}"`);
-      expect(warning).toContain("instead of the current sources");
-      expect(warning).not.toContain(`from ${homeDir}`);
+      const warning = findHint(warnings);
+      expect(warning).toContain(`${HINT} ${join(homeDir, ".rulesync")}, but`);
+      expect(warning).toContain(`reads ${join(cwd, inHome ? "shared" : ".rulesync")}.`);
+      expect(warning).toContain("move the imported files there, merging the hooks, permissions");
+      expect(warning).toContain("--dry-run");
+      expect(warning).not.toContain("--global");
+      expect(warning).not.toContain("--input-roots");
     });
 
     it("warns once per run, and again when the sources were already imported", async () => {
@@ -242,7 +207,7 @@ describe("global import destination", () => {
       });
 
       expect(result.rulesCount).toBe(1);
-      expect(warnings.some((message) => message.includes(`reads ${shared} `))).toBe(!includeHome);
+      expect(warnings.some((message) => message.includes(HINT))).toBe(!includeHome);
     });
   });
 
