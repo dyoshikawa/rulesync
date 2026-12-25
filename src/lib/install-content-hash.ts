@@ -39,9 +39,9 @@ export function assertLockedContentHashMatches(params: {
   lockedContentHash: string;
   /** What the hash is of, as the error names it. */
   subject: string;
-  updateCommand: string;
+  installCommand: string;
 }): void {
-  const { files, contentHash, lockedContentHash, subject, updateCommand } = params;
+  const { files, contentHash, lockedContentHash, subject, installCommand } = params;
   if (contentHash === lockedContentHash) {
     return;
   }
@@ -53,7 +53,7 @@ export function assertLockedContentHashMatches(params: {
   );
   if (legacyContentHash === lockedContentHash) {
     throw new Error(
-      `The lockfile entry for ${subject} was written by an older Rulesync, which read every file as text. Run '${updateCommand}' to refresh it. Refusing to install it under --frozen.`,
+      `The lockfile entry for ${subject} was written by an older Rulesync, which read every file as text. Run '${installCommand}' to refresh it at the locked commit, or '${installCommand} --update' to move to the latest one. Refusing to install it under --frozen.`,
     );
   }
   throw new Error(

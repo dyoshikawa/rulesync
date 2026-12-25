@@ -55,30 +55,26 @@ export async function getListedFileContent(params: {
   return content;
 }
 
-/**
- * The size of the file a symlink listed as a regular file points to, or
- * `undefined` when `file` is a file of its own. GitHub resolves a symlink to a
- * file of the same repository, and only such a one: asked for directly, it is
- * described with the size of its target, while the listing of its directory
- * gives the length of the link's text. One whose target has just that length
- * cannot be told apart this way.
- */
-export async function getSymlinkTargetSize(params: {
-  client: GitHubClient;
-  owner: string;
-  repo: string;
-  file: Pick<GitHubFileEntry, "path" | "size">;
-  ref?: string;
-}): Promise<number | undefined> {
-  const { client, owner, repo, file, ref } = params;
-  const info = await client.getFileInfo(owner, repo, file.path, ref);
-  return info === null || info.size === file.size ? undefined : info.size;
+/** Whether `content` is the Git LFS pointer that stands for a file of `size` bytes. */
+function isLfsPointerTo(params: { content: Buffer; size: number }): boolean {
+  const { content, size } = params;
+  return (
+    content.length < 1024 &&
+    content.toString().startsWith("version https://git-lfs.github.com/spec/") &&
+    content.toString().split("\n").includes(`size ${size}`)
+  );
 }
 
 /**
  * The bytes of a file whose size is known from a directory listing. A symlink
- * to a file of the repository gives the bytes of that file, checked against its
- * own size, which `getFileInfo` holds to the limit for a file.
+ * to a file of the same repository gives the bytes of that file; GitHub
+ * resolves no other symlink, and lists those as symlinks, not as files. The
+ * listing has the length of the link's text, so the bytes are checked against
+ * the size GitHub gives when asked for the path itself, which is the target's.
+ * For a target kept in Git LFS that is the size of the object, while the
+ * download is the pointer to it, as it is for any LFS file.
+ *
+ * Throws a `GitHubFileTooLargeError` for a target over the size limit.
  */
 export async function getListedFileBuffer(params: {
   client: GitHubClient;
@@ -94,11 +90,16 @@ export async function getListedFileBuffer(params: {
     if (!(error instanceof GitHubFileSizeError)) {
       throw error;
     }
-    const size = await getSymlinkTargetSize(params);
-    if (size === undefined) {
-      throw error;
+    const { content } = error;
+    const info = await client.getFileInfo(owner, repo, file.path, ref);
+    if (
+      info !== null &&
+      info.size !== file.size &&
+      (info.size === content.length || isLfsPointerTo({ content, size: info.size }))
+    ) {
+      return content;
     }
-    return client.getFileBuffer({ owner, repo, file: { path: file.path, size }, ref });
+    throw error;
   }
 }
 
@@ -208,16 +209,13 @@ export async function listDirectoryRecursive(params: {
   return [...files, ...subResults.flat()];
 }
 
-/** The repository paths whose git mode matters to a fetch or an install. */
-export type SpecialFilePaths = { executablePaths: Set<string>; symlinkPaths: Set<string> };
-
 /**
  * The repository paths git records as executable, so a skill's script keeps
- * its bit through a fetch or an install, and those it records as symlinks. The
- * contents API carries no mode, and a run that cannot read the tree still
- * completes -- the file is written and the bit is what it lacks.
+ * its bit through a fetch or an install. The contents API carries no mode,
+ * and a run that cannot read the tree still completes -- the file is written
+ * and the bit is what it lacks.
  */
-export async function resolveSpecialFilePaths({
+export async function resolveExecutablePaths({
   client,
   owner,
   repo,
@@ -229,19 +227,19 @@ export async function resolveSpecialFilePaths({
   repo: string;
   ref: string;
   logger: Logger;
-}): Promise<SpecialFilePaths> {
+}): Promise<Set<string>> {
   try {
-    const { paths, symlinkPaths, truncated } = await client.listExecutablePaths(owner, repo, ref);
+    const { paths, truncated } = await client.listExecutablePaths(owner, repo, ref);
     if (truncated) {
       logger.warn(
         "The repository's tree listing was cut short by the API, so a script it left out is written without its executable bit. Run `chmod +x` on it by hand.",
       );
     }
-    return { executablePaths: paths, symlinkPaths };
+    return paths;
   } catch (error) {
     logger.warn(
       `Could not read file modes from ${owner}/${repo}: ${stripControlCharacters(formatError(error))}. Scripts are written without their executable bit.`,
     );
-    return { executablePaths: new Set(), symlinkPaths: new Set() };
+    return new Set();
   }
 }

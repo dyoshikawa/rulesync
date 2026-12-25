@@ -42,7 +42,7 @@ export class MemoizingGitHubClient extends GitHubClient {
   private readonly fileContents = new Map<string, Promise<string>>();
   private readonly executablePaths = new Map<
     string,
-    Promise<{ paths: Set<string>; symlinkPaths: Set<string>; truncated: boolean }>
+    Promise<{ paths: Set<string>; truncated: boolean }>
   >();
   private readonly directories = new Map<string, Promise<ListedDirectory>>();
   private readonly comparisons = new Map<string, Promise<string>>();
@@ -103,7 +103,7 @@ export class MemoizingGitHubClient extends GitHubClient {
     owner: string,
     repo: string,
     ref: string,
-  ): Promise<{ paths: Set<string>; symlinkPaths: Set<string>; truncated: boolean }> {
+  ): Promise<{ paths: Set<string>; truncated: boolean }> {
     return memoize({
       answers: this.executablePaths,
       key: [owner, repo, ref],

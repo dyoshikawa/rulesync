@@ -68,14 +68,14 @@ import {
   type UnsafeRemoteNameReason,
 } from "../utils/remote-name.js";
 import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
-import { GitHubClient, GitHubClientError } from "./github-client.js";
+import { GitHubClient, GitHubClientError, GitHubFileTooLargeError } from "./github-client.js";
 import {
   isGitHubNotFoundError,
   getListedFileBuffer,
   getListedFileContent,
   listDirectoryRecursive,
   MAX_RECURSION_DEPTH,
-  resolveSpecialFilePaths,
+  resolveExecutablePaths,
   withSemaphore,
 } from "./github-utils.js";
 import { isInteractiveTerminal, promptSkillSelection } from "./skill-prompt.js";
@@ -1786,15 +1786,13 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
   // being fetched: a rules-only fetch has nothing to chmod and gets no request
   // and no truncation warning about scripts it never wrote.
   const executablePaths = filesToFetch.some((file) => isSkillSupportingPath(file.relativePath))
-    ? (
-        await resolveSpecialFilePaths({
-          client,
-          owner: parsed.owner,
-          repo: parsed.repo,
-          ref,
-          logger,
-        })
-      ).executablePaths
+    ? await resolveExecutablePaths({
+        client,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        ref,
+        logger,
+      })
     : new Set<string>();
 
   // Validate paths and check file sizes first (synchronous checks)
@@ -1844,10 +1842,23 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
       // A skill can carry any kind of file beside its SKILL.md, so those are
       // copied as bytes; everything else that is fetched is text.
       if (isSkillSupportingPath(relativePath)) {
-        const content = await withSemaphore(semaphore, () => getListedFileBuffer(listed));
+        let content: Buffer;
+        try {
+          content = await withSemaphore(semaphore, () => getListedFileBuffer(listed));
+        } catch (error) {
+          if (!(error instanceof GitHubFileTooLargeError)) {
+            throw error;
+          }
+          logger.warn(
+            `Skipping file ${quoteForLog(relativePath)}, a symlink to a file over the limit (${formatMegabytes(error.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
+          );
+          return undefined;
+        }
         await writeFileBuffer(localPath, content);
       } else {
         const content = await withSemaphore(semaphore, () => getListedFileContent(listed));
+        // The size of the file itself, where the listed one is that of a symlink.
+        validateFileSize(relativePath, Buffer.byteLength(content));
         await writeFileContent(localPath, content);
       }
       if (isSkillSupportingPath(relativePath) && executablePaths.has(remotePath)) {
@@ -1870,7 +1881,7 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
     logger,
   });
 
-  const results = [...writeResults, ...pruneResults];
+  const results = [...writeResults.filter((result) => result !== undefined), ...pruneResults];
 
   // Calculate summary
   const summary: FetchSummary = {

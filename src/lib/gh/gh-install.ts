@@ -27,7 +27,12 @@ import {
   writeFileContent,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
+import {
+  GitHubClient,
+  GitHubClientError,
+  GitHubFileTooLargeError,
+  logGitHubAuthHints,
+} from "../github-client.js";
 import {
   getListedFileBuffer,
   getListedFileContent,
@@ -1827,11 +1832,23 @@ async function buildSkillDeployment(params: {
     checkPathTraversal({ relativePath: withinInstallDir, intendedRootDir: installAbs });
 
     const isSkillFile = basename(file.path) === SKILL_FILE_NAME;
-    const fetched = await withSemaphore<string | Buffer>(semaphore, () =>
-      isSkillFile
-        ? getListedFileContent({ client, owner, repo, file, ref: resolvedSha })
-        : getListedFileBuffer({ client, owner, repo, file, ref: resolvedSha }),
-    );
+    const listed = { client, owner, repo, file, ref: resolvedSha };
+    let fetched: string | Buffer;
+    try {
+      fetched = await withSemaphore<string | Buffer>(semaphore, () =>
+        isSkillFile ? getListedFileContent(listed) : getListedFileBuffer(listed),
+      );
+    } catch (error) {
+      if (!(error instanceof GitHubFileTooLargeError)) {
+        throw error;
+      }
+      // A symlink to a file over the limit. A skill whose own SKILL.md is one
+      // does not get here: `discoverValidatedSkills` refuses it.
+      logger.warn(
+        `Skipping "${file.path}" from ${redactSourceForLog(sourceKey)}: ${formatMegabytes(error.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
+      );
+      continue;
+    }
     const byteLength = Buffer.byteLength(fetched);
     if (byteLength > MAX_FILE_SIZE) {
       logger.warn(
@@ -1914,7 +1931,7 @@ function assertFrozenSkillIntegrity(params: {
         contentHash,
         lockedContentHash: locked.content_hash,
         subject: `${redactSourceForLog(sourceKey)} skill "${skillName}" (agent=${agent}, scope=${scope})`,
-        updateCommand: "rulesync install --mode gh --update",
+        installCommand: "rulesync install --mode gh",
       });
     } else {
       logger.debug(

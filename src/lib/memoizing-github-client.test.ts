@@ -107,7 +107,7 @@ describe("MemoizingGitHubClient", () => {
       .mockResolvedValue("sha");
     const listExecutablePaths = vi
       .spyOn(GitHubClient.prototype, "listExecutablePaths")
-      .mockResolvedValue({ paths: new Set(["run.sh"]), symlinkPaths: new Set(), truncated: false });
+      .mockResolvedValue({ paths: new Set(["run.sh"]), truncated: false });
     const client = new MemoizingGitHubClient();
 
     for (let round = 0; round < 2; round += 1) {

@@ -59,17 +59,33 @@ export class GitHubClientError extends Error {
 }
 
 /**
- * A file that did not arrive with the size its directory listing gives. For a
- * symlink that is expected: the listing has the length of the link's text, and
- * the download is the file it points to.
+ * A file that did not arrive with the size its directory listing gives. That
+ * need not be a failure: the listing has the length of a symlink's text, and
+ * the download is the file it points to. See `getListedFileBuffer`.
  */
 export class GitHubFileSizeError extends GitHubClientError {
-  constructor(params: { path: string; expected: number; received: number }) {
-    const { path, expected, received } = params;
+  public readonly content: Buffer;
+
+  constructor(params: { path: string; expected: number; content: Buffer }) {
+    const { path, expected, content } = params;
     super(
-      `Unexpected file size of ${quoteForLog(path)}: expected ${expected} bytes, received ${received}`,
+      `Unexpected file size of ${quoteForLog(path)}: expected ${expected} bytes, received ${content.length}`,
     );
     this.name = "GitHubFileSizeError";
+    this.content = content;
+  }
+}
+
+/** A file over the size limit. */
+export class GitHubFileTooLargeError extends GitHubClientError {
+  public readonly size: number;
+
+  constructor(params: { path: string; size: number }) {
+    // `path` names a file in the remote repository, so it is stripped and
+    // quoted before it reaches a terminal.
+    super(`File ${quoteForLog(params.path)} exceeds maximum size limit of ${MAX_FILE_SIZE_MB}MB`);
+    this.name = "GitHubFileTooLargeError";
+    this.size = params.size;
   }
 }
 
@@ -198,11 +214,10 @@ export class GitHubClient {
   }
 
   /**
-   * The paths a tree records as executable (git mode `100755`), and those it
-   * records as symlinks (`120000`). The contents API says nothing about a
-   * file's mode, so a script fetched through it lands without its executable
-   * bit, and a symlink to a file of the repository looks like a regular file;
-   * one tree listing per fetch tells them for every file at once. `truncated` is the API's own flag: a
+   * The paths a tree records as executable (git mode `100755`). The contents
+   * API says nothing about a file's mode, so a script fetched through it
+   * lands without its executable bit; one tree listing per fetch supplies
+   * the bit for every file at once. `truncated` is the API's own flag: a
    * tree past its size limit is returned in part, and a path it left out
    * is indistinguishable from a plain file.
    */
@@ -210,7 +225,7 @@ export class GitHubClient {
     owner: string,
     repo: string,
     ref: string,
-  ): Promise<{ paths: Set<string>; symlinkPaths: Set<string>; truncated: boolean }> {
+  ): Promise<{ paths: Set<string>; truncated: boolean }> {
     try {
       const data = parseResponse({
         schema: GitHubTreeSchema,
@@ -223,18 +238,17 @@ export class GitHubClient {
         name: "tree",
       });
       const paths = new Set<string>();
-      const symlinkPaths = new Set<string>();
       for (const entry of data.tree) {
-        if (!isRecord(entry) || entry["type"] !== "blob" || typeof entry["path"] !== "string") {
-          continue;
-        }
-        if (entry["mode"] === "100755") {
+        if (
+          isRecord(entry) &&
+          entry["type"] === "blob" &&
+          entry["mode"] === "100755" &&
+          typeof entry["path"] === "string"
+        ) {
           paths.add(entry["path"]);
-        } else if (entry["mode"] === "120000") {
-          symlinkPaths.add(entry["path"]);
         }
       }
-      return { paths, symlinkPaths, truncated: data.truncated === true };
+      return { paths, truncated: data.truncated === true };
     } catch (error) {
       throw this.handleError(error);
     }
@@ -263,11 +277,7 @@ export class GitHubClient {
         throw new GitHubClientError("Unexpected response format for file content");
       }
       if (data.length !== file.size) {
-        throw new GitHubFileSizeError({
-          path: file.path,
-          expected: file.size,
-          received: data.length,
-        });
+        throw new GitHubFileSizeError({ path: file.path, expected: file.size, content: data });
       }
       return data;
     } catch (error) {
@@ -321,11 +331,7 @@ export class GitHubClient {
       }
 
       if (parsed.data.size > MAX_FILE_SIZE) {
-        throw new GitHubClientError(
-          // `path` names a file in the remote repository, so it is stripped
-          // and quoted before it reaches a terminal.
-          `File ${quoteForLog(path)} exceeds maximum size limit of ${MAX_FILE_SIZE_MB}MB`,
-        );
+        throw new GitHubFileTooLargeError({ path, size: parsed.data.size });
       }
 
       return parsed.data;

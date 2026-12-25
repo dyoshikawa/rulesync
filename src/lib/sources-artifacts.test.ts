@@ -143,12 +143,10 @@ describe("skills locked by a version that read every file as text", () => {
     await cleanup();
   });
 
-  // The git and npm transports pass the files alone.
   it.each([
-    { name: "a binary file", content: binary, message: /older Rulesync/ },
-    // Those transports always kept the mark, so a lock without it is no older one.
-    { name: "a dropped byte order mark", content: Buffer.from("\uFEFFa"), message: /tampered/ },
-  ])("refuses a lock with the old hash of $name under --frozen", async ({ content, message }) => {
+    { name: "a binary file", content: binary },
+    { name: "a dropped byte order mark", content: Buffer.from("\uFEFFa") },
+  ])("refuses a lock with the old hash of $name under --frozen", async ({ content }) => {
     const lockedText = new TextDecoder().decode(content);
     await expect(
       writeSkillAndComputeIntegrity({
@@ -167,7 +165,7 @@ describe("skills locked by a version that read every file as text", () => {
         frozen: true,
         logger: createMockLogger(),
       }),
-    ).rejects.toThrow(message);
+    ).rejects.toThrow(/older Rulesync/);
   });
 
   it.each([

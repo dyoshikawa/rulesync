@@ -3,6 +3,8 @@ import { join, posix } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ConfigResolver } from "../config/config-resolver.js";
+import { MAX_FILE_SIZE } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { fileExists, removeDirectory, writeFileContent } from "../utils/file.js";
@@ -10,6 +12,7 @@ import { installApm } from "./apm/apm-install.js";
 import { getApmLockPath } from "./apm/apm-lock.js";
 import { getApmManifestPath } from "./apm/apm-manifest.js";
 import { fetchFiles } from "./fetch.js";
+import { generate } from "./generate.js";
 import { installGh } from "./gh/gh-install.js";
 import { getGhLockPath } from "./gh/gh-lock.js";
 import { computeInstallContentHash } from "./install-content-hash.js";
@@ -23,9 +26,11 @@ const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0xff, 0xfe,
 ]);
 const BOM_TEXT = Buffer.from("\uFEFFid,name\n");
+const TOO_LARGE = Buffer.alloc(MAX_FILE_SIZE + 1, "x");
 const LICENSE = "MIT License\n".repeat(20);
 
-type RemoteFile = { mode: string; content: Buffer };
+/** `lfsSize` is the size of the object `content` is a Git LFS pointer to. */
+type RemoteFile = { mode: string; content: Buffer; lfsSize?: number };
 
 const file = (content: string | Buffer, mode = "100644"): RemoteFile => ({
   mode,
@@ -38,10 +43,7 @@ const symlink = (target: string): RemoteFile => ({ mode: "120000", content: Buff
  * symlink to a file of the repository is listed as a file with the length of
  * the link's text, and is described and downloaded as its target.
  */
-function serveRepository(
-  files: Record<string, RemoteFile>,
-  options: { truncatedTree?: boolean } = {},
-): void {
+function serveRepository(files: Record<string, RemoteFile>): void {
   const resolveFile = (path: string): RemoteFile | undefined => {
     const found = files[path];
     return found?.mode === "120000"
@@ -79,10 +81,8 @@ function serveRepository(
     }
     if (path.startsWith("git/trees/")) {
       return Response.json({
-        truncated: options.truncatedTree === true,
-        tree: options.truncatedTree
-          ? []
-          : Object.entries(files).map(([name, { mode }]) => ({ path: name, mode, type: "blob" })),
+        truncated: false,
+        tree: Object.entries(files).map(([name, { mode }]) => ({ path: name, mode, type: "blob" })),
       });
     }
     if (path === "contents" || path.startsWith("contents/")) {
@@ -93,7 +93,7 @@ function serveRepository(
           ? new Response(new Uint8Array(found.content), {
               headers: { "content-type": "application/vnd.github.v3.raw; charset=utf-8" },
             })
-          : Response.json(entry(name, found.content.length));
+          : Response.json(entry(name, found.lfsSize ?? found.content.length));
       }
       const listed = listDirectory(name);
       if (listed.length > 0) return Response.json(listed);
@@ -127,6 +127,7 @@ describe("files of a GitHub repository that are not plain text", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await cleanup();
@@ -157,73 +158,108 @@ describe("files of a GitHub repository that are not plain text", () => {
       return integrity;
     };
 
-    it("installs a skill holding a symlink to a file, without the symlink", async () => {
+    it.each<{ name: string; others: Record<string, RemoteFile> }>([
+      { name: "with other files", others: { "skills/demo/logo.png": file(PNG) } },
+      { name: "alone", others: {} },
+    ])("installs a symlinked SKILL.md $name, for generate to use", async ({ others }) => {
+      serveRepository({
+        "docs/demo.md": file(SKILL_MD),
+        "skills/demo/SKILL.md": symlink("../../docs/demo.md"),
+        ...others,
+      });
+
+      const result = await install();
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(await readFile(curatedPath("demo", "SKILL.md"), "utf8")).toBe(SKILL_MD);
+
+      const config = await ConfigResolver.resolve({
+        targets: ["claudecode"],
+        features: ["skills"],
+      });
+      await generate({ config, logger });
+
+      const generated = join(testDir, ".claude", "skills", "demo");
+      expect(await readFile(join(generated, "SKILL.md"), "utf8")).toContain("# Demo");
+      expect(await fileExists(join(generated, "logo.png"))).toBe("skills/demo/logo.png" in others);
+    });
+
+    it("installs the target of a symlink, with the hash older versions gave it", async () => {
       serveRepository({
         LICENSE: file(LICENSE),
         "skills/demo/SKILL.md": file(SKILL_MD),
         "skills/demo/LICENSE": symlink("../../LICENSE"),
-        "skills/demo/logo.png": file(PNG),
-      });
-
-      const result = await install();
-
-      expect(result.failedSourceCount).toBe(0);
-      expect(result.fetchedSkillCount).toBe(1);
-      expect(await readFile(curatedPath("demo", "logo.png"))).toEqual(PNG);
-      expect(await fileExists(curatedPath("demo", "LICENSE"))).toBe(false);
-      expect(warnings()).toContain('Skipping symlink "skills/demo/LICENSE".');
-      // The hash git and npm give to the same skill.
-      expect(await lockedIntegrity()).toBe(
-        computeSkillIntegrity([
-          { path: "SKILL.md", content: SKILL_MD },
-          { path: "logo.png", content: PNG },
-        ]),
-      );
-    });
-
-    it("skips a symlink whose target is as long as its text", async () => {
-      serveRepository({
-        NOTICE: file("x".repeat("../../NOTICE".length)),
-        "skills/demo/SKILL.md": file(SKILL_MD),
-        "skills/demo/NOTICE": symlink("../../NOTICE"),
       });
 
       await install();
 
-      expect(await fileExists(curatedPath("demo", "SKILL.md"))).toBe(true);
-      expect(await fileExists(curatedPath("demo", "NOTICE"))).toBe(false);
-    });
-
-    it("recognizes a symlink the tree listing left out", async () => {
-      serveRepository(
-        {
-          LICENSE: file(LICENSE),
-          "skills/demo/SKILL.md": file(SKILL_MD),
-          "skills/demo/LICENSE": symlink("../../LICENSE"),
-        },
-        { truncatedTree: true },
+      expect(await readFile(curatedPath("demo", "LICENSE"), "utf8")).toBe(LICENSE);
+      expect(await lockedIntegrity()).toBe(
+        computeSkillIntegrity([
+          { path: "SKILL.md", content: SKILL_MD },
+          { path: "LICENSE", content: LICENSE },
+        ]),
       );
-
-      const result = await install();
-
-      expect(result.failedSourceCount).toBe(0);
-      expect(await fileExists(curatedPath("demo", "SKILL.md"))).toBe(true);
-      expect(await fileExists(curatedPath("demo", "LICENSE"))).toBe(false);
     });
 
-    it("does not install a skill whose only file is a symlink", async () => {
+    it("installs the pointer for a symlink to a Git LFS file", async () => {
+      const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 19577\n";
       serveRepository({
-        "docs/SKILL.md": file(SKILL_MD),
+        "logo.png": { ...file(pointer), lfsSize: 19577 },
         "skills/demo/SKILL.md": file(SKILL_MD),
-        "skills/linked/SKILL.md": symlink("../../docs/SKILL.md"),
+        "skills/demo/logo.png": symlink("../../logo.png"),
       });
 
+      expect((await install()).failedSourceCount).toBe(0);
+      expect(await readFile(curatedPath("demo", "logo.png"), "utf8")).toBe(pointer);
+    });
+
+    it("skips a symlink to a file over the size limit", async () => {
+      serveRepository({
+        "video.mp4": file(TOO_LARGE),
+        "skills/demo/SKILL.md": file(SKILL_MD),
+        "skills/demo/video.mp4": symlink("../../video.mp4"),
+      });
+
+      expect((await install()).failedSourceCount).toBe(0);
+      expect(await fileExists(curatedPath("demo", "SKILL.md"))).toBe(true);
+      expect(await fileExists(curatedPath("demo", "video.mp4"))).toBe(false);
+      expect(warnings()).toContain('Skipping file "skills/demo/video.mp4"');
+    });
+
+    it.each([
+      { name: "a symlink to a file", skillMd: symlink("../../big.md") },
+      { name: "a file", skillMd: file(TOO_LARGE) },
+    ])("refuses a skill whose SKILL.md is $name over the size limit", async ({ skillMd }) => {
+      serveRepository({
+        "big.md": file(TOO_LARGE),
+        "skills/demo/SKILL.md": skillMd,
+        "skills/demo/logo.png": file(PNG),
+      });
+
+      expect((await install()).failedSourceCount).toBe(1);
+      expect(errors()).toContain('Cannot install the skill of "skills/demo/SKILL.md"');
+      expect(await fileExists(curatedPath("demo", "logo.png"))).toBe(false);
+    });
+
+    it("does not touch the lockfile when a file only looks damaged", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T00:00:00Z") });
+      serveRepository({
+        "skills/demo/SKILL.md": file(SKILL_MD),
+        "skills/demo/odd.bin": file("\0\uFFFD"),
+      });
+      await install();
+      const lock = await readFile(lockPath(), "utf8");
+      expect(lock).toContain("2026-01-01");
+      vi.setSystemTime(new Date("2026-02-01T00:00:00Z"));
+
       const result = await install();
 
-      expect(result.failedSourceCount).toBe(0);
       expect(result.fetchedSkillCount).toBe(1);
-      expect(warnings()).toContain('Skipping skill "linked"');
-      expect(await readFile(lockPath(), "utf8")).not.toContain("linked");
+      expect(await readFile(lockPath(), "utf8")).toBe(lock);
+      // An update records when it resolved the source.
+      await install({ updateSources: true });
+      expect(await readFile(lockPath(), "utf8")).toContain("2026-02-01");
     });
 
     it.each([
@@ -244,29 +280,18 @@ describe("files of a GitHub repository that are not plain text", () => {
 
       expect(frozen.failedSourceCount).toBe(1);
       expect(errors()).toContain("was written by an older Rulesync");
-      expect(errors()).toContain("rulesync install --update");
+      expect(errors()).toContain(
+        "remove .rulesync/skills/.curated/ and run 'rulesync install'; to move to the latest revision, run 'rulesync install --update'",
+      );
       expect(errors()).not.toContain("tampered");
       expect(await fileExists(curatedPath("demo", path))).toBe(false);
 
-      const updated = await install({ updateSources: true });
+      // What the message says, at the locked commit.
+      const refreshed = await install();
 
-      expect(updated.failedSourceCount).toBe(0);
+      expect(refreshed.failedSourceCount).toBe(0);
       expect(await lockedIntegrity()).toBe(integrity);
       expect((await install({ frozen: true })).failedSourceCount).toBe(0);
-    });
-
-    it("says that a lock holding the target of a symlink was written by an older version", async () => {
-      serveRepository({
-        LICENSE: file(LICENSE),
-        "skills/demo/SKILL.md": file(SKILL_MD),
-        "skills/demo/LICENSE": symlink("../../LICENSE"),
-      });
-      await install();
-      await writeOldLock({ "SKILL.md": SKILL_MD, LICENSE });
-      await removeDirectory(curatedPath());
-
-      expect((await install({ frozen: true })).failedSourceCount).toBe(1);
-      expect(errors()).toContain("was written by an older Rulesync");
     });
 
     it("still reports changed content as such", async () => {
@@ -312,6 +337,8 @@ describe("files of a GitHub repository that are not plain text", () => {
         "skills/demo/LICENSE": symlink("../../LICENSE"),
         "skills/demo/logo.png": file(PNG),
         "skills/demo/table.csv": file(BOM_TEXT),
+        "video.mp4": file(TOO_LARGE),
+        "skills/demo/video.mp4": symlink("../../video.mp4"),
       });
 
       await installGh({ projectRoot: testDir, sources, logger });
@@ -320,6 +347,8 @@ describe("files of a GitHub repository that are not plain text", () => {
       expect(await read("logo.png")).toEqual(PNG);
       expect(await read("table.csv")).toEqual(BOM_TEXT);
       expect(await read("LICENSE")).toEqual(Buffer.from(LICENSE));
+      expect(await fileExists(join(testDir, deployed("video.mp4")))).toBe(false);
+      expect(warnings()).toContain('Skipping "skills/demo/video.mp4"');
       expect((await read("SKILL.md")).toString()).toContain("repository: owner/repo");
       await installGh({ projectRoot: testDir, sources, logger, options: { frozen: true } });
 
@@ -336,7 +365,11 @@ describe("files of a GitHub repository that are not plain text", () => {
 
       await expect(
         installGh({ projectRoot: testDir, sources, logger, options: { frozen: true } }),
-      ).rejects.toThrow(/older Rulesync.*'rulesync install --mode gh --update'/s);
+      ).rejects.toThrow(/older Rulesync.*Run 'rulesync install --mode gh' to refresh it/s);
+      await installGh({ projectRoot: testDir, sources, logger });
+      expect(await readFile(getGhLockPath(testDir), "utf8")).toContain(
+        /sha256:[0-9a-f]{64}/.exec(lock)?.[0],
+      );
     });
   });
 
@@ -347,6 +380,8 @@ describe("files of a GitHub repository that are not plain text", () => {
         ".apm/skills/demo/SKILL.md": file(SKILL_MD),
         ".apm/skills/demo/LICENSE": symlink("../../../LICENSE"),
         ".apm/skills/demo/logo.png": file(PNG),
+        "video.mp4": file(TOO_LARGE),
+        ".apm/skills/demo/video.mp4": symlink("../../../video.mp4"),
       });
       await writeFileContent(
         getApmManifestPath(testDir),
@@ -358,6 +393,7 @@ describe("files of a GitHub repository that are not plain text", () => {
       const read = (name: string) => readFile(join(testDir, ".github", "skills", "demo", name));
       expect(await read("logo.png")).toEqual(PNG);
       expect(await read("LICENSE")).toEqual(Buffer.from(LICENSE));
+      expect(warnings()).toContain('Skipping ".apm/skills/demo/video.mp4"');
 
       const oldHash = computeInstallContentHash(
         await Promise.all(
@@ -372,7 +408,26 @@ describe("files of a GitHub repository that are not plain text", () => {
 
       await expect(
         installApm({ projectRoot: testDir, logger, options: { frozen: true } }),
-      ).rejects.toThrow(/older Rulesync.*'rulesync install --mode apm --update'/s);
+      ).rejects.toThrow(/older Rulesync.*Run 'rulesync install --mode apm' to refresh it/s);
+      await installApm({ projectRoot: testDir, logger });
+      expect(await readFile(getApmLockPath(testDir), "utf8")).toContain(
+        /sha256:[0-9a-f]{64}/.exec(lock)?.[0],
+      );
+    });
+
+    it("refuses a skill whose SKILL.md is a symlink to a file over the size limit", async () => {
+      serveRepository({
+        "big.md": file(TOO_LARGE),
+        ".apm/skills/demo/SKILL.md": symlink("../../../big.md"),
+      });
+      await writeFileContent(
+        getApmManifestPath(testDir),
+        "dependencies:\n  apm:\n    - owner/repo#v1\n",
+      );
+
+      await installApm({ projectRoot: testDir, logger }).catch(() => undefined);
+
+      expect(errors()).toContain('Cannot install the skill of ".apm/skills/demo/SKILL.md"');
     });
   });
 
@@ -384,9 +439,11 @@ describe("files of a GitHub repository that are not plain text", () => {
         "skills/demo/LICENSE": symlink("../../LICENSE"),
         "skills/demo/logo.png": file(PNG),
         "skills/demo/run.sh": file("#!/bin/sh\n", "100755"),
+        "video.mp4": file(TOO_LARGE),
+        "skills/demo/video.mp4": symlink("../../video.mp4"),
       });
 
-      await fetchFiles({
+      const summary = await fetchFiles({
         logger,
         source: "owner/repo",
         options: { features: ["skills"] },
@@ -396,6 +453,9 @@ describe("files of a GitHub repository that are not plain text", () => {
       const path = (name: string) => join(testDir, ".rulesync", "skills", "demo", name);
       expect(await readFile(path("logo.png"))).toEqual(PNG);
       expect(await readFile(path("LICENSE"), "utf8")).toBe(LICENSE);
+      expect(await fileExists(path("video.mp4"))).toBe(false);
+      expect(warnings()).toContain('Skipping file "skills/demo/video.mp4"');
+      expect(summary.files).toHaveLength(4);
       if (process.platform !== "win32") {
         expect((await stat(path("run.sh"))).mode & 0o111).not.toBe(0);
       }

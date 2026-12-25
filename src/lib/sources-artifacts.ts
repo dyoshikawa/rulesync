@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../constants/general.js";
 import {
   RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
@@ -621,25 +622,23 @@ async function writeFeatureFileAndComputeIntegrity(params: {
 
 /**
  * Whether `integrity` is the hash an older rulesync, which read every file as
- * text, gave to these files. `getLegacyFiles` gives them the way it saw them
- * when that is more than decoding their bytes.
+ * text, gave to these files. The GitHub transport also dropped a byte order
+ * mark, which `TextDecoder` does and `Buffer.toString()` does not.
  */
-async function isLegacySkillIntegrity(params: {
-  integrity: string;
-  files: RemoteSkillFile[];
-  getLegacyFiles?: () => Promise<RemoteSkillFile[]>;
-}): Promise<boolean> {
-  const { integrity, files, getLegacyFiles } = params;
-  let legacyFiles = files;
-  try {
-    legacyFiles = (await getLegacyFiles?.()) ?? files;
-  } catch {
-    // It only decides which message a mismatch gets.
-  }
-  return (
-    computeSkillIntegrity(
-      legacyFiles.map((file) => ({ path: file.relativePath, content: file.content.toString() })),
-    ) === integrity
+function isLegacySkillIntegrity(params: { integrity: string; files: RemoteSkillFile[] }): boolean {
+  const { integrity, files } = params;
+  const decoders = [
+    (content: Buffer) => content.toString("utf8"),
+    (content: Buffer) => new TextDecoder().decode(content),
+  ];
+  return decoders.some(
+    (decode) =>
+      computeSkillIntegrity(
+        files.map(({ relativePath, content }) => ({
+          path: relativePath,
+          content: typeof content === "string" ? content : decode(content),
+        })),
+      ) === integrity,
   );
 }
 
@@ -650,8 +649,6 @@ async function isLegacySkillIntegrity(params: {
 export async function writeSkillAndComputeIntegrity(params: {
   skillName: string;
   files: RemoteSkillFile[];
-  /** See `isLegacySkillIntegrity`. Called only when the files do not match the lock. */
-  getLegacyFiles?: () => Promise<RemoteSkillFile[]>;
   curatedDir: string;
   locked: LockedSource | undefined;
   resolvedSha: string;
@@ -659,7 +656,6 @@ export async function writeSkillAndComputeIntegrity(params: {
   frozen: boolean;
   logger: Logger;
 }): Promise<LockedSkill> {
-  const { getLegacyFiles } = params;
   const { skillName, files, curatedDir, locked, resolvedSha, sourceKey, frozen, logger } = params;
   for (const file of files) {
     checkPathTraversal({
@@ -684,14 +680,10 @@ export async function writeSkillAndComputeIntegrity(params: {
   ) {
     // The older hash does not pass --frozen: different bytes that are not text
     // decode to the same characters, so it does not vouch for these.
-    const isLegacy = await isLegacySkillIntegrity({
-      integrity: lockedSkillEntry.integrity,
-      files,
-      getLegacyFiles,
-    });
+    const isLegacy = isLegacySkillIntegrity({ integrity: lockedSkillEntry.integrity, files });
     reportIntegrityMismatch({
       message: isLegacy
-        ? `The lockfile entry for skill ${quoteForLog(skillName)} from ${sourceKey} was written by an older Rulesync, which read every file as text. ${frozen ? "Run 'rulesync install --update' to refresh it." : "Its hash is refreshed."}`
+        ? `The lockfile entry for skill ${quoteForLog(skillName)} from ${sourceKey} was written by an older Rulesync, which read every file as text. ${frozen ? `To refresh it at the locked revision, remove ${toPosixPath(RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH)}/ and run 'rulesync install'; to move to the latest revision, run 'rulesync install --update'.` : "Its hash is refreshed."}`
         : `Integrity mismatch for skill ${quoteForLog(skillName)} from ${sourceKey}: expected "${lockedSkillEntry.integrity}", got "${integrity}". Content may have been tampered with.`,
       frozen,
       logger,

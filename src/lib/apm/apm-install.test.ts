@@ -26,14 +26,8 @@ vi.mock("../github-client.js", () => ({
       return mockClientInstance.listDirectory(...args);
     }
     async getFileBuffer(params: any) {
-      if (mockClientInstance.getFileBuffer) {
-        return mockClientInstance.getFileBuffer(params);
-      }
       const { owner, repo, file, ref } = params;
       return Buffer.from(await mockClientInstance.getFileContent(owner, repo, file.path, ref));
-    }
-    getFileInfo(...args: any[]) {
-      return mockClientInstance.getFileInfo(...args);
     }
     getFileContent(...args: any[]) {
       return mockClientInstance.getFileContent(...args);
@@ -50,6 +44,7 @@ vi.mock("../github-client.js", () => ({
     }
   },
   GitHubFileSizeError: class GitHubFileSizeError extends Error {},
+  GitHubFileTooLargeError: class GitHubFileTooLargeError extends Error {},
   logGitHubAuthHints: vi.fn(),
 }));
 

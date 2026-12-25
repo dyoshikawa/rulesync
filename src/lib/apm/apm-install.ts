@@ -18,7 +18,12 @@ import {
   writeFileBuffer,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
+import {
+  GitHubClient,
+  GitHubClientError,
+  GitHubFileTooLargeError,
+  logGitHubAuthHints,
+} from "../github-client.js";
 import { getListedFileBuffer, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
 import {
   assertLockedContentHashMatches,
@@ -572,9 +577,25 @@ async function collectPrimitiveDeployments(params: {
       relativePath: deployRelative,
       intendedRootDir: projectRoot,
     });
-    const content = await withSemaphore(semaphore, () =>
-      getListedFileBuffer({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
-    );
+    let content: Buffer;
+    try {
+      content = await withSemaphore(semaphore, () =>
+        getListedFileBuffer({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
+      );
+    } catch (error) {
+      if (!(error instanceof GitHubFileTooLargeError)) {
+        throw error;
+      }
+      const reason = `${formatMegabytes(error.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit`;
+      // A skill is nothing without its SKILL.md.
+      if (/^[^/]+\/SKILL\.md$/.test(relativeToBase)) {
+        throw new Error(`Cannot install the skill of "${file.path}" from ${repoUrl}: ${reason}.`, {
+          cause: error,
+        });
+      }
+      logger.warn(`Skipping "${file.path}" from ${repoUrl}: ${reason}.`);
+      continue;
+    }
     // The tree-listing size can lie (LFS pointers, filter-driver output),
     // so enforce the cap on the fetched bytes as well.
     const byteLength = content.length;
@@ -640,7 +661,7 @@ function assertFrozenContentHashMatches(params: {
         contentHash,
         lockedContentHash: locked.content_hash,
         subject: repoUrl,
-        updateCommand: "rulesync install --mode apm --update",
+        installCommand: "rulesync install --mode apm",
       });
     } else {
       logger.debug(
