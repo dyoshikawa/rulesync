@@ -662,6 +662,8 @@ describe("E2E: skills (import)", () => {
     { target: "deepagents", sourcePath: join(".deepagents", "skills", "test-skill", "SKILL.md") },
     { target: "cline", sourcePath: join(".cline", "skills", "test-skill", "SKILL.md") },
     { target: "codebuddy", sourcePath: join(".codebuddy", "skills", "test-skill", "SKILL.md") },
+    // CodeBuddy Code also reads the shared `.agents/skills/`, imported but never written.
+    { target: "codebuddy", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "crush", sourcePath: join(".crush", "skills", "test-skill", "SKILL.md") },
     { target: "kilo", sourcePath: join(".kilo", "skills", "test-skill", "SKILL.md") },
     {

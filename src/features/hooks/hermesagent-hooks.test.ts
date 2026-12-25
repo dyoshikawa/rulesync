@@ -280,9 +280,11 @@ describe("HermesagentHooks", () => {
       // The names `VALID_HOOKS` grew by between v2026.8.3 (23) and v0.23.4
       // (50), minus `transform_api_error_classification`, which shell hooks may
       // not register for (covered by its own case below). v0.23.5 through
-      // v1.0.7 added only `on_tool_start` and the Python-plugin-only
-      // `pre_background_review`, which also have their own cases below.
+      // v1.1.1 added only `on_tool_start` and the Python-plugin-only
+      // `pre_background_review` and `llm_http_response`, which have their own
+      // cases below, and `on_steer_drained`.
       const addedEvents = [
+        "on_steer_drained",
         "agent_loop_stopped",
         "on_room_member_activity",
         "pre_transcription",
@@ -364,6 +366,12 @@ describe("HermesagentHooks", () => {
         command: "review.sh",
         since: " (since Hermes Agent v1.0.5)",
       },
+      // Likewise in v1.1.0 (#4503).
+      {
+        event: "llm_http_response",
+        command: "headers.sh",
+        since: " (since Hermes Agent v1.1.0)",
+      },
     ])("warns that $event is Python-plugin-only", async ({ event, command, since = "" }) => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       const rulesyncHooks = rulesyncHooksFrom({
@@ -391,6 +399,82 @@ describe("HermesagentHooks", () => {
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not documented"));
     });
 
+    it.each([
+      ["sessionStart", "on_session_start"],
+      ["postToolUse", "post_tool_call"],
+      ["postModelInvocation", "post_llm_call"],
+      ["sessionEnd", "on_session_end"],
+      ["subagentStop", "subagent_stop"],
+    ])("emits asyncRewake on %s as async_rewake (#4503)", (event, nativeEvent) => {
+      const warnSpy = vi.spyOn(logger, "warn").mockClear();
+      const hooks = HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks: rulesyncHooksFrom({
+          version: 1,
+          hooks: {
+            [event]: [
+              { command: "wait.sh", asyncRewake: true, timeout: 43200, maxConsecutiveWakes: 0 },
+              { command: "log.sh", asyncRewake: false },
+            ],
+          },
+        }),
+        logger,
+      });
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toEqual({
+        [nativeEvent]: [
+          { command: "wait.sh", timeout: 43200, async_rewake: true, max_consecutive_wakes: 0 },
+          { command: "log.sh", async_rewake: false },
+        ],
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps an asyncRewake hook running as a normal one where Hermes refuses the flag (#4503)", () => {
+      const warnSpy = vi.spyOn(logger, "warn").mockClear();
+      const hooks = HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks: rulesyncHooksFrom({
+          version: 1,
+          hooks: { preToolUse: [{ command: "guard.sh", asyncRewake: true, failClosed: true }] },
+          hermesagent: {
+            hooks: { pre_verify: [{ command: "verify.sh", asyncRewake: false }] },
+          },
+        }),
+        logger,
+      });
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      // Hermes drops the whole entry when the flag is there, and the guard with it.
+      expect(config.hooks).toEqual({
+        pre_tool_call: [{ command: "guard.sh", fail_closed: true }],
+        pre_verify: [{ command: "verify.sh" }],
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('asyncRewake on "preToolUse" hook will be ignored'),
+      );
+    });
+
+    it("drops maxConsecutiveWakes with a warning on a hook that is not async_rewake (#4503)", () => {
+      const warnSpy = vi.spyOn(logger, "warn").mockClear();
+      const hooks = HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks: rulesyncHooksFrom({
+          version: 1,
+          hooks: { postToolUse: [{ command: "lint.sh", maxConsecutiveWakes: 5 }] },
+        }),
+        logger,
+      });
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toEqual({ post_tool_call: [{ command: "lint.sh" }] });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('maxConsecutiveWakes on "postToolUse" hook will be ignored'),
+      );
+    });
+
     it("still warns about an event outside VALID_HOOKS", async () => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       const rulesyncHooks = rulesyncHooksFrom({
@@ -402,7 +486,7 @@ describe("HermesagentHooks", () => {
       await HermesagentHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v1.0.7'),
+        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v1.1.1'),
       );
     });
 
@@ -874,6 +958,64 @@ hooks:
         { type: "command", command: "format.sh", failClosed: true },
       ]);
       expect(rulesyncHooks.validate().success).toBe(true);
+    });
+
+    it("round-trips async_rewake hooks (#4503)", () => {
+      const fileContent = `hooks:
+  post_llm_call:
+    - command: wait.sh
+      async_rewake: true
+      timeout: 43200
+      max_consecutive_wakes: 5
+    - command: camel.sh
+      asyncRewake: true
+      max_consecutive_wakes: many
+    - command: yaml11.sh
+      async_rewake: yes
+    - command: snake-wins.sh
+      async_rewake: false
+      asyncRewake: true
+      max_consecutive_wakes: 5
+    - command: unreadable.sh
+      async_rewake: sometimes
+      asyncRewake: true
+`;
+      const imported = new HermesagentHooks({ outputRoot: ".", fileContent }).toRulesyncHooks();
+
+      expect(imported.getJson().hooks.postModelInvocation).toEqual([
+        {
+          type: "command",
+          command: "wait.sh",
+          timeout: 43200,
+          asyncRewake: true,
+          maxConsecutiveWakes: 5,
+        },
+        { type: "command", command: "camel.sh", asyncRewake: true },
+        { type: "command", command: "yaml11.sh", asyncRewake: true },
+        { type: "command", command: "snake-wins.sh", asyncRewake: false },
+        // Hermes runs a hook with an unreadable flag in the foreground.
+        { type: "command", command: "unreadable.sh" },
+      ]);
+      expect(imported.validate().success).toBe(true);
+
+      const regenerated = HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks: imported,
+        logger,
+      });
+      const config = parseSharedConfig({
+        format: "yaml",
+        fileContent: regenerated.getFileContent(),
+      });
+      expect(config.hooks).toMatchObject({
+        post_llm_call: [
+          { command: "wait.sh", timeout: 43200, async_rewake: true, max_consecutive_wakes: 5 },
+          { command: "camel.sh", async_rewake: true },
+          { command: "yaml11.sh", async_rewake: true },
+          { command: "snake-wins.sh", async_rewake: false },
+          { command: "unreadable.sh" },
+        ],
+      });
     });
 
     it("returns an empty canonical hooks map when no hooks key is present", () => {

@@ -58,6 +58,74 @@ function copyStringMap(value: unknown): Record<string, string> | undefined {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+const MILLISECONDS_PER_SECOND = 1000;
+const ZERO_TOOL_TIMEOUT_KEY = "toolTimeoutSeconds";
+
+/** Zero's `maxToolTimeoutSeconds`, one day. */
+const ZERO_MAX_TOOL_TIMEOUT_SECONDS = 24 * 60 * 60;
+
+/**
+ * Whether Zero accepts the value as `toolTimeoutSeconds`: whole seconds from 0
+ * (its five-minute default) to one day. Any other value makes Zero refuse the
+ * whole MCP setup, or the whole config file for a non-integer.
+ * @see https://github.com/Twigpine/zero/blob/v0.15.1/internal/mcp/config.go
+ */
+function isZeroToolTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= ZERO_MAX_TOOL_TIMEOUT_SECONDS
+  );
+}
+
+/**
+ * The `toolTimeoutSeconds` for a canonical `timeout` (milliseconds): rounded
+ * up to whole seconds and capped at Zero's maximum. A `timeout` that is not
+ * positive is left out, so Zero applies its default.
+ */
+function toZeroToolTimeout({
+  name,
+  timeout,
+  logger,
+}: {
+  name: string;
+  timeout: number;
+  logger?: Logger;
+}): number | undefined {
+  const label = `${TOOL_NAME} MCP server ${quoteValueForWarning(name)}`;
+  if (!(timeout > 0)) {
+    logger?.warn(
+      `${label}: leaving out timeout, which must be positive. Zero applies its five-minute default.`,
+    );
+    return undefined;
+  }
+  const seconds = Math.ceil(timeout / MILLISECONDS_PER_SECOND);
+  if (seconds > ZERO_MAX_TOOL_TIMEOUT_SECONDS) {
+    logger?.warn(
+      `${label}: capping timeout at ${ZERO_MAX_TOOL_TIMEOUT_SECONDS} seconds, the longest Zero accepts.`,
+    );
+    return ZERO_MAX_TOOL_TIMEOUT_SECONDS;
+  }
+  return seconds;
+}
+
+/**
+ * Whether Zero accepts the url of a remote server: `http` or `https` with a
+ * host. Go's parser also refuses control characters, an invalid percent escape
+ * outside the query, and in the host a percent sign, a backslash, spaces and
+ * braces, which an unexpanded `${VAR}` leaves there.
+ */
+function isZeroRemoteUrl(url: string): boolean {
+  const trimmed = url.trim();
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(trimmed)?.[1];
+  if (authority === undefined || /\p{Cc}/u.test(trimmed) || !URL.canParse(trimmed)) return false;
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  if (/[\s{}\\`]/.test(authority) || host.includes("%")) return false;
+  const withoutQuery = trimmed.replace(/\?[^#]*/, "");
+  return !/%(?![0-9a-f]{2})/i.test(withoutQuery);
+}
+
 /** The namespaced canonical key that carries Zero's per-server `oauth`. */
 const ZERO_OAUTH_CANONICAL_KEY = "zeroOauth";
 
@@ -76,16 +144,23 @@ const ZERO_MANAGED_SERVER_KEYS: ReadonlySet<string> = new Set([
 /**
  * Copy the keys of an existing same-named server that rulesync does not
  * manage (an `oauth` block written by `zero mcp`, a key a newer Zero reads)
- * onto the generated server. `oauth` is only kept on a remote server whose
+ * onto the generated server. A `toolTimeoutSeconds` stays only while the source
+ * sets no `timeout`, and never with a value Zero refuses. `oauth` is only kept on a remote server whose
  * url is unchanged: Zero rejects it on a stdio one, and it may hold a client
  * secret meant for the old url.
  */
 function carryOverUnmanagedKeys({
+  name,
+  config,
   converted,
   existing,
+  logger,
 }: {
+  name: string;
+  config: McpServers[string];
   converted: Record<string, unknown>;
   existing: unknown;
+  logger?: Logger;
 }): void {
   if (!isRecord(existing)) return;
   for (const [key, value] of Object.entries(existing)) {
@@ -95,8 +170,16 @@ function carryOverUnmanagedKeys({
       Object.hasOwn(converted, key) ||
       // An `oauth` block may carry a client secret bound to the old server,
       // so it never follows a server whose url changed.
-      (key === "oauth" && (converted.type !== "http" || existing.url !== converted.url))
+      (key === "oauth" && (converted.type === "stdio" || existing.url !== converted.url)) ||
+      (key === ZERO_TOOL_TIMEOUT_KEY && config.timeout !== undefined)
     ) {
+      continue;
+    }
+    if (key === ZERO_TOOL_TIMEOUT_KEY && !isZeroToolTimeout(value)) {
+      logger?.warn(
+        `${TOOL_NAME} MCP server ${quoteValueForWarning(name)}: removing the existing ${ZERO_TOOL_TIMEOUT_KEY}, ` +
+          `which is not a whole number from 0 to ${ZERO_MAX_TOOL_TIMEOUT_SECONDS} and makes Zero refuse every MCP server.`,
+      );
       continue;
     }
     converted[key] = value;
@@ -106,14 +189,15 @@ function carryOverUnmanagedKeys({
 /**
  * Convert canonical rulesync servers to Zero's `mcp.servers` entries: stdio
  * servers carry `type: "stdio"`, `command`, `args` and `env`; remote servers
- * carry `type: "http"`, `url` and `headers`. Zero documents only these two
- * transports, so an SSE or WebSocket server is skipped with a warning. A
- * canonical `disabled: true` maps to Zero's `disabled: true`, and the
- * documented `auth: "oauth"` is kept on remote servers.
+ * carry `type: "http"` or `"sse"`, `url` and `headers`. Zero has no WebSocket
+ * transport, so such a server is skipped with a warning. A canonical
+ * `disabled: true` maps to Zero's `disabled: true`, the documented
+ * `auth: "oauth"` is kept on remote servers, and the canonical `timeout`
+ * becomes `toolTimeoutSeconds` (Zero v0.15.0; older versions ignore it).
  *
  * Zero validates every server when it loads the config and refuses the whole
  * MCP setup on the first invalid one, so the output stays a whitelist of
- * documented keys (`cwd`, `timeout`, tool filters are not written). A remote
+ * documented keys (`cwd` and tool filters are not written). A remote
  * server's `oauth` block comes from the namespaced `zeroOauth` key (read from
  * the authored server, since `getMcpServers()` strips it). Keys rulesync does
  * not manage on a same-named server of the existing file (such as an `oauth`
@@ -157,7 +241,11 @@ export function convertToZeroFormat({
       : toZeroStdioServer({ name, config, skip, logger });
     if (converted === undefined) continue;
     if (config.disabled === true) converted.disabled = true;
-    if (converted.type === "http") {
+    if (config.timeout !== undefined) {
+      const seconds = toZeroToolTimeout({ name, timeout: config.timeout, logger });
+      if (seconds !== undefined) converted[ZERO_TOOL_TIMEOUT_KEY] = seconds;
+    }
+    if (converted.type !== "stdio") {
       const raw = rawServerOf?.(name);
       const oauth = isRecord(raw)
         ? raw[ZERO_OAUTH_CANONICAL_KEY]
@@ -165,8 +253,11 @@ export function convertToZeroFormat({
       if (isRecord(oauth)) converted.oauth = oauth;
     }
     carryOverUnmanagedKeys({
+      name,
+      config,
       converted,
       existing: lookupOwn({ record: existingServers, key: name }),
+      logger,
     });
     result[name] = converted;
   }
@@ -188,17 +279,20 @@ function toZeroRemoteServer({
   }
   const stated = config.type ?? config.transport;
   const type = resolveHttpOrSseRemoteType({ stated, url });
-  if (type !== "http") {
+  if (type === undefined) {
     skip(
-      type === "sse"
-        ? 'the "sse" transport, which Zero does not document (only stdio and http)'
-        : stated === undefined
-          ? "a WebSocket url, which Zero's documented remote transport (http) cannot reach"
-          : `the "${stated}" transport, which Zero does not document (only stdio and http)`,
+      stated === undefined
+        ? "a WebSocket url, which Zero's remote transports (http and sse) cannot reach"
+        : `the "${stated}" transport, which Zero does not support (only stdio, http and sse)`,
     );
     return undefined;
   }
-  const converted: Record<string, unknown> = { type: "http", url };
+  // Zero does not validate a disabled server.
+  if (config.disabled !== true && !isZeroRemoteUrl(url)) {
+    skip("a url that is not a valid http(s) one, which would make Zero refuse every MCP server");
+    return undefined;
+  }
+  const converted: Record<string, unknown> = { type, url };
   const headers = copyStringMap(config.headers);
   if (headers) converted.headers = headers;
   if (config.auth === "oauth") converted.auth = "oauth";
@@ -261,6 +355,11 @@ export function convertFromZeroFormat(servers: Record<string, unknown>): McpServ
       continue;
     }
     if (config.disabled === true) server.disabled = true;
+    // 0 is Zero's default, and a value Zero refuses says nothing usable.
+    const seconds = config[ZERO_TOOL_TIMEOUT_KEY];
+    if (isZeroToolTimeout(seconds) && seconds > 0) {
+      server.timeout = seconds * MILLISECONDS_PER_SECOND;
+    }
     result[name] = server;
   }
   return result;

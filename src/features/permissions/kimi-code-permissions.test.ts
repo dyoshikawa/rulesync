@@ -106,6 +106,134 @@ describe("KimiCodePermissions [permission] section", () => {
   });
 });
 
+describe("KimiCodePermissions dangerousCommandGuard and allow rules", () => {
+  type Rule = { decision: string; pattern: string };
+
+  function run({
+    json,
+    global = true,
+    existingContent = "",
+  }: {
+    json: Record<string, unknown>;
+    global?: boolean;
+    existingContent?: string;
+  }) {
+    const logger = createMockLogger();
+    const permissions = KimiCodePermissions.fromRulesyncPermissions({
+      outputRoot: ".",
+      rulesyncPermissions: rulesyncPermissions(json),
+      logger,
+      global,
+    });
+    permissions.setFileContent(existingContent);
+    const config = smolToml.parse(permissions.getFileContent()) as {
+      permission?: Record<string, unknown> & { rules?: Rule[] };
+    };
+    return {
+      config,
+      rules: (config.permission?.rules ?? []).map((r) => `${r.decision} ${r.pattern}`),
+      warnings: logger.warn.mock.calls.map((call) => String(call[0])),
+    };
+  }
+
+  const guard = { dangerousCommandGuard: true };
+
+  it.each([{ global: true }, { global: false }])(
+    "should withhold canonical catch-all allows of guarded tools when the guard is on (global: $global)",
+    ({ global }) => {
+      const { rules, warnings } = run({
+        json: {
+          permission: {
+            bash: { "*": "allow", "git status": "allow", "git push *": "ask", "rm *": "deny" },
+            read: { "**": "allow" },
+            write: { "**/*": "allow", "src/**": "allow" },
+            websearch: { "*": "allow" },
+          },
+          "kimi-code": guard,
+        },
+        global,
+      });
+
+      expect(rules).toEqual([
+        "deny Bash(rm *)",
+        "ask Bash(git push *)",
+        "allow Bash(git status)",
+        "allow WebSearch",
+        "allow Write(src/**)",
+      ]);
+      expect(warnings.filter((w) => w.includes("not writing the allow rules"))).toEqual([
+        expect.stringContaining('"Bash", "Read(**)", "Write(**/*)"'),
+      ]);
+    },
+  );
+
+  it.each([{}, { dangerousCommandGuard: false }])(
+    "should write the catch-all allow when the guard is not authored as true (%o)",
+    (override) => {
+      const { rules, warnings } = run({
+        json: { permission: { bash: { "*": "allow" } }, "kimi-code": override },
+      });
+
+      expect(rules).toEqual(["allow Bash"]);
+      expect(warnings).toEqual([]);
+    },
+  );
+
+  it.each(["Bash", "Bash(*)", "*"])(
+    "should keep a native %s allow next to the guard and warn about it",
+    (pattern) => {
+      const { rules, warnings } = run({
+        json: {
+          permission: {},
+          "kimi-code": { ...guard, rules: [{ decision: "allow", pattern }] },
+        },
+      });
+
+      expect(rules).toEqual([`allow ${pattern}`]);
+      expect(warnings).toEqual([expect.stringContaining("does not cover the calls they match")]);
+    },
+  );
+
+  it("should not name a withheld allow as missing from the source, nor keep its array form", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => undefined);
+    const json = { permission: { bash: { "*": "allow" } }, "kimi-code": guard };
+
+    const project = run({
+      json,
+      global: false,
+      existingContent: '[[permission.rules]]\ndecision = "allow"\npattern = "Bash"\n',
+    });
+    const user = run({ json, existingContent: '[[permission.allow]]\ntool = "Bash"\n' });
+
+    expect(project.rules).toEqual([]);
+    expect(user.config.permission).toEqual({ dangerous_command_guard: true, rules: [] });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe("KimiCodePermissions [auto_review] table", () => {
+  const autoReview = '[auto_review]\nmodel = "kimi-code/review"\ntimeout_ms = 30000\n';
+
+  it("should keep an existing table on generate", () => {
+    const config = generate({ json: { permission: {} }, existingContent: autoReview });
+
+    expect(config.auto_review).toEqual({ model: "kimi-code/review", timeout_ms: 30000 });
+  });
+
+  it("should say on import that the table is not imported", () => {
+    const logger = createMockLogger();
+    new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: autoReview,
+      global: true,
+    }).toRulesyncPermissions({ logger });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`[auto_review]`"));
+  });
+});
+
 describe("KimiCodePermissions rule import", () => {
   function importRules(fileContent: string): unknown {
     const permissions = new KimiCodePermissions({ outputRoot: ".", fileContent, global: true });

@@ -29,7 +29,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Grok Build                | grokbuild          | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Cursor                    | cursor             |  ✅   |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
 | deepagents-cli            | deepagents         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
-| Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
 | Freehand                  | freehand           |  🌏   |        |    🌏    |        |  ✅ 🌏   |           |   🌏   |  🌏   |             |        |           |
 | fx                        | fx                 |  🌏   |        |    🌏    |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |     🌏      |        |           |
 | OpenCode                  | opencode           | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
@@ -116,8 +116,8 @@ for which rules stay in Amp's own output.
 
 ## Hermes Agent compatibility
 
-The `hermesagent` target is validated against Hermes Agent v1.0.7 (release
-`v1.0.7`). The supported contract covers project rules, ignore patterns,
+The `hermesagent` target is validated against Hermes Agent v1.1.1 (release
+`v1.1.1`). The supported contract covers project rules, ignore patterns,
 commands, subagents, skills, and checks, plus global MCP servers, commands,
 subagents, skills, hooks, and permissions. Generation, `--check`, and import round-trips are
 covered for both advertised scopes.
