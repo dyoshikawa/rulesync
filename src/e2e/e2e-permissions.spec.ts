@@ -2325,7 +2325,7 @@ web_search_request = true
     expect(JSON.parse(await readFileContent(permissionsPath))).toEqual({
       defaultMode: "default",
       allow: ["lsp_rename", "bash(npm test)"],
-      deny: ["bash(rm -rf *)", "read(.env)", "read(**/.env)"],
+      deny: ["bash(rm -rf *)", "read(.env)", "read(**/.env)", "read(*(.|/)**/.env)"],
     });
 
     await removeFile(sourcePath);

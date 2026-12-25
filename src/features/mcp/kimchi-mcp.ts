@@ -89,6 +89,47 @@ function toKimchiTransport({
   return { command, ...(args.length > 0 && { args }) };
 }
 
+/** Kimchi reads one space-separated `oauth.scope`, not the canonical `scopes` list. */
+function toKimchiOauth(oauth: Record<string, unknown>): Record<string, unknown> {
+  const { scopes, ...rest } = oauth;
+  if (!isStringArray(scopes)) return oauth;
+  return scopes.length > 0 && rest.scope === undefined
+    ? { ...rest, scope: scopes.join(" ") }
+    : rest;
+}
+
+/**
+ * Kimchi runs an `env` or `headers` value with one leading `!` as a shell
+ * command. A value meant literally has to say so, so name where it is (never
+ * the value, which can be a secret).
+ */
+function warnAboutCommandValues({
+  serverName,
+  server,
+  logger,
+}: {
+  serverName: string;
+  server: Record<string, unknown>;
+  logger?: Logger;
+}): void {
+  const names = (["env", "headers"] as const).flatMap((field) => {
+    const values = server[field];
+    return isRecord(values)
+      ? Object.entries(values)
+          .filter(
+            ([, value]) =>
+              typeof value === "string" && value.startsWith("!") && !value.startsWith("!!"),
+          )
+          .map(([name]) => quoteValueForWarning(`${field}.${name}`))
+      : [];
+  });
+  if (names.length === 0) return;
+  logger?.warn(
+    `${TOOL_NAME} MCP: ${names.join(", ")} of ${quoteValueForWarning(serverName)} starts with "!", so Kimchi runs the value as a shell command. ` +
+      `If it is meant literally, start it with "!!" in a kimchi.mcpServers block.`,
+  );
+}
+
 /**
  * Convert one canonical server, or return `null` when it is skipped.
  *
@@ -122,6 +163,8 @@ function toKimchiServer({
   if (enabledTools !== undefined) result.includeTools = enabledTools;
   if (disabledTools !== undefined && disabledTools.length > 0) result.excludeTools = disabledTools;
   if (disabled !== undefined) result.disabled = disabled;
+  if (isRecord(result.oauth)) result.oauth = toKimchiOauth(result.oauth);
+  warnAboutCommandValues({ serverName, server: result, logger });
   if (Object.keys(result).length === 0) {
     return warnAndSkipMcpServer({
       toolName: TOOL_NAME,

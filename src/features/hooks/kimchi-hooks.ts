@@ -5,6 +5,7 @@ import {
   KIMCHI_MATCHER_HOOK_EVENTS,
   KIMCHI_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { replaceMatcherNames } from "./hook-matcher-tool-names.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
@@ -67,6 +68,12 @@ const KIMCHI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   ],
   matcherTranslation: {
     toTool: ({ matcher, eventName, warn }) => {
+      if (eventName === "sessionStart" && /\bclear\b/.test(matcher)) {
+        warn(
+          `Kimchi has no "clear" session source: a session started by clearing the old one is "startup" there, ` +
+            `so "clear" in the "sessionStart" matcher ${quoteValueForWarning(matcher)} never matches.`,
+        );
+      }
       if (!KIMCHI_TOOL_EVENTS.has(eventName)) return matcher;
       if (/mcp__/i.test(matcher)) {
         warn(
@@ -113,5 +120,26 @@ export class KimchiHooks extends SettingsJsonHooks {
 
   static override getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
     return { relativeDirPath: KIMCHI_DIR, relativeFilePath: KIMCHI_HOOKS_FILE_NAME };
+  }
+
+  /**
+   * Kimchi does not set `CLAUDE_PROJECT_DIR`, and a hook that fails to start does
+   * not block anything, so a guard spelled with it would go quiet. The map is
+   * unchanged.
+   */
+  static override adjustGeneratedHooks({
+    hooks,
+    logger,
+  }: {
+    hooks: Record<string, unknown[]>;
+    logger?: Logger;
+  }): Record<string, unknown[]> {
+    if (JSON.stringify(hooks).includes("CLAUDE_PROJECT_DIR")) {
+      logger?.warn(
+        `Kimchi hooks: a command uses CLAUDE_PROJECT_DIR, which Kimchi does not set, so the hook fails without blocking. ` +
+          `Hooks run in the project directory: use a path relative to it.`,
+      );
+    }
+    return hooks;
   }
 }

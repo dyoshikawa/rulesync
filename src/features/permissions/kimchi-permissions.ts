@@ -26,6 +26,7 @@ import {
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
+  createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
   SHELL_PERMISSION_CATEGORY,
 } from "./shell-command-categories.js";
@@ -91,17 +92,82 @@ function categoryOfRule(rule: string): string | undefined {
 }
 
 /**
- * The deny globs for a path pattern. Kimchi matches a glob against the path
- * exactly as the model wrote it, relative or absolute, so `.env` alone would
- * not stop `/work/app/.env`. A relative or `~/` pattern is therefore also
- * written behind a leading globstar, which only ever denies more.
+ * Kimchi's gateway to every MCP server, and its directory listing. A canonical
+ * catch-all deny reaches them through these bare rules; nothing else maps to them.
  */
-function toDenyPathGlobs(pattern: string): string[] {
-  if (pattern.startsWith("/") || pattern.startsWith("**/") || /^[A-Za-z]:/.test(pattern)) {
-    return [pattern];
+const MCP_GATEWAY_TOOL = "mcp";
+const LIST_TOOL = "ls";
+
+/** The canonical categories that name every MCP tool. */
+const ALL_MCP_CATEGORIES: ReadonlySet<string> = new Set(["mcp__*", "mcp__*__*"]);
+
+/** A glob prefix for any number of leading `./` and `../`, which a globstar does not match. */
+const DOT_SEGMENTS_GLOB = `*(.|/)${EVERY_PATH_GLOB}/`;
+
+/** A trailing slash names a directory: everything in it, in Kimchi's globs. */
+const expandDirectory = (pattern: string): string =>
+  pattern.endsWith("/") ? `${pattern}${EVERY_PATH_GLOB}` : pattern;
+
+/**
+ * The deny globs for a path pattern. Kimchi matches a glob against the path
+ * exactly as the model wrote it, so `.env` alone would stop neither
+ * `/work/app/.env` nor `./.env`. A pattern that is not absolute is therefore
+ * also written behind a leading globstar and behind {@link DOT_SEGMENTS_GLOB},
+ * which only ever denies more.
+ */
+function toDenyPathGlobs(authored: string): string[] {
+  const pattern = expandDirectory(authored);
+  if (pattern.startsWith(`${EVERY_PATH_GLOB}/`)) {
+    return [pattern, `${DOT_SEGMENTS_GLOB}${pattern.slice(EVERY_PATH_GLOB.length + 1)}`];
   }
-  const relative = pattern.replace(/^(?:~|\.)\//, "");
-  return uniq([pattern, relative, `${EVERY_PATH_GLOB}/${relative}`]);
+  if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern)) return [pattern];
+  const relative = pattern.replace(/^(?:~|\.\.?)\/(?:\.\.?\/)*/, "");
+  return uniq([
+    pattern,
+    relative,
+    `${EVERY_PATH_GLOB}/${relative}`,
+    `${DOT_SEGMENTS_GLOB}${relative}`,
+  ]);
+}
+
+/**
+ * The deny contents for a command pattern. `?` is a literal in Kimchi, so it is
+ * widened to `*`. Kimchi reads a trailing `:*` as "this prefix, alone or before
+ * a space", which misses `deploy:prod` for `deploy:*`, so the literal reading is
+ * written beside it, as `:**`.
+ */
+function toDenyCommandPatterns(authored: string): string[] {
+  const pattern = authored.replaceAll("?", "*");
+  return pattern.endsWith(":*") ? [pattern, `${pattern}*`] : [pattern];
+}
+
+/** Micromatch reads a leading `!` as "every path but this". */
+const isNegatedPath = (category: string, pattern: string): boolean =>
+  PATH_CATEGORIES.has(category) && pattern.startsWith("!");
+
+/** Whether a catch-all pattern of a category, `**` included for paths. */
+const isCatchAll = (category: string, pattern: string): boolean =>
+  pattern === CATCH_ALL_PATTERN || (PATH_CATEGORIES.has(category) && pattern === EVERY_PATH_GLOB);
+
+/** The contents of the rules for one pattern that is not a catch-all. */
+function toRuleContents({
+  category,
+  pattern,
+  action,
+}: {
+  category: string;
+  pattern: string;
+  action: "allow" | "deny";
+}): string[] {
+  if (WHOLE_TOOL_CATEGORIES.has(category) || isNegatedPath(category, pattern)) return [];
+  if (PATH_CATEGORIES.has(category)) {
+    return action === "deny" ? toDenyPathGlobs(pattern) : [expandDirectory(pattern)];
+  }
+  if (action === "deny") return toDenyCommandPatterns(pattern);
+  // Neither reading of an allow may approve more than it says: a `?` is left
+  // out, and only the literal reading of a trailing `:*` is written.
+  if (pattern.includes("?")) return [];
+  return [pattern.endsWith(":*") ? `${pattern}*` : pattern];
 }
 
 /**
@@ -122,17 +188,18 @@ function toKimchiRules({
   pattern: string;
   action: "allow" | "deny";
 }): string[] {
+  if (action === "deny" && pattern === CATCH_ALL_PATTERN) {
+    if (category === ALL_TOOLS_PERMISSION_CATEGORY) return [LIST_TOOL, MCP_GATEWAY_TOOL];
+    if (ALL_MCP_CATEGORIES.has(category)) return [MCP_GATEWAY_TOOL];
+  }
   const tool = lookupTool(category);
   if (tool === undefined || pattern.trim() === "") return [];
-  if (pattern === CATCH_ALL_PATTERN) {
+  if (isCatchAll(category, pattern)) {
     return action === "allow" && PATH_CATEGORIES.has(category)
       ? [`${tool}(${EVERY_PATH_GLOB})`]
       : [tool];
   }
-  if (WHOLE_TOOL_CATEGORIES.has(category)) return [];
-  const contents =
-    action === "deny" && PATH_CATEGORIES.has(category) ? toDenyPathGlobs(pattern) : [pattern];
-  return contents.map((content) => `${tool}(${content})`);
+  return toRuleContents({ category, pattern, action }).map((content) => `${tool}(${content})`);
 }
 
 /**
@@ -147,19 +214,22 @@ function resolveRules({
   permission: Permission;
   logger?: Logger;
 }): Permission {
-  // Kimchi cannot deny one URL, so such a deny is treated like an `ask` it
-  // cannot write either: the allows it overlaps are withheld.
+  // Kimchi cannot deny one URL, and a leading `!` would negate a path, so such a
+  // deny is treated like an `ask` it cannot write either: the allows it overlaps
+  // are withheld.
   const source: Permission = Object.fromEntries(
     Object.entries(permission).map(([category, rules]) => [
       category,
-      WHOLE_TOOL_CATEGORIES.has(category)
-        ? Object.fromEntries(
-            Object.entries(rules).map(([pattern, action]): [string, PermissionAction] => [
-              pattern,
-              action === "deny" && pattern !== CATCH_ALL_PATTERN ? "ask" : action,
-            ]),
-          )
-        : rules,
+      Object.fromEntries(
+        Object.entries(rules).map(([pattern, action]): [string, PermissionAction] => [
+          pattern,
+          action === "deny" &&
+          (isNegatedPath(category, pattern) ||
+            (WHOLE_TOOL_CATEGORIES.has(category) && pattern !== CATCH_ALL_PATTERN))
+            ? "ask"
+            : action,
+        ]),
+      ),
     ]),
   );
   // A `*` deny covers commands too, even when the config has no `bash` rules.
@@ -187,6 +257,52 @@ function resolveRules({
   });
 }
 
+/** The list {@link collectUnwrittenRules} puts one authored rule in, or `undefined` when Kimchi can carry it. */
+function unwrittenKind({
+  category,
+  pattern,
+  action,
+}: {
+  category: string;
+  pattern: string;
+  action: PermissionAction;
+}): "asks" | "urlRules" | "inexactRules" | "allToolsAllows" | undefined {
+  if (action === "ask") return "asks";
+  if (WHOLE_TOOL_CATEGORIES.has(category) && pattern !== CATCH_ALL_PATTERN) return "urlRules";
+  if (isNegatedPath(category, pattern)) return "inexactRules";
+  if (action === "deny") return undefined;
+  if (category === ALL_TOOLS_PERMISSION_CATEGORY) return "allToolsAllows";
+  return category === SHELL_PERMISSION_CATEGORY && pattern.includes("?")
+    ? "inexactRules"
+    : undefined;
+}
+
+/** The authored rules Kimchi's two lists cannot carry, by reason. */
+function collectUnwrittenRules(permission: Permission) {
+  const rulesByKind = {
+    asks: [] as string[],
+    urlRules: [] as string[],
+    inexactRules: [] as string[],
+    allToolsAllows: [] as string[],
+  };
+  const skippedCategories: string[] = [];
+  let deniesMcpGateway = false;
+  for (const [category, rules] of Object.entries(permission)) {
+    const isAllTools = category === ALL_TOOLS_PERMISSION_CATEGORY;
+    const deniesAll = lookupOwn({ record: rules, key: CATCH_ALL_PATTERN }) === "deny";
+    if (deniesAll && (isAllTools || ALL_MCP_CATEGORIES.has(category))) deniesMcpGateway = true;
+    if (!isAllTools && lookupTool(category) === undefined) {
+      if (!(deniesAll && ALL_MCP_CATEGORIES.has(category))) skippedCategories.push(category);
+      continue;
+    }
+    for (const [pattern, action] of Object.entries(rules)) {
+      const kind = unwrittenKind({ category, pattern, action });
+      if (kind) rulesByKind[kind].push(quoteValueForWarning(`${category}: ${pattern}`));
+    }
+  }
+  return { ...rulesByKind, skippedCategories, deniesMcpGateway };
+}
+
 /** Say which authored rules Kimchi's two lists cannot carry, and what Kimchi does instead. */
 function warnAboutUnwrittenRules({
   permission,
@@ -195,29 +311,8 @@ function warnAboutUnwrittenRules({
   permission: Permission;
   logger?: Logger;
 }): void {
-  const asks: string[] = [];
-  const urlRules: string[] = [];
-  const skippedCategories: string[] = [];
-  let hasMcpCategory = false;
-  let hasAllToolsAllow = false;
-  for (const [category, rules] of Object.entries(permission)) {
-    const isAllTools = category === ALL_TOOLS_PERMISSION_CATEGORY;
-    if (!isAllTools && lookupTool(category) === undefined) {
-      skippedCategories.push(category);
-      if (category.startsWith(MCP_CATEGORY_PREFIX)) hasMcpCategory = true;
-      continue;
-    }
-    for (const [pattern, action] of Object.entries(rules)) {
-      const label = quoteValueForWarning(`${category}: ${pattern}`);
-      if (action === "ask") {
-        asks.push(label);
-      } else if (WHOLE_TOOL_CATEGORIES.has(category) && pattern !== CATCH_ALL_PATTERN) {
-        urlRules.push(label);
-      } else if (isAllTools && action === "allow") {
-        hasAllToolsAllow = true;
-      }
-    }
-  }
+  const { asks, urlRules, inexactRules, allToolsAllows, skippedCategories, deniesMcpGateway } =
+    collectUnwrittenRules(permission);
   if (asks.length > 0) {
     warnWithFallback(
       logger,
@@ -233,7 +328,21 @@ function warnAboutUnwrittenRules({
         `Kimchi runs web tools without asking; use a "*" deny to block them.`,
     );
   }
-  if (hasAllToolsAllow) {
+  if (inexactRules.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} would read the rule(s) for ${inexactRules.join(", ")} as something else, so they are left out: ` +
+        `a path with a leading "!" matches every other path, and "?" is a plain character in a command.`,
+    );
+  }
+  if (deniesMcpGateway) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL}: the catch-all deny blocks MCP calls made through the "mcp" tool. MCP tools registered directly ` +
+        `("directTools" in mcp.json), the Agent tool and other tools Rulesync does not map stay under Kimchi's mode.`,
+    );
+  }
+  if (allToolsAllows.length > 0) {
     warnWithFallback(
       logger,
       `${TOOL_LABEL} has no rule that covers every tool, so the allow rule(s) under "*" are left out.`,
@@ -243,7 +352,7 @@ function warnAboutUnwrittenRules({
     warnWithFallback(
       logger,
       `${TOOL_LABEL} permissions: skipping ${skippedCategories.map((name) => quoteValueForWarning(name)).join(", ")}, which no Kimchi rule can express.` +
-        (hasMcpCategory
+        (skippedCategories.some((name) => name.startsWith(MCP_CATEGORY_PREFIX))
           ? ` Kimchi calls MCP tools through one "mcp" tool; to block one, list it in "disabledTools" of its server in .rulesync/mcp.json.`
           : ""),
     );
@@ -269,6 +378,38 @@ function warnAboutUnknownKeys({
   );
 }
 
+/** Kimchi tools, other than the mapped ones, that are not the name of a program. */
+const KIMCHI_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "agent",
+  "daemon",
+  "mcp",
+  "questionnaire",
+  "skill",
+]);
+
+/** Whether a rule is a bare name Kimchi also matches against the program of a command. */
+function isProgramRule(rule: string): boolean {
+  const name = rule.trim().toLowerCase();
+  return /^[a-z0-9]+$/.test(name) && name !== "bash" && !KIMCHI_ONLY_TOOLS.has(name);
+}
+
+/** Whether a rule for `ls` or `mcp` belongs to rulesync: the config rules over every tool, or every MCP tool. */
+function isOwnedGatewayRule({
+  rule,
+  permission,
+}: {
+  rule: string;
+  permission: Permission;
+}): boolean {
+  const name = rule.trim().toLowerCase();
+  if (name !== LIST_TOOL && name !== MCP_GATEWAY_TOOL) return false;
+  return Object.keys(permission).some(
+    (category) =>
+      category === ALL_TOOLS_PERMISSION_CATEGORY ||
+      (name === MCP_GATEWAY_TOOL && ALL_MCP_CATEGORIES.has(category)),
+  );
+}
+
 /**
  * The `allow` and `deny` lists: the canonical rules, after the existing entries
  * of every tool the canonical config does not name. Kimchi saves "always" answers
@@ -287,7 +428,8 @@ export function buildKimchiRuleLists({
 }): { allow: string[]; deny: string[] } {
   warnAboutUnwrittenRules({ permission, logger });
   const generated: Record<"allow" | "deny", string[]> = { allow: [], deny: [] };
-  for (const [category, rules] of Object.entries(resolveRules({ permission, logger }))) {
+  const resolved = resolveRules({ permission, logger });
+  for (const [category, rules] of Object.entries(resolved)) {
     for (const [pattern, action] of Object.entries(rules)) {
       if (action === "ask" || isPrototypePollutionKey(pattern)) continue;
       generated[action].push(...toKimchiRules({ category, pattern, action }));
@@ -298,17 +440,27 @@ export function buildKimchiRuleLists({
   // lists in the same order.
   const keptFrom = (rules: string[], regenerated: string[]): string[] =>
     rules.filter((rule) => {
+      if (regenerated.includes(rule)) return false;
       const category = categoryOfRule(rule);
-      return (
-        !regenerated.includes(rule) &&
-        (category === undefined || !Object.hasOwn(permission, category))
-      );
+      return category === undefined
+        ? !isOwnedGatewayRule({ rule, permission })
+        : !Object.hasOwn(permission, category);
     });
+  const askedCommands = Object.entries(
+    lookupOwn({ record: resolved, key: SHELL_PERMISSION_CATEGORY }) ?? {},
+  )
+    .filter(([, action]) => action === "ask")
+    .map(([pattern]) => ({ pattern, fromAllToolsCategory: false }));
+  const overlapsAsk = createShadowingRestrictionsTest(askedCommands);
+  // A bare `sudo` approves every `sudo` command, so it answers an ask on one.
+  const approvesAskedProgram = (rule: string): boolean =>
+    isProgramRule(rule) && overlapsAsk(`${rule.trim()} *`).length > 0;
+  const existingAllow = toStringArray(existing.allow);
   const existingDeny = toStringArray(existing.deny);
   const deny = uniq([...keptFrom(existingDeny, generated.deny), ...generated.deny]);
   // Kimchi checks deny before allow, so an entry in both lists is dead weight.
   const allow = uniq([
-    ...keptFrom(toStringArray(existing.allow), generated.allow),
+    ...keptFrom(existingAllow, generated.allow).filter((rule) => !approvesAskedProgram(rule)),
     ...generated.allow,
   ]).filter((rule) => !deny.includes(rule));
 
@@ -320,25 +472,79 @@ export function buildKimchiRuleLists({
         `which .rulesync/permissions.json does not state: Rulesync owns the rules of every tool it names. Add them there to keep them.`,
     );
   }
+  const removedPrograms = existingAllow.filter(
+    (rule) => approvesAskedProgram(rule) && !allow.includes(rule),
+  );
+  if (removedPrograms.length > 0) {
+    warnWithFallback(
+      logger,
+      `${filePath}: removing the allow rule(s) ${removedPrograms.map((rule) => quoteValueForWarning(rule)).join(", ")}: ` +
+        `Kimchi reads a bare name as a program too, so it would run commands a "bash" ask rule covers without asking.`,
+    );
+  }
   return { allow, deny };
 }
 
 /** Read a Kimchi rule back into a canonical category and pattern. */
-function fromKimchiRule(rule: string): { category: string; pattern: string } | null {
+function fromKimchiRule({
+  rule,
+  action,
+}: {
+  rule: string;
+  action: "allow" | "deny";
+}): { category: string; pattern: string } | null {
   const category = categoryOfRule(rule);
-  if (category === undefined) return null;
+  if (category === undefined) {
+    return action === "deny" && rule.trim().toLowerCase() === MCP_GATEWAY_TOOL
+      ? { category: "mcp__*", pattern: CATCH_ALL_PATTERN }
+      : null;
+  }
   const { payload } = splitToolRule(rule.trim());
   if (payload === undefined) return { category, pattern: CATCH_ALL_PATTERN };
   const content = payload.trim();
-  if (content === "" || WHOLE_TOOL_CATEGORIES.has(category)) return null;
-  if (category === SHELL_PERMISSION_CATEGORY && content.endsWith(":*")) {
-    return { category, pattern: `${content.slice(0, -2)} *` };
+  if (content === "" || WHOLE_TOOL_CATEGORIES.has(category) || isNegatedPath(category, content)) {
+    return null;
   }
+  if (category === SHELL_PERMISSION_CATEGORY) {
+    // Kimchi's `x:*` is `x` with or without arguments; `x:**` is a literal `x:`.
+    if (content.endsWith(":*")) return { category, pattern: `${content.slice(0, -2)} *` };
+    if (content.endsWith(":**")) return { category, pattern: content.slice(0, -1) };
+    return { category, pattern: content };
+  }
+  if (content === EVERY_PATH_GLOB) return { category, pattern: CATCH_ALL_PATTERN };
   return {
     category,
-    pattern:
-      PATH_CATEGORIES.has(category) && content === EVERY_PATH_GLOB ? CATCH_ALL_PATTERN : content,
+    pattern: content.startsWith(DOT_SEGMENTS_GLOB)
+      ? `${EVERY_PATH_GLOB}/${content.slice(DOT_SEGMENTS_GLOB.length)}`
+      : content,
   };
+}
+
+/**
+ * The deny entries generate wrote as one group for one pattern, each mapped to
+ * that pattern: a group counts only when it is there in full, so a hand-written
+ * `**\/.env` is never folded into a `.env`.
+ */
+function findGeneratedDenyGroups(entries: readonly string[]): Map<string, string> {
+  const present = new Set(entries);
+  const sourceOf = new Map<string, string>();
+  const candidates = entries.flatMap((rule) => {
+    const { payload } = splitToolRule(rule);
+    const category = categoryOfRule(rule);
+    if (payload === undefined || category === undefined) return [];
+    const group = toKimchiRules({ category, pattern: payload, action: "deny" });
+    return group.length > 1 && group.every((member) => present.has(member))
+      ? [{ pattern: payload, group }]
+      : [];
+  });
+  // The widest group first: `~/.ssh/**` also holds the whole group of `.ssh/**`.
+  for (const { pattern, group } of candidates.toSorted((a, b) => b.group.length - a.group.length)) {
+    if (sourceOf.has(group[0] ?? "")) continue;
+    for (const member of group) {
+      if (!sourceOf.has(member)) sourceOf.set(member, pattern);
+    }
+  }
+  return sourceOf;
 }
 
 /**
@@ -442,12 +648,14 @@ export class KimchiPermissions extends ToolPermissions {
     const skipped: string[] = [];
     for (const action of ["allow", "deny"] as const) {
       const entries = toStringArray(document[action]);
+      const generatedFrom = action === "deny" ? findGeneratedDenyGroups(entries) : new Map();
       for (const rule of entries) {
-        // The globstar twin `toDenyPathGlobs` adds says nothing new.
-        if (action === "deny" && entries.includes(rule.replace(`(${EVERY_PATH_GLOB}/`, "("))) {
-          if (rule.includes(`(${EVERY_PATH_GLOB}/`)) continue;
-        }
-        const parsed = fromKimchiRule(rule);
+        const pattern: string | undefined = generatedFrom.get(rule);
+        const category = categoryOfRule(rule);
+        const parsed =
+          pattern !== undefined && category !== undefined
+            ? { category, pattern }
+            : fromKimchiRule({ rule, action });
         if (parsed === null) {
           skipped.push(rule);
           continue;

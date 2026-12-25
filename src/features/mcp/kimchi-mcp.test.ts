@@ -92,6 +92,28 @@ describe("KimchiMcp", () => {
     expect(mcp.getFileContent()).not.toContain('"enabled"');
   });
 
+  it("should join oauth.scopes into the scope Kimchi reads", async () => {
+    const { mcp } = await generate({
+      a: { url: "https://a.example", oauth: { clientId: "id", scopes: ["read", "write"] } },
+      b: { url: "https://b.example", oauth: { scope: "mine", scopes: ["read"] } },
+    });
+    const { mcpServers } = JSON.parse(mcp.getFileContent());
+    expect(mcpServers.a.oauth).toEqual({ clientId: "id", scope: "read write" });
+    expect(mcpServers.b.oauth).toEqual({ scope: "mine" });
+  });
+
+  it("should name an env or headers value Kimchi would run, without showing it", async () => {
+    const { warnings } = await generate({
+      a: { command: "x", env: { TOKEN: "!print-secret", ESCAPED: "!!literal" } },
+      b: { url: "https://b.example", headers: { Authorization: "!print-token" } },
+    });
+    const text = warnings.join("\n");
+    expect(text).toContain("env.TOKEN");
+    expect(text).toContain("headers.Authorization");
+    expect(text).not.toContain("ESCAPED");
+    expect(text).not.toContain("print-secret");
+  });
+
   it("should write an override entry for a server another file defines", async () => {
     const { mcp } = await generate({ shared: { disabled: true } });
     expect(JSON.parse(mcp.getFileContent())).toEqual({

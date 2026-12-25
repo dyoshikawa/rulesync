@@ -98,6 +98,19 @@ describe("KimchiHooks", () => {
     expect(gateway.warnings).toBe("");
   });
 
+  it("should warn about what never fires or fails quietly in Kimchi", async () => {
+    const clear = await generate({
+      hooks: { sessionStart: [{ command: "s.sh", matcher: "startup|clear" }] },
+    });
+    expect(clear.parsed.hooks.SessionStart[0].matcher).toBe("startup|clear");
+    expect(clear.warnings).toContain('"clear"');
+
+    const variable = await generate({
+      hooks: { preToolUse: [{ command: "$CLAUDE_PROJECT_DIR/guard.sh" }] },
+    });
+    expect(variable.warnings).toContain("CLAUDE_PROJECT_DIR");
+  });
+
   it("should keep disableAllHooks and import hooks back", async () => {
     await writeFileContent(
       join(testDir, ".kimchi", "hooks.json"),

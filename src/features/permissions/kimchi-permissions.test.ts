@@ -89,13 +89,17 @@ describe("KimchiPermissions", () => {
     const { parsed } = await generate({
       read: { ".env": "deny", "~/.ssh/**": "deny", "**/*.pem": "deny" },
     });
+    // The last spelling of each group matches `./.env` and `../.env`.
     expect(parsed.deny).toEqual([
       "read(.env)",
       "read(**/.env)",
+      "read(*(.|/)**/.env)",
       "read(~/.ssh/**)",
       "read(.ssh/**)",
       "read(**/.ssh/**)",
+      "read(*(.|/)**/.ssh/**)",
       "read(**/*.pem)",
+      "read(*(.|/)**/*.pem)",
     ]);
   });
 
@@ -131,11 +135,15 @@ describe("KimchiPermissions", () => {
       "edit",
       "find",
       "grep",
+      "ls",
+      "mcp",
       "read",
       "web_fetch",
       "web_search",
       "write",
     ]);
+
+    expect(all.warnings).toContain("directTools");
 
     const some = await generate({ "*": { ".env": "deny", "sudo *": "deny" } });
     expect(some.parsed.deny).toEqual(
@@ -147,6 +155,63 @@ describe("KimchiPermissions", () => {
     const { parsed, warnings } = await generate({ "*": { "*": "allow" } });
     expect(parsed).toEqual({});
     expect(warnings).toContain('under "*"');
+  });
+
+  it("should own the ls and mcp rules only while a category covers them", async () => {
+    await writeExisting({ allow: ["mcp", "ls"], deny: ["ls"] });
+    expect((await generate({ "*": { "*": "ask" } })).parsed).toEqual({});
+    expect((await generate({ bash: { "npm test": "allow" } })).parsed).toEqual({
+      allow: ["mcp", "bash(npm test)"],
+      deny: ["ls"],
+    });
+  });
+
+  it("should write the catch-all MCP deny as Kimchi's gateway tool", async () => {
+    const { parsed, warnings } = await generate({ "mcp__*": { "*": "deny" } });
+    expect(parsed).toEqual({ deny: ["mcp"] });
+    expect(warnings).toContain("directTools");
+    expect(await importRules(parsed)).toEqual({ "mcp__*": { "*": "deny" } });
+  });
+
+  it("should write both readings of a trailing :* deny, and only the literal allow", async () => {
+    const { parsed } = await generate({
+      bash: { "npm run deploy:*": "deny", "npm run test:*": "allow" },
+    });
+    expect(parsed).toEqual({
+      allow: ["bash(npm run test:**)"],
+      deny: ["bash(npm run deploy:*)", "bash(npm run deploy:**)"],
+    });
+    expect(await importRules(parsed)).toEqual({
+      bash: { "npm run deploy:*": "deny", "npm run test:*": "allow" },
+    });
+  });
+
+  it("should widen a ? of a command deny and leave such an allow out", async () => {
+    const { parsed, warnings } = await generate({ bash: { "rm ?": "deny", "ls ?": "allow" } });
+    expect(parsed).toEqual({ deny: ["bash(rm *)"] });
+    expect(warnings).toContain("bash: ls ?");
+  });
+
+  it("should not write a path Kimchi would negate, and withhold the allows it covers", async () => {
+    const { parsed, warnings } = await generate({
+      read: { "!secret": "deny", "**": "allow" },
+      edit: { "!x": "allow" },
+    });
+    expect(parsed).toEqual({});
+    expect(warnings).toContain("read: !secret");
+    expect(warnings).toContain("edit: !x");
+  });
+
+  it("should read a trailing slash as the whole directory", async () => {
+    const { parsed } = await generate({ edit: { "docs/": "allow", "/etc/": "deny" } });
+    expect(parsed).toEqual({ allow: ["edit(docs/**)"], deny: ["edit(/etc/**)"] });
+  });
+
+  it("should remove a bare program allow that answers a bash ask", async () => {
+    await writeExisting({ allow: ["sudo", "npm", "lsp_rename"] });
+    const { parsed, warnings } = await generate({ bash: { "sudo *": "ask" } });
+    expect(parsed).toEqual({ allow: ["npm", "lsp_rename"] });
+    expect(warnings).toContain('"sudo"');
   });
 
   it("should skip MCP categories and point at disabledTools", async () => {
@@ -194,15 +259,33 @@ describe("KimchiPermissions", () => {
     expect(
       await importRules({
         allow: ["Bash(git:*)", "bash", "find(**)", "web_fetch", "lsp_rename"],
-        deny: ["read(.env)", "read(**/.env)", "edit(**/*.pem)", 'web_fetch({"url":"x"})'],
+        deny: [
+          "read(.env)",
+          "read(**/.env)",
+          "read(*(.|/)**/.env)",
+          // Not the full group generate writes, so both are the user's.
+          "grep(a)",
+          "grep(**/a)",
+          "edit(*(.|/)**/*.pem)",
+          'web_fetch({"url":"x"})',
+        ],
       }),
     ).toEqual({
       bash: { "git *": "allow", "*": "allow" },
       glob: { "*": "allow" },
       webfetch: { "*": "allow" },
       read: { ".env": "deny" },
+      grep: { a: "deny", "**/a": "deny" },
       edit: { "**/*.pem": "deny" },
     });
+  });
+
+  it("should read back every deny it writes", async () => {
+    const permission = {
+      bash: { "npm run x:*": "deny", "rm *": "deny" },
+      read: { "~/.ssh/**": "deny", ".env": "deny", "**/*.pem": "deny", "/etc/**": "deny" },
+    };
+    expect(await importRules((await generate(permission)).parsed)).toEqual(permission);
   });
 
   it("should read a rule in both lists as a deny", async () => {
