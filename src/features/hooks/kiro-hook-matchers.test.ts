@@ -24,6 +24,12 @@ type Tool = { id: string; tags: string[] };
  */
 function kiroMatches(matcher: string, tool: Tool): boolean {
   const isGlob = /[*?]/.test(matcher);
+  const aliases: Record<string, string> = {
+    execute_bash: "execute_pwsh",
+    execute_pwsh: "execute_bash",
+    control_bash_process: "control_pwsh_process",
+    control_pwsh_process: "control_bash_process",
+  };
   const equals = (value: string) =>
     isGlob
       ? new RegExp(
@@ -33,7 +39,9 @@ function kiroMatches(matcher: string, tool: Tool): boolean {
             .replaceAll("?", ".")}$`,
         ).test(value)
       : value === matcher;
-  if (!/[\\^$()[\]{}|+]/.test(matcher) && [tool.id, ...tool.tags].some(equals)) return true;
+  if (!/[\\^$()[\]{}|+]/.test(matcher)) {
+    if ([tool.id, ...tool.tags].some(equals) || aliases[matcher] === tool.id) return true;
+  }
   try {
     return new RegExp(matcher).test(tool.id);
   } catch {
@@ -42,15 +50,21 @@ function kiroMatches(matcher: string, tool: Tool): boolean {
 }
 
 const TOOLS: Tool[] = [
-  ...["read_file", "read_files", "list_directory", "grep_search", "file_search"].map((id) => ({
+  ...["read_file", "read_code", "list_directory", "grep_search", "file_search"].map((id) => ({
     id,
     tags: ["read", "@builtin"],
   })),
-  ...["fs_write", "fs_append", "str_replace", "delete_file"].map((id) => ({
+  ...["fs_write", "fs_append", "str_replace", "edit_code", "delete_file"].map((id) => ({
     id,
     tags: ["write", "@builtin"],
   })),
-  ...["execute_bash", "execute_pwsh"].map((id) => ({ id, tags: ["shell", "@builtin"] })),
+  ...["execute_bash", "execute_pwsh", "control_bash_process", "control_pwsh_process"].map((id) => ({
+    id,
+    tags: ["shell", "@builtin"],
+  })),
+  { id: "code", tags: ["read", "write", "@builtin"] },
+  { id: "semantic_rename", tags: [] },
+  { id: "smart_relocate", tags: [] },
   { id: "createHook", tags: ["@builtin"] },
   { id: "mcp_git_status", tags: ["@mcp", "@git", "@git/status"] },
   { id: "mcp_db_read_rows", tags: ["@mcp", "@db", "@db/read_rows"] },
@@ -61,24 +75,29 @@ describe("toKiroMatchers", () => {
   it.each([
     // Claude Code names become the IDs of the matching Kiro tools, in one entry.
     ["Bash", [`^(?:${BASH})$`]],
-    ["Read", ["^read_file$"]],
-    ["Edit|Write", ["^(?:str_replace|fs_write|fs_append)$"]],
-    ["Edit, Write", ["^(?:str_replace|fs_write|fs_append)$"]],
-    ["Edit | Write", ["^(?:str_replace|fs_write|fs_append)$"]],
-    ["Read|Grep|Glob", ["^(?:read_file|grep_search|file_search)$"]],
+    ["Read", ["^(?:read_file|read_code)$"]],
+    ["Grep", ["^grep_search$"]],
+    ["Edit|Write", ["^(?:str_replace|edit_code|semantic_rename|fs_write|fs_append)$"]],
+    ["Edit, Write", ["^(?:str_replace|edit_code|semantic_rename|fs_write|fs_append)$"]],
+    ["Edit | Write", ["^(?:str_replace|edit_code|semantic_rename|fs_write|fs_append)$"]],
+    ["Read|Grep|Glob", ["^(?:read_file|read_code|grep_search|file_search)$"]],
     ["WebFetch, WebSearch", ["^(?:web_fetch|remote_web_search|web_search)$"]],
-    ["^(Edit|Write)$", ["^(str_replace|(?:fs_write|fs_append))$"]],
-    [".*Read.*", [".*read_file.*"]],
+    ["^(Edit|Write)$", ["^((?:str_replace|edit_code|semantic_rename)|(?:fs_write|fs_append))$"]],
+    [".*Read.*", [".*(?:read_file|read_code).*"]],
     ["Bash|fs_write", [`^(?:${BASH})$|fs_write`]],
     // Every other name of a list that never matched gets its own entry.
-    ["read, write", ["read", "write"]],
+    ["shell, write", ["shell", "write"]],
     ["read | write", ["read", "write"]],
     ["fs_write, str_replace", ["fs_write", "str_replace"]],
     ["@git|@db/read_rows", ["@git", "@db/read_rows"]],
     ["Bash|@git", [`^(?:${BASH})$`, "@git"]],
     ["fs_write,", ["fs_write"]],
     // A name another one covers would only run the hook twice.
-    ["write, Edit, Write, delete_file", ["write"]],
+    ["write, Write, delete_file, code", ["write"]],
+    // No category covers these two IDE tools.
+    ["Edit, write, smart_relocate", ["^semantic_rename$", "write", "smart_relocate"]],
+    // The tools of Edit cover MultiEdit, so it is no reason to warn.
+    ["Edit|MultiEdit", ["^(?:str_replace|edit_code|semantic_rename)$|MultiEdit"]],
     ["read, read_file", ["read"]],
     ["@mcp, @git, @git/status", ["@mcp"]],
     ["Read, *", ["*"]],
@@ -124,14 +143,17 @@ describe("toKiroMatchers", () => {
     const { matchers, warnings } = write(matcher);
     expect(matchers).toEqual([matcher]);
     expect(warnings).toEqual([
-      expect.stringContaining(`holds ${names}, which Kiro does not read as a category`),
+      expect.stringMatching(
+        new RegExp(`holds ${names}, which Kiro does not read as a category.* runs both`),
+      ),
     ]);
   });
 
   it.each([
     ["Task", ["Task"], '"Task"'],
     ["Task, Agent", ["Task, Agent"], '"Task", "Agent"'],
-    ["Edit|MultiEdit", ["^str_replace$|MultiEdit"], '"MultiEdit"'],
+    ["Write|MultiEdit", ["^(?:fs_write|fs_append)$|MultiEdit"], '"MultiEdit"'],
+    ["Edit?|MultiEdit", ["Edit?|MultiEdit"], '"Edit", "MultiEdit"'],
     ["mcp__git__status, read", ["mcp__git__status", "read"], '"mcp__git__status"'],
   ])("warns about the names in %j that Kiro does not have", (matcher, expected, names) => {
     const { matchers, warnings } = write(matcher);
@@ -155,7 +177,7 @@ describe("toKiroMatchers", () => {
 
   it("selects every tool the authored matcher selects, and reads back to the same file", () => {
     const names =
-      "Bash Edit Write Read MultiEdit read write @mcp @git @builtin fs_write read_file execute_bash mcp_git_* * Write.*".split(
+      "Bash Edit Write Read MultiEdit read write @mcp @git @builtin fs_write read_file code execute_bash control_bash_process mcp_git_* * Write.*".split(
         " ",
       );
     const pairs = names.flatMap((a) =>
@@ -202,14 +224,16 @@ describe("toKiroMatchers", () => {
 describe("fromKiroMatcher", () => {
   it.each([
     [`^(?:${BASH})$`, "Bash"],
-    ["^read_file$", "Read"],
-    ["^(?:str_replace|fs_write|fs_append)$", "Edit|Write"],
-    ["^(?:fs_write|fs_append|str_replace)$", "Write|Edit"],
+    ["^(?:read_file|read_code)$", "Read"],
+    ["^grep_search$", "Grep"],
+    ["^(?:str_replace|edit_code|semantic_rename|fs_write|fs_append)$", "Edit|Write"],
+    ["^(?:fs_write|fs_append|str_replace|edit_code|semantic_rename)$", "Write|Edit"],
     [`^(?:${BASH})$|fs_write`, "Bash|fs_write"],
-    ["^(str_replace|(?:fs_write|fs_append))$", "^(Edit|Write)$"],
+    ["^((?:str_replace|edit_code|semantic_rename)|(?:fs_write|fs_append))$", "^(Edit|Write)$"],
     // Hand-written matchers that no Claude Code name stands for.
     ["shell", "shell"],
     ["read_file", "read_file"],
+    ["^read_file$", "^read_file$"],
     ["^(fs_write|str_replace)$", "^(fs_write|str_replace)$"],
     ["^(?:fs_write|str_replace)$", "^(?:fs_write|str_replace)$"],
     ["Bash", "Bash"],
@@ -218,8 +242,8 @@ describe("fromKiroMatcher", () => {
   });
 
   it("leaves the matchers of other triggers alone", () => {
-    expect(fromKiroMatcher({ matcher: "^read_file$", trigger: "SubagentStop" })).toBe(
-      "^read_file$",
+    expect(fromKiroMatcher({ matcher: "^grep_search$", trigger: "SubagentStop" })).toBe(
+      "^grep_search$",
     );
   });
 });
@@ -260,6 +284,28 @@ describe("settleDoubledHooks", () => {
     expect(warnings).toEqual([expect.stringContaining('such as "mcp_server_read"')]);
   });
 
+  it.each(["standalone", "agent-config"] as const)(
+    "warns that read and write both select the code tool in the %s format",
+    (format) => {
+      const { warnings } = settle(
+        [
+          { matcher: "read", rewritten: true },
+          { matcher: "write", rewritten: true },
+        ],
+        format,
+      );
+      expect(warnings).toEqual([expect.stringContaining('such as "code"')]);
+    },
+  );
+
+  it("knows the tool IDs that stand for each other", () => {
+    const { warnings } = settle([
+      { matcher: "control_bash_process", rewritten: true },
+      { matcher: "control_pwsh_process", rewritten: true },
+    ]);
+    expect(warnings).toEqual([expect.stringContaining("the action runs twice there")]);
+  });
+
   it("drops a rewritten hook equal to another one, and no authored one", () => {
     expect(
       settle(
@@ -292,6 +338,7 @@ describe("toKiroAgentConfigMatchers", () => {
     ["Read, Grep", ["fs_read", "grep"]],
     ["read|write", ["read", "write"]],
     ["shell, execute_bash", ["shell"]],
+    ["Edit|MultiEdit", ["fs_write", "MultiEdit"]],
     ["read, *", ["*"]],
     ["fs_read", ["fs_read"]],
     ["@git/status", ["@git/status"]],

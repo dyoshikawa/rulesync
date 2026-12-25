@@ -897,7 +897,7 @@ describe("KiroIdeHooks", () => {
           hooks: { [event]: [{ ...hook, matcher: "Edit, Write, @git" }] },
         });
 
-        const ids = "^(?:str_replace|fs_write|fs_append)$";
+        const ids = "^(?:str_replace|edit_code|semantic_rename|fs_write|fs_append)$";
         expect(entries.map(({ matcher }) => matcher)).toEqual([ids, "@git"]);
         for (const entry of entries) {
           expect(entry).toMatchObject({
@@ -923,7 +923,7 @@ describe("KiroIdeHooks", () => {
         hooks: {},
         kiro: { hooks: { PreToolUse: [{ command: "a.sh", matcher: "Read" }] } },
       });
-      expect(entries[0]?.matcher).toBe("^read_file$");
+      expect(entries[0]?.matcher).toBe("^(?:read_file|read_code)$");
     });
 
     it("warns when a translated hook doubles one that already ran", async () => {

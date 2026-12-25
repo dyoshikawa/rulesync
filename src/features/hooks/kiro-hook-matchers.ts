@@ -1,4 +1,4 @@
-import { invertRecord } from "../../utils/own-lookup.js";
+import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import {
   isMatcherName,
@@ -49,8 +49,11 @@ const KIRO_AGENT_CONFIG_TOOL_EVENTS: ReadonlySet<string> = new Set(["preToolUse"
  */
 const CANONICAL_TO_KIRO_TOOL_IDS: Readonly<Record<string, readonly string[]>> = {
   Bash: ["execute_bash", "execute_pwsh", "control_bash_process", "control_pwsh_process"],
-  Read: ["read_file"],
-  Edit: ["str_replace"],
+  // The IDE's `read_code` returns small files whole, its `edit_code` is behind a
+  // setting, and its `semantic_rename` edits files but has no tags, so not even
+  // the category `write` covers it.
+  Read: ["read_file", "read_code"],
+  Edit: ["str_replace", "edit_code", "semantic_rename"],
   Write: ["fs_write", "fs_append"],
   Grep: ["grep_search"],
   Glob: ["file_search"],
@@ -96,8 +99,18 @@ const UNTRANSLATED_CANONICAL_NAMES: ReadonlySet<string> = new Set([
 type KiroTool = { id: string; tags: readonly string[] };
 
 const KIRO_CATEGORY_TOOLS: Readonly<Record<string, readonly string[]>> = {
-  read: ["read_file", "read_files", "read_code", "list_directory", "file_search", "grep_search"],
-  write: ["fs_write", "fs_append", "str_replace", "delete_file"],
+  read: [
+    "read_file",
+    "read_files",
+    "read_code",
+    "list_directory",
+    "file_search",
+    "grep_search",
+    "get_diagnostics",
+    "introspect",
+    "code",
+  ],
+  write: ["fs_write", "fs_append", "str_replace", "edit_code", "delete_file", "code"],
   shell: [
     "execute_bash",
     "execute_pwsh",
@@ -112,11 +125,19 @@ const KIRO_CATEGORY_TOOLS: Readonly<Record<string, readonly string[]>> = {
   context: ["disclose_context"],
 };
 /** Built-in tools in none of the categories. */
-const UNCATEGORIZED_TOOLS: readonly string[] = ["createHook", "introspect", "kiro_powers"];
-const SHELL_TOOL_IDS: ReadonlySet<string> = new Set(["execute_bash", "execute_pwsh"]);
+const UNCATEGORIZED_TOOLS: readonly string[] = ["createHook", "kiro_powers"];
+/** IDE tools without any tag, which only their ID selects. */
+const UNTAGGED_TOOLS: readonly string[] = ["semantic_rename", "smart_relocate"];
+/** Tool IDs Kiro lets stand for each other in a selector. */
+const KIRO_TOOL_ID_ALIASES: Readonly<Record<string, string>> = {
+  execute_bash: "execute_pwsh",
+  execute_pwsh: "execute_bash",
+  control_bash_process: "control_pwsh_process",
+  control_pwsh_process: "control_bash_process",
+};
 const KIRO_2X_CATEGORY_TOOLS: Readonly<Record<string, readonly string[]>> = {
-  read: ["fs_read", "grep", "glob"],
-  write: ["fs_write"],
+  read: ["fs_read", "grep", "glob", "code", "introspect", "tool_search"],
+  write: ["fs_write", "code"],
   shell: ["execute_bash", "execute_cmd"],
   web: ["web_fetch", "web_search"],
   subagent: ["use_subagent"],
@@ -199,9 +220,12 @@ function splitNameList(matcher: string): string[] {
   const names = splitNames(matcher);
   const ids = [...new Set(names.flatMap((name) => idsOf(name)))];
   const leftover = names.filter((name) => UNTRANSLATED_CANONICAL_NAMES.has(name));
-  const others = dropCovered(
-    names.filter((name) => idsOf(name).length === 0 && !leftover.includes(name)),
-  ).filter((name) => !ids.includes(name) || !neverMatchesAsRegex(matcher));
+  const untranslated = names.filter((name) => idsOf(name).length === 0 && !leftover.includes(name));
+  // A name that matches today also matches each ID that contains it, which a
+  // category or an exact ID does not, so it is only left out of a dead list.
+  const others = neverMatchesAsRegex(matcher)
+    ? dropCovered(untranslated).filter((name) => !ids.includes(name))
+    : untranslated;
   const remainingIds = ids.filter((id) => !others.some((other) => covers(other, id)));
   if (remainingIds.length === 0 && others.length === 0) return [matcher];
   const first = [...(remainingIds.length > 0 ? [exactIdsRegex(remainingIds)] : []), ...leftover];
@@ -267,6 +291,13 @@ function regexListNames(matcher: string): string[] | undefined {
   return splitNames(list);
 }
 
+/** Whether a matcher names `Edit`, and it was translated. */
+function hasTranslatedEdit(authored: string, dead: ReadonlySet<string>): boolean {
+  return (
+    !dead.has("Edit") && [...authored.matchAll(MATCHER_TOKEN_PATTERN)].some(([t]) => t === "Edit")
+  );
+}
+
 function warnAboutDeadNames({
   authored,
   written,
@@ -291,6 +322,8 @@ function warnAboutDeadNames({
     if (!REGEX_CHARACTER_PATTERN.test(matcher)) continue;
     for (const name of regexListNames(matcher) ?? []) if (isTagSelector(name)) tagged.add(name);
   }
+  // The tools of `Edit` cover what a `MultiEdit` beside it is meant for.
+  if (hasTranslatedEdit(authored, dead)) dead.delete("MultiEdit");
   const quote = (names: Iterable<string>) =>
     [...names].map((name) => quoteValueForWarning(name)).join(", ");
   if (UNSPLIT_COMMA_PATTERN.test(authored) && !NON_LIST_CHARACTER_PATTERN.test(authored)) {
@@ -307,7 +340,7 @@ function warnAboutDeadNames({
   if (tagged.size > 0) {
     warn(
       `The matcher ${quoteValueForWarning(authored)} of a hook on Kiro's "${trigger}" trigger holds ${quote(tagged)}, which Kiro does not read as a category or "@" selector inside a regular expression such as "a|b". ` +
-        'The hook does not run for every tool meant there. Separate the names with commas ("a, b") instead: Rulesync then writes one hook for each.',
+        'The hook does not run for every tool meant there. Separate the names with commas ("a, b") instead: Rulesync then writes one hook for each, and a tool that two of them select (such as Kiro CLI\'s "code", which is in both "read" and "write") runs both.',
     );
   }
 }
@@ -422,7 +455,9 @@ export function toKiroAgentConfigMatchers({
     (name) =>
       (name === "*" || !translated.includes("*")) && !translated.includes(aliased.get(name) ?? ""),
   );
-  const dead = written.filter((name) => isClaudeCodeToolName(name));
+  const dead = written.filter(
+    (name) => isClaudeCodeToolName(name) && !(name === "MultiEdit" && names.includes("Edit")),
+  );
   if (dead.length > 0) {
     warn?.(
       `The matcher ${quoteValueForWarning(matcher)} of a "${eventName}" hook names ${dead.map((name) => quoteValueForWarning(name)).join(", ")}, and Kiro CLI 2.x has no tool with that name, so the hook does not run for it.`,
@@ -467,8 +502,7 @@ function selectsTool({
         .replaceAll("?", ".")}$`,
     );
     if ([tool.id, ...tool.tags].some((value) => glob.test(value))) return true;
-    // Kiro lets either shell tool ID stand for the other.
-    if (SHELL_TOOL_IDS.has(tool.id) && SHELL_TOOL_IDS.has(matcher)) return true;
+    if (lookupOwn({ record: KIRO_TOOL_ID_ALIASES, key: matcher }) === tool.id) return true;
   }
   return readsRegex && (compileRegex(matcher)?.test(tool.id) ?? false);
 }
@@ -482,9 +516,15 @@ function sampleTools({
   categories: Readonly<Record<string, readonly string[]>>;
 }): KiroTool[] {
   const builtin: KiroTool[] = [
-    ...Object.entries(categories).flatMap(([category, ids]) =>
-      ids.map((id) => ({ id, tags: [category, "@builtin"] })),
-    ),
+    ...[...new Set(Object.values(categories).flat())].map((id) => ({
+      id,
+      // A tool can be in two categories, as `code` is in `read` and `write`.
+      tags: [
+        ...Object.keys(categories).filter((category) => categories[category]?.includes(id)),
+        "@builtin",
+      ],
+    })),
+    ...UNTAGGED_TOOLS.map((id) => ({ id, tags: [] })),
     ...UNCATEGORIZED_TOOLS.map((id) => ({ id, tags: ["@builtin"] })),
   ];
   const named = matchers.flatMap((matcher, index): KiroTool[] => {
