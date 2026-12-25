@@ -76,7 +76,7 @@ describe("CodexcliPermissions", () => {
 
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain('".env"');
-      expect(warnings[0]).toContain('"/secrets/"');
+      expect(warnings[0]).toContain('"/secrets/**"');
       expect(warnings[0]).not.toContain('"src/**"');
     });
 
@@ -131,7 +131,7 @@ describe("CodexcliPermissions", () => {
       });
 
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain('"/data/asked/"');
+      expect(warnings[0]).toContain('"/data/asked/**"');
       expect(warnings[0]).toContain('a path "ask"');
     });
 
@@ -240,7 +240,7 @@ describe("CodexcliPermissions", () => {
     const fileContent = codexPermissions.getFileContent();
     expect(fileContent).toContain('"/data/readable/**" = "read"');
     expect(fileContent).toContain('"/data/full/**" = "write"');
-    expect(fileContent).toContain('"/data/blocked/" = "deny"');
+    expect(fileContent).toContain('"/data/blocked/**" = "deny"');
     expect(fileContent).toContain('"/data/asked/**" = "read"');
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Codex CLI cannot express "writable but not readable"'),
@@ -301,7 +301,7 @@ describe("CodexcliPermissions", () => {
 
     const fileContent = codexPermissions.getFileContent();
     expect(fileContent).toContain('".rulesync/**" = "read"');
-    expect(fileContent).not.toContain('= "deny"');
+    expect(fileContent).not.toContain('".rulesync/**" = "deny"');
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Codex CLI cannot express "ask" for filesystem write permissions'),
     );
@@ -327,7 +327,7 @@ describe("CodexcliPermissions", () => {
       logger,
     });
 
-    expect(codexPermissions.getFileContent()).toContain('".rulesync/" = "deny"');
+    expect(codexPermissions.getFileContent()).toContain('".rulesync/**" = "deny"');
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -388,12 +388,12 @@ describe("CodexcliPermissions", () => {
     // Codex resolves the most specific path, so a `"read"` entry here would
     // re-open reads that the ancestor `read: deny` / `read: ask` forbids.
     const fileContent = codexPermissions.getFileContent();
-    expect(fileContent).toContain('"/home/me/.ssh/" = "deny"');
+    expect(fileContent).toContain('"/home/me/.ssh/**" = "deny"');
     expect(fileContent).toContain('"/home/me/.ssh/id_rsa" = "deny"');
     expect(fileContent).not.toContain('"/home/me/.ssh/id_rsa" = "read"');
     const workspaceRoots = parseWorkspaceRoots(fileContent);
-    expect(workspaceRoots["secrets/"]).toBe("deny");
-    expect(workspaceRoots["secrets/nested/"]).toBe("deny");
+    expect(workspaceRoots["secrets/**"]).toBe("deny");
+    expect(workspaceRoots["secrets/nested/**"]).toBe("deny");
     expect(workspaceRoots["secrets"]).toBe("deny");
     expect(logger.warn).not.toHaveBeenCalled();
   });
@@ -557,321 +557,100 @@ describe("CodexcliPermissions", () => {
     );
   });
 
-  describe("folder rules as plain paths (#4449)", () => {
+  describe("grants on the file system root (#4449)", () => {
     type Permission = Record<string, Record<string, string>>;
 
-    const generate = async (source: {
-      permission: Permission;
-      codexcli?: Record<string, unknown>;
-    }) => {
-      const logger = createMockLogger();
+    const generate = async (permission: Permission) => {
       const generated = await CodexcliPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: new RulesyncPermissions({
           outputRoot: testDir,
           relativeDirPath: ".rulesync",
           relativeFilePath: "permissions.json",
-          fileContent: JSON.stringify(source),
+          fileContent: JSON.stringify({ permission }),
         }),
-        logger,
       });
-      const fileContent = generated.getFileContent();
-      const { ":workspace_roots": workspaceRoots, ...filesystem } = (
-        smolToml.parse(fileContent) as ParsedToml
-      ).permissions.rulesync.filesystem;
-      return {
-        fileContent,
-        filesystem,
-        workspaceRoots: workspaceRoots ?? {},
-        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
-      };
+      const parsed = smolToml.parse(generated.getFileContent()) as ParsedToml;
+      return { generated, filesystem: parsed.permissions.rulesync.filesystem as ParsedToml };
     };
 
-    const importProfile = (filesystem: string): Permission =>
+    const importFilesystem = (filesystem: string) =>
       new CodexcliPermissions({
         outputRoot: testDir,
         relativeDirPath: ".codex",
         relativeFilePath: "config.toml",
-        fileContent: `default_permissions = "rulesync"
-
-[permissions.rulesync]
-extends = ":workspace"
-
-[permissions.rulesync.filesystem]
-":minimal" = "read"
-${filesystem}
-`,
+        fileContent: `[permissions.rulesync.filesystem]\n${filesystem}\n`,
       })
         .toRulesyncPermissions()
-        .getJson().permission as Permission;
-
-    it("writes a denied folder as a path with a trailing slash", async () => {
-      const { filesystem, workspaceRoots, warnings } = await generate({
-        permission: {
-          read: {
-            "/data/keys/**": "deny",
-            "~/.ssh/**": "deny",
-            "C:/keys/**": "deny",
-            "secrets/**": "deny",
-            "./private/**": "ask",
-            ".git/hooks/**": "deny",
-          },
-        },
-      });
-
-      expect(filesystem).toMatchObject({
-        "/data/keys/": "deny",
-        "~/.ssh/": "deny",
-        "C:/keys/": "deny",
-      });
-      expect(workspaceRoots).toEqual({
-        "secrets/": "deny",
-        "private/": "deny",
-        ".git/hooks/": "deny",
-        ".git/**": "write",
-      });
-      expect(warnings).toEqual([]);
-    });
-
-    it("keeps real globs, plain files and folder grants as authored", async () => {
-      const { filesystem, workspaceRoots } = await generate({
-        permission: {
-          read: {
-            "**/*.pem": "deny",
-            "**/keys/**": "deny",
-            "**": "deny",
-            "{a,b}/**": "deny",
-            "/data/{a,b}/**": "deny",
-            ".env": "deny",
-            "/data/docs/**": "allow",
-          },
-        },
-      });
-
-      expect(filesystem).toMatchObject({ "/data/{a,b}/**": "deny", "/data/docs/**": "read" });
-      expect(workspaceRoots).toEqual({
-        "**/*.pem": "deny",
-        "**/keys/**": "deny",
-        "**": "deny",
-        "{a,b}/**": "deny",
-        ".env": "deny",
-      });
-    });
+        .getJson().permission;
 
     it.each([
       ["read", "read"],
       ["edit", "write"],
-    ])("writes a %s allow on the file system root as a path", async (category, access) => {
-      const { filesystem } = await generate({
-        permission: { [category]: { "/**": "allow", "C:/**": "allow" } },
+    ])("writes a %s allow on /** as a path and imports it back", async (category, access) => {
+      const { generated, filesystem } = await generate({
+        [category]: { "/**": "allow", "C:/**": "allow" },
       });
 
       expect(filesystem).toMatchObject({ "/": access, "C:/": access });
       expect(filesystem).not.toHaveProperty("/**");
       expect(filesystem).not.toHaveProperty("C:/**");
-    });
-
-    it.each([["/"], ["/**"]])(
-      "lets a deny on / win over an allow on /** (%s first)",
-      async (first) => {
-        const rules = { "/": "deny", "/**": "allow" };
-        const { filesystem } = await generate({
-          permission: { read: { [first]: rules[first as keyof typeof rules], ...rules } },
-        });
-
-        expect(filesystem["/"]).toBe("deny");
-        expect(filesystem).not.toHaveProperty("/**");
-      },
-    );
-
-    // A deny glob wins over every grant in Codex; a denied path loses to a
-    // more specific one.
-    it.each([
-      ["~/keys/**", "~/keys/pub"],
-      ["~/keys/**", "~/keys/pub/**"],
-      ["~/keys/**", "~/keys"],
-      ["~/keys/**", "~/Keys/pub"],
-      ["~/keys/**", "~/a/../keys/pub"],
-      ["~/keys/**", "/home/me/keys/pub"],
-      ["/home/me/keys/**", "~/keys/pub"],
-      ["/data/keys/**", "/data/keys/pub"],
-      ["/data/keys/**", "/data/./keys/pub"],
-      ["/data/repo/keys/**", "keys/pub"],
-      ["C:/data/**", "c:\\data\\pub"],
-    ])("keeps the deny glob %s beside an allow on %s", async (denied, allowed) => {
-      const { filesystem, warnings } = await generate({
-        permission: { read: { [denied]: "deny", [allowed]: "allow" } },
+      expect(generated.toRulesyncPermissions().getJson().permission[category]).toEqual({
+        "/**": "allow",
+        "C:/**": "allow",
       });
-
-      expect(filesystem[denied]).toBe("deny");
-      expect(warnings).toEqual([
-        expect.stringMatching(/stays a deny glob.*the narrower rule for .* win/),
-      ]);
     });
 
-    it("keeps a workspace deny glob beside a narrower grant, also a read-only one", async () => {
-      const permissions: Permission[] = [
-        { read: { "keys/**": "deny", "keys/pub": "allow" } },
-        { read: { "keys/**": "deny", "/repo/keys/pub": "allow" } },
-        { read: { "keys/**": "deny", "keys/pub": "allow" }, edit: { "keys/pub": "deny" } },
-      ];
-      for (const permission of permissions) {
-        const { workspaceRoots, warnings } = await generate({ permission });
-        expect(workspaceRoots["keys/**"]).toBe("deny");
-        expect(warnings).toEqual([expect.stringContaining("stays a deny glob")]);
-      }
-    });
+    it("writes a read-only /** as a path", async () => {
+      const { filesystem } = await generate({ edit: { "/**": "deny" } });
 
-    it("ignores grants beside or above the denied folder", async () => {
-      const { filesystem, workspaceRoots, warnings } = await generate({
-        permission: {
-          read: { "~/keys/**": "deny", "src/keys/**": "deny" },
-          edit: { "~/keys2/**": "allow", "~/work": "allow", "src/**": "allow", ".": "allow" },
-        },
-      });
-
-      expect(filesystem["~/keys/"]).toBe("deny");
-      expect(workspaceRoots["src/keys/"]).toBe("deny");
-      expect(warnings).toEqual([]);
+      expect(filesystem["/"]).toBe("read");
+      expect(filesystem).not.toHaveProperty("/**");
     });
 
     it.each([
-      "/**",
-      "~/**",
-      "/home/**",
-      "/home/me/**",
-      "/Users/me/**",
-      "C:/Users/me/**",
-      "/tmp/**",
-    ])("keeps the deny glob %s, below which Codex grants paths itself", async (denied) => {
-      const { filesystem, warnings } = await generate({
-        permission: { read: { [denied]: "deny" } },
+      ["/", "/**"],
+      ["/**", "/"],
+    ])("keeps the stricter access when %s and %s are both listed", async (first, second) => {
+      const actions: Record<string, string> = { "/": "deny", "/**": "allow" };
+      const { filesystem } = await generate({
+        read: { [first]: actions[first]!, [second]: actions[second]! },
       });
 
-      expect(filesystem[denied]).toBe("deny");
-      expect(warnings).toEqual([expect.stringContaining("workspace or temp directory")]);
+      expect(filesystem["/"]).toBe("deny");
     });
 
-    it.each(["/etc/**", "/etc/ssl/**", "/usr/**", "/private/etc/**", "/opt/**"])(
-      "keeps the deny glob %s, which :minimal would reopen on macOS",
-      async (denied) => {
-        const kept = await generate({ permission: { read: { [denied]: "deny" } } });
-        expect(kept.filesystem[denied]).toBe("deny");
-        expect(kept.warnings).toEqual([expect.stringContaining('":minimal" rule')]);
+    it("keeps every deny on a folder as a glob, which wins over narrower allows", async () => {
+      const { filesystem } = await generate({
+        read: { "/**": "deny", "~/.ssh/**": "deny", "secrets/**": "deny", "/etc": "deny" },
+      });
 
-        const plain = await generate({
-          permission: { read: { [denied]: "deny", ":minimal": "deny" } },
-        });
-        expect(plain.filesystem[denied.slice(0, -2)]).toBe("deny");
-        expect(plain.warnings).toEqual([]);
-      },
-    );
+      expect(filesystem).toMatchObject({
+        "/**": "deny",
+        "~/.ssh/**": "deny",
+        "/etc": "deny",
+        ":workspace_roots": { "secrets/**": "deny" },
+      });
+      expect(filesystem).not.toHaveProperty("/");
+    });
 
-    it("replaces the glob form an earlier generate wrote", async () => {
+    it("replaces the /** grant an earlier generate wrote", async () => {
       await ensureDir(join(testDir, ".codex"));
       await writeFileContent(
         join(testDir, ".codex", "config.toml"),
-        `[permissions.rulesync.filesystem]
-"~/keys/**" = "deny"
-"/**" = "read"
-
-[permissions.rulesync.filesystem.":workspace_roots"]
-"secrets/**" = "deny"
-`,
+        '[permissions.rulesync.filesystem]\n"/**" = "read"\n',
       );
 
-      const { filesystem, workspaceRoots } = await generate({
-        permission: { read: { "~/keys/**": "deny", "/**": "allow", "secrets/**": "deny" } },
-      });
+      const { filesystem } = await generate({ read: { "/**": "allow" } });
 
-      expect(filesystem).toEqual({
-        ":minimal": "read",
-        "~/keys/": "deny",
-        "/": "read",
-        glob_scan_max_depth: 8,
-      });
-      expect(workspaceRoots).toEqual({ "secrets/": "deny", ".git/**": "write" });
+      expect(filesystem["/"]).toBe("read");
+      expect(filesystem).not.toHaveProperty("/**");
     });
 
-    it("sets no scan depth when no glob is left", async () => {
-      const { filesystem } = await generate({
-        permission: { read: { "secrets/**": "deny" } },
-        codexcli: { git_write_rules: false },
-      });
-
-      expect(filesystem).not.toHaveProperty("glob_scan_max_depth");
-    });
-
-    it("imports the path form and the glob form as the authored pattern", () => {
-      const expected = {
-        read: { "~/keys/**": "deny", "secrets/**": "deny", "/**": "allow" },
-        edit: { "~/keys/**": "deny", "secrets/**": "deny" },
-      };
-
-      expect(
-        importProfile(
-          `"~/keys/" = "deny"\n"/" = "read"\n":workspace_roots" = { "secrets/" = "deny" }`,
-        ),
-      ).toEqual(expected);
-      expect(
-        importProfile(
-          `"~/keys/**" = "deny"\n"/**" = "read"\n":workspace_roots" = { "secrets/**" = "deny" }`,
-        ),
-      ).toEqual(expected);
-    });
-
-    it("imports hand-written paths as they are", () => {
-      expect(
-        importProfile(
-          `"~/keys" = "deny"
-"~/docs/" = "deny"
-"~/docs/pub" = "write"
-"/" = "deny"
-"/data/" = "read"
-":workspace_roots" = { ".env" = "deny" }`,
-        ),
-      ).toEqual({
-        read: {
-          "~/keys": "deny",
-          "~/docs/": "deny",
-          "~/docs/pub": "allow",
-          "/": "deny",
-          "/data/": "allow",
-          ".env": "deny",
-        },
-        edit: {
-          "~/keys": "deny",
-          "~/docs/": "deny",
-          "~/docs/pub": "allow",
-          "/": "deny",
-          ".env": "deny",
-        },
-      });
-    });
-
-    it("keeps the same file through generate, import and generate", async () => {
-      const permission = {
-        read: {
-          "/**": "allow",
-          "~/.ssh/**": "deny",
-          "~/keys/**": "deny",
-          "~/keys/pub": "allow",
-          "/etc/**": "deny",
-          "secrets/**": "deny",
-          ".env": "deny",
-        },
-      };
-      const { fileContent } = await generate({ permission });
-      const imported = new CodexcliPermissions({
-        outputRoot: testDir,
-        relativeDirPath: ".codex",
-        relativeFilePath: "config.toml",
-        fileContent,
-      }).toRulesyncPermissions();
-
-      expect(imported.getJson().permission.read).toEqual(permission.read);
-      const again = await generate(imported.getJson() as { permission: Permission });
-      expect(again.fileContent).toBe(fileContent);
+    it("imports the earlier /** grant, and a deny on / as it is", () => {
+      expect(importFilesystem('"/**" = "read"').read).toEqual({ "/**": "allow" });
+      expect(importFilesystem('"/" = "deny"').read).toEqual({ "/": "deny" });
+      expect(importFilesystem('"/data/" = "read"').read).toEqual({ "/data/": "allow" });
     });
   });
 
@@ -949,7 +728,7 @@ ${filesystem}
             logger,
           }),
         ),
-      ).toEqual({ ".": "deny", "src/": "deny" });
+      ).toEqual({ ".": "deny", "src/**": "deny" });
     });
 
     it("imports the '.' entry of the :workspace_roots table as the portable '.' pattern", async () => {
@@ -1188,7 +967,7 @@ ${filesystem}
       });
 
       expect(fileContent).toContain('"~/.ssh/known_hosts" = "deny"');
-      expect(fileContent).toContain('"~/proj/" = "deny"');
+      expect(fileContent).toContain('"~/proj/**" = "deny"');
       expect(fileContent).not.toContain('= "write"');
       for (const pattern of ["~/.ssh/known_hosts", "~/proj/**"]) {
         expect(logger.warn).toHaveBeenCalledWith(
@@ -1227,7 +1006,7 @@ ${filesystem}
 
         const workspaceRoots = parseWorkspaceRoots(fileContent);
         expect(workspaceRoots["src/a.ts"]).toBe("deny");
-        expect(workspaceRoots["docs/"]).toBe("deny");
+        expect(workspaceRoots["docs/**"]).toBe("deny");
         // Absolute paths are outside the workspace-relative scope.
         expect(fileContent).toContain('"/abs/file" = "read"');
       }
@@ -1527,8 +1306,7 @@ ${filesystem}
     const fileContent = codexPermissions.getFileContent();
     expect(fileContent).toContain('"/etc/hosts" = "deny"');
     expect(parseWorkspaceRoots(fileContent)["src/main.ts"]).toBe("deny");
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("stays a deny glob"));
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should skip ?, [...] and non-trailing glob grants like Codex", async () => {
