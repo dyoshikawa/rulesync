@@ -16,6 +16,7 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import {
   CodewhaleMarkdownProfile,
   hasClosedMarkdownProfileFrontmatter,
@@ -132,12 +133,14 @@ type CodewhaleSubagentToml = v.InferOutput<typeof CodewhaleSubagentTomlSchema>;
 
 /**
  * Codewhale validates a profile id as a simple token of ASCII letters, digits,
- * `-`, `_` and `.`; any other character is replaced so the profile loads.
+ * `-`, `_` and `.`; any other character is replaced so the profile loads, and
+ * {@link toAsciiSubagentId} keeps non-ASCII names distinct.
  */
 function toProfileId(relativeFilePath: string): string {
-  return basename(relativeFilePath)
-    .replace(/\.(md|toml)$/, "")
-    .replace(/[^A-Za-z0-9._-]/g, "_");
+  return toAsciiSubagentId({
+    name: basename(relativeFilePath).replace(/\.(md|toml)$/, ""),
+    sanitize: (name) => name.replace(/[^A-Za-z0-9._-]/g, "_"),
+  });
 }
 
 function isMarkdownProfilePath(relativeFilePath: string): boolean {
