@@ -9,6 +9,7 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
   RULES_FEATURE_SUBDIR,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
@@ -79,6 +80,36 @@ describe("MCP Generate Tools", () => {
         vi.unstubAllEnvs();
         await home.cleanup();
       }
+    });
+
+    it("should not show in diffs what a symbolic link in the sources leads to", async () => {
+      await writeFileContent(join(testDir, "secret.txt"), "hunter2\n");
+      const skillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "demo");
+      await writeFileContent(
+        join(skillDir, "SKILL.md"),
+        "---\nname: demo\ndescription: d\n---\n\nBody\n",
+      );
+      await symlink(join(testDir, "secret.txt"), join(skillDir, "notes.txt"));
+
+      const result = await executeGenerate({
+        targets: ["claudecode"],
+        features: ["skills"],
+        check: true,
+        diff: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.diffs).toEqual([
+        {
+          path: ".claude/skills/demo/SKILL.md",
+          diff: expect.stringContaining("+Body"),
+        },
+        {
+          path: ".claude/skills/demo/notes.txt",
+          diff: expect.stringContaining("not shown"),
+        },
+      ]);
+      expect(JSON.stringify(result)).not.toContain("hunter2");
     });
 
     it("should fail with strict when a requested target skips a feature", async () => {

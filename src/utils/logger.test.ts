@@ -354,6 +354,19 @@ describe("JsonLogger", () => {
       logSpy.mockRestore();
     });
 
+    it("should escape GitHub Actions commands without changing the value", () => {
+      logger.captureData("test", "##[error]forged");
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      logger.outputJson(true);
+
+      const text = logSpy.mock.calls[0]![0] as string;
+      expect(text).not.toContain("##[");
+      expect(JSON.parse(text).data.test).toBe("##[error]forged");
+
+      logSpy.mockRestore();
+    });
+
     it("should output JSON on error", () => {
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
