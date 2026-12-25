@@ -201,6 +201,13 @@ export const McpServerSchema = v.looseObject({
   // key already carries Claude Code's `{ clientId }` object.
   // https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md#oauth
   dshOauth: v.optional(v.looseObject({})),
+  // Devin-specific: the OAuth client secret of a remote server. Written as
+  // `oauthClientSecret` by `devin-mcp.ts` (never into a `devin-plugin` bundle,
+  // which Devin rejects with a secret in it) and stripped by
+  // `RulesyncMcp.getMcpServers()`, like `crushOauthClientSecret`. The other
+  // OAuth settings live in the canonical `oauth` object.
+  // https://docs.devin.ai/cli/extensibility/mcp/configuration
+  devinOauthClientSecret: v.optional(v.string()),
   // GitHub Copilot CLI-specific: the OAuth fields of a remote server with no
   // canonical counterpart — `oauthPublicClient` (`false` for a confidential
   // client) and `oauthGrantType` (`"authorization_code"` or
