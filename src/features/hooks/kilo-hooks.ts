@@ -12,6 +12,7 @@ import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import {
   generateOpencodeStylePluginCode,
   warnIgnoredFailClosed,
+  warnUnquotedWindowsPaths,
 } from "./opencode-style-generator.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import {
@@ -80,12 +81,14 @@ export class KiloHooks extends ToolHooks {
     logger,
   }: ToolHooksFromRulesyncHooksParams & { global?: boolean }): KiloHooks {
     const config = rulesyncHooks.getJson();
-    warnIgnoredFailClosed({
+    const warningParams = {
       config,
       supportedEvents: KILO_HOOK_EVENTS,
       toolConfigKey: "kilo",
       logger,
-    });
+    } as const;
+    warnIgnoredFailClosed(warningParams);
+    warnUnquotedWindowsPaths(warningParams);
     // Kilo's canonical plugin shape is a default-export module descriptor
     // `export default { id, server }`. Named exports are documented as legacy,
     // so the Kilo target emits the default-export form (unlike OpenCode, which

@@ -107,6 +107,40 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       ]);
     });
 
+    it("warns about an unquoted Windows path, which the shell reads without its backslashes", () => {
+      const warningsFor = (command: string) => {
+        const logger = createMockLogger();
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({ version: 1, hooks: { stop: [{ command }] } }),
+          validate: false,
+        });
+        OpencodeHooks.fromRulesyncHooks({ outputRoot: testDir, rulesyncHooks, logger });
+        return vi.mocked(logger.warn).mock.calls.flat();
+      };
+
+      for (const command of [
+        String.raw`.\scripts\x.js`,
+        String.raw`node C:\hooks\x.js`,
+        String.raw`echo "a" && node ..\x.js`,
+      ]) {
+        expect(warningsFor(command)).toEqual([
+          expect.stringContaining("OpenCode hook commands have an unquoted Windows path"),
+        ]);
+      }
+      for (const command of [
+        String.raw`node ".\scripts\x.js"`,
+        String.raw`node 'C:\hooks\x.js'`,
+        "node ./scripts/x.js",
+        String.raw`echo \"hi\" a\ b`,
+        String.raw`find . -name x -exec cat {} \;`,
+      ]) {
+        expect(warningsFor(command)).toEqual([]);
+      }
+    });
+
     it("emits a V2 `{ id, setup }` plugin instead of the V1 module", () => {
       const content = generate({
         hooks: { preToolUse: [{ command: "echo pre" }] },
