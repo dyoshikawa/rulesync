@@ -1134,6 +1134,22 @@ export async function isPresentButUnresolvable(path: string): Promise<boolean> {
 }
 
 /**
+ * Whether there is certainly nothing at the path.
+ *
+ * A broken symbolic link is something, so the entry itself is looked at. A
+ * path that cannot be examined (`EACCES`, say) is not reported as absent, so a
+ * caller about to delete it still tries, and reports the failure.
+ */
+export async function isPathAbsent(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    return isFileNotFoundError(error) || isNotDirectoryError(error);
+  }
+}
+
+/**
  * Whether the path exists, treating any failure other than "it does not exist"
  * as an error rather than as absence.
  */
