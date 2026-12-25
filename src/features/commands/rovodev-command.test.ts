@@ -88,6 +88,27 @@ describe("RovodevCommand", () => {
       },
     );
 
+    it("prunes an absolute content_file entry and keeps the other absolute entries", async () => {
+      const promptsDir = join(testDir, ".rovodev", "prompts");
+      const path = join(testDir, ".rovodev", "prompts.yml");
+      const keep = [
+        { name: "missing", content_file: join(promptsDir, "missing.md") },
+        { name: "outside", content_file: join(testDir, "mine.md") },
+      ];
+      await writeFileContent(
+        path,
+        dump({
+          prompts: [{ name: "review", content_file: join(promptsDir, "review.md") }, ...keep],
+        }),
+      );
+      await writeFileContent(join(promptsDir, "review.md"), "body");
+
+      const writes = [".rovodev/prompts.yml"];
+      expect(await sweep({ toolTarget: "rovodev", global: false, dryRun: true })).toEqual(writes);
+      expect(await sweep({ toolTarget: "rovodev", global: false })).toEqual(writes);
+      expect(load(await readFileContent(path))).toEqual({ prompts: keep });
+    });
+
     it.each(["invalid: [", "prompts: {}\n", "# mine\nprompts: []\n"])(
       "leaves unrelated or malformed YAML unchanged: %s",
       async (content) => {
