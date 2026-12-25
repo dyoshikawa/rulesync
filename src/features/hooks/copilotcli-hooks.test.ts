@@ -134,6 +134,45 @@ describe("CopilotcliHooks", () => {
       expect(parsed.hooks.subagentStart[0]).toMatchObject({ matcher: "planner" });
     });
 
+    it.each([
+      ["github/create_issue", true],
+      ["github\\/create_issue", true],
+      ["bash|github/.*", true],
+      ["github[/_]create_issue", true],
+      ["github[-/]create_issue", false],
+      ["github(?:/|-)create_issue", false],
+      ["github/create_issue|github-create_issue", false],
+      ["github-create_issue", false],
+      ["bash", false],
+    ])("writes the permissionRequest matcher %s as is (warns: %s)", async (matcher, warns) => {
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            permissionRequest: [{ matcher, command: "echo p" }],
+            // The tool-use events already use `server-tool`.
+            preToolUse: [{ matcher, command: "echo t" }],
+          },
+        }),
+        validate: false,
+      });
+
+      const hooks = await CopilotcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        logger,
+      });
+
+      expect(JSON.parse(hooks.getFileContent()).hooks.permissionRequest[0].matcher).toBe(matcher);
+      expect(logger.warn.mock.calls.map(([message]) => String(message))).toEqual(
+        warns ? [expect.stringContaining("names it `server-tool` on this event")] : [],
+      );
+    });
+
     it("round-trips the userPromptTransformed event", async () => {
       const rulesyncHooks = new RulesyncHooks({
         outputRoot: testDir,

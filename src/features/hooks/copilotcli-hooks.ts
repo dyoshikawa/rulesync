@@ -24,6 +24,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
@@ -154,6 +155,30 @@ function filterSupportedCopilotCliHooks(hooks: HooksConfig["hooks"]): HooksConfi
   return sharedConfigHooks;
 }
 
+/** The `/` and `-` choices a matcher may spell: `[-/]`, `(/|-)`, `(?:-|/)`. */
+const EITHER_SEPARATOR_PATTERN =
+  /\[(?=[^\]]*\/)(?=[^\]]*-)(?!\^)[^\]]*\]|\((?:\?:)?(?:\\?\/\|-|-\|\\?\/)\)/g;
+
+/**
+ * Whether a `permissionRequest` matcher names an MCP tool only as
+ * `server/tool`. Copilot CLI up to v1.0.129 names it that way on this event;
+ * the v1.0.130 pre-releases use `server-tool`, as the tool-use events do. No
+ * built-in tool name has a `/`. An alternative that also appears with `-` in
+ * place of `/`, or that accepts either character, works on both versions.
+ * @see https://github.com/github/copilot-cli/releases/tag/v1.0.130-0
+ */
+function matchesOnlySlashMcpNames(matcher: string): boolean {
+  const alternatives = matcher
+    .replace(EITHER_SEPARATOR_PATTERN, "")
+    .replaceAll("\\/", "/")
+    .split("|")
+    .map((alternative) => alternative.trim());
+  return alternatives.some(
+    (alternative) =>
+      alternative.includes("/") && !alternatives.includes(alternative.replaceAll("/", "-")),
+  );
+}
+
 /**
  * Resolve the `matcher` part for an exported entry. Copilot CLI honors `matcher`
  * only on the events listed in {@link COPILOTCLI_MATCHER_EVENTS}; on any other
@@ -175,6 +200,11 @@ function resolveExportMatcherPart({
     return {};
   }
   if (matcherSupported) {
+    if (eventName === "permissionRequest" && matchesOnlySlashMcpNames(matcher)) {
+      logger?.warn(
+        `The Copilot CLI 'permissionRequest' matcher ${quoteValueForWarning(matcher)} names an MCP tool as \`server/tool\`. Copilot CLI 1.0.130 (in pre-release) names it \`server-tool\` on this event, so the hook will no longer run there, and one that denies the tool will stop denying it. The matcher is written as it is. Use \`[-/]\` for the separator, as in \`github[-/]create_issue\`, to match on both versions, and check that the hook's script accepts both names.`,
+      );
+    }
     return { matcher: joinUnmatchableNameList({ matcher, eventName }) };
   }
   logger?.warn(

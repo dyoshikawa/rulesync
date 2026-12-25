@@ -381,14 +381,28 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
   ),
 });
 
+/** The operating systems `sandbox.userPolicy.filesystem.platforms` has a branch for. */
+export const COPILOTCLI_SANDBOX_PLATFORMS = ["windows", "linux", "macos"] as const;
+
+const CopilotcliSandboxFilesystemPathsSchema = v.looseObject({
+  readonlyPaths: v.optional(v.array(v.string())),
+  readwritePaths: v.optional(v.array(v.string())),
+  deniedPaths: v.optional(v.array(v.string())),
+  enumeratePaths: v.optional(v.array(v.string())),
+});
+
 /**
  * The user-scope `sandbox` block of `~/.copilot/settings.json`, with the same
- * nested shape the CLI stores. Only the keys the CLI config-dir reference and
- * changelog document are accepted: `enumeratePaths` (v1.0.108),
+ * nested shape the CLI stores. Only the keys the CLI config-dir reference,
+ * changelog and published types document are accepted: `enumeratePaths` (v1.0.108),
  * `seatbelt.extraMachLookups` (v1.0.115) and `network.extraCaCertificates`
  * (v1.0.117) come from the changelog, and `sandboxMcpServers`,
  * `sandboxLspServers`, `allowDevToolAccess` and `addCurrentWorkingDirectory`
  * are named in the managed `sandbox` row and set by users in `/sandbox`.
+ * `computerUseBypass`, `sandboxExtensions`, `userPolicy.capabilities`,
+ * `filesystem.platforms` and `seatbelt.extraMachRegisters` come from the
+ * `SandboxConfig` type GitHub publishes. Its `allowTempStorage` is left out,
+ * because CLI v1.0.129 does not list it among its `settings.json` keys.
  * Managed-only keys (`sandbox.failIfUnavailable`) are not modeled.
  *
  * The objects are loose: the CLI adds sandbox keys every few releases, and a
@@ -399,12 +413,15 @@ export const CopilotcliSandboxProxySchema = v.strictObject({
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
+ * @see https://github.com/github/copilot-sdk/blob/v2.0.16/nodejs/src/generated/rpc.ts (`SandboxConfig`)
  */
 const CopilotcliSandboxSchema = v.looseObject({
   enabled: v.optional(v.boolean()),
   allowBypass: v.optional(v.boolean()),
   sandboxMcpServers: v.optional(v.boolean()),
+  computerUseBypass: v.optional(v.boolean()),
   sandboxLspServers: v.optional(v.boolean()),
+  sandboxExtensions: v.optional(v.boolean()),
   allowDevToolAccess: v.optional(v.boolean()),
   addCurrentWorkingDirectory: v.optional(v.boolean()),
   auth: v.optional(
@@ -436,14 +453,23 @@ const CopilotcliSandboxSchema = v.looseObject({
           readwritePaths: v.optional(v.array(v.string())),
           deniedPaths: v.optional(v.array(v.string())),
           enumeratePaths: v.optional(v.array(v.string())),
+          platforms: v.optional(
+            v.looseObject({
+              windows: v.optional(CopilotcliSandboxFilesystemPathsSchema),
+              linux: v.optional(CopilotcliSandboxFilesystemPathsSchema),
+              macos: v.optional(CopilotcliSandboxFilesystemPathsSchema),
+            }),
+          ),
         }),
       ),
       seatbelt: v.optional(
         v.looseObject({
           keychainAccess: v.optional(v.boolean()),
           extraMachLookups: v.optional(v.array(v.string())),
+          extraMachRegisters: v.optional(v.array(v.string())),
         }),
       ),
+      capabilities: v.optional(v.array(v.string())),
     }),
   ),
 });
