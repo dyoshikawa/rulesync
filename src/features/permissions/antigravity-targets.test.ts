@@ -353,6 +353,83 @@ describe("buildAntigravityPermissionEntry", () => {
       expect(entry).toBe(expected);
     });
 
+    it.each([
+      ["domain:evil.com", "download_url(evil.com)"],
+      ["https://example.com/a/*", "download_url(example.com)"],
+      ["http://localhost:3000/*", "download_url(localhost)"],
+    ])("translates the download_url deny %s to %s", (pattern, expected) => {
+      const { entry } = build({ action: "download_url", pattern, decision: "deny" });
+      expect(entry).toBe(expected);
+    });
+
+    it.each(["*", "example.com", "localhost:3000", "[::1]:3000"])(
+      "writes the download_url allow %s as it is",
+      (pattern) => {
+        const { entry } = build({ action: "download_url", pattern });
+        expect(entry).toBe(pattern === "*" ? "download_url" : `download_url(${pattern})`);
+      },
+    );
+
+    // Copied verbatim by earlier releases, these approved nothing.
+    it.each([
+      ["https://example.com/a/*", "example.com"],
+      ["domain:example.com", "example.com"],
+      ["*.example.com", "example.com"],
+      ["https://*", "*"],
+      ["http://localhost:3000/a", "localhost:3000"],
+    ])("skips the download_url allow %s and names the target %s", (pattern, target) => {
+      const { entry, logger } = build({ action: "download_url", pattern });
+      expect(entry).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Use \`${target}\` as the pattern`),
+      );
+    });
+
+    it.each([
+      ["http://localhost:3000/*", "execute_url(localhost:3000)"],
+      ["http://LOCALHOST:3000", "execute_url(localhost:3000)"],
+      ["127.0.0.1:8080", "execute_url(127.0.0.1:8080)"],
+      ["http://[::1]:3000/", "execute_url([::1]:3000)"],
+    ])("keeps the port of the loopback allow %s", (pattern, expected) => {
+      const { entry, logger } = build({ action: "execute_url", pattern });
+      expect(entry).toBe(expected);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("warns about the dropped path of a loopback allow", () => {
+      const { entry, logger } = build({
+        action: "execute_url",
+        pattern: "http://localhost:3000/admin/*",
+      });
+      expect(entry).toBe("execute_url(localhost:3000)");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("covers all of localhost:3000"),
+      );
+    });
+
+    it("drops the port of a loopback read_url and of any other host", () => {
+      expect(build({ action: "read_url", pattern: "http://localhost:3000/*" }).entry).toBe(
+        "read_url(localhost)",
+      );
+      expect(build({ action: "execute_url", pattern: "https://example.com:8443/*" }).entry).toBe(
+        "execute_url(example.com)",
+      );
+    });
+
+    it("names the sensitive Google hosts a browser rule leaves out", () => {
+      const browser = build({ action: "execute_url", pattern: "google.com", decision: "deny" });
+      expect(browser.entry).toBe("execute_url(google.com)");
+      expect(browser.logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/except .*mail\.google\.com.*need a rule of their own/),
+      );
+      for (const other of [
+        build({ action: "read_url", pattern: "google.com" }),
+        build({ action: "execute_url", pattern: "example.com" }),
+      ]) {
+        expect(other.logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("except"));
+      }
+    });
+
     it.each(["https://*/x", "a*b.example.com", "how to bake bread"])(
       "skips %s, which has no hostname",
       (pattern) => {
@@ -879,6 +956,51 @@ describe("convertAntigravityToRulesyncPermissions with a home directory", () => 
   it("does not touch targets of other actions", () => {
     expect(convert(["mcp(/home/me/x)"], "/home/me")).toEqual({
       mcp: { "/home/me/x": "deny" },
+    });
+  });
+});
+
+describe("convertRulesyncToAntigravityPermissions with loopback URLs", () => {
+  const convert = (rules: Record<string, PermissionAction>) => {
+    const logger = createMockLogger();
+    const lists = convertRulesyncToAntigravityPermissions({
+      config: { permission: { execute_url: rules } },
+      toAction: (category) => category,
+      toolLabel: "Antigravity",
+      logger,
+    });
+    return { lists, logger };
+  };
+
+  it("writes a deny or ask with a port for the bare host as well", () => {
+    expect(convert({ "http://127.0.0.1:8080/*": "deny", "localhost:5173": "ask" }).lists).toEqual({
+      allow: [],
+      ask: ["execute_url(localhost)", "execute_url(localhost:5173)"],
+      deny: ["execute_url(127.0.0.1)", "execute_url(127.0.0.1:8080)"],
+    });
+  });
+
+  it.each(["localhost", "localhost:3000", "localhost:8080"])(
+    "withholds an allow with a port beside a deny of %s",
+    (denied) => {
+      const { lists, logger } = convert({
+        "http://localhost:3000/*": "allow",
+        "127.0.0.1:3000": "allow",
+        [denied]: "deny",
+      });
+      expect(lists.allow).toEqual(["execute_url(127.0.0.1:3000)"]);
+      expect(lists.deny).toContain("execute_url(localhost)");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("covers every port on it, and the stricter rule wins"),
+      );
+    },
+  );
+
+  it("withholds a catch-all allow beside a [::1] deny, as before", () => {
+    expect(convert({ "*": "allow", "http://[::1]:8080/*": "deny" }).lists).toEqual({
+      allow: [],
+      ask: [],
+      deny: ["execute_url([::1])", "execute_url([::1]:8080)"],
     });
   });
 });
