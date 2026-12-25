@@ -306,6 +306,8 @@ describe("OmpRule", () => {
       ["no models", "---\nat: critical\n---\nBody", "missing or malformed"],
       ["no frontmatter", "Body", "missing or malformed"],
       ["broken YAML", "---\nmodels: *.x\n---\nBody", "not valid YAML"],
+      ["a padded glob", '---\nmodels: ["qwen/*", " a "]\n---\nBody', "surrounding spaces"],
+      ["a padded exclude", '---\nmodels: a\nexclude: "b "\n---\nBody', "surrounding spaces"],
       ["no body", "---\nmodels: a\n---\n", "no body"],
     ])("should give a skip reason for a file with %s", async (_, content, reason) => {
       const dir = join(".omp", "model-instructions");

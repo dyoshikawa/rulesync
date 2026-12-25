@@ -118,6 +118,12 @@ function findModelInstructionsProblem({
   if (unknownKeys.length > 0) {
     return `it has unknown frontmatter key(s) ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}`;
   }
+  // The source schema trims, but oh-my-pi skips a file over such a glob, and
+  // import must not turn a file without effect into one that has it.
+  const strings = [frontmatter.models, frontmatter.exclude, frontmatter.at].flat();
+  if (strings.some((value) => typeof value === "string" && value !== value.trim())) {
+    return "its `models`, `exclude` or `at` has surrounding spaces";
+  }
   const parsed = v.safeParse(RulesyncRuleFrontmatterSchema, {
     omp: { modelInstructions: frontmatter },
   });
@@ -210,10 +216,9 @@ export class OmpRule extends ToolRule {
   }
 
   /**
-   * The per-model instructions directory. Once a rule is written there it is
-   * managed like `.omp/rules/`, whose `--delete` sweep removes every file no
-   * rule accounts for; a run that writes none leaves it alone, because it may
-   * hold only files written by hand.
+   * The per-model instructions directory, enumerated for import only: it also
+   * holds files users write by hand that rulesync cannot tell from its own, so
+   * `--delete` leaves it alone and it is not a gitignore entry.
    */
   static getExtraFixedFiles({
     global = false,
@@ -221,7 +226,7 @@ export class OmpRule extends ToolRule {
     const relativeDirPath = this.modelInstructionsDir(global);
     return relativeDirPath === undefined
       ? []
-      : [{ relativeDirPath, relativeFilePath: "*.md", sweepOnlyWhenWritten: true }];
+      : [{ relativeDirPath, relativeFilePath: "*.md", importOnly: true }];
   }
 
   /** Warnings about `omp.modelInstructions` blocks that do not do what they look like. */

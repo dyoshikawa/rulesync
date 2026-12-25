@@ -95,12 +95,6 @@ export type ToolRuleExtraFixedFile = {
    * wrote. Symbolic links are skipped on import for the same reason.
    */
   importOnly?: boolean;
-  /**
-   * Sweep the directory on `--delete` only in a run that writes a file into
-   * it. For a directory rulesync manages like a rules directory once a rule
-   * opts into it, but that may hold only hand-written files until then.
-   */
-  sweepOnlyWhenWritten?: boolean;
 };
 
 /**
@@ -834,7 +828,8 @@ export abstract class ToolRule extends ToolFile {
 
   /**
    * Why this imported file must not become a rulesync rule, or `undefined`
-   * to import it. Checked for extra fixed files, whose directories also hold hand-written files: one the tool itself would
+   * to import it. Checked for the files of an `importOnly` extra-file
+   * directory, which also hold hand-written files: one the tool itself would
    * skip (e.g. a Qwen Code output style with a reserved name) is skipped with
    * a warning instead of failing the whole import.
    */

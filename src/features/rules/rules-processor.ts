@@ -516,8 +516,6 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly preserveUnmanagedContent: boolean;
   private readonly claudecodeRulesCoTarget: ClaudecodeRulesCoTarget | undefined;
   private readonly sharesOutputRootWithAmp: boolean;
-  /** Directories this run writes rules into; see `sweepOnlyWhenWritten`. */
-  private writtenDirPaths: ReadonlySet<string> = new Set();
   /**
    * Whether the last `loadRulesyncFiles` call's `include` option left out a
    * rule that targets this tool.
@@ -720,7 +718,6 @@ export class RulesProcessor extends FeatureProcessor {
       }
     }
     const toolRules = convertedRules.map(({ toolRule }) => toolRule);
-    this.writtenDirPaths = new Set(toolRules.map((rule) => rule.getRelativeDirPath()));
 
     this.applyLocalRootRules({ toolRules, localRootRules, factory });
 
@@ -2639,26 +2636,10 @@ below, in addition to the built-in functions.`;
             { cwd: this.outputRoot, type: "file" },
           );
     const managedFilePaths = await findExtraFiles(extraFiles.filter((file) => !file.importOnly));
-    const keptDirPaths = new Set<string>();
-    for (const { relativeDirPath, sweepOnlyWhenWritten } of forDeletion ? extraFiles : []) {
-      if (!sweepOnlyWhenWritten || this.writtenDirPaths.has(relativeDirPath)) continue;
-      const dirPath = resolve(this.outputRoot, relativeDirPath);
-      const fileCount = managedFilePaths.filter(
-        (path) => resolve(dirname(path)) === dirPath,
-      ).length;
-      if (fileCount === 0) continue;
-      keptDirPaths.add(dirPath);
-      this.logger.info(
-        `Not sweeping ${toPosixPath(relativeDirPath)}/: no rule is written there in this run, so its ${fileCount} file(s) may be hand-written. Remove stale ones by hand.`,
-      );
-    }
     if (forDeletion) {
-      return this.buildRootDeletionRules({
-        factory,
-        filePaths: managedFilePaths.filter(
-          (filePath) => !keptDirPaths.has(resolve(dirname(filePath))),
-        ),
-      });
+      return managedFilePaths.length === 0
+        ? []
+        : this.buildRootDeletionRules({ factory, filePaths: managedFilePaths });
     }
 
     // An `importOnly` directory is shared with hand-written files, so a
@@ -2692,7 +2673,7 @@ below, in addition to the built-in functions.`;
 
     // A hand-written file the tool itself would skip is skipped here too,
     // with a warning, rather than failing the whole import on it.
-    return [...managedRules, ...importOnlyRules].filter((rule) => {
+    const importableRules = importOnlyRules.filter((rule) => {
       const reason = rule.getImportSkipReason();
       if (reason === undefined) {
         return true;
@@ -2702,6 +2683,7 @@ below, in addition to the built-in functions.`;
       );
       return false;
     });
+    return [...managedRules, ...importableRules];
   }
 
   /**

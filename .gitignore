@@ -341,7 +341,6 @@ rulesync.local.jsonc
 **/.gjc/rules/
 **/.omp/AGENTS.md
 **/.omp/rules/
-**/.omp/model-instructions/*.md
 **/.opencode/memories/
 **/.openhands/skills/rules/
 **/.pi/APPEND_SYSTEM.md
