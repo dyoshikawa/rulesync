@@ -111,7 +111,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Grok Build                |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Cursor                    |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | deepagents-cli            |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
-| Factory Droid             |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
+| Factory Droid             |  ✅   |        | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | Freehand                  |  ✅   |        | ✅  |        |    ✅    |           |   ✅   |  ✅   |             |        |           |
 | fx                        |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | OpenCode                  |  ✅   |        | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |

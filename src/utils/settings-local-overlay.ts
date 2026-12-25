@@ -44,6 +44,7 @@ export async function readSettingsWithLocalOverlay({
   sensitiveKeys = [],
   quiet = false,
   parse = JSON.parse,
+  prepareLocal = (local) => local,
   merge,
   logger,
 }: {
@@ -75,6 +76,11 @@ export async function readSettingsWithLocalOverlay({
    * root that is not a plain object is refused here.
    */
   parse?: (content: string) => unknown;
+  /**
+   * Drops what an import must not take from the machine-local file, before it
+   * is merged and before the warning names what it contributed.
+   */
+  prepareLocal?: (local: Record<string, unknown>) => Record<string, unknown>;
   /** Stands in for a missing base file; omit to get `null` instead. */
   baseFallbackContent?: string;
   /**
@@ -117,6 +123,8 @@ export async function readSettingsWithLocalOverlay({
     );
   }
 
+  const local = prepareLocal(localParsed);
+
   let baseParsed: Record<string, unknown> = {};
   if (baseContent !== null) {
     let parsed: unknown;
@@ -137,10 +145,10 @@ export async function readSettingsWithLocalOverlay({
   }
 
   if (!quiet) {
-    warnAboutLocalKeys({ localParsed, configPath, toolLabel, sensitiveKeys, logger });
+    warnAboutLocalKeys({ localParsed: local, configPath, toolLabel, sensitiveKeys, logger });
   }
 
-  return JSON.stringify(merge(baseParsed, localParsed), null, 2);
+  return JSON.stringify(merge(baseParsed, local), null, 2);
 }
 
 /** Quotes a name read off disk, the way every other such name is logged. */

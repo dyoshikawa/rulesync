@@ -1513,7 +1513,15 @@ export const HooksConfigSchema = v.looseObject({
   omp: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   gajaecode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   amp: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
-  factorydroid: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
+  factorydroid: v.optional(
+    v.looseObject({
+      hooks: v.optional(hooksRecordSchema),
+      // Droid's switches at the top level of `hooks.json`: whether its hooks
+      // are turned off, and whether the transcript shows hook rows.
+      hooksDisabled: v.optional(v.boolean()),
+      showHookOutput: v.optional(v.boolean()),
+    }),
+  ),
   freehand: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   fx: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   codexcli: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),

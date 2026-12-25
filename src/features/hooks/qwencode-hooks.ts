@@ -371,6 +371,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
       const hooks = defs.map((def) => canonicalDefToQwencodeHook({ def, eventName, logger }));
       // A matcher group runs sequentially when any of its definitions opt in.
       // Qwen Code defaults to parallel execution, so only emit when true.
+      // The order holds inside this group only, not across matchers.
       const sequential = defs.some((def) => def.sequential === true);
       const group: Record<string, unknown> = matcherKey
         ? { matcher: matcherKey, hooks }
@@ -1123,9 +1124,9 @@ export class QwencodeHooks extends ToolHooks {
       : undefined;
     // A preserved third-party group keeps its own `sequential` flag: the
     // helper folds it into a generated group only when every group-level key
-    // agrees, so the flag is never dropped or copied onto another group. (Qwen
-    // Code still runs a whole plan sequentially when any matching group sets
-    // it.)
+    // agrees, so the flag is never dropped or copied onto another group. (Since
+    // v0.30.8 Qwen Code orders only the hooks inside the group that sets it;
+    // other matching groups run at the same time.)
     const generatedHooks = canonicalToQwencodeHooks(config, logger);
     const merged = mergeGeneratedHookLists({
       // The reserved settings fields are not event arrays; they are added below.

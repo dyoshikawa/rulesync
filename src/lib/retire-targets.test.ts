@@ -246,6 +246,34 @@ describe("generate with retireTargets", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+    "does not warn about a linked target directory that holds nothing of Rulesync's (dryRun: $dryRun)",
+    async ({ dryRun }) => {
+      const outside = join(testDir, "outside-cursor");
+      await ensureDir(outside);
+      const userNotes = join(outside, "user-notes.txt");
+      await writeFileContent(userNotes, "keep me");
+      await symlink(outside, join(testDir, ".cursor"));
+      const logger = createMockLogger();
+
+      const result = await generate({
+        config: createConfig({
+          features: ["mcp", "hooks", "permissions"],
+          retireTargets: ["cursor"],
+          dryRun,
+        }),
+        logger,
+      });
+
+      expect(result.hasDiff).toBe(false);
+      expect(result.deletedPathsByFeature).toEqual({});
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("Refusing to delete files in"),
+      );
+      expect(await readFileContent(userNotes)).toBe("keep me");
+    },
+  );
+
   it("never removes a shared settings file the retired tool merges into", async () => {
     const settings = join(testDir, ".claude", "settings.json");
     const content = JSON.stringify({ hooks: {}, permissions: { allow: ["Bash(ls)"] } });
@@ -795,6 +823,64 @@ describe("generate with retireTargets", () => {
     await generate({ config: createConfig({ delete: true }), logger: createMockLogger() });
 
     expect(await fileExists(stale)).toBe(true);
+  });
+
+  it("keeps a user file inside a retired reasonix subagent directory and matches dry-run deletions", async () => {
+    const subagentSkillMd = join(testDir, ".reasonix", "skills", "reviewer", "SKILL.md");
+    const userNote = join(testDir, ".reasonix", "skills", "reviewer", "notes.txt");
+    const regularSkillMd = join(testDir, ".reasonix", "skills", "demo", "SKILL.md");
+    await writeFileContent(
+      subagentSkillMd,
+      "---\nname: reviewer\ndescription: Reviewer subagent\ninvocation: manual\nrunAs: subagent\n---\nReview code.\n",
+    );
+    await writeFileContent(userNote, "keep me");
+    await writeFileContent(
+      regularSkillMd,
+      "---\nname: demo\ndescription: Demo skill\n---\nDemo body.\n",
+    );
+
+    const preview = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: true,
+      }),
+      logger: createMockLogger(),
+    });
+    const real = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: false,
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(real.deletedPathsByFeature).toEqual(preview.deletedPathsByFeature);
+    expect(real.deletedPathsByFeature.subagents).toEqual([
+      { path: ".reasonix/skills/reviewer/SKILL.md", kind: "file" },
+    ]);
+    expect(real.deletedPathsByFeature.skills).toEqual([
+      { path: ".reasonix/skills/demo", kind: "directory" },
+    ]);
+    expect(await fileExists(subagentSkillMd)).toBe(false);
+    expect(await fileExists(userNote)).toBe(true);
+    expect(await fileExists(regularSkillMd)).toBe(false);
+
+    // Rerunning retirement stays idempotent and keeps the user's file.
+    const rerun = await generate({
+      config: createConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        retireTargets: ["reasonix"],
+        dryRun: false,
+      }),
+      logger: createMockLogger(),
+    });
+    expect(rerun.hasDiff).toBe(false);
+    expect(await fileExists(userNote)).toBe(true);
   });
 });
 
