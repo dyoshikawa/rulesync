@@ -62,8 +62,9 @@ const URL_ACTIONS = new Set(["read_url", "execute_url", "download_url"]);
 const BROWSER_URL_ACTIONS = new Set(["execute_url", "download_url"]);
 
 // A loopback host with an optional port. A host without one covers every port.
+// `*.localhost` is read as `localhost`, as `*.` is dropped from any domain.
 // @see https://antigravity.google/docs/browser
-const LOOPBACK_AUTHORITY = /^(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/;
+const LOOPBACK_AUTHORITY = /^(?:\*\.(?!\[))?(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/;
 
 // Google hosts that a browser rule for a parent domain does not cover.
 // @see https://antigravity.google/docs/browser
@@ -324,7 +325,8 @@ function toUrlTarget({
   decision: PermissionAction;
 }): TargetResult {
   const { bare, authority, path } = splitUrlTarget(pattern);
-  if (bare === "*") {
+  // `domain:*` goes on to the download guard below when it is an allow.
+  if (bare === "*" && !(action === "download_url" && decision === "allow")) {
     return { target: "*" };
   }
   const loopback = parseLoopback({ action, pattern });

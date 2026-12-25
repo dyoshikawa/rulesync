@@ -503,9 +503,16 @@ export class CrushPermissions extends ToolPermissions {
 
     const config = rulesyncPermissions.getJson();
     const managedToolNames = managedCrushToolNames(config);
+    // An empty category says nothing about its tool's other name.
+    const ruledToolNames = managedCrushToolNames({
+      ...config,
+      permission: Object.fromEntries(
+        Object.entries(config.permission).filter(([, rules]) => Object.keys(rules).length > 0),
+      ),
+    });
     const generated = withholdRenamedToolAllows({
       lists: convertRulesyncToCrushLists({ config, logger }),
-      managedToolNames,
+      ruledToolNames,
       logger,
     });
     const commands = rebuildCrushCommandLists({ config, existingPermissions, logger });
@@ -520,7 +527,7 @@ export class CrushPermissions extends ToolPermissions {
     ).filter((entry) => {
       if (entry.includes(":")) return true;
       if (managedToolNames.has(entry)) return false;
-      if (!isAllowShadowedByRenamedTool({ toolName: entry, managedToolNames, lists: generated })) {
+      if (!isAllowShadowedByRenamedTool({ toolName: entry, ruledToolNames, lists: generated })) {
         return true;
       }
       logger?.warn(
@@ -540,7 +547,7 @@ export class CrushPermissions extends ToolPermissions {
     const disabledList = uniq([...preservedDisabled, ...generated.disabled]);
     warnCrushRetiredAndOptInTools({
       generated,
-      managedToolNames,
+      ruledToolNames,
       disabled: disabledList,
       enabled: stringList(existingOptions?.[CRUSH_ENABLED_TOOLS_KEY]),
       logger,
@@ -730,17 +737,17 @@ function managedCrushToolNames(config: PermissionsConfig): Set<string> {
  */
 function isAllowShadowedByRenamedTool({
   toolName,
-  managedToolNames,
+  ruledToolNames,
   lists,
 }: {
   toolName: string;
-  managedToolNames: ReadonlySet<string>;
+  ruledToolNames: ReadonlySet<string>;
   lists: CrushToolLists;
 }): boolean {
   const other = renamedToolCounterpart(toolName);
   return (
     other !== undefined &&
-    managedToolNames.has(other) &&
+    ruledToolNames.has(other) &&
     !lists.allowed.includes(other) &&
     !lists.disabled.includes(other)
   );
@@ -749,15 +756,15 @@ function isAllowShadowedByRenamedTool({
 /** Leave out the generated allows {@link isAllowShadowedByRenamedTool} names. */
 function withholdRenamedToolAllows({
   lists,
-  managedToolNames,
+  ruledToolNames,
   logger,
 }: {
   lists: CrushToolLists;
-  managedToolNames: ReadonlySet<string>;
+  ruledToolNames: ReadonlySet<string>;
   logger?: Logger;
 }): CrushToolLists {
   const allowed = lists.allowed.filter((toolName) => {
-    if (!isAllowShadowedByRenamedTool({ toolName, managedToolNames, lists })) return true;
+    if (!isAllowShadowedByRenamedTool({ toolName, ruledToolNames, lists })) return true;
     logger?.warn(
       `Crush v1.2.0+ reads ${quoteValueForWarning(toolName)} and ` +
         `${quoteValueForWarning(renamedToolCounterpart(toolName) ?? "")} as one tool, so the ` +
@@ -778,13 +785,13 @@ function withholdRenamedToolAllows({
  */
 function warnCrushRetiredAndOptInTools({
   generated,
-  managedToolNames,
+  ruledToolNames,
   disabled,
   enabled,
   logger,
 }: {
   generated: CrushToolLists;
-  managedToolNames: ReadonlySet<string>;
+  ruledToolNames: ReadonlySet<string>;
   /** The whole `disabled_tools` list, kept entries included. */
   disabled: string[];
   /** The `enabled_tools` list already in the file. */
@@ -798,7 +805,17 @@ function warnCrushRetiredAndOptInTools({
           `removes the whole "${current}" tool there.`,
       );
     }
-    if (generated.allowed.includes(retired) && !managedToolNames.has(current)) {
+    if (
+      generated.allowed.includes(current) &&
+      disabled.includes(retired) &&
+      !generated.disabled.includes(retired)
+    ) {
+      logger?.warn(
+        `The existing options.disabled_tools entry "${retired}" is kept, and Crush v1.2.0+ reads ` +
+          `it as "${current}", so the "allow" rule for "${current}" has no effect there.`,
+      );
+    }
+    if (generated.allowed.includes(retired) && !ruledToolNames.has(current)) {
       logger?.warn(
         `Crush v1.2.0 folded "${retired}" into "${current}", so the "allow" rule for "${retired}" ` +
           `approves every "${current}" call there.`,

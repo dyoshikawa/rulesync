@@ -53,6 +53,19 @@ describe("AntigravityIdePermissions", () => {
   });
 
   describe("fromRulesyncPermissions", () => {
+    it("does not start to approve an imported download_url(domain:*)", async () => {
+      const imported = new AntigravityIdePermissions({
+        relativeDirPath: ".antigravity",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({ permissions: { allow: ["download_url(domain:*)"] } }),
+      }).toRulesyncPermissions();
+      const perms = await AntigravityIdePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: imported,
+      });
+      expect(JSON.parse(perms.getFileContent())).toEqual({ permissions: {} });
+    });
+
     it("replaces the URL entries an earlier release wrote", async () => {
       await ensureDir(join(testDir, ".antigravity"));
       await writeFileContent(

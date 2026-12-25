@@ -912,6 +912,20 @@ describe("CrushPermissions", () => {
       expect(json).toEqual({});
     });
 
+    it("should not withhold an allow because the other name has an empty category", async () => {
+      const { json } = await generate({ edit: { "*": "allow" }, multiedit: {} });
+      expect(json).toEqual({ permissions: { allowed_tools: ["edit"] } });
+    });
+
+    it("should warn that a kept disabled old name overrides an allow", async () => {
+      const existing = { options: { disabled_tools: ["multiedit"] } };
+      const { json, logger } = await generate({ edit: { "*": "allow" } }, existing);
+      expect(json).toEqual({ permissions: { allowed_tools: ["edit"] }, ...existing });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('entry "multiedit" is kept'),
+      );
+    });
+
     it("should write both names when both are allowed", async () => {
       const { json } = await generate({ multiedit: { "*": "allow" }, edit: { "*": "allow" } });
       expect(json).toEqual({ permissions: { allowed_tools: ["multiedit", "edit"] } });

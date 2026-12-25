@@ -355,6 +355,7 @@ describe("buildAntigravityPermissionEntry", () => {
 
     it.each([
       ["domain:evil.com", "download_url(evil.com)"],
+      ["domain:*", "download_url"],
       ["https://example.com/a/*", "download_url(example.com)"],
       ["http://localhost:3000/*", "download_url(localhost)"],
     ])("translates the download_url deny %s to %s", (pattern, expected) => {
@@ -376,6 +377,7 @@ describe("buildAntigravityPermissionEntry", () => {
       ["domain:example.com", "example.com"],
       ["*.example.com", "example.com"],
       ["https://*", "*"],
+      ["domain:*", "*"],
       ["http://localhost:3000/a", "localhost:3000"],
     ])("skips the download_url allow %s and names the target %s", (pattern, target) => {
       const { entry, logger } = build({ action: "download_url", pattern });
@@ -388,6 +390,7 @@ describe("buildAntigravityPermissionEntry", () => {
     it.each([
       ["http://localhost:3000/*", "execute_url(localhost:3000)"],
       ["http://LOCALHOST:3000", "execute_url(localhost:3000)"],
+      ["http://*.localhost:3000/*", "execute_url(localhost:3000)"],
       ["127.0.0.1:8080", "execute_url(127.0.0.1:8080)"],
       ["http://[::1]:3000/", "execute_url([::1]:3000)"],
     ])("keeps the port of the loopback allow %s", (pattern, expected) => {
