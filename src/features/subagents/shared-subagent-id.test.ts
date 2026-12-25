@@ -56,26 +56,45 @@ describe("subagents that get one id", () => {
   };
 
   const targets = [
-    { toolTarget: "vibe", extension: "md", id: "a_b" },
-    { toolTarget: "roo", extension: "md", id: "a-b" },
-    { toolTarget: "zoocode", extension: "md", id: "a-b" },
-    { toolTarget: "bob", extension: "md", id: "a-b" },
-    { toolTarget: "hermesagent", extension: "md", id: "/rulesync-subagent-a-b" },
-    { toolTarget: "amp", extension: "md", id: "a_b_subagent" },
-    { toolTarget: "codewhale", extension: "toml", id: "a_b" },
+    { toolTarget: "vibe", id: "a_b" },
+    { toolTarget: "roo", id: "a-b" },
+    { toolTarget: "zoocode", id: "a-b" },
+    { toolTarget: "bob", id: "a-b" },
+    { toolTarget: "hermesagent", id: "/rulesync-subagent-a-b" },
+    { toolTarget: "amp", id: "a_b_subagent" },
+    { toolTarget: "codewhale", id: "a_b" },
   ] as const;
 
   it.each(targets)(
-    "should warn naming both files for $toolTarget",
-    async ({ toolTarget, extension, id }) => {
+    "should warn naming both source files for $toolTarget",
+    async ({ toolTarget, id }) => {
       const { warnings } = await convert({ toolTarget, names: ["a b", "a_b", "other"] });
 
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain(`"a b.${extension}"`);
-      expect(warnings[0]).toContain(`"a_b.${extension}"`);
+      expect(warnings[0]).toContain('"a b.md"');
+      expect(warnings[0]).toContain('"a_b.md"');
       expect(warnings[0]).toContain(id);
     },
   );
+
+  it.each(targets.filter(({ toolTarget }) => toolTarget !== "amp"))(
+    "should warn once naming every file for $toolTarget",
+    async ({ toolTarget }) => {
+      const { warnings } = await convert({ toolTarget, names: ["a b", "a_b", "a+b", "other"] });
+
+      expect(warnings).toEqual([expect.stringContaining('"a b.md", "a_b.md" and "a+b.md"')]);
+    },
+  );
+
+  it.each([
+    { toolTarget: "vibe", text: 'keeps only the prompt of "a+b.md"' },
+    { toolTarget: "roo", text: 'only "a+b.md" is written' },
+  ] as const)("should name the file that $toolTarget writes last", async ({ toolTarget, text }) => {
+    const { files, warnings } = await convert({ toolTarget, names: ["a b", "a_b", "a+b"] });
+
+    expect(warnings).toEqual([expect.stringContaining(text)]);
+    expect(files.at(-1)?.getFileContent()).toContain("Body of a+b.");
+  });
 
   it.each(targets)("should not warn about distinct ids for $toolTarget", async ({ toolTarget }) => {
     const { warnings } = await convert({ toolTarget, names: ["a b", "ab", "検証", "設計"] });
@@ -84,7 +103,15 @@ describe("subagents that get one id", () => {
 
   it("should warn about Codewhale ids that differ only in case", async () => {
     const { warnings } = await convert({ toolTarget: "codewhale", names: ["A b", "a_b"] });
-    expect(warnings).toEqual([expect.stringContaining('"A b.toml" and "a_b.toml"')]);
+    expect(warnings).toEqual([expect.stringContaining('"A b.md" and "a_b.md"')]);
+  });
+
+  it("should warn about Vibe prompt files that differ only in case", async () => {
+    const { files, warnings } = await convert({ toolTarget: "vibe", names: ["A b", "a_b"] });
+    expect(files.map((file) => file.getRelativeFilePath())).toEqual(
+      expect.arrayContaining(["A_b.md", "a_b.md"]),
+    );
+    expect(warnings).toEqual([expect.stringContaining('"A b.md" and "a_b.md"')]);
   });
 
   it("should warn about two Hermes Agent spec files with one command", async () => {

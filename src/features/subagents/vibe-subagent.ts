@@ -4,6 +4,7 @@ import * as smolToml from "smol-toml";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -565,7 +566,7 @@ export class VibeSubagent extends ToolSubagent {
    * `auto-approve`): Vibe ignores such a file in a project and treats it as a
    * redefinition of that policy in `~/.vibe/agents/`, never as an agent.
    *
-   * Two subagents whose prompts land in one file get a warning.
+   * Subagents whose prompts land in one file get a warning.
    */
   static fromRulesyncSubagents({
     rulesyncSubagents,
@@ -608,7 +609,8 @@ export class VibeSubagent extends ToolSubagent {
       }
 
       const slug = promptSlug(sourcePath);
-      prompts.push({ id: slug, path: sourcePath });
+      // macOS and Windows give prompt files that differ only in case one file.
+      prompts.push({ id: caseFoldIdentity(slug), path: sourcePath });
       return [
         agentFile,
         new VibeSubagent({
@@ -625,8 +627,8 @@ export class VibeSubagent extends ToolSubagent {
     });
     warnAboutSharedSubagentIds({
       subagents: prompts,
-      describe: ({ id, earlier, later }) =>
-        `Subagents ${earlier} and ${later} share the Vibe prompt file ${toPosixPath(join(VIBE_PROMPTS_DIR_PATH, `${id}.md`))}, which keeps only the prompt of ${later}; rename one so that each runs with its own prompt.`,
+      describe: ({ id, names, last }) =>
+        `Subagents ${names} share the Vibe prompt file ${toPosixPath(join(VIBE_PROMPTS_DIR_PATH, `${id}.md`))} (compared case-insensitively), which keeps only the prompt of ${last}; rename them so that each runs with its own prompt.`,
       logger,
     });
     return files;
