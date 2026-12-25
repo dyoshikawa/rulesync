@@ -38,6 +38,7 @@ function memoize<T>(params: {
 export class MemoizingGitHubClient extends GitHubClient {
   private readonly defaultBranches = new Map<string, Promise<string>>();
   private readonly resolvedShas = new Map<string, Promise<string>>();
+  private readonly fileBuffers = new Map<string, Promise<Buffer>>();
   private readonly fileContents = new Map<string, Promise<string>>();
   private readonly executablePaths = new Map<
     string,
@@ -73,6 +74,15 @@ export class MemoizingGitHubClient extends GitHubClient {
       answers: this.comparisons,
       key: [owner, repo, base, head],
       request: () => super.compareCommits(params),
+    });
+  }
+
+  override getFileBuffer(params: Parameters<GitHubClient["getFileBuffer"]>[0]): Promise<Buffer> {
+    const { owner, repo, file, ref } = params;
+    return memoize({
+      answers: this.fileBuffers,
+      key: [owner, repo, file.path, ref ?? null, String(file.size)],
+      request: () => super.getFileBuffer(params),
     });
   }
 
