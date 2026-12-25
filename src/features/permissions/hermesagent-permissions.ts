@@ -30,6 +30,15 @@ import {
   stringifySharedConfig,
 } from "../shared/shared-config-gateway.js";
 import {
+  buildToolPolicy,
+  describeUnreadableToolPolicy,
+  hasToolPolicyMapping,
+  importToolPolicy,
+  mergeToolPolicy,
+  TOOL_POLICY_RECORD_KEY,
+  toToolPolicyRules,
+} from "./hermesagent-tool-policy.js";
+import {
   PERMISSION_OVERRIDE_KEY_ALIASES,
   RulesyncPermissions,
   withoutBlankPermissionKeysIn,
@@ -209,7 +218,7 @@ function mcpNameGlobCovers(glob: string, server: string, tool: string): boolean 
  * tool, or any one in an `mcp__...` category whose name covers the tool — its
  * own category included, since a deny or ask scoped to some of its calls still
  * forbids approving all of them. A Hermes grant approves every call of the
- * tool and Hermes has no ask tier, so such an allow is withheld, the same way
+ * tool, so such an allow is withheld, the same way
  * a `bash` allow a stricter rule covers is.
  */
 function findMcpToolRestriction(
@@ -290,8 +299,8 @@ function warnAboutUnwrittenMcpAllows({
     warnWithFallback(
       logger,
       `Hermes Agent's command_allowlist was not given the MCP allow rule(s) for ` +
-        `${withheldCategories.join(", ")}: a deny or ask rule covers each, a Hermes grant ` +
-        `approves every call of the tool, and Hermes has no ask tier.`,
+        `${withheldCategories.join(", ")}: a deny or ask rule covers each, and a Hermes grant ` +
+        `approves every call of the tool.`,
     );
   }
   if (unexpressedRules.length > 0) {
@@ -463,8 +472,9 @@ function reconcileCommandAllowlist({
 
 /**
  * Report the restricting rules Hermes has no per-pattern primitive for: a
- * `deny` or `ask` in any category other than `bash`, `*`, and `webfetch`, and
- * an `ask` under `webfetch` — the blocklist carries a `webfetch` deny but has
+ * `deny` or `ask` in any category other than `bash`, `*`, and `webfetch` that
+ * `approvals.tools` cannot carry (see `toToolPolicyRules`), and an `ask` under
+ * `webfetch` — the blocklist carries a `webfetch` deny but has
  * no ask tier. (`bash` and `*` are reported by `warnAboutUnwrittenCommandRules`.)
  * Such rules survive only in the round-trip blob.
  */
@@ -479,7 +489,28 @@ function warnAboutUnexpressedHermesRestrictions({
 }): void {
   for (const category of foreignRestrictingCategories) {
     const isWebfetch = category === WEBFETCH_PERMISSION_CATEGORY;
-    if (isWebfetch && patternsByAction(permissionBlock[category], "ask").length === 0) {
+    const wholeToolAction = permissionBlock[category]?.[CATCH_ALL_PATTERN];
+    const overriddenAllows = patternsByAction(permissionBlock[category], "allow");
+    if (
+      hasToolPolicyMapping(category) &&
+      isRestricting(wholeToolAction) &&
+      overriddenAllows.length > 0
+    ) {
+      warnWithFallback(
+        logger,
+        `Hermes Agent's approvals.tools takes the whole tool, so the '${category}' '*' ` +
+          `${wholeToolAction} rule holds for ${overriddenAllows.join(", ")} too: the allow ` +
+          `rule(s) there are not honoured.`,
+      );
+    }
+    const skippedPatterns = Object.entries(permissionBlock[category] ?? {})
+      .filter(([pattern, action]) =>
+        isWebfetch
+          ? action === "ask"
+          : isRestricting(action) && toToolPolicyRules(category, pattern).length === 0,
+      )
+      .map(([pattern]) => pattern);
+    if (skippedPatterns.length === 0) {
       continue;
     }
     warnWithFallback(
@@ -489,8 +520,13 @@ function warnAboutUnexpressedHermesRestrictions({
             `rule(s) cannot be represented and were skipped; they survive only in the ` +
             `permissions.rulesync round-trip block.`
         : `Hermes Agent has no per-pattern primitive for '${category}' deny and ask rules ` +
-            `(it enforces command_allowlist, approvals.deny, and security.website_blocklist), ` +
-            `so they were skipped; they survive only in the permissions.rulesync round-trip block.`,
+            (hasToolPolicyMapping(category)
+              ? `(approvals.tools takes the whole tool, written as '*'), so the rule(s) for ` +
+                `${skippedPatterns.join(", ")} were skipped; `
+              : `(it enforces command_allowlist, approvals.deny, approvals.tools and ` +
+                `security.website_blocklist, and none covers this category), so they were ` +
+                `skipped; `) +
+            `they survive only in the permissions.rulesync round-trip block.`,
     );
   }
 }
@@ -518,10 +554,12 @@ function withoutKey(record: Record<string, unknown>, key: string): Record<string
 function buildHermesOverride(
   config: Record<string, unknown>,
   provenance: PermissionsConfig,
+  toolPolicyOverride: unknown,
 ): Record<string, unknown> {
   const base = isRecord(provenance.hermes) ? { ...provenance.hermes } : {};
   const approvals = toRecord(config.approvals);
-  const approvalsOverride = withoutKey(approvals, "deny");
+  const approvalsOverride = withoutKey(withoutKey(approvals, "deny"), "tools");
+  if (toolPolicyOverride !== undefined) approvalsOverride.tools = toolPolicyOverride;
   if (Object.keys(approvalsOverride).length > 0) {
     base.approvals = approvalsOverride;
   } else {
@@ -603,13 +641,16 @@ export class HermesagentPermissions extends ToolPermissions {
     return true;
   }
 
+  private stricterUserRules: readonly string[] = [];
+
   setFileContent(fileContent: string): void {
     const patch = parseSharedConfig({ format: "yaml", fileContent: this.fileContent });
+    const existing = parseSharedConfig({ format: "yaml", fileContent });
+    this.mergeExistingToolPolicy({ patch, existing });
     // `command_allowlist` is replaced wholesale, which would drop the MCP
     // trust-gate grants Hermes itself appended; keep the ones rulesync does
     // not manage.
     if (isStringArray(patch.command_allowlist)) {
-      const existing = parseSharedConfig({ format: "yaml", fileContent });
       const kept = unmanagedMcpAllowlistEntries({
         existing,
         previousPermission: provenancePermissionOf(existing),
@@ -626,6 +667,55 @@ export class HermesagentPermissions extends ToolPermissions {
       existingContent: fileContent,
       patch,
     });
+  }
+
+  /**
+   * Turn `patch.approvals.tools` into the change to make to the rows the file
+   * holds now, and record in the round-trip block which rows are rulesync's.
+   */
+  private mergeExistingToolPolicy({
+    patch,
+    existing,
+  }: {
+    patch: Record<string, unknown>;
+    existing: Record<string, unknown>;
+  }): void {
+    const { tools: policy, ...approvals } = toRecord(patch.approvals);
+    const { tools, record, stricterUserRules } = mergeToolPolicy({
+      existing,
+      policy: toRecord(policy),
+    });
+    this.stricterUserRules = stricterUserRules;
+    if (tools !== null) approvals.tools = tools.patch;
+    if (Object.keys(approvals).length > 0) {
+      patch.approvals = approvals;
+    } else {
+      delete patch.approvals;
+    }
+    if (policy !== undefined) {
+      const root = toRecord(patch.permissions);
+      patch.permissions = {
+        ...root,
+        rulesync: { ...toRecord(root.rulesync), [TOOL_POLICY_RECORD_KEY]: record },
+      };
+    }
+  }
+
+  override describeWriteWarning({
+    generatedContent,
+  }: {
+    generatedContent: string;
+  }): string | undefined {
+    const warnings = [
+      describeUnreadableToolPolicy(
+        parseSharedConfig({ format: "yaml", fileContent: generatedContent }),
+      ),
+      this.stricterUserRules.length > 0
+        ? `approvals.tools keeps your own row(s) for ${this.stricterUserRules.join(", ")}, which ` +
+          `are stricter than the rules in the permissions source.`
+        : undefined,
+    ].filter((warning) => warning !== undefined);
+    return warnings.length > 0 ? warnings.join(" ") : undefined;
   }
 
   toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
@@ -648,6 +738,8 @@ export class HermesagentPermissions extends ToolPermissions {
       ? parsedProvenance.data
       : { permission: {} };
     const permission = clonePermissionBlock(provenance.permission);
+    // Before the MCP grants are read: a grant never overturns a restriction.
+    const toolPolicyOverride = importToolPolicy({ config, permission });
     const commandAllowlist = isStringArray(config.command_allowlist)
       ? config.command_allowlist
       : [];
@@ -685,7 +777,7 @@ export class HermesagentPermissions extends ToolPermissions {
     // before other tools' override blocks were left out still carries them
     // (`claudecode` with `env` credentials, say); bringing them back would put
     // those secrets into `.rulesync/` again and overwrite fresher fields there.
-    const hermes = buildHermesOverride(config, provenance);
+    const hermes = buildHermesOverride(config, provenance, toolPolicyOverride);
     const { $schema } = provenance;
     const imported: PermissionsConfig = {
       ...($schema !== undefined && { $schema }),
@@ -717,7 +809,7 @@ export class HermesagentPermissions extends ToolPermissions {
     // there would auto-approve commands the author never spoke about. The
     // restricting rules of `*` are read all the same — a rule written there
     // covers shell commands too — and, like a `bash` ask, they withhold the
-    // allow rules they cover: Hermes has no ask tier, and its denylist is kept
+    // allow rules they cover: Hermes has no ask list for commands, and its denylist is kept
     // for patterns that are commands by construction (see below).
     const { rules, foreignRestrictingCategories, ignoredAllToolsAllowPatterns } =
       collectShellCommandRules(permissionBlock);
@@ -753,9 +845,10 @@ export class HermesagentPermissions extends ToolPermissions {
     // actually enforces: `bash` deny -> `approvals.deny` (a hard denylist
     // evaluated before autonomy mode) and `webfetch` deny ->
     // `security.website_blocklist.domains`. A `*` deny or ask and a `bash` ask
-    // already shaped the output above by withholding the allows they cover;
-    // other categories' deny and ask rules have no native per-pattern Hermes
-    // primitive, so they survive only in the round-trip blob below.
+    // already shaped the output above by withholding the allows they cover. The
+    // whole-tool deny and ask rules of the other categories become
+    // `approvals.tools` rows below; their narrower patterns have no native
+    // Hermes primitive, so they survive only in the round-trip blob.
     const webfetchDeny = patternsByAction(permissionBlock[WEBFETCH_PERMISSION_CATEGORY], "deny");
 
     // A `*` allow on `mcp__<server>__<tool>` is the canonical spelling of the
@@ -798,13 +891,32 @@ export class HermesagentPermissions extends ToolPermissions {
       });
     }
 
+    // The override's rows are checked and merged with the canonical ones row by
+    // row, the stricter one winning, rather than laid over them.
+    const toolPolicy = buildToolPolicy({
+      permission: permissionBlock,
+      override: toRecord(toRecord(permissions.hermes).approvals).tools,
+      logger,
+    });
+    const hasToolPolicy = Object.keys(toolPolicy).length > 0;
+    if (hasToolPolicy) {
+      config.approvals = { ...toRecord(config.approvals), tools: toolPolicy };
+    }
+
     // Keep the canonical config under the rulesync-private key for a lossless
     // round-trip back to `.rulesync/permissions.jsonc` — minus every other
     // tool's override block. Those are not Hermes's to carry: the `claudecode`
     // block passes `.claude/settings.json` through, `env` credentials included,
     // so copying it here would write secrets into a third-party config. An
     // import keeps the override blocks it does not name, so they are not lost.
-    config.permissions = { rulesync: hermesProvenanceOf(permissions) };
+    config.permissions = {
+      rulesync: {
+        ...hermesProvenanceOf(permissions),
+        ...(hasToolPolicy && {
+          [TOOL_POLICY_RECORD_KEY]: { written: { ...toolPolicy }, replaced: {} },
+        }),
+      },
+    };
 
     return new HermesagentPermissions({
       outputRoot,

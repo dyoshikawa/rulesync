@@ -624,7 +624,87 @@ describe("FactorydroidPermissions", () => {
         "org-plugins": { source: { source: "github", repo: "org/plugins" } },
       });
       expect(settings.enabledPlugins).toEqual({ "code-standards@org-plugins": true });
-      expect(settings.hooksDisabled).toBe(true);
+      expect(settings.hooks).toEqual({ hooksDisabled: true });
+      expect(settings).not.toHaveProperty("hooksDisabled");
+    });
+
+    it("leaves customModels and model to the models feature once it writes them", async () => {
+      const customModels = [{ id: "custom:rulesync/p/m", model: "m" }];
+      const generate = async (settings: unknown, logger = createMockLogger()) => {
+        await writeFileContent(
+          join(testDir, ".factory", "settings.json"),
+          JSON.stringify(settings),
+        );
+        const permissions = await FactorydroidPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          logger,
+          rulesyncPermissions: buildRulesyncPermissions({
+            permission: {},
+            factorydroid: { customModels: [{ model: "x" }], model: "glm" },
+          }),
+        });
+        return JSON.parse(permissions.getFileContent());
+      };
+      const logger = createMockLogger();
+
+      const settings = { customModels, model: "custom:rulesync/p/m" };
+      expect(await generate(settings, logger)).toEqual(settings);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("not writing `factorydroid.customModels` and `factorydroid.model`"),
+      );
+
+      expect(await generate({ model: "opus" })).toEqual({
+        customModels: [{ model: "x" }],
+        model: "glm",
+      });
+    });
+
+    describe("hooksDisabled", () => {
+      const generate = (hooksDisabled: boolean, logger = createMockLogger()) =>
+        FactorydroidPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          logger,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({ permission: {}, factorydroid: { hooksDisabled } }),
+          }),
+        });
+      const write = async (name: string, body: unknown) => {
+        await ensureDir(join(testDir, ".factory"));
+        await writeFileContent(join(testDir, ".factory", name), JSON.stringify(body));
+      };
+
+      it("goes beside the hooks already in the file, and an old top-level one follows it", async () => {
+        await write("settings.json", { hooksDisabled: true, hooks: { Stop: [] } });
+
+        expect(JSON.parse((await generate(false)).getFileContent())).toEqual({
+          hooksDisabled: false,
+          hooks: { Stop: [], hooksDisabled: false },
+        });
+      });
+
+      it.each([
+        [{ hooks: { hooksDisabled: true } }, true],
+        [{ hooksDisabled: true, hooks: { Stop: [] } }, true],
+        [{ hooksDisabled: true, hooks: { hooksDisabled: false } }, false],
+      ])("is imported from %j", async (settings, expected) => {
+        await write("settings.json", settings);
+        const imported = (
+          await FactorydroidPermissions.fromFile({ outputRoot: testDir })
+        ).toRulesyncPermissions();
+        expect(imported.getJson().factorydroid).toEqual({ hooksDisabled: expected });
+      });
+
+      it("warns when hooks.json, which Droid reads first, says otherwise", async () => {
+        await write("hooks.json", { hooksDisabled: false });
+        const logger = createMockLogger();
+
+        await generate(false, logger);
+        expect(logger.warn).not.toHaveBeenCalled();
+        await generate(true, logger);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("its hooks still run"));
+      });
     });
 
     it("round-trips disabledSkills, the per-skill kill switch", async () => {
