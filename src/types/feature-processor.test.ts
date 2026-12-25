@@ -7,6 +7,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
+  displayPath,
   isPathAbsent,
   readFileContentOrNull,
   removeFileWithoutFollowingSymlinks,
@@ -630,7 +631,8 @@ describe("FeatureProcessor", () => {
           expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Would rewrite"));
           expect(logger.warn).toHaveBeenCalledWith(
             `Refusing to write ${JSON.stringify(linkPath)}: it resolves outside ` +
-              `${JSON.stringify(root)} through a symbolic link`,
+              `${JSON.stringify(root)} through a symbolic link` +
+              "; replace the link, or point it inside that directory",
           );
         },
       );
@@ -896,13 +898,18 @@ describe("FeatureProcessor", () => {
           createMockFile(join(root, "kept.md"), { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(root, "kept.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(root, "kept.md")],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).toHaveBeenCalledTimes(1);
         expect(writeFileContent).not.toHaveBeenCalledWith(linkedPath, expect.anything());
         expect(readFileContentOrNull).not.toHaveBeenCalledWith(linkedPath);
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1136,11 +1143,16 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves into ` +
-            `version-control metadata through a symbolic link`,
+            `version-control metadata through a symbolic link` +
+            "; replace the link",
         );
       },
     );
@@ -1161,7 +1173,11 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
       },
     );
@@ -1183,12 +1199,39 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should not report a refused file that would not have been created anyway",
+      async () => {
+        const root = join(testDir, "root");
+        await mkdir(root, { recursive: true });
+        await symlink(join(testDir, "not-yet"), join(root, "hooks.json"));
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: root });
+        const linkedPath = join(root, "hooks.json");
+        const file = createMockFile(linkedPath, {
+          outputRoot: root,
+          fileContent: "{}",
+          removeWhenEmpty: true,
+        });
+
+        expect(await processor.writeAiFiles([file])).toEqual({ count: 0, paths: [] });
+
+        // With a file at the link's target, what it holds would have to change.
+        await writeFile(join(testDir, "not-yet"), "{}");
+        expect((await processor.writeAiFiles([file])).refusedPaths).toHaveLength(1);
       },
     );
 
@@ -1210,7 +1253,11 @@ describe("FeatureProcessor", () => {
         ]);
 
         // A dry run reports what a real run would do, and a real run skips it.
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("[DRY RUN]"));
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining("through a symbolic link"),

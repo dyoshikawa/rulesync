@@ -1663,7 +1663,7 @@ describe("generateCommand", () => {
     });
 
     describe("a refused write", () => {
-      const setUpRefusal = () => {
+      const setUpRefusal = (written = { count: 0, paths: [] as string[] }) => {
         mockConfig.getFeatures.mockReturnValue(["rules"]);
         vi.mocked(RulesProcessor).mockImplementation(function () {
           return {
@@ -1678,9 +1678,7 @@ describe("generateCommand", () => {
                 getClaimedDirPaths: () => [],
               },
             ]),
-            writeAiFiles: vi
-              .fn()
-              .mockResolvedValue({ count: 0, paths: [], refusedPaths: ["AGENTS.md"] }),
+            writeAiFiles: vi.fn().mockResolvedValue({ ...written, refusedPaths: ["AGENTS.md"] }),
           } as any;
         });
       };
@@ -1768,10 +1766,35 @@ describe("generateCommand", () => {
 
         await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
           code: ErrorCodes.GENERATION_FAILED,
+          message:
+            "Refused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)\nAll other files are up to date.",
           details: {
             plan: { version: 4, operations: [] },
             refused: [{ feature: "rules", path: "AGENTS.md" }],
           },
+        });
+      });
+
+      it("names the refused file under --check --silent", async () => {
+        setUpRefusal();
+        mockConfig.getCheck.mockReturnValue(true);
+        mockConfig.isPreviewMode.mockReturnValue(true);
+        mockLogger = { ...mockLogger, silent: true };
+
+        await expect(generateCommand(mockLogger, {})).rejects.toThrow(
+          "Refused to write 1 file(s), which stay out of date: AGENTS.md. Run without --silent to see why.",
+        );
+      });
+
+      it("advises a run under --check only beside a pending change", async () => {
+        setUpRefusal({ count: 1, paths: ["CLAUDE.md"] });
+        mockConfig.getCheck.mockReturnValue(true);
+        mockConfig.isPreviewMode.mockReturnValue(true);
+
+        await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
+          message:
+            "Files are not up to date. Run 'rulesync generate' to update.\nRefused to write 1 file(s), which stay out of date: AGENTS.md (see the warnings above)",
+          details: { refused: [{ feature: "rules", path: "AGENTS.md" }] },
         });
       });
     });
@@ -1803,6 +1826,30 @@ describe("generateCommand", () => {
         details: { sourceLoadFailedFeatures: ["mcp"], plan: { version: 4, operations: [] } },
       });
       expect(mockLogger.success).not.toHaveBeenCalled();
+    });
+
+    it("should also name a file refused in a run whose source could not be loaded", async () => {
+      mockConfig.getFeatures.mockReturnValue(["mcp"]);
+      vi.mocked(McpProcessor).mockImplementation(function () {
+        return {
+          ...mockProcessorBase(),
+          hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(true),
+          loadToolFiles: vi.fn().mockResolvedValue([]),
+          loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+          writeAiFiles: vi
+            .fn()
+            .mockResolvedValue({ count: 0, paths: [], refusedPaths: [".mcp.json"] }),
+        } as any;
+      });
+
+      await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
+        message: expect.stringMatching(/mcp could not be fully generated.*\n.*\.mcp\.json/),
+        details: {
+          sourceLoadFailedFeatures: ["mcp"],
+          refused: [{ feature: "mcp", path: ".mcp.json" }],
+        },
+      });
     });
 
     it("should not delete generated files when a rulesync source could not be loaded", async () => {

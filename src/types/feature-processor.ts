@@ -22,6 +22,7 @@ import {
   applyFileMode,
   createFileContent,
   displayPath,
+  fileExists,
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
@@ -347,6 +348,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
       const advisoryLockPath = await this.resolveAdvisoryLockPath({ aiFile, lockHandle });
       if (advisoryLockPath === null) {
+        refusedPaths.push(displayPath({ filePath }));
         continue;
       }
 
@@ -468,8 +470,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
    * The two contents a write of `aiFile` is composed from, or `undefined` when
    * the write is refused: its path leads out of the output root through a
-   * link, or the file declines it (see `AiFile.describeWriteRefusal`; such a
-   * path is warned about and added to `refusedPaths`).
+   * link, or the file declines it (see `AiFile.describeWriteRefusal`). Such a
+   * path is warned about and added to `refusedPaths`, unless it is only about
+   * a new file that would not be created anyway.
    */
   private async prepareWrite({
     aiFile,
@@ -489,6 +492,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         targetPath: filePath,
       })
     ) {
+      if (!(await leavesMissingFileUncreated(aiFile))) {
+        refusedPaths.push(displayPath({ filePath }));
+      }
       return undefined;
     }
 
@@ -806,6 +812,19 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 const warnedRootShadowingByLogger = new WeakMap<Logger, Set<string>>();
 
 /**
+ * Whether there is nothing to write for `aiFile`: its payload is empty, and the
+ * file, which is never created just to hold an empty payload, does not exist.
+ */
+async function leavesMissingFileUncreated(aiFile: AiFile): Promise<boolean> {
+  const filePath = aiFile.getFilePath();
+  return (
+    (aiFile.shouldSkipCreationWhenPayloadEmpty() || aiFile.shouldRemoveWhenPayloadEmpty()) &&
+    fileContentIsEmptyPayload({ filePath, content: aiFile.getFileContent() }) &&
+    !(await fileExists(filePath))
+  );
+}
+
+/**
  * Add the paths of `result` to the lists a batch reports, returning its count.
  */
 function absorbWriteResult({
@@ -943,8 +962,8 @@ export function mergeByIdentity<T>({
 }
 
 /**
- * Why a write to `targetPath` has to be refused, or `null` when it may go
- * ahead: a link on the way there leads out of `rootPath`, or into
+ * Why a write to `targetPath` has to be refused, and what to do about it, or
+ * `null` when it may go ahead: a link on the way there leads out of `rootPath`, or into
  * version-control metadata that the path as spelled does not name.
  *
  * A checked-out repository can carry a symbolic link at an output path
@@ -960,10 +979,13 @@ export async function writeRefusalReason({
 }): Promise<string | null> {
   const relativeLanding = await relativeWriteLanding({ rootPath, targetPath });
   if (relativeLanding === null || pathEscapesRoot(relativeLanding)) {
-    return `it resolves outside ${quoteForLog(rootPath)} through a symbolic link`;
+    return (
+      `it resolves outside ${quoteForLog(rootPath)} through a symbolic link` +
+      "; replace the link, or point it inside that directory"
+    );
   }
   if (landingEntersVcsMetadata({ rootPath, targetPath, relativeLanding })) {
-    return "it resolves into version-control metadata through a symbolic link";
+    return "it resolves into version-control metadata through a symbolic link; replace the link";
   }
   return null;
 }
@@ -1164,7 +1186,8 @@ export async function refusesDirWriteOntoRoot({
   }
   logger.warn(
     `Refusing to write ${quoteForLog(dirPath)}: it resolves to ` +
-      `${quoteForLog(rootPath)} itself through a symbolic link`,
+      `${quoteForLog(rootPath)} itself through a symbolic link` +
+      "; replace the link, or point it at a directory of its own",
   );
   return true;
 }

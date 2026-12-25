@@ -52,17 +52,21 @@ class SourceLoadFailedError extends CLIError {
     message,
     features,
     plan,
+    refused,
     diffs,
   }: {
     message: string;
     features: readonly string[];
     /** What the rest of the run wrote and deleted, which a failing JSON document would otherwise drop. */
     plan?: GeneratePlan;
+    /** The files the rest of the run refused to write. */
+    refused: readonly RefusedWrite[];
     diffs?: GenerateResult["diffs"];
   }) {
     super(message, ErrorCodes.GENERATION_FAILED, 1, {
       sourceLoadFailedFeatures: [...features],
       ...(plan === undefined ? {} : { plan }),
+      refused,
       ...(diffs === undefined ? {} : { diffs }),
     });
     this.name = "SourceLoadFailedError";
@@ -277,9 +281,13 @@ async function generateOnce(
   const sourceLoadFailureMessage = formatSourceLoadFailure(result);
   if (sourceLoadFailureMessage !== undefined) {
     throw new SourceLoadFailedError({
-      message: sourceLoadFailureMessage,
+      message: [
+        sourceLoadFailureMessage,
+        ...(refused.length > 0 ? [describeRefusedWrites({ refused, silent: logger.silent })] : []),
+      ].join("\n"),
       features: result.sourceLoadFailedFeatures,
       plan,
+      refused,
       ...diffDetails,
     });
   }
@@ -303,7 +311,7 @@ async function generateOnce(
     if (result.hasDiff) {
       // A failing command's JSON document carries no `data`, so the plan rides
       // on `error.details` — exactly the run a consumer most needs it for.
-      const notUpToDateMessage = "Files are not up to date. Run 'rulesync generate' to update.";
+      const notUpToDateMessage = describeOutdatedFiles({ plan, refused, silent: logger.silent });
       throw strictFailureMessage === undefined
         ? new CLIError(notUpToDateMessage, ErrorCodes.GENERATION_FAILED, 1, {
             plan,
@@ -348,6 +356,27 @@ async function generateOnce(
     plan,
     silent: logger.silent,
   });
+}
+
+/**
+ * What `--check` fails with. A refused write is named, since a run cannot
+ * update that file; the advice to run `generate` is for everything else.
+ */
+function describeOutdatedFiles({
+  plan,
+  refused,
+  silent,
+}: {
+  plan: GeneratePlan;
+  refused: readonly RefusedWrite[];
+  silent: boolean;
+}): string {
+  const outdated = "Files are not up to date. Run 'rulesync generate' to update.";
+  if (refused.length === 0) return outdated;
+  const refusedMessage = describeRefusedWrites({ refused, silent });
+  return plan.operations.length > 0
+    ? `${outdated}\n${refusedMessage}`
+    : `${refusedMessage}\nAll other files are up to date.`;
 }
 
 /**

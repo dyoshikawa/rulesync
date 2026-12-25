@@ -195,7 +195,9 @@ export type GenerateResult = {
    * working directory when the file is inside it, absolute otherwise, so the
    * same file under two output roots is listed for each.
    */
-  refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
+  refusedPathsByFeature: Partial<
+    Record<GenerationStepId | "activation" | "pluginManifest", readonly string[]>
+  >;
   /**
    * Set only when `diff` was asked for: what this preview would change in each
    * file, sorted by path. The text is file content, secrets included.
@@ -397,7 +399,8 @@ async function processDirFeatureGeneration(params: {
   const writeResult = await processor.writeAiDirs(toolDirs);
   totalCount += writeResult.count;
   allPaths.push(...writeResult.paths);
-  if (writeResult.count > 0) hasDiff = true;
+  if (writeResultHasDiff(writeResult)) hasDiff = true;
+  sweepPlan.recordRefusedPaths(writeResult.refusedPaths ?? []);
 
   // As whole trees: a directory feature owns everything it writes underneath the
   // directory, and a *file* feature's sweep can now enumerate that directory
@@ -627,8 +630,13 @@ function findRunWideSkipReason({
     return PACKAGING_TARGET_GLOBAL_REASON;
   }
   // The object form of `outputRoots` may list only some targets. Not worth a
-  // word for the targets a `*` wildcard brought in.
-  if (config.getOutputRoots(target).length === 0 && config.isNamedTarget(target)) {
+  // word for the targets a `*` wildcard brought in, nor for one listed without
+  // any feature, which is switched off and has nothing to skip.
+  if (
+    config.getOutputRoots(target).length === 0 &&
+    config.isNamedTarget(target) &&
+    config.getFeatures(target).length > 0
+  ) {
     return "has no output root in 'outputRoots', so nothing is generated for it.";
   }
   return undefined;
@@ -1478,7 +1486,13 @@ async function generateInWriteLandingScope(params: {
     hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
-    refusedPathsByFeature: Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),
+    refusedPathsByFeature: {
+      ...Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),
+      ...(activationResult.refusedPaths && { activation: activationResult.refusedPaths }),
+      ...(pluginManifestResult.refusedPaths && {
+        pluginManifest: pluginManifestResult.refusedPaths,
+      }),
+    },
   };
 }
 

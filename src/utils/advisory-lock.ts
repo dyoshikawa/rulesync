@@ -4,6 +4,7 @@ import { lstat, open, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
+import { formatError } from "./error.js";
 import { ensureDir, isSameInode } from "./file.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 
@@ -119,16 +120,32 @@ export class AdvisoryLockLostError extends Error {
   }
 }
 
+/** A helper is there but could not take the lock (it cannot open the lock file, say). */
+export class AdvisoryLockHelperError extends Error {
+  constructor(params: { lockPath: string; helper: string; reason: string }) {
+    super(
+      `Failed to acquire advisory lock ${quoteForLog(params.lockPath)} via ${params.helper} ${params.reason}`,
+    );
+    this.name = "AdvisoryLockHelperError";
+  }
+}
+
 /**
  * Whether `error` means the advisory lock could not be held for the write:
- * no helper (or Windows without the unlocked opt-out), a timeout, or a lock
- * lost before the file was replaced. In each case the file is left as it was.
+ * no helper (or Windows without the unlocked opt-out), a helper that failed, a
+ * timeout, or a lock lost before the file was replaced. In each case the file
+ * is left as it was.
  */
 export function isAdvisoryLockError(
   error: unknown,
-): error is AdvisoryLockUnavailableError | AdvisoryLockTimeoutError | AdvisoryLockLostError {
+): error is
+  | AdvisoryLockUnavailableError
+  | AdvisoryLockHelperError
+  | AdvisoryLockTimeoutError
+  | AdvisoryLockLostError {
   return (
     error instanceof AdvisoryLockUnavailableError ||
+    error instanceof AdvisoryLockHelperError ||
     error instanceof AdvisoryLockTimeoutError ||
     error instanceof AdvisoryLockLostError
   );
@@ -322,10 +339,11 @@ async function acquireWithHelper(params: {
       const status = formatExitStatus(code, signal);
       const detail = stripControlCharacters(stderr.trim());
       rejectAcquire(
-        new Error(
-          `Failed to acquire advisory lock ${quoteForLog(lockPath)} via ${helper.name} (${status})` +
-            (detail === "" ? "" : `: ${detail}`),
-        ),
+        new AdvisoryLockHelperError({
+          lockPath,
+          helper: helper.name,
+          reason: `(${status})${detail === "" ? "" : `: ${detail}`}`,
+        }),
       );
     };
     const timeoutTimer = setTimeout(() => {
@@ -456,7 +474,13 @@ export async function withAdvisoryLock<T>(params: {
       break;
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
-      throw error;
+      if (isAdvisoryLockError(error)) throw error;
+      // The helper could not be started (`EACCES`, `EAGAIN`).
+      throw new AdvisoryLockHelperError({
+        lockPath: resolvedLockPath,
+        helper: helper.name,
+        reason: `(${stripControlCharacters(formatError(error))})`,
+      });
     }
   }
   if (acquired === undefined) {
