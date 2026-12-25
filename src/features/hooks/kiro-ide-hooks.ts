@@ -27,6 +27,12 @@ import {
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
+import {
+  fromKiroMatcher,
+  type KiroMatchedHook,
+  settleDoubledHooks,
+  toKiroMatchers,
+} from "./kiro-hook-matchers.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -158,14 +164,15 @@ const KIRO_CLI_MATCHER_ONLY_TRIGGERS: ReadonlySet<string> = new Set(["PreCompact
  * `command`-type definitions become `{ type: "command", command }` actions and
  * `prompt`-type definitions become `{ type: "agent", prompt }` actions. Other
  * types are skipped (the {@link import("./hooks-processor.js").HooksProcessor}
- * already warns about unsupported types).
+ * already warns about unsupported types). A definition whose matcher lists
+ * several names may become more than one entry (see {@link toKiroMatchers}).
  */
 function buildKiroIdeEntriesForEvent(
   trigger: string,
   definitions: HooksConfig["hooks"][string],
   logger?: Logger,
-): KiroIdeHookEntry[] {
-  const entries: KiroIdeHookEntry[] = [];
+): KiroMatchedHook<KiroIdeHookEntry>[] {
+  const entries: KiroMatchedHook<KiroIdeHookEntry>[] = [];
   for (const def of definitions) {
     const type = def.type ?? "command";
 
@@ -180,31 +187,47 @@ function buildKiroIdeEntriesForEvent(
       continue;
     }
 
-    const matcher = buildKiroMatcher({ trigger, def, logger });
-    entries.push({
-      // `name` is required by Kiro for telemetry; fall back to the trigger name.
-      name: def.name ?? trigger,
-      ...(def.description !== undefined &&
-        def.description !== null && { description: def.description }),
-      trigger,
-      ...(matcher !== undefined && { matcher }),
-      action,
-      // Kiro IDE timeout is expressed in seconds; `0` explicitly disables it.
-      // Emit any non-negative timeout (including `0`) so the value round-trips.
-      ...(def.timeout !== undefined &&
-        def.timeout !== null &&
-        def.timeout >= 0 && { timeout: def.timeout }),
-      // Kiro defaults `enabled` to `true`; an imported `enabled: false` is
-      // preserved so regenerating does not silently reactivate the hook.
-      enabled: def.enabled ?? true,
-      ...(def.confirm !== undefined && { confirm: def.confirm }),
-    });
+    const authored = buildKiroMatcher({ trigger, def, logger });
+    const matchers =
+      typeof authored === "string"
+        ? toKiroMatchers({ matcher: authored, trigger, warn: (message) => logger?.warn(message) })
+        : [authored];
+    for (const matcher of matchers) {
+      const settings = {
+        action,
+        // Kiro IDE timeout is expressed in seconds; `0` explicitly disables it.
+        // Emit any non-negative timeout (including `0`) so the value round-trips.
+        ...(def.timeout !== undefined &&
+          def.timeout !== null &&
+          def.timeout >= 0 && { timeout: def.timeout }),
+        // Kiro defaults `enabled` to `true`; an imported `enabled: false` is
+        // preserved so regenerating does not silently reactivate the hook.
+        enabled: def.enabled ?? true,
+        ...(def.confirm !== undefined && { confirm: def.confirm }),
+      };
+      entries.push({
+        trigger,
+        matcher: typeof matcher === "string" ? matcher : undefined,
+        action: JSON.stringify([action, settings.enabled]),
+        rewritten: matcher !== authored,
+        entry: {
+          // `name` is required by Kiro for telemetry; fall back to the trigger name.
+          name: def.name ?? trigger,
+          ...(def.description !== undefined &&
+            def.description !== null && { description: def.description }),
+          trigger,
+          ...(matcher !== undefined && { matcher }),
+          ...settings,
+        },
+      });
+    }
   }
   return entries;
 }
 
 /**
- * The `matcher` of a Kiro entry: the canonical string, or the `session_type`
+ * The `matcher` of a Kiro entry: the canonical string (not yet rewritten for
+ * Kiro), or the `session_type`
  * object for `sessionTypes` on a session trigger. Warns about what Kiro does
  * not apply: `sessionTypes` on another trigger, and a string matcher on a
  * session trigger (still written, as before, unless `sessionTypes` takes its
@@ -258,7 +281,7 @@ function readKiroMatcher({
 }): Pick<HookDefinition, "matcher" | "sessionTypes"> | undefined {
   const { matcher } = entry;
   if (matcher === undefined || matcher === null || matcher === "") return {};
-  if (typeof matcher === "string") return { matcher };
+  if (typeof matcher === "string") return { matcher: fromKiroMatcher({ matcher, trigger }) };
   const sessionTypes = readSessionTypes(matcher);
   if (KIRO_SESSION_TRIGGERS.has(trigger) && sessionTypes !== undefined) return { sessionTypes };
   logger?.warn(
@@ -340,7 +363,7 @@ function canonicalToKiroIdeHooks(config: HooksConfig, logger?: Logger): KiroIdeH
     ...config[KIRO_HOOKS_OVERRIDE_KEY]?.hooks,
   };
 
-  const entries: KiroIdeHookEntry[] = [];
+  const entries: KiroMatchedHook<KiroIdeHookEntry>[] = [];
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     // The shared `kiro` block is also read by the deprecated alias, whose
     // format spells the same events differently (`agentSpawn`, `fileEdited`,
@@ -359,7 +382,11 @@ function canonicalToKiroIdeHooks(config: HooksConfig, logger?: Logger): KiroIdeH
       ),
     );
   }
-  return entries;
+  return settleDoubledHooks({
+    hooks: entries,
+    format: "standalone",
+    warn: (message) => logger?.warn(message),
+  });
 }
 
 /**
