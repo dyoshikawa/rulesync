@@ -405,7 +405,7 @@ describe("ReasonixSkill", () => {
       ).resolves.toBe(false);
     });
 
-    it("should own a directory without a readable SKILL.md", async () => {
+    it("should not own a directory without SKILL.md", async () => {
       const emptyDir = join(testDir, skillsDir, "empty");
       await ensureDir(emptyDir);
 
@@ -414,6 +414,21 @@ describe("ReasonixSkill", () => {
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "empty",
+          inputRoots: [testDir],
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it("should own a directory with an unparsable SKILL.md", async () => {
+      const brokenDir = join(testDir, skillsDir, "broken");
+      await ensureDir(brokenDir);
+      await writeFileContent(join(brokenDir, SKILL_FILE_NAME), "---\nname: [unterminated\n---\n");
+
+      await expect(
+        ReasonixSkill.isDirOwned({
+          outputRoot: testDir,
+          relativeDirPath: skillsDir,
+          dirName: "broken",
           inputRoots: [testDir],
         }),
       ).resolves.toBe(true);

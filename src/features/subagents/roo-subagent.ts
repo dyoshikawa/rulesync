@@ -216,8 +216,8 @@ export class RooSubagent extends ToolSubagent {
         id: slug,
         path: rulesyncSubagents[index]!.getRelativeFilePath(),
       })),
-      describe: ({ id, earlier, later }) =>
-        `Subagents ${earlier} and ${later} both get the mode slug "${id}" in ${this.modesFileName}, so only ${later} is written; rename one or set a distinct \`${this.modeSectionKey}.slug\` to keep both.`,
+      describe: ({ id, names, last }) =>
+        `Subagents ${names} get the same mode slug "${id}" in ${this.modesFileName}, so only ${last} is written; rename them or set distinct \`${this.modeSectionKey}.slug\` values to keep them all.`,
       logger,
     });
 
