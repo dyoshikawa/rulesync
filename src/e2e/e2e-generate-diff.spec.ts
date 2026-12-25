@@ -148,8 +148,10 @@ describe("E2E: generate --diff", () => {
 
     expect(previewed).toEqual(deleted);
     expect(new Set(previewed).size).toBe(previewed.length);
-    expect(previewed.filter((line) => line?.includes(".mcp.json"))).toHaveLength(1);
-    expect(previewed.filter((line) => line?.includes("agents/skills/old"))).toHaveLength(1);
+    // The log spells a path the way the platform does: with backslashes on Windows.
+    const previewedPosix = previewed.map((line) => line?.replaceAll(/\\+/g, "/"));
+    expect(previewedPosix.filter((line) => line?.includes(".mcp.json"))).toHaveLength(1);
+    expect(previewedPosix.filter((line) => line?.includes("agents/skills/old"))).toHaveLength(1);
     expect(previewPlan.operations.map(({ path }: { path: string }) => path)).toEqual(
       expect.arrayContaining([".mcp.json", ".agents/skills/old", ".claude/skills/old"]),
     );
