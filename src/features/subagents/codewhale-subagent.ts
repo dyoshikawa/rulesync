@@ -30,6 +30,7 @@ import {
   unsupportedMarkdownProfileKeys,
 } from "./codewhale-markdown-profile.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
+import { warnAboutSharedSubagentIds } from "./shared-subagent-id.js";
 import {
   ToolSubagent,
   ToolSubagentForDeletionParams,
@@ -361,7 +362,8 @@ export class CodewhaleSubagent extends ToolSubagent {
    * Codewhale v0.10.5+ also reads Markdown profiles from the agents directory
    * and refuses to select either of two profiles (TOML or Markdown) whose ids
    * match case-insensitively. Rulesync writes only TOML, so it warns when a
-   * generated profile's id is already taken by a Markdown profile beside it.
+   * generated profile's id is already taken by a Markdown profile beside it, or
+   * by another generated one.
    *
    * It also warns about a Markdown profile that opens a frontmatter block and
    * never closes it. Codewhale cannot read such a file: its roster leaves the
@@ -383,6 +385,15 @@ export class CodewhaleSubagent extends ToolSubagent {
     if (first === undefined || logger === undefined) {
       return;
     }
+    warnAboutSharedSubagentIds({
+      subagents: toolSubagents.map((toolSubagent) => ({
+        id: toProfileId(toolSubagent.getRelativeFilePath()).toLowerCase(),
+        path: toolSubagent.getRelativeFilePath(),
+      })),
+      describe: ({ id, earlier, later }) =>
+        `Codewhale agent profiles ${earlier} and ${later} both get the id "${id}" (compared case-insensitively); Codewhale refuses to select either of two profiles with the same id, so rename one of them.`,
+      logger,
+    });
     const dirPath = join(first.getOutputRoot(), first.getRelativeDirPath());
     if (!(await directoryExists(dirPath))) {
       return;

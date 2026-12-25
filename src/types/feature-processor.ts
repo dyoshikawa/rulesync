@@ -42,8 +42,8 @@ import {
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
 import {
-  getPreviewChanges,
   getPreviewWrite,
+  isRemovedInPreview,
   recordPreviewChange,
   recordPreviewWrite,
 } from "../utils/preview-write-overlay.js";
@@ -713,7 +713,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       }
       // A feature with one fixed output path (a hooks plugin, `.mcp.json`)
       // lists it without looking, so it may never have been generated.
-      if (await isPathAbsent(filePath)) {
+      // Or an earlier sweep removed it: in a preview it is still on disk then.
+      if (isRemovedInPreview(filePath) || (await isPathAbsent(filePath))) {
         continue;
       }
       // The path is an on-disk name rulesync did not choose, so it is stripped
@@ -721,8 +722,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
-        // Deleted by an earlier sweep of this preview, though still on disk.
-        if (getPreviewChanges().get(resolve(filePath)) === null) continue;
         // Unlike `rm`, the rewrite below reads and writes through a link at
         // the file itself, so the file is judged the way a write is: not
         // through a link out of the root or into version-control metadata.

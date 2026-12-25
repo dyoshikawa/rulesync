@@ -24,7 +24,7 @@ import {
 } from "../utils/file.js";
 import { stringifyFrontmatter } from "../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
-import { recordPreviewChange } from "../utils/preview-write-overlay.js";
+import { isRemovedInPreview, recordPreviewChange } from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { hasIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
@@ -650,6 +650,8 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
   }): Promise<number> {
     let count = 0;
     for (const targetPath of paths) {
+      // Still on disk in a preview, though an earlier sweep would have removed it.
+      if (isRemovedInPreview(targetPath)) continue;
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);
