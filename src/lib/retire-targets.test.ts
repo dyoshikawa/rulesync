@@ -246,6 +246,34 @@ describe("generate with retireTargets", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+    "does not warn about a linked target directory that holds nothing of Rulesync's (dryRun: $dryRun)",
+    async ({ dryRun }) => {
+      const outside = join(testDir, "outside-cursor");
+      await ensureDir(outside);
+      const userNotes = join(outside, "user-notes.txt");
+      await writeFileContent(userNotes, "keep me");
+      await symlink(outside, join(testDir, ".cursor"));
+      const logger = createMockLogger();
+
+      const result = await generate({
+        config: createConfig({
+          features: ["mcp", "hooks", "permissions"],
+          retireTargets: ["cursor"],
+          dryRun,
+        }),
+        logger,
+      });
+
+      expect(result.hasDiff).toBe(false);
+      expect(result.deletedPathsByFeature).toEqual({});
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("Refusing to delete files in"),
+      );
+      expect(await readFileContent(userNotes)).toBe("keep me");
+    },
+  );
+
   it("never removes a shared settings file the retired tool merges into", async () => {
     const settings = join(testDir, ".claude", "settings.json");
     const content = JSON.stringify({ hooks: {}, permissions: { allow: ["Bash(ls)"] } });

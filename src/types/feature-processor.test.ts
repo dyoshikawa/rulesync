@@ -495,6 +495,71 @@ describe("FeatureProcessor", () => {
       },
     );
 
+    it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+      "should not warn about a linked directory when the listed orphan path does not exist (dryRun: $dryRun)",
+      async ({ dryRun }) => {
+        const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
+        const logger = createMockLogger();
+        const root = join(testDir, "root");
+        const outside = join(testDir, "outside");
+        await mkdir(root, { recursive: true });
+        await mkdir(outside, { recursive: true });
+        await writeFile(join(outside, "user-notes.txt"), "keep me");
+        await symlink(outside, join(root, ".tool"));
+        vi.mocked(isPathAbsent).mockImplementation(actual.isPathAbsent);
+        try {
+          const processor = new TestProcessor({ logger, outputRoot: root, dryRun });
+
+          const count = await processor.removeOrphanAiFiles(
+            [createMockFile(join(root, ".tool", "mcp.json"), { outputRoot: root })],
+            [],
+          );
+
+          expect(count).toBe(0);
+          expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.warn).not.toHaveBeenCalled();
+          expect(logger.info).not.toHaveBeenCalled();
+        } finally {
+          vi.mocked(isPathAbsent).mockResolvedValue(false);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should still refuse when at least one listed orphan exists in the linked directory",
+      async () => {
+        const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
+        const logger = createMockLogger();
+        const root = join(testDir, "root");
+        const outside = join(testDir, "outside");
+        await mkdir(root, { recursive: true });
+        await mkdir(outside, { recursive: true });
+        await writeFile(join(outside, "existing.json"), "{}");
+        await symlink(outside, join(root, ".tool"));
+        vi.mocked(isPathAbsent).mockImplementation(actual.isPathAbsent);
+        try {
+          const processor = new TestProcessor({ logger, outputRoot: root });
+
+          const count = await processor.removeOrphanAiFiles(
+            [
+              createMockFile(join(root, ".tool", "absent.json"), { outputRoot: root }),
+              createMockFile(join(root, ".tool", "existing.json"), { outputRoot: root }),
+            ],
+            [],
+          );
+
+          expect(count).toBe(0);
+          expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            `Refusing to delete files in ${JSON.stringify(join(root, ".tool"))}: it resolves ` +
+              `outside ${JSON.stringify(root)} through a symbolic link`,
+          );
+        } finally {
+          vi.mocked(isPathAbsent).mockResolvedValue(false);
+        }
+      },
+    );
+
     it.skipIf(process.platform === "win32")(
       "should still delete an orphan that is itself a link out of the output root",
       async () => {
