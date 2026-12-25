@@ -393,7 +393,7 @@ function isProgramRule(rule: string): boolean {
   return /^[a-z0-9]+$/.test(name) && name !== "bash" && !KIMCHI_ONLY_TOOLS.has(name);
 }
 
-/** Whether a rule for `ls` or `mcp` belongs to rulesync: the config rules over every tool, or every MCP tool. */
+/** Whether an allow of `ls` or `mcp` belongs to rulesync: the config rules over every tool, or every MCP tool. */
 function isOwnedGatewayRule({
   rule,
   permission,
@@ -438,12 +438,13 @@ export function buildKimchiRuleLists({
 
   // Entries generated again are left to `generated`, so a second run writes the
   // lists in the same order.
-  const keptFrom = (rules: string[], regenerated: string[]): string[] =>
+  const keptFrom = (rules: string[], action: "allow" | "deny"): string[] =>
     rules.filter((rule) => {
-      if (regenerated.includes(rule)) return false;
+      if (generated[action].includes(rule)) return false;
       const category = categoryOfRule(rule);
       return category === undefined
-        ? !isOwnedGatewayRule({ rule, permission })
+        ? // A bare `ls` or `mcp` deny may be the user's own, so it always stays.
+          action === "deny" || !isOwnedGatewayRule({ rule, permission })
         : !Object.hasOwn(permission, category);
     });
   const askedCommands = Object.entries(
@@ -454,13 +455,13 @@ export function buildKimchiRuleLists({
   const overlapsAsk = createShadowingRestrictionsTest(askedCommands);
   // A bare `sudo` approves every `sudo` command, so it answers an ask on one.
   const approvesAskedProgram = (rule: string): boolean =>
-    isProgramRule(rule) && overlapsAsk(`${rule.trim()} *`).length > 0;
+    isProgramRule(rule) && overlapsAsk(`${rule.trim().toLowerCase()} *`).length > 0;
   const existingAllow = toStringArray(existing.allow);
   const existingDeny = toStringArray(existing.deny);
-  const deny = uniq([...keptFrom(existingDeny, generated.deny), ...generated.deny]);
+  const deny = uniq([...keptFrom(existingDeny, "deny"), ...generated.deny]);
   // Kimchi checks deny before allow, so an entry in both lists is dead weight.
   const allow = uniq([
-    ...keptFrom(existingAllow, generated.allow).filter((rule) => !approvesAskedProgram(rule)),
+    ...keptFrom(existingAllow, "allow").filter((rule) => !approvesAskedProgram(rule)),
     ...generated.allow,
   ]).filter((rule) => !deny.includes(rule));
 
@@ -557,7 +558,7 @@ function findGeneratedDenyGroups(entries: readonly string[]): Map<string, string
  * and a project file beats the user file. There is no `ask` list.
  *
  * rulesync owns the entries of the tools the canonical config names; the other
- * entries and keys are kept, and the file is never deleted.
+ * entries and keys are kept. A project file left with nothing in it is removed.
  *
  * @see https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/permissions/config.ts
  * @see https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/permissions/rules.ts

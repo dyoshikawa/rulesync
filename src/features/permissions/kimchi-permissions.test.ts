@@ -157,13 +157,20 @@ describe("KimchiPermissions", () => {
     expect(warnings).toContain('under "*"');
   });
 
-  it("should own the ls and mcp rules only while a category covers them", async () => {
+  it("should own an ls or mcp allow while a category covers it, but never a deny", async () => {
     await writeExisting({ allow: ["mcp", "ls"], deny: ["ls"] });
-    expect((await generate({ "*": { "*": "ask" } })).parsed).toEqual({});
+    expect((await generate({ "*": { "*": "ask" } })).parsed).toEqual({ deny: ["ls"] });
     expect((await generate({ bash: { "npm test": "allow" } })).parsed).toEqual({
       allow: ["mcp", "bash(npm test)"],
       deny: ["ls"],
     });
+  });
+
+  it("should keep hand-written ls and mcp denies beside an all-tools ask", async () => {
+    await writeExisting({ deny: ["mcp", "ls"] });
+    const { parsed, warnings } = await generate({ "*": { "*": "ask" } });
+    expect(parsed).toEqual({ deny: ["mcp", "ls"] });
+    expect(warnings).not.toContain("removing the deny");
   });
 
   it("should write the catch-all MCP deny as Kimchi's gateway tool", async () => {
@@ -208,10 +215,12 @@ describe("KimchiPermissions", () => {
   });
 
   it("should remove a bare program allow that answers a bash ask", async () => {
-    await writeExisting({ allow: ["sudo", "npm", "lsp_rename"] });
+    await writeExisting({ allow: ["sudo", "Sudo", "npm", "lsp_rename"] });
     const { parsed, warnings } = await generate({ bash: { "sudo *": "ask" } });
     expect(parsed).toEqual({ allow: ["npm", "lsp_rename"] });
     expect(warnings).toContain('"sudo"');
+    // Kimchi lowercases rule names.
+    expect(warnings).toContain('"Sudo"');
   });
 
   it("should skip MCP categories and point at disabledTools", async () => {
