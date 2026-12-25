@@ -592,11 +592,12 @@ export function warnIgnoredFailClosed({
 }
 
 /**
- * A word that starts as a Windows path (`.\x`, `..\x`, `X:\`), in a command
- * whose quoted parts were blanked.
+ * A word that starts as a Windows path (`.\x`, `.\.x`, `..\..\x`, `X:\x`), in
+ * a command whose quoted parts were blanked. `X:\\x` is escaped already, and
+ * `X:\ ` is an escaped space.
  */
 const UNQUOTED_WINDOWS_PATH_PATTERN =
-  /(?:^|[\s;&|(<>=`])((?:\.{1,2}\\\w|[A-Za-z]:\\)[^\s;&|()<>`]*)/;
+  /(?:^|[\s;&|(<>=`])((?:\.{1,2}\\(?:\.{1,2}\\|\.?\w)|[A-Za-z]:\\(?![\s\\]|$))[^\s;&|()<>`]*)/;
 
 /** Quoted strings, and escaped characters outside them that could look like a quote. */
 const QUOTED_PATTERN = /\\["']|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;

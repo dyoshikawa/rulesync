@@ -125,6 +125,8 @@ describe("OpencodeHooks (OpenCode V2)", () => {
         String.raw`.\scripts\x.js`,
         String.raw`node C:\hooks\x.js`,
         String.raw`echo "a" && node ..\x.js`,
+        String.raw`node .\.opencode\hooks\x.js`,
+        String.raw`..\..\scripts\x.js`,
       ]) {
         expect(warningsFor(command)).toEqual([
           expect.stringContaining("OpenCode hook commands have an unquoted Windows path"),
@@ -136,6 +138,8 @@ describe("OpencodeHooks (OpenCode V2)", () => {
         "node ./scripts/x.js",
         String.raw`echo \"hi\" a\ b`,
         String.raw`find . -name x -exec cat {} \;`,
+        String.raw`node C:\\hooks\\x.js`,
+        String.raw`echo a:\ b`,
       ]) {
         expect(warningsFor(command)).toEqual([]);
       }
