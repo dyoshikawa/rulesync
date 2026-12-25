@@ -1360,7 +1360,7 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       class: ZeroMcp,
       meta: {
         // Zero reads `mcp.servers` from `.zero/config.json` and
-        // `<user config dir>/zero/config.json` (stdio and http documented).
+        // `<user config dir>/zero/config.json` (stdio, http and sse).
         // https://github.com/Twigpine/zero/blob/main/docs/EXTENDING.md
         supportsProject: true,
         supportsGlobal: true,
