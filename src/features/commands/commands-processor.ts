@@ -30,6 +30,7 @@ import {
   findFilesByGlobs,
   subdirectoryDepthOf,
   toPosixPath,
+  displayPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
@@ -91,6 +92,7 @@ import {
   ToolCommand,
   ToolCommandAfterOrphanSweepParams,
   ToolCommandAfterOrphanSweepResult,
+  ToolCommandIndexBlockingOrphanSweepParams,
   ToolCommandForDeletionParams,
   ToolCommandFromFileParams,
   ToolCommandFromRulesyncCommandParams,
@@ -161,6 +163,10 @@ type ToolCommandFactory = {
      * left out of the import. Absent means every file is a command.
      */
     isImportable?(toolCommand: ToolCommand): boolean;
+    /** See {@link ToolCommand.findIndexBlockingOrphanSweep}. */
+    findIndexBlockingOrphanSweep?(
+      params: ToolCommandIndexBlockingOrphanSweepParams,
+    ): Promise<string | undefined>;
     /** See {@link ToolCommand.afterOrphanSweep}. */
     afterOrphanSweep?(
       params: ToolCommandAfterOrphanSweepParams,
@@ -1841,9 +1847,20 @@ export class CommandsProcessor extends FeatureProcessor {
     existingFiles: AiFile[],
     generatedFiles: AiFile[],
   ): Promise<number> {
+    const factory = this.getFactory(this.toolTarget);
+    const blockingIndexPath = await factory.class.findIndexBlockingOrphanSweep?.({
+      outputRoot: this.outputRoot,
+      global: this.global,
+      logger: this.logger,
+      existingFiles,
+      generatedFiles,
+    });
+    if (blockingIndexPath !== undefined) {
+      this.sweepWrites.refusedPaths.push(displayPath({ filePath: blockingIndexPath }));
+      return 0;
+    }
     const removedBefore = this.getRemovedPaths().length;
     const changedCount = await super.removeOrphanAiFiles(existingFiles, generatedFiles);
-    const factory = this.getFactory(this.toolTarget);
     const auxiliaryWrites = await factory.class.afterOrphanSweep?.({
       outputRoot: this.outputRoot,
       global: this.global,

@@ -65,6 +65,19 @@ describe("normalizeExactNamesMatcher surroundings", () => {
     expect(normalizeExactNamesMatcher("\u00a0Edit, Write\t")).toBe("Edit|Write");
   });
 
+  it("should trim a no-break space inside a list", () => {
+    expect(normalizeExactNamesMatcher("Edit,\u00a0Write")).toBe("Edit|Write");
+    expect(normalizeExactNamesMatcher("Edit\u00a0|\u00a0Write")).toBe("Edit|Write");
+  });
+
+  it("should keep a hyphenated name in an exact list", () => {
+    expect(normalizeExactNamesMatcher("Edit, my-server")).toBe("Edit|my-server");
+  });
+
+  it("should keep a name with a space inside in an exact list", () => {
+    expect(normalizeExactNamesMatcher("My Tool, Bash")).toBe("My Tool|Bash");
+  });
+
   it("should not let a trailing separator match every tool", () => {
     expect(normalizeExactNamesMatcher("Edit|")).toBe("Edit");
   });

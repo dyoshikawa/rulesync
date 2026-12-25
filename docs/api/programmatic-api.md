@@ -85,9 +85,10 @@ Generates configuration files for the specified targets and features.
 
 With `diff: true` and `check` or `dryRun`, the result's `diffs` lists what would
 change in each file, as `{ path, diff }` entries sorted by path. The diffs are
-file content, so they can include secrets, also from sources outside the project.
+file content, so they can include secrets.
 [Dry Run](../guide/dry-run.md#--diff) says which files are only named; the
-options `global: true` and `outputRoots` count like the flags there.
+options `global: true`, `outputRoots` and `inputRoots` count like the flags
+there. The `FileDiff` type describes an entry.
 
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as

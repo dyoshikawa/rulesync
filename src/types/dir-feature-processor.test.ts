@@ -17,6 +17,7 @@ import {
   writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
+import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import { recordIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
 import { DirFeatureProcessor } from "./dir-feature-processor.js";
@@ -567,6 +568,22 @@ describe("DirFeatureProcessor", () => {
         '[DRY RUN] Would delete directory: "/path/to/orphan2"',
       );
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("kept"));
+    });
+
+    it("should preview a directory two processors sweep once", async () => {
+      const logger = createMockLogger();
+      const sweep = () =>
+        new TestDirProcessor({ logger, outputRoot: "/path/to", dryRun: true }).removeOrphanAiDirs(
+          [createMockDir({ dirPath: "/path/to/orphan" })],
+          [],
+        );
+
+      const counts = await withPreviewWriteOverlay(async () => [await sweep(), await sweep()]);
+
+      expect(counts).toEqual([1, 0]);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+        '[DRY RUN] Would delete directory: "/path/to/orphan"',
+      );
     });
 
     it("should report removed directories relative to the output root", async () => {

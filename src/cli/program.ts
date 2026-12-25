@@ -402,7 +402,7 @@ export function createProgram(): Command {
     )
     .option(
       "-w, --watch",
-      "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run or --json)",
+      "Keep running and regenerate whenever rulesync source files change (cannot be combined with --check, --dry-run, --diff or --json)",
     )
     .action(
       wrapCommand("generate", ErrorCodes.GENERATION_FAILED, async (logger, options) => {

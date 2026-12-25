@@ -215,7 +215,9 @@ export type McpGenerateResult = {
   /**
    * Present only with `diff`: what a real run would change in each file. The
    * content of a file outside the working directory (a global configuration) is
-   * never shown, since this caller may have no other way to read it.
+   * never shown, since this caller may have no other way to read it, and neither
+   * is what may come from a source behind a symbolic link, which the `get`
+   * operations refuse to return.
    */
   diffs?: FileDiff[];
   /**

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -385,6 +386,68 @@ describe("RovoMcp", () => {
     });
   });
 
+  it.each([
+    ["another file", "~/mine.json"],
+    ["a variable", "$HOME/.rovo/mcp.json"],
+    ["nothing", ""],
+  ])(
+    "should keep the disabled entries while mcpConfigPath names %s",
+    async (_label, mcpConfigPath) => {
+      const entries = ["on", "stdio:npx:-y x"];
+      await writeFileContent(
+        join(testDir, ".rovo", "config.yml"),
+        JSON.stringify({ mcp: { mcpConfigPath, disabledMcpServers: entries } }),
+      );
+      const logger = createMockLogger();
+
+      const [config] = await RovoMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncMcp: makeRulesyncMcp({
+          mcpServers: { on: { command: "npx", args: ["-y", "x"] } },
+        }),
+        logger,
+      });
+
+      expect(load(config!.getFileContent())).toEqual({
+        mcp: { mcpConfigPath, disabledMcpServers: entries },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('keeping the mcp.disabledMcpServers entries that match "on"'),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("re-enabling"));
+    },
+  );
+
+  it.each([
+    ["unset", {}],
+    ["null", { mcpConfigPath: null }],
+  ])("should remove a re-enabled server's identifier while mcpConfigPath is %s", async (_, mcp) => {
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      JSON.stringify({ mcp: { ...mcp, disabledMcpServers: ["stdio:on:"] } }),
+    );
+
+    const [config] = await RovoMcp.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncMcp: makeRulesyncMcp({ mcpServers: { on: { command: "on" } } }),
+    });
+
+    expect(load(config!.getFileContent())).toEqual({
+      mcp: { mcpConfigPath: "~/.rovo/mcp.json" },
+    });
+  });
+
+  it("should import without a warning while mcpConfigPath is null", async () => {
+    await writeFileContent(join(testDir, ".rovo", "config.yml"), "mcp:\n  mcpConfigPath:\n");
+    const logger = createMockLogger();
+
+    await RovoMcp.fromFile({ outputRoot: testDir, global: true, logger });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should keep a shared identifier when another managed server with that identifier stays disabled", async () => {
     await ensureDir(join(testDir, ".rovo"));
     await writeFileContent(
@@ -631,7 +694,10 @@ describe("RovoMcp", () => {
       colonCmd: { command: "a:b" },
       splitCmd: { command: "a", args: ["b"], disabled: true },
     });
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('importing "colonCmd" as enabled'),
+    );
   });
 
   it("should not remove a valid identifier entry just because a managed server has that name", async () => {

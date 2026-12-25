@@ -131,6 +131,27 @@ describe("RooSubagent", () => {
       expect(modes.map((m) => m.slug)).toEqual(["planner", "reviewer"]);
     });
 
+    it("keeps subagents with non-ASCII file names as separate modes", () => {
+      const roo = RooSubagent.fromRulesyncSubagents({
+        outputRoot: testDir,
+        rulesyncSubagents: ["検証", "設計"].map((name) =>
+          makeRulesyncSubagent({
+            testDir,
+            relativeFilePath: `${name}.md`,
+            frontmatter: { targets: ["roo"], name },
+            body: `Body of ${name}.`,
+          }),
+        ),
+      });
+
+      expect(
+        parseModes(roo.getFileContent()).map((mode) => [mode.slug, mode.roleDefinition]),
+      ).toEqual([
+        ["mode-30f9a0e7", "Body of 検証."],
+        ["mode-19f4b272", "Body of 設計."],
+      ]);
+    });
+
     it("de-duplicates by slug so a later subagent wins", () => {
       const first = makeRulesyncSubagent({
         testDir,

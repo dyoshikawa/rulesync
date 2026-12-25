@@ -535,7 +535,7 @@ function logGenerateSummary({
 /**
  * Rejects flag combinations that contradict a long-running watch: `--check`
  * and `--dry-run` are one-shot verification modes (the former is meant to exit
- * non-zero), and `--json` buffers a single result document until the command
+ * non-zero), `--diff` only goes with one of them, and `--json` buffers a single result document until the command
  * returns, which never happens while watching. `--retire-targets` is a one-off
  * migration step: repeated on every change, it would keep deleting whatever
  * reappears at the retired tool's paths.
@@ -543,17 +543,20 @@ function logGenerateSummary({
 export function assertWatchModeCompatible({
   isCheck,
   isDryRun,
+  isDiff = false,
   isJsonMode,
   isRetiring = false,
 }: {
   isCheck: boolean;
   isDryRun: boolean;
+  isDiff?: boolean;
   isJsonMode: boolean;
   isRetiring?: boolean;
 }): void {
   const conflicts = [
     isCheck ? "--check" : undefined,
     isDryRun ? "--dry-run" : undefined,
+    isDiff ? "--diff" : undefined,
     isJsonMode ? "--json" : undefined,
     isRetiring ? "--retire-targets" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
@@ -573,6 +576,7 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
   assertWatchModeCompatible({
     isCheck: config.getCheck(),
     isDryRun: config.getDryRun(),
+    isDiff: options.diff,
     isJsonMode: logger.jsonMode,
     isRetiring: config.getRetireTargets().length > 0,
   });

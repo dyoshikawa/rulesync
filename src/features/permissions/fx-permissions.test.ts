@@ -475,6 +475,18 @@ describe("FxPermissions", () => {
         }
       }
 
+      // A wildcard key with mixed patterns: written last, its allow would ask.
+      const mixed: Record<string, Rules> = {
+        mcp_gh_list: { "*": "deny" },
+        "mcp_gh_list_*": { "*": "allow", secret: "deny" },
+      };
+      expect(convert(mixed).map(([key]) => key)).toEqual(["mcp_gh_list_*", "mcp_gh_list"]);
+      // An ask would replace that key's deny, so there it stays in place.
+      expect(convert({ ...mixed, mcp_gh_list: { "*": "ask" } }).map(([key]) => key)).toEqual([
+        "mcp_gh_list",
+        "mcp_gh_list_*",
+      ]);
+
       // A wildcard deny beside a looser rule of the tool keeps its place, where
       // it holds for the hashed alias.
       for (const action of ["allow", "ask"] as const) {

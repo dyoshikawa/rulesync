@@ -488,7 +488,7 @@ With the global `--json` flag, `generate` reports the files it wrote, the manage
 - **Debouncing**: bursts of file-system events (editor save storms, `git checkout` switching many files) are coalesced into a single regeneration after a short quiet period. Changes that arrive while a generation is running trigger exactly one follow-up run.
 - **Errors keep the watcher alive**: a failing generation (e.g. invalid frontmatter saved mid-edit) is reported and watching continues; the process does not exit.
 - **Configuration changes**: editing the configuration file triggers a regeneration, and the new values apply to it because the configuration is re-resolved on every run. The **set of watched paths is fixed at startup**, so changing `inputRoot`/`inputRoots` (or the location of the configuration file itself) requires restarting the command. A warning is printed whenever the configuration file changes as a reminder.
-- **Incompatible flags**: `--watch` cannot be combined with `--check`, `--dry-run` or `--json`. The first two are one-shot verification modes and `--json` emits a single result document when the command exits, which never happens while watching.
+- **Incompatible flags**: `--watch` cannot be combined with `--check`, `--dry-run`, `--diff` or `--json`. The first two are one-shot verification modes, `--diff` only goes with one of them, and `--json` emits a single result document when the command exits, which never happens while watching.
 - **Stopping**: `Ctrl+C` (`SIGINT`) or `SIGTERM` closes the watchers and exits normally.
 
 ### Tool home overrides win over the output root in global scope

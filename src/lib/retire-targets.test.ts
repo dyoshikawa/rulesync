@@ -7,7 +7,13 @@ import { Config, type ConfigParams } from "../config/config.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import {
+  ensureDir,
+  fileExists,
+  isPathAbsent,
+  readFileContent,
+  writeFileContent,
+} from "../utils/file.js";
 import { generate } from "./generate.js";
 
 const RULE = `---
@@ -219,6 +225,26 @@ describe("generate with retireTargets", () => {
     expect(result.hasDiff).toBe(false);
     expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Deleted:"));
   });
+
+  it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+    "removes a broken link at a managed path but not where it points (dryRun: $dryRun)",
+    async ({ dryRun }) => {
+      const link = join(testDir, ".cursorignore");
+      const target = join(testDir, "gone", "ignore");
+      await symlink(target, link);
+
+      const result = await generate({
+        config: createConfig({ features: ["ignore"], retireTargets: ["cursor"], dryRun }),
+        logger: createMockLogger(),
+      });
+
+      expect(result.hasDiff).toBe(true);
+      expect(result.deletedPathsByFeature.ignore).toEqual([
+        { path: ".cursorignore", kind: "file" },
+      ]);
+      expect(await isPathAbsent(link)).toBe(!dryRun);
+    },
+  );
 
   it("never removes a shared settings file the retired tool merges into", async () => {
     const settings = join(testDir, ".claude", "settings.json");

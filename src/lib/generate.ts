@@ -76,6 +76,7 @@ import {
   type OrphanSweepPlan,
 } from "./orphan-sweep.js";
 import { buildPreviewDiffs, type FileDiff } from "./preview-diff.js";
+import { runPreviewFindingLinkedSources } from "./preview-source-links.js";
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
@@ -1233,9 +1234,15 @@ export async function generate({
   logger: Logger;
   /**
    * Also return {@link GenerateResult.diffs}. Takes the options the caller named
-   * itself, which decide whether files outside the working directory are shown.
+   * itself, which decide whether files outside the working directory are shown,
+   * and whether content from input roots outside it is.
    */
-  diff?: { global?: boolean; outputRoots?: unknown };
+  diff?: {
+    global?: boolean;
+    outputRoots?: unknown;
+    inputRoots?: readonly string[];
+    inputRoot?: string;
+  };
 }): Promise<GenerateResult> {
   if (diff !== undefined && !params.config.isPreviewMode()) {
     throw new CLIError(
@@ -1248,22 +1255,30 @@ export async function generate({
   // Every target loads the same source skills too, so the run loads each once.
   // A preview remembers what each write would have left, so a later write of
   // the same file decides the way it would after the real write.
-  return await withWriteLandingCache(() =>
-    withRulesyncSkillCache(() =>
-      withPreviewWriteOverlay(async () => {
-        const result = await generateInWriteLandingScope(params);
-        if (diff === undefined) return result;
-        const { config } = params;
-        // In the global scope the output root is the home directory, whatever
-        // output roots the caller named.
-        const shownRoots = diff.outputRoots && !config.getGlobal() ? config.getOutputRoots() : [];
-        return {
-          ...result,
-          diffs: await buildPreviewDiffs({ shownRoots: diff.global ? "all" : shownRoots }),
-        };
+  const run = (logger: Logger): Promise<GenerateResult> =>
+    withWriteLandingCache(() =>
+      withRulesyncSkillCache(() => generateInWriteLandingScope({ ...params, logger })),
+    );
+  return await withPreviewWriteOverlay(async () => {
+    if (diff === undefined) return await run(params.logger);
+    const { config, logger } = params;
+    const { result, linkedSources } = await runPreviewFindingLinkedSources({
+      inputRoots: config.getInputRoots(),
+      namedInputRoots: diff.inputRoots ?? (diff.inputRoot === undefined ? [] : [diff.inputRoot]),
+      run,
+      logger,
+    });
+    // In the global scope the output root is the home directory, whatever
+    // output roots the caller named.
+    const shownRoots = diff.outputRoots && !config.getGlobal() ? config.getOutputRoots() : [];
+    return {
+      ...result,
+      diffs: await buildPreviewDiffs({
+        shownRoots: diff.global ? "all" : shownRoots,
+        linkedSources,
       }),
-    ),
-  );
+    };
+  });
 }
 
 async function generateInWriteLandingScope(params: {
