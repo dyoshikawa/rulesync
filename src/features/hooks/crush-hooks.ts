@@ -23,6 +23,7 @@ import {
   warnCrushTwinLeftovers,
 } from "../crush-config.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import {
   buildImportedHooksConfig,
@@ -276,7 +277,8 @@ function canonicalDefToCrushEntry({
   // the matcher as a regex, where `*` alone would not compile.
   if (typeof def.matcher === "string" && def.matcher !== "" && def.matcher !== "*") {
     if (allowsMatcher) {
-      entry.matcher = def.matcher;
+      // https://github.com/charmbracelet/crush/blob/v1.2.1/internal/hooks/runner.go
+      entry.matcher = joinUnmatchableNameList({ matcher: def.matcher, eventName: event });
     } else {
       // Crush fails to load the whole config on a matcher outside a tool
       // event ("matcher is only supported on tool events").

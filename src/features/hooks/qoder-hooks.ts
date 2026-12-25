@@ -94,6 +94,9 @@ const QODER_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // `async` overrides it).
   // https://docs.qoder.com/cli/hooks-reference
   matcherGroupFlags: { sequential: true, async: true },
+  // Qoder tests `matcher` as an unanchored regex.
+  // https://docs.qoder.com/cli/hooks-reference
+  joinsUnmatchableNameLists: true,
 };
 
 /**

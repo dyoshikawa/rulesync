@@ -17,6 +17,7 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { normalizeExactNamesMatcher } from "./hook-matcher-tool-names.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -307,6 +308,18 @@ function isReservedQwencodeHooksKey({ key, logger }: { key: string; logger?: Log
 }
 
 /**
+ * Qwen Code splits a matcher on `|` and trims each name, but reads a comma as
+ * part of a regex, so `Edit, Write` is written as `Edit|Write`. A `fileChanged`
+ * matcher is a file name, which may have a comma, and is kept as written.
+ * @see https://github.com/QwenLM/qwen-code/blob/1baf3cd/packages/core/src/hooks/hook-matcher.ts
+ */
+function toQwencodeMatcher({ matcher, eventName }: { matcher: string; eventName: string }): string {
+  return matcher.includes(",") && eventName !== "fileChanged"
+    ? normalizeExactNamesMatcher(matcher)
+    : matcher;
+}
+
+/**
  * Convert canonical hooks config to Qwen Code format.
  * Filters shared hooks to QWENCODE_HOOK_EVENTS, merges config.qwencode?.hooks,
  * then converts to PascalCase and Qwen Code matcher/hooks structure.
@@ -348,7 +361,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
           `Qwen Code prompt hook on '${eventName}' has no 'prompt' field; Qwen Code will load it and fail it at runtime.`,
         );
       }
-      const key = def.matcher ?? "";
+      const key = toQwencodeMatcher({ matcher: def.matcher ?? "", eventName });
       const list = byMatcher.get(key);
       if (list) list.push(def);
       else byMatcher.set(key, [def]);

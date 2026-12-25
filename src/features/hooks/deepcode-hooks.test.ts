@@ -307,6 +307,17 @@ describe("DeepcodeHooks", () => {
     expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(imported);
   });
 
+  it("should keep a comma list a regex when a part of it already matched as one", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash, Read|mcp__srv" }] },
+    });
+
+    const matcher = parsed.hooks.PreToolUse[0].matcher;
+    expect(matcher).toBe("(?:bash|read|mcp__srv)");
+    expect(new RegExp(matcher).test("mcp__srv__run")).toBe(true);
+  });
+
   it("should import apply_patch alone as Edit", () => {
     const hooks = new DeepcodeHooks({
       outputRoot: testDir,

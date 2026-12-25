@@ -32,12 +32,63 @@ export function normalizeExactNamesMatcher(matcher: string): string {
   return exactMatcherNames(matcher)?.join("|") ?? matcher;
 }
 
+/**
+ * Events whose matcher is tested against free text (a command line, a prompt)
+ * or a file name rather than a name, so `rm, mv` may be meant literally. The
+ * two capitalized names are native Kimi Code events.
+ */
+const FREE_TEXT_MATCHER_EVENTS: ReadonlySet<string> = new Set([
+  "beforeSubmitPrompt",
+  "UserPromptSubmit",
+  "UserPromptQueued",
+  "beforeShellExecution",
+  "afterShellExecution",
+  "fileChanged",
+]);
+
+/** A `|` alternative no name can match as a regular expression: it has a comma, or a space at an end. */
+const UNMATCHABLE_ALTERNATIVE_PATTERN = /,|^\s|\s$/;
+
+/**
+ * Writes a list of exact names with a comma or a spaced `|` (`Edit, Write`,
+ * `Edit | Write`) as `Edit|Write`, for a tool that reads such a matcher as a
+ * regular expression, where the comma and the spaces are literal and the
+ * matcher never matches.
+ *
+ * Every matcher the tool can already match is returned byte for byte, because
+ * some tools tie the user's approval of a hook to its text (Codex, Reasonix).
+ * That includes an empty alternative (`Edit|`), which matches every tool.
+ * When only some alternatives matched (`Edit, Write|mcp__srv`), the result is
+ * wrapped in a group: tools such as Codex read a bare `a|b` as exact names, so
+ * without it the guard would stop matching `mcp__srv__tool`.
+ */
+export function joinUnmatchableNameList({
+  matcher,
+  eventName,
+}: {
+  matcher: string;
+  eventName: string;
+}): string {
+  if (FREE_TEXT_MATCHER_EVENTS.has(eventName)) return matcher;
+  const names = exactMatcherNames(matcher);
+  const alternatives = matcher.split("|");
+  if (names === undefined || alternatives.includes("")) return matcher;
+  // A single name with spaces around it is not a list; some tools trim it.
+  if (alternatives.length === 1 && !matcher.includes(",")) return matcher;
+  const unmatchable = alternatives.filter((name) => UNMATCHABLE_ALTERNATIVE_PATTERN.test(name));
+  if (unmatchable.length === 0) return matcher;
+  const joined = names.join("|");
+  return unmatchable.length === alternatives.length ? joined : `(?:${joined})`;
+}
+
 // Splits a matcher regex into escapes (`\S`, `\b`), character classes
 // (`[A-Z]`) and whole names. A name is not part of a longer identifier (so
 // `mcp__srv__Read` is untouched) but may follow an escape, as in `\bRead\b`.
+// A `-` is part of the name, so the `Read` in `mcp__my-Read` is not one,
+// unless a quantifier makes the `-` optional (`Read-?`).
 // Escapes and classes are matched first so their letters are never names.
 export const MATCHER_TOKEN_PATTERN =
-  /\\.|\[(?:\\.|[^\]\\])*\]|(?<=^|[^\w\\]|\\\w)[A-Za-z_]\w*(?!\w)/gs;
+  /\\.|\[(?:\\.|[^\]\\])*\]|(?<=^|[^\w\\-]|\\\w)[A-Za-z_]\w*(?:-(?![?*{])\w*)*/gs;
 
 export function isMatcherName(token: string): boolean {
   return !token.startsWith("\\") && !token.startsWith("[");

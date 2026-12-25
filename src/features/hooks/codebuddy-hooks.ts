@@ -30,6 +30,9 @@ const CODEBUDDY_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   noMatcherEvents: CODEBUDDY_NO_MATCHER_EVENTS,
   supportedHookTypes: new Set(["command", "http", "prompt", "agent"]),
   booleanPassthroughFields: [{ canonical: "continueOnBlock", tool: "continueOnBlock" }],
+  // CodeBuddy tests `matcher` as a regex over the tool name.
+  // https://www.codebuddy.ai/docs/cli/hooks
+  joinsUnmatchableNameLists: true,
 };
 
 const CODEBUDDY_SPEC: SettingsJsonHooksSpec = {

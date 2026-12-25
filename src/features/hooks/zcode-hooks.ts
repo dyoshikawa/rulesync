@@ -132,6 +132,10 @@ export const ZCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // A `*` matcher is an explicit match-all in ZCode, equivalent to an omitted
   // matcher, so a canonical `*` exports as no matcher.
   wildcardMatcherMeansAll: true,
+  // ZCode reads a matcher of `[A-Za-z0-9_|]` as exact names and any other as a
+  // regex.
+  // https://zcode.z.ai/en/docs/hooks
+  joinsUnmatchableNameLists: true,
 };
 
 /**
