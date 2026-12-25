@@ -46,8 +46,10 @@ rulesync generate --check --diff
 - A new file is compared with `/dev/null`, and so is a removed one. A binary file is only named: `Binary files a/… and b/… differ`.
 - Control characters are spelled out (`\r`, `\u001b`), so a change of line endings is visible.
 - A file reached through a symbolic link is named without its content, and so is one outside the working directory. To see the ones outside, pass `--global`, or an `--output-roots` directory that holds them, on the command line; setting either in `rulesync.jsonc` is not enough. `--global` also follows links outside the working directory.
-- What comes from your sources is shown as it would be written, wherever it was read from: a link inside `.rulesync/` or an `inputRoots` entry can lead out of the project.
-- With `--json`, the diffs are in `data.diffs`, or in `error.details.diffs` when `--check` fails, as `{ path, diff }` entries. Without `--diff` the document holds no file content.
+- A file whose new content may come from a source behind a symbolic link (below the working directory or an input root, `.rulesync/rules/a.md -> ../../.env` say) is named without its content too, along with the link. So is one that may come from an input root outside the working directory, unless you pass that root with `--input-roots` on the command line: `inputRoots` in `rulesync.jsonc`, or a `.rulesync` that is itself a link out of the project, is not enough. Files built from several sources, such as a root file that folds in every rule, are left out as a whole when one of them is linked. To tell, Rulesync runs the preview again without the linked sources and shows what comes out the same.
+- The diff is for reading and may not apply: `git apply` refuses the spelled-out control characters, and a new or removed empty file, which has only a header.
+- With `--json`, the diffs are in `data.diffs`, or in `error.details.diffs` when `--check` fails, as `{ path, diff }` entries. Without `--diff` the document holds no file content. `##[` is written as `#\u0023[`, which parses to the same text, so that GitHub Actions does not run a quoted `##[…]` as a command.
+- A failing command waits until its output has been read, as a successful one does, so that a long diff is not cut short. A program that starts Rulesync has to read both pipes, or close them.
 
 ## How files are compared
 

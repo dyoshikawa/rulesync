@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -217,6 +218,38 @@ describe("E2E: generate --diff", () => {
     expect(countLines(plain.output)).toBe(lineCount);
     expect(plain.output).toMatch(/^::stop-commands::([\w-]{36})\n[^]*\n::\1::\n$/m);
     expect(countLines(JSON.parse(json.output).error.details.diffs[0].diff)).toBe(lineCount);
+  });
+
+  it("should escape the GitHub Actions commands a JSON document quotes", async () => {
+    await writeFileContent(rulePath("overview.md"), rule("##[error]forged\n"));
+
+    const { stderr } = await run([...TARGET, "--check", "--diff"], { globalArgs: ["--json"] });
+
+    expect(stderr).not.toContain("##[");
+    expect(JSON.parse(stderr).error.details.diffs[0].diff).toContain("+##[error]forged");
+  });
+
+  it("should not print what a linked source leads to", async () => {
+    await writeFileContent(join(getTestDir(), "local.txt"), "KEY=hunter2\n");
+    await writeFileContent(skillPath("demo", "SKILL.md"), skill("demo"));
+    await symlink("../../../local.txt", skillPath("demo", "notes.txt"));
+
+    const { stdout, stderr } = await run([...TARGET, "--check", "--diff"]);
+
+    expect(stdout).toContain(
+      "Diff of .claude/skills/demo/notes.txt not shown: it may hold content read through .rulesync/skills/demo/notes.txt (symbolic link)",
+    );
+    expect(stdout).toContain("+++ b/.claude/skills/demo/SKILL.md");
+    expect(stdout + stderr).not.toContain("hunter2");
+  });
+
+  it("should refuse --watch with --diff", async () => {
+    await writeFileContent(rulePath("overview.md"), rule("# Style\n"));
+
+    const { code, stderr } = await run([...TARGET, "--watch", "--diff"]);
+
+    expect(code).toBe(1);
+    expect(stderr).toContain("--watch cannot be combined with --diff.");
   });
 
   it("should refuse --diff without a preview and write nothing", async () => {

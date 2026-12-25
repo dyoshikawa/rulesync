@@ -37,11 +37,19 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:p
  * mock `file.js` wholesale still run their operation inside the scope.
  */
 type ReadConfinement = {
-  rootPath: string;
-  realRootPath: string;
+  roots: readonly ConfinedRoot[];
   exemptPaths: readonly string[];
   refusedPaths: Set<string>;
   onRefused: (params: { filePath: string; realPath: string | undefined; rootPath: string }) => void;
+  /** Only report what would be refused, and let it be read. */
+  observeOnly: boolean;
+};
+
+type ConfinedRoot = {
+  rootPath: string;
+  realRootPath: string;
+  /** What is read below the root: what resolves inside it, what no link leads to, or nothing. */
+  allows: "inside" | "unlinked" | "nothing";
 };
 
 const readConfinements = new AsyncLocalStorage<ReadConfinement>();
@@ -191,36 +199,119 @@ export async function withReadConfinement<T>({
   onRefused: ReadConfinement["onRefused"];
   operation: () => Promise<T>;
 }): Promise<{ result: T; refusedPaths: ReadonlySet<string> }> {
-  const resolvedRootPath = resolve(rootPath);
+  const root = confineRoot({ rootPath, allows: "inside" });
+  const resolvedRootPath = root.rootPath;
   const confinement: ReadConfinement = {
-    rootPath: resolvedRootPath,
-    // A root without a real path is compared by its spelling, which can only
-    // refuse more: a real path has no link in it, so it lies under that
-    // spelling only when the spelling has no link either, and is the root.
-    realRootPath: realPathOfSync(resolvedRootPath) ?? resolvedRootPath,
+    roots: [root],
     exemptPaths: exemptPaths
       .map((exemptPath) => resolve(exemptPath))
       .filter((exemptPath) => !isInside({ rootPath: exemptPath, targetPath: resolvedRootPath })),
     refusedPaths: new Set(),
     onRefused,
+    observeOnly: false,
   };
   const result = await readConfinements.run(confinement, operation);
   return { result, refusedPaths: confinement.refusedPaths };
 }
 
-/** The scope `filePath` is judged by, or `undefined` when it is not judged at all. */
-function judgingConfinement(absolutePath: string): ReadConfinement | undefined {
+function confineRoot({
+  rootPath,
+  allows,
+}: Pick<ConfinedRoot, "rootPath" | "allows">): ConfinedRoot {
+  const resolvedRootPath = resolve(rootPath);
+  return {
+    rootPath: resolvedRootPath,
+    // A root without a real path is compared by its spelling, which can only
+    // refuse more: a real path has no link in it, so it lies under that
+    // spelling only when the spelling has no link either, and is the root.
+    realRootPath: realPathOfSync(resolvedRootPath) ?? resolvedRootPath,
+    allows,
+  };
+}
+
+/** A read below one of the `rootPaths` that a symbolic link, or the root itself, rules out. */
+export type LinkedRead = { filePath: string; rootPath: string; reason: "link" | "root" };
+
+/**
+ * Run `operation` with every read below `rootPaths` refused that a symbolic
+ * link below its root leads to, wherever that link leads, and every read below
+ * a root for which `isRootAllowed` answers `false` for its real path. A path
+ * below several roots is judged by the innermost one. With `observeOnly` the
+ * reads go through, and are only reported.
+ */
+export async function withLinkedReadsRefused<T>({
+  rootPaths,
+  isRootAllowed,
+  observeOnly = false,
+  operation,
+}: {
+  rootPaths: readonly string[];
+  isRootAllowed: (realRootPath: string) => boolean;
+  observeOnly?: boolean;
+  operation: () => Promise<T>;
+}): Promise<{ result: T; linkedReads: readonly LinkedRead[] }> {
+  const roots = [...new Set(rootPaths.map((rootPath) => resolve(rootPath)))]
+    .toSorted((a, b) => b.length - a.length)
+    .map((rootPath): ConfinedRoot => {
+      const root = confineRoot({ rootPath, allows: "unlinked" });
+      return isRootAllowed(root.realRootPath) ? root : { ...root, allows: "nothing" };
+    });
+  const refusingRoots = new Set(
+    roots.filter(({ allows }) => allows === "nothing").map(({ rootPath }) => rootPath),
+  );
+  const linkedReads: LinkedRead[] = [];
+  const confinement: ReadConfinement = {
+    roots,
+    exemptPaths: [],
+    refusedPaths: new Set(),
+    onRefused: ({ filePath, rootPath }) => {
+      const reason = refusingRoots.has(rootPath) ? "root" : "link";
+      linkedReads.push({ filePath, rootPath, reason });
+    },
+    observeOnly,
+  };
+  const result = await readConfinements.run(confinement, operation);
+  return { result, linkedReads };
+}
+
+/** The scope and root `filePath` is judged by, or `undefined` when it is not judged at all. */
+function judgingConfinement(
+  absolutePath: string,
+): { confinement: ReadConfinement; root: ConfinedRoot } | undefined {
   const confinement = readConfinements.getStore();
+  const root = confinement?.roots.find(({ rootPath }) =>
+    isInside({ rootPath, targetPath: absolutePath }),
+  );
   if (
     confinement === undefined ||
-    !isInside({ rootPath: confinement.rootPath, targetPath: absolutePath }) ||
+    root === undefined ||
     confinement.exemptPaths.some((exemptPath) =>
       isInside({ rootPath: exemptPath, targetPath: absolutePath }),
     )
   ) {
     return undefined;
   }
-  return confinement;
+  return { confinement, root };
+}
+
+/** Whether `root` lets a path be read that resolves to `realPath`. */
+function rootAllows({
+  root,
+  absolutePath,
+  realPath,
+}: {
+  root: ConfinedRoot;
+  absolutePath: string;
+  realPath: string;
+}): boolean {
+  switch (root.allows) {
+    case "inside":
+      return isInside({ rootPath: root.realRootPath, targetPath: realPath });
+    case "unlinked":
+      return realPath === join(root.realRootPath, relative(root.rootPath, absolutePath));
+    case "nothing":
+      return false;
+  }
 }
 
 /**
@@ -229,36 +320,35 @@ function judgingConfinement(absolutePath: string): ReadConfinement | undefined {
  */
 function refuses({
   confinement,
+  root,
   absolutePath,
   realPath,
 }: {
   confinement: ReadConfinement;
+  root: ConfinedRoot;
   absolutePath: string;
   realPath: string | undefined;
 }): boolean {
-  if (
-    realPath !== undefined &&
-    isInside({ rootPath: confinement.realRootPath, targetPath: realPath })
-  ) {
+  if (realPath !== undefined && rootAllows({ root, absolutePath, realPath })) {
     return false;
   }
   if (!confinement.refusedPaths.has(absolutePath)) {
     confinement.refusedPaths.add(absolutePath);
-    confinement.onRefused({ filePath: absolutePath, realPath, rootPath: confinement.rootPath });
+    confinement.onRefused({ filePath: absolutePath, realPath, rootPath: root.rootPath });
   }
-  return true;
+  return !confinement.observeOnly;
 }
 
 /**
  * Whether the scope this runs in refuses to read `filePath`: it is spelled
  * inside the confined root, outside every exempt path, exists, and resolves
- * outside the root or cannot be resolved at all. Always `false` outside a
- * scope.
+ * outside the root or cannot be resolved at all (for
+ * {@link withLinkedReadsRefused}, see there). Always `false` outside a scope.
  */
 export async function isReadRefused(filePath: string): Promise<boolean> {
   const absolutePath = resolve(filePath);
-  const confinement = judgingConfinement(absolutePath);
-  if (confinement === undefined) {
+  const judging = judgingConfinement(absolutePath);
+  if (judging === undefined) {
     return false;
   }
   const realPath = await realPathOf(absolutePath);
@@ -273,7 +363,7 @@ export async function isReadRefused(filePath: string): Promise<boolean> {
   ) {
     return false;
   }
-  return refuses({ confinement, absolutePath, realPath });
+  return refuses({ ...judging, absolutePath, realPath });
 }
 
 /**
@@ -282,8 +372,8 @@ export async function isReadRefused(filePath: string): Promise<boolean> {
  */
 export function isReadRefusedSync(filePath: string): boolean {
   const absolutePath = resolve(filePath);
-  const confinement = judgingConfinement(absolutePath);
-  if (confinement === undefined) {
+  const judging = judgingConfinement(absolutePath);
+  if (judging === undefined) {
     return false;
   }
   const realPath = realPathOfSync(absolutePath);
@@ -294,7 +384,7 @@ export function isReadRefusedSync(filePath: string): boolean {
       return false;
     }
   }
-  return refuses({ confinement, absolutePath, realPath });
+  return refuses({ ...judging, absolutePath, realPath });
 }
 
 /** Whether reads are confined here at all, so a caller can skip the per-entry check otherwise. */
