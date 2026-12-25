@@ -8,6 +8,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileBuffer, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { ClaudecodePluginSkill } from "./claudecode-plugin-skill.js";
 import {
   ClaudecodeSkill,
@@ -722,7 +723,7 @@ describe("ClaudecodeSkill", () => {
     });
   });
 
-  // The nested scan follows no symbolic link and, since globby 17, reports every
+  // The nested scan follows no symbolic link and reports every
   // directory under its own name, so these paths are handed to the check directly:
   // what it guards against is where a reported path leads, however it was spelled.
   describe("checkNestedSkillsRoot", () => {
@@ -1758,7 +1759,7 @@ Global skill content.`;
         description: "Test description",
       };
 
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
     });
 
@@ -1769,7 +1770,7 @@ Global skill content.`;
         "allowed-tools": ["Bash", "Read"],
       };
 
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
     });
 
@@ -1778,7 +1779,7 @@ Global skill content.`;
         description: "Test description",
       };
 
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -1787,7 +1788,7 @@ Global skill content.`;
         name: "test-skill",
       };
 
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -1800,12 +1801,12 @@ Global skill content.`;
         "allowed-tools": 123,
       };
 
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
     it("should accept allowed-tools as a space-separated string", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test description",
         "allowed-tools": "Read Write Bash",
@@ -1814,7 +1815,7 @@ Global skill content.`;
     });
 
     it("should validate frontmatter with model field", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         model: "opus",
@@ -1823,7 +1824,7 @@ Global skill content.`;
     });
 
     it("should validate frontmatter with disable-model-invocation true", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         "disable-model-invocation": true,
@@ -1832,7 +1833,7 @@ Global skill content.`;
     });
 
     it("should validate frontmatter with disable-model-invocation false", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         "disable-model-invocation": false,
@@ -1841,7 +1842,7 @@ Global skill content.`;
     });
 
     it("should reject non-boolean disable-model-invocation value", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         "disable-model-invocation": "yes",
@@ -1850,7 +1851,7 @@ Global skill content.`;
     });
 
     it("should reject non-string model value", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         model: 123,
@@ -1859,7 +1860,7 @@ Global skill content.`;
     });
 
     it("should validate frontmatter with paths as string", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         paths: "src/**/*.ts,test/**/*.ts",
@@ -1868,7 +1869,7 @@ Global skill content.`;
     });
 
     it("should validate frontmatter with paths as array", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         paths: ["src/**/*.ts", "test/**/*.ts"],
@@ -1877,7 +1878,7 @@ Global skill content.`;
     });
 
     it("should reject paths with invalid type", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         paths: 123,
@@ -1886,7 +1887,7 @@ Global skill content.`;
     });
 
     it("should reject paths with array containing non-strings", () => {
-      const result = ClaudecodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(ClaudecodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         paths: ["src/**/*.ts", 42],

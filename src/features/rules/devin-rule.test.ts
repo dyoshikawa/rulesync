@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { DevinRule, DevinRuleFrontmatter, DevinRuleFrontmatterSchema } from "./devin-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -696,7 +697,7 @@ This is a test rule.`);
       ];
 
       for (const input of testCases) {
-        const result = DevinRuleFrontmatterSchema.safeParse(input);
+        const result = v.safeParse(DevinRuleFrontmatterSchema, input);
         expect(result.success).toBe(true);
         if (result.success) {
           expect(result.data).toEqual(input);
@@ -705,7 +706,7 @@ This is a test rule.`);
     });
 
     it("should allow arbitrary triggers and unknown fields (loose schema)", () => {
-      const result = DevinRuleFrontmatterSchema.safeParse({
+      const result = v.safeParse(DevinRuleFrontmatterSchema, {
         trigger: "custom-trigger",
         extraField: "value",
       });

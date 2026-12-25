@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CONTINUE_DIR, CONTINUE_ROOT_RULE_FILE_NAME } from "../../constants/continue-paths.js";
 import {
   RULESYNC_OVERVIEW_FILE_NAME,
@@ -16,6 +14,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -32,15 +31,15 @@ import {
  * `globs` and `regex` are documented as either a single pattern or a list.
  * @see https://docs.continue.dev/customize/deep-dives/rules
  */
-const ContinueRuleFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  globs: z.optional(z.union([z.string(), z.array(z.string())])),
-  regex: z.optional(z.union([z.string(), z.array(z.string())])),
-  alwaysApply: z.optional(z.boolean()),
+const ContinueRuleFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  globs: v.optional(v.union([v.string(), v.array(v.string())])),
+  regex: v.optional(v.union([v.string(), v.array(v.string())])),
+  alwaysApply: v.optional(v.boolean()),
 });
 
-export type ContinueRuleFrontmatter = z.infer<typeof ContinueRuleFrontmatterSchema>;
+export type ContinueRuleFrontmatter = v.InferOutput<typeof ContinueRuleFrontmatterSchema>;
 
 /**
  * Normalizes the documented `string` / `string[]` shapes to the list form the
@@ -140,7 +139,7 @@ export class ContinueRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: ContinueRuleParams) {
     if (rest.validate) {
-      const result = ContinueRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ContinueRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -215,7 +214,7 @@ export class ContinueRule extends ToolRule {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = ContinueRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ContinueRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

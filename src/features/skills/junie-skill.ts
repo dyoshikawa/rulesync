@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { JUNIE_SKILLS_DIR_PATH } from "../../constants/junie-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { firstNonHeadingParagraph } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -17,12 +16,12 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const JunieSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const JunieSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
 });
 
-export type JunieSkillFrontmatter = z.infer<typeof JunieSkillFrontmatterSchema>;
+export type JunieSkillFrontmatter = v.InferOutput<typeof JunieSkillFrontmatterSchema>;
 
 export type JunieSkillParams = {
   outputRoot?: string;
@@ -92,7 +91,7 @@ export class JunieSkill extends ToolSkill {
   }
 
   getFrontmatter(): JunieSkillFrontmatter {
-    const result = JunieSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(JunieSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

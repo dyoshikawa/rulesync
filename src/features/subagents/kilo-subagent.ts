@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { KILO_AGENTS_DIR_PATH, KILO_GLOBAL_AGENTS_DIR_PATH } from "../../constants/kilo-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { OpenCodeStyleSubagent, OpenCodeStyleSubagentParams } from "./opencode-style-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
@@ -25,34 +24,34 @@ import {
 /** Default `mode` applied to Kilo subagents (single source of truth). */
 const KILO_DEFAULT_MODE = "all";
 
-export const KiloSubagentFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  mode: z._default(z.string(), KILO_DEFAULT_MODE),
-  name: z.optional(z.string()),
-  displayName: z.optional(z.string()),
-  deprecated: z.optional(z.boolean()),
-  native: z.optional(z.boolean()),
-  hidden: z.optional(z.boolean()),
-  top_p: z.optional(z.number()),
-  temperature: z.optional(z.number()),
-  color: z.optional(z.string()),
+export const KiloSubagentFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  mode: v.optional(v.string(), KILO_DEFAULT_MODE),
+  name: v.optional(v.string()),
+  displayName: v.optional(v.string()),
+  deprecated: v.optional(v.boolean()),
+  native: v.optional(v.boolean()),
+  hidden: v.optional(v.boolean()),
+  top_p: v.optional(v.number()),
+  temperature: v.optional(v.number()),
+  color: v.optional(v.string()),
   // Kilo custom modes accept a per-tool permission object (`{ <tool>: { allow,
   // deny, ask } }`, glob-aware), in addition to a bare string. Accept both so an
   // object value is no longer rejected. https://kilo.ai/docs/customize/custom-modes
-  permission: z.optional(z.union([z.string(), z.record(z.string(), z.unknown())])),
-  model: z.optional(z.string()),
-  variant: z.optional(z.string()),
-  prompt: z.optional(z.string()),
-  options: z.optional(z.record(z.string(), z.unknown())),
+  permission: v.optional(v.union([v.string(), v.record(v.string(), v.unknown())])),
+  model: v.optional(v.string()),
+  variant: v.optional(v.string()),
+  prompt: v.optional(v.string()),
+  options: v.optional(v.record(v.string(), v.unknown())),
   // Maximum agentic iterations before Kilo forces a text-only response — a
   // positive integer, not a list of step objects. Kilo's deprecated `maxSteps`
   // alias is neither modeled nor normalized: it passes through this looseObject
   // untouched, so a file that uses it keeps using it.
   // https://kilo.ai/docs/customize/custom-subagents
-  steps: z.optional(z.nullable(z.number().check(z.int(), z.gte(1)))),
-  disable: z.optional(z.boolean()),
+  steps: v.optional(v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1)))),
+  disable: v.optional(v.boolean()),
 });
-export type KiloSubagentFrontmatter = z.infer<typeof KiloSubagentFrontmatterSchema>;
+export type KiloSubagentFrontmatter = v.InferOutput<typeof KiloSubagentFrontmatterSchema>;
 export type KiloSubagentParams = Omit<OpenCodeStyleSubagentParams, "frontmatter"> & {
   frontmatter: KiloSubagentFrontmatter;
 };
@@ -68,7 +67,7 @@ export class KiloSubagent extends OpenCodeStyleSubagent {
     // already happened here).
     let frontmatter = params.frontmatter;
     if (params.validate !== false) {
-      const result = KiloSubagentFrontmatterSchema.safeParse(params.frontmatter);
+      const result = v.safeParse(KiloSubagentFrontmatterSchema, params.frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(params.relativeDirPath, params.relativeFilePath)}: ${formatError(result.error)}`,
@@ -126,7 +125,7 @@ export class KiloSubagent extends OpenCodeStyleSubagent {
       toolTarget: "kilo",
     });
 
-    const parseResult = KiloSubagentFrontmatterSchema.safeParse({
+    const parseResult = v.safeParse(KiloSubagentFrontmatterSchema, {
       ...kiloSection,
       description: rulesyncFrontmatter.description,
       ...(rulesyncFrontmatter.name && { name: rulesyncFrontmatter.name }),
@@ -173,7 +172,7 @@ export class KiloSubagent extends OpenCodeStyleSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = KiloSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(KiloSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

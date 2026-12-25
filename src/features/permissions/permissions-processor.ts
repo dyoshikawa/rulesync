@@ -1,10 +1,9 @@
 import { basename, dirname } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { pickLastRootWithFile } from "../../types/feature-processor.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
+import type { PermissionsConfig } from "../../types/permissions.js";
 import type { RulesyncFile } from "../../types/rulesync-file.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { permissionsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
@@ -14,6 +13,7 @@ import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from ".
 import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { AmpPermissions } from "./amp-permissions.js";
 import { AntigravityCliPermissions } from "./antigravity-cli-permissions.js";
 import { AntigravityIdePermissions } from "./antigravity-ide-permissions.js";
@@ -57,6 +57,7 @@ import { QodercnPermissions } from "./qodercn-permissions.js";
 import { QwencodePermissions } from "./qwencode-permissions.js";
 import { ReasonixPermissions } from "./reasonix-permissions.js";
 import { RooPermissions } from "./roo-permissions.js";
+import { RovoPermissions } from "./rovo-permissions.js";
 import { RovodevPermissions } from "./rovodev-permissions.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { TabninePermissions } from "./tabnine-permissions.js";
@@ -78,7 +79,7 @@ import { ZoocodePermissions } from "./zoocode-permissions.js";
 
 type PermissionsProcessorToolTarget = (typeof permissionsProcessorToolTargetTuple)[number];
 
-export const PermissionsProcessorToolTargetSchema = z.enum(permissionsProcessorToolTargetTuple);
+export const PermissionsProcessorToolTargetSchema = v.picklist(permissionsProcessorToolTargetTuple);
 
 type ToolPermissionsFactory = {
   class: {
@@ -94,6 +95,12 @@ type ToolPermissionsFactory = {
     getAuxiliaryFiles?(
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
+    /**
+     * What this tool alone cannot generate from the source, e.g. a Copilot CLI
+     * sandbox key Rulesync does not know. The target then writes nothing and
+     * the run fails, while every other target is still generated.
+     */
+    describeSourceError?(params: { config: PermissionsConfig }): string | undefined;
     /** See `ToolPermissions.importedCategoryScope`. */
     importedCategoryScope(category: string): PermissionCategoryScope;
   };
@@ -646,6 +653,19 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "rovo",
+    {
+      // Rovo CLI, the successor to Rovo Dev CLI, reads the same
+      // `toolPermissions` block from `~/.rovo/config.yml`, not
+      // `~/.rovodev/config.yml`. Global-only, like the rest of the `rovo` target.
+      class: RovoPermissions,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "rovodev",
     {
       class: RovodevPermissions,
@@ -829,7 +849,7 @@ export class PermissionsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for PermissionsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -932,6 +952,17 @@ export class PermissionsProcessor extends FeatureProcessor {
       logger: this.logger,
     });
 
+    const sourceError = factory.class.describeSourceError?.({
+      config: effectivePermissions.getJson(),
+    });
+    if (sourceError !== undefined) {
+      this.reportRulesyncSourceLoadError({
+        message: `Failed to generate ${this.toolTarget} permissions, so none were written`,
+        error: new Error(sourceError),
+      });
+      return [];
+    }
+
     const toolPermissions = await factory.class.fromRulesyncPermissions({
       outputRoot: this.outputRoot,
       rulesyncPermissions: effectivePermissions,
@@ -959,12 +990,20 @@ export class PermissionsProcessor extends FeatureProcessor {
    * memory: the tool's file is built as generate builds it, under an empty
    * temporary root, so rules written natively in the tool's current files are
    * not part of it, and converted back, with every warning of both steps
-   * silenced. `undefined` when either step fails.
+   * silenced. `undefined` when either step fails. `onCategoryScope` is given
+   * how the generated file names the categories it gives (see
+   * `ToolPermissions.getImportedCategoryScope`). An import of the tool's file
+   * does not know what the file was generated for; `withCategories` tells the
+   * conversion, so that no key generate added on its own is read as the config's.
    */
   async readBackGenerated({
     rulesyncPermissions,
+    withCategories = false,
+    onCategoryScope,
   }: {
     rulesyncPermissions: RulesyncPermissions;
+    withCategories?: boolean;
+    onCategoryScope?: (categoryScope: (category: string) => PermissionCategoryScope) => void;
   }): Promise<Record<string, unknown> | undefined> {
     const factory = toolPermissionsFactories.get(this.toolTarget);
     if (!factory) return undefined;
@@ -985,8 +1024,16 @@ export class PermissionsProcessor extends FeatureProcessor {
             logger: silent,
             global: this.global,
           });
+          onCategoryScope?.((category) => generated.getImportedCategoryScope(category));
           const json: unknown = JSON.parse(
-            generated.toImportedRulesyncPermissions({ logger: silent }).getFileContent(),
+            generated
+              .toImportedRulesyncPermissions({
+                logger: silent,
+                ...(withCategories && {
+                  categories: Object.keys(rulesyncPermissions.getJson().permission ?? {}),
+                }),
+              })
+              .getFileContent(),
           );
           return isRecord(json) ? json : undefined;
         },
@@ -1008,7 +1055,7 @@ export class PermissionsProcessor extends FeatureProcessor {
   static getImportedCategoryScope(
     toolTarget: ToolTarget,
   ): ((category: string) => PermissionCategoryScope) | undefined {
-    const result = PermissionsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(PermissionsProcessorToolTargetSchema, toolTarget);
     const factory = result.success ? toolPermissionsFactories.get(result.data) : undefined;
     return factory ? (category) => factory.class.importedCategoryScope(category) : undefined;
   }

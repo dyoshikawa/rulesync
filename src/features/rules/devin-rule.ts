@@ -9,6 +9,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, toKebabCaseFilename } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -129,7 +130,7 @@ export class DevinRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: DevinRuleParams) {
     if (rest.validate !== false) {
-      const result = DevinRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(DevinRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -256,7 +257,7 @@ export class DevinRule extends ToolRule {
 
     let parsedFrontmatter: DevinRuleFrontmatter;
     if (validate) {
-      const result = DevinRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(DevinRuleFrontmatterSchema, frontmatter);
       if (result.success) {
         parsedFrontmatter = result.data;
       } else {
@@ -357,7 +358,7 @@ export class DevinRule extends ToolRule {
   }
 
   validate(): ValidationResult {
-    const result = DevinRuleFrontmatterSchema.safeParse(this.frontmatter);
+    const result = v.safeParse(DevinRuleFrontmatterSchema, this.frontmatter);
     if (!result.success) {
       return { success: false, error: new Error(formatError(result.error)) };
     }

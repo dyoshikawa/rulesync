@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CURSOR_AGENTS_DIR_PATH } from "../../constants/cursor-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -23,15 +22,15 @@ import {
 
 // Every field is optional upstream; a missing `name` is "Derived from
 // filename". https://cursor.com/docs/subagents
-const CursorSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  readonly: z.optional(z.boolean()),
-  is_background: z.optional(z.boolean()),
+const CursorSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  readonly: v.optional(v.boolean()),
+  is_background: v.optional(v.boolean()),
 });
 
-type CursorSubagentFrontmatter = z.infer<typeof CursorSubagentFrontmatterSchema>;
+type CursorSubagentFrontmatter = v.InferOutput<typeof CursorSubagentFrontmatterSchema>;
 
 type CursorSubagentParams = {
   frontmatter: CursorSubagentFrontmatter;
@@ -44,7 +43,7 @@ export class CursorSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: CursorSubagentParams) {
     if (rest.validate !== false) {
-      const result = CursorSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CursorSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -165,7 +164,7 @@ export class CursorSubagent extends ToolSubagent {
     // text, so an unquoted `: ` inside a value is repaired, not refused.
     const { frontmatter, body: content } = parseFrontmatterWithYamlRepair(fileContent, filePath);
 
-    const result = CursorSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CursorSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

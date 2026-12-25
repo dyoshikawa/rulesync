@@ -1,7 +1,5 @@
 import { join, relative, resolve, sep } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CLAUDECODE_SCHEDULED_TASKS_DIR_PATH,
   CLAUDECODE_SKILLS_DIR_PATH,
@@ -21,6 +19,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   NESTED_SCAN_EXCLUDED_DIRS_ANY_DEPTH,
   NESTED_SCAN_EXCLUDED_ROOT_DIRS,
@@ -68,7 +67,7 @@ const CLAUDECODE_SKILLS_DIR_POSIX_PATH = CLAUDECODE_SKILLS_DIR_SEGMENTS.join("/"
  * build and vendoring directories at the project root, hidden directories other
  * than the `.claude` being matched -- and the two have to be kept in step.
  *
- * Saying them twice is what a second pass costs. globby matches its patterns
+ * Saying them twice is what a second pass costs. The scan matches its patterns
  * against the path it reports, before a `..` in it is folded away and before a
  * link in the path is resolved. A root reported at
  * `x/../node_modules/.claude/skills` would match none of the patterns and then
@@ -98,9 +97,8 @@ function excludedNestedScanSegment(segments: string[]): string | undefined {
  * A recursive glob cannot be swapped for a walk the way a flat one can, so the
  * path it hands back is checked instead, by resolving it rather than reading it.
  *
- * A directory name holding a backslash is refused first. globby up to 16 read
- * such a name as a path separator and reported `back\\slash` at `back/slash`;
- * globby 17 reports the name as it is, but Rulesync itself still reads a
+ * A directory name holding a backslash is refused first. The scan reports the
+ * name as it is, but Rulesync itself reads a
  * backslash as a separator wherever it turns a path into POSIX form -- the
  * `paths` glob `deriveNestedSkillPaths` derives would scope `back\\slash`'s
  * skills to `back/slash`, and `x\\..\\y` to `y`. Refusing the name keeps the
@@ -113,7 +111,7 @@ function excludedNestedScanSegment(segments: string[]): string | undefined {
  * project (through a `..` or a symbolic link the scan, which passes
  * `followSymbolicLinks: false`, never meant to reach), into a tree the scan
  * excludes, or onto something that is no `.claude/skills` directory at all.
- * With globby 17 the scan only reports real, unfollowed names, so none of these
+ * The scan only reports real, unfollowed names, so none of these
  * is expected to fire; they stay because the decision to read a directory into
  * version-controlled `.rulesync/` should not rest on how the scan spells paths.
  */
@@ -182,55 +180,55 @@ export async function checkNestedSkillsRoot({
   return { realRelativeDirPath };
 }
 
-export const ClaudecodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+export const ClaudecodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Additional context for when Claude should invoke the skill (trigger phrases,
   // example requests). Appended to `description` in the skill listing.
-  when_to_use: z.optional(z.string()),
+  when_to_use: v.optional(v.string()),
   // Tools Claude may use without asking while the skill is active.
   // The docs accept a space/comma-separated string or a YAML list.
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // Removes the listed tools from the model while the skill is active.
   // Accepts the space/comma-separated string form or a YAML list, mirroring `allowed-tools`.
-  "disallowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  model: z.optional(z.string()),
+  "disallowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  model: v.optional(v.string()),
   // Effort level while the skill is active (low | medium | high | xhigh | max).
-  effort: z.optional(z.string()),
+  effort: v.optional(v.string()),
   // Hint shown during autocomplete to indicate expected arguments. A YAML list
   // (the unquoted `[issue-number]` form) is joined back into the string form.
-  "argument-hint": z.optional(ClaudecodeArgumentHintSchema),
+  "argument-hint": v.optional(ClaudecodeArgumentHintSchema),
   // Named positional arguments for `$name` substitution; string or YAML list.
-  arguments: z.optional(z.union([z.string(), z.array(z.string())])),
+  arguments: v.optional(v.union([v.string(), v.array(v.string())])),
   // `fork` runs the skill in a forked subagent context.
-  context: z.optional(z.string()),
+  context: v.optional(v.string()),
   // Which subagent type to use when `context: fork` is set.
-  agent: z.optional(z.string()),
+  agent: v.optional(v.string()),
   // Only applies with `context: fork`. `false` waits for the forked subagent's
   // result in the invoking turn instead of running it in the background.
   // Defaults to `true`, so `false` is the meaningful value to write.
   // https://code.claude.com/docs/en/skills
-  background: z.optional(z.boolean()),
+  background: v.optional(v.boolean()),
   // Hooks scoped to the skill's lifecycle (free-form per the docs).
-  hooks: z.optional(z.looseObject({})),
+  hooks: v.optional(v.looseObject({})),
   // Shell for `!` command blocks in the skill (`bash` default or `powershell`).
-  shell: z.optional(z.string()),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "user-invocable": z.optional(z.boolean()),
-  paths: z.optional(z.union([z.string(), z.array(z.string())])),
+  shell: v.optional(v.string()),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "user-invocable": v.optional(v.boolean()),
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
   // Agent Skills standard frontmatter. Claude Code accepts all three but acts
   // on none of them; they matter for claude.ai skill uploads, the Skills API,
   // and `package_skill.py`. https://code.claude.com/docs/en/skills
-  license: z.optional(z.string()),
+  license: v.optional(v.string()),
   // The spec defines `compatibility` as a free-form string (up to 500 chars).
   // The object form is also accepted to stay permissive for existing inputs
   // (mirrors AgentsSkillsSkillFrontmatterSchema).
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
   // Free-form map for the author's own tooling; Claude Code drops a non-map.
-  metadata: z.optional(z.looseObject({})),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type ClaudecodeSkillFrontmatter = z.infer<typeof ClaudecodeSkillFrontmatterSchema>;
+export type ClaudecodeSkillFrontmatter = v.InferOutput<typeof ClaudecodeSkillFrontmatterSchema>;
 
 /**
  * Builds the Claude Code SKILL.md frontmatter from a rulesync skill, carrying
@@ -570,7 +568,7 @@ export class ClaudecodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): ClaudecodeSkillFrontmatter {
-    const result = ClaudecodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(ClaudecodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

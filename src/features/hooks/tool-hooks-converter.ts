@@ -1,7 +1,5 @@
 import { posix, win32 } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   CONTROL_CHARS,
   type HookEvent,
@@ -17,6 +15,7 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { redactUrlForLog } from "../../utils/url-for-log.js";
+import * as v from "../../utils/valibot.js";
 import { anchorDotPaths, importProjectDirVariable } from "./hook-command-paths.js";
 
 type ToolMatcherEntry = {
@@ -84,10 +83,17 @@ export type ToolHooksConverterConfig = {
       | "continueOnBlock"
       | "enabled"
       | "strictJsonOutput"
-      | "preserveRiskLevel";
+      | "preserveRiskLevel"
+      | "includeWorkspaceRoots";
     readonly tool: string;
     /** Emit only on `command` hooks, for a field the tool documents there only. */
     readonly commandOnly?: boolean;
+    /**
+     * Hook types the tool documents the field on, for a field wider than
+     * `command` alone (Codex's `includeWorkspaceRoots` on `command` and
+     * `mcp_tool`); unrestricted when absent.
+     */
+    readonly hookTypes?: ReadonlySet<HookType>;
     /**
      * Canonical events the tool honours the field on; unrestricted when absent.
      * On any other event the field is dropped in both directions, with a
@@ -99,7 +105,7 @@ export type ToolHooksConverterConfig = {
    * Per-hook boolean fields a tool spells as a keyword rather than a boolean
    * (Goose's `on_failure: "block"` for the canonical `failClosed`). `true` is
    * emitted as `trueValue`; `false` and an absent field emit nothing, because
-   * the tool's default is the `false` behavior. On import `trueValue` reads
+   * the tool's default is the `false` behavior (unless `writesFalseValue`). On import `trueValue` reads
    * back as `true`, `falseValue` (when given) as `false`, and any other value
    * is dropped with a warning. `events` lists the canonical events the tool
    * honours the field on: a `true` authored on another event is dropped with a
@@ -110,6 +116,11 @@ export type ToolHooksConverterConfig = {
     readonly tool: string;
     readonly trueValue: string;
     readonly falseValue?: string;
+    /**
+     * Emit `falseValue` for an explicit `false`, for a tool whose default is
+     * not always the `false` behavior.
+     */
+    readonly writesFalseValue?: boolean;
     /** Emit only on `command` hooks, for a field the tool documents there only. */
     readonly commandOnly?: boolean;
     /**
@@ -439,28 +450,170 @@ function importTimeout({
 }
 
 /**
- * Filter the shared canonical hooks to the supported events and merge tool overrides on top.
+ * Rewrite the keys of a tool override block that spell a supported event the
+ * tool's own way (`PreToolUse`) to the canonical name (`preToolUse`), so the
+ * event's rules (its matcher support, the hook types and the fields the tool
+ * honours on it, such as `failClosed`) apply to them, and such a key replaces
+ * the shared event like a canonical key does. When a block holds both
+ * spellings, their hooks are concatenated, the canonical spelling first, and
+ * `onCollision` is called: as two separate keys, one would silently replace
+ * the other. A key generate would write under another native name, or one with
+ * no supported canonical event, is left as it is.
+ *
+ * The hooks processor applies the same rewrite (see `converterCapabilities`),
+ * so its warnings see the events the converter emits.
+ */
+export function canonicalizeOverrideEventNames<T>({
+  overrideHooks,
+  converterConfig,
+  onCollision,
+}: {
+  overrideHooks: Readonly<Record<string, T>>;
+  converterConfig: Pick<
+    ToolHooksConverterConfig,
+    "supportedEvents" | "canonicalToToolEventNames" | "toolToCanonicalEventNames"
+  >;
+  onCollision?: (names: { nativeEvent: string; canonicalEvent: string }) => void;
+}): Record<string, T> {
+  const supported: ReadonlySet<string> = new Set(converterConfig.supportedEvents);
+  const canonicalNameOf = (key: string): string => {
+    const canonical = lookupOwn({ record: converterConfig.toolToCanonicalEventNames, key });
+    return canonical !== undefined &&
+      supported.has(canonical) &&
+      lookupOwn({ record: converterConfig.canonicalToToolEventNames, key: canonical }) === key
+      ? canonical
+      : key;
+  };
+  const result: Record<string, T> = {};
+  for (const [key, defs] of Object.entries(overrideHooks)) {
+    if (isPrototypePollutionKey(key)) continue;
+    const canonical = canonicalNameOf(key);
+    if (canonical === key || !Object.hasOwn(overrideHooks, canonical)) {
+      if (!Object.hasOwn(result, canonical)) result[canonical] = defs;
+      continue;
+    }
+    onCollision?.({ nativeEvent: key, canonicalEvent: canonical });
+    const canonicalDefs = overrideHooks[canonical];
+    if (Array.isArray(canonicalDefs) && Array.isArray(defs)) {
+      result[canonical] = [...canonicalDefs, ...defs] as T;
+    }
+  }
+  return result;
+}
+
+/**
+ * Whether an override key is the canonical name of an event this tool does not
+ * have (`queryEnd` under `claudecode.hooks`). Unlike a native name Rulesync
+ * does not know, which is written as it is, the tool reads no event by such a
+ * name, so generate drops it and the hooks processor reports it.
+ */
+export function isUnsupportedCanonicalOverrideEvent({
+  eventName,
+  supportedEvents,
+  toolToCanonicalEventNames,
+}: {
+  eventName: string;
+  supportedEvents: ReadonlySet<string>;
+  toolToCanonicalEventNames: Readonly<Record<string, string>>;
+}): boolean {
+  return (
+    isHookEvent(eventName) &&
+    !supportedEvents.has(eventName) &&
+    !Object.hasOwn(toolToCanonicalEventNames, eventName)
+  );
+}
+
+/**
+ * Filter the shared canonical hooks to the supported events and merge tool
+ * overrides on top, with their keys read as {@link canonicalizeOverrideEventNames}
+ * and {@link isUnsupportedCanonicalOverrideEvent} describe.
  */
 function buildEffectiveHooks({
   config,
   toolOverrideHooks,
-  supportedEvents,
+  converterConfig,
+  warn,
 }: {
   config: HooksConfig;
   toolOverrideHooks: HooksConfig["hooks"] | undefined;
-  supportedEvents: readonly HookEvent[];
-}): HooksConfig["hooks"] {
-  const supported: Set<string> = new Set(supportedEvents);
+  converterConfig: ToolHooksConverterConfig;
+  warn: (message: string) => void;
+}): {
+  effectiveHooks: HooksConfig["hooks"];
+  /** The shared definitions an override key replaced, by event. */
+  replacedHooks: HooksConfig["hooks"];
+} {
+  const supported: Set<string> = new Set(converterConfig.supportedEvents);
   const sharedHooks: HooksConfig["hooks"] = {};
   for (const [event, defs] of Object.entries(config.hooks)) {
     if (supported.has(event)) {
       sharedHooks[event] = defs;
     }
   }
-  return {
-    ...sharedHooks,
-    ...toolOverrideHooks,
-  };
+  const overrides = canonicalizeOverrideEventNames({
+    overrideHooks: toolOverrideHooks ?? {},
+    converterConfig,
+    onCollision: ({ nativeEvent, canonicalEvent }) =>
+      warn(
+        `The tool's hooks override block holds both "${canonicalEvent}" and "${nativeEvent}", ` +
+          `which are the same event: the hooks of both are written, those of "${canonicalEvent}" ` +
+          `first. Keep only one of the keys.`,
+      ),
+  });
+  const { toolToCanonicalEventNames } = converterConfig;
+  const effectiveHooks = { ...sharedHooks };
+  const replacedHooks: HooksConfig["hooks"] = {};
+  for (const [eventName, defs] of Object.entries(overrides)) {
+    if (
+      isUnsupportedCanonicalOverrideEvent({
+        eventName,
+        supportedEvents: supported,
+        toolToCanonicalEventNames,
+      })
+    ) {
+      continue;
+    }
+    effectiveHooks[eventName] = defs;
+    const shared = lookupOwn({ record: sharedHooks, key: eventName });
+    if (shared !== undefined) replacedHooks[eventName] = shared;
+  }
+  return { effectiveHooks, replacedHooks };
+}
+
+/**
+ * Warn about the events an override leaves without any hook (an empty list, or
+ * hooks this tool cannot take) although the shared block has some the tool
+ * could run: an override replaces the shared event, so a guard is lost there.
+ */
+function warnOnEmptiedEvents({
+  replacedHooks,
+  toolHooks,
+  converterConfig,
+  warn,
+}: {
+  replacedHooks: HooksConfig["hooks"];
+  toolHooks: Record<string, unknown[]>;
+  converterConfig: ToolHooksConverterConfig;
+  warn: (message: string) => void;
+}): void {
+  const emptied = Object.entries(replacedHooks)
+    .filter(
+      ([eventName, defs]) =>
+        !Object.hasOwn(toolHooks, toToolEventName({ eventName, converterConfig })) &&
+        defs.some((def) =>
+          isEmittableDefinition({
+            def,
+            hookType: def.type ?? "command",
+            eventName,
+            converterConfig,
+          }),
+        ),
+    )
+    .map(([eventName]) => `"${eventName}"`);
+  if (emptied.length === 0) return;
+  warn(
+    `The tool's hooks override block replaces the shared hooks on ${emptied.join(", ")} and leaves no hook there, so none of the shared ones run for this tool.`,
+  );
 }
 
 /**
@@ -1027,8 +1180,8 @@ const isEmittableObject: PassthroughValidator = ({ value }) => isPlainObject(val
  * accept an unknown key and silently validate nothing) and a typo is caught by
  * the tests instead of quietly disabling the check.
  */
-const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, z.ZodMiniType>> =
-  HookDefinitionSchema.def.shape;
+const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, v.GenericSchema>> =
+  HookDefinitionSchema.entries;
 
 /**
  * Whether a value satisfies the constraints the canonical schema puts on the
@@ -1036,7 +1189,7 @@ const CANONICAL_FIELD_SCHEMAS: Partial<Record<string, z.ZodMiniType>> =
  *
  * Import needs this on top of the kind's shape check: a hand-written tool
  * settings file can hold `"shell": "zsh"`, which is a non-empty string but not
- * a member of the canonical `z.enum(["bash", "powershell"])`. Letting it in
+ * a member of the canonical `v.picklist(["bash", "powershell"])`. Letting it in
  * would write a `.rulesync/hooks.jsonc` that fails validation on the *next*
  * run, taking the whole hooks feature down with it.
  */
@@ -1048,11 +1201,11 @@ function satisfiesCanonicalField({
   canonical: string;
 }): boolean {
   const schema = canonicalFieldSchema(canonical);
-  return schema !== undefined && z.safeParse(schema, value).success;
+  return schema !== undefined && v.safeParse(schema, value).success;
 }
 
 /** Own properties only, so a name like `toString` resolves to nothing. */
-function canonicalFieldSchema(canonical: string): z.ZodMiniType | undefined {
+function canonicalFieldSchema(canonical: string): v.GenericSchema | undefined {
   return Object.hasOwn(CANONICAL_FIELD_SCHEMAS, canonical)
     ? CANONICAL_FIELD_SCHEMAS[canonical]
     : undefined;
@@ -1072,7 +1225,7 @@ const isImportableObject: PassthroughValidator = ({ value, canonical }) =>
  * rather than asserting a canonical rejection that may not be the reason. A
  * closed enum lists its members; a rule carrying its own message (the
  * control-character check behind `safeString`) reuses it. An object field
- * names the offending key, since zod's generic "Invalid input" would not tell
+ * names the offending key, since a message such as "is required" does not tell
  * the reader which key is missing or malformed.
  */
 function describeScalarConstraint({
@@ -1083,7 +1236,7 @@ function describeScalarConstraint({
   value: unknown;
 }): string {
   const schema = canonicalFieldSchema(canonical);
-  const result = schema === undefined ? undefined : z.safeParse(schema, value);
+  const result = schema === undefined ? undefined : v.safeParse(schema, value);
   if (result === undefined || result.success) {
     // Rejected by the kind's own rule instead: a string field is not carried
     // through empty, since the emit side would drop it again on the next run.
@@ -1333,6 +1486,18 @@ function eventHookTypesFor({
   });
 }
 
+function toToolEventName({
+  eventName,
+  converterConfig,
+}: {
+  eventName: string;
+  converterConfig: ToolHooksConverterConfig;
+}): string {
+  return (
+    lookupOwn({ record: converterConfig.canonicalToToolEventNames, key: eventName }) ?? eventName
+  );
+}
+
 function toCanonicalEventName({
   eventName,
   converterConfig,
@@ -1435,7 +1600,8 @@ function isKeywordFieldApplicable({
 
 /**
  * Emit the keyword passthrough fields: a canonical `true` becomes the tool's
- * keyword, while `false` is omitted as the tool's own default. A `true` the
+ * keyword, while `false` is omitted as the tool's own default (unless the spec
+ * sets `writesFalseValue`). A `true` the
  * tool would not honour on this hook is warned about, like the other kinds;
  * a `false` there is dropped silently, since omitting it changes nothing.
  */
@@ -1455,7 +1621,13 @@ export function emitKeywordFields({
   const emitted: Record<string, string> = {};
   for (const spec of fields) {
     const value = def[spec.canonical];
-    if (value !== true) {
+    const keyword =
+      value === false && spec.writesFalseValue === true
+        ? spec.falseValue
+        : value === true
+          ? spec.trueValue
+          : undefined;
+    if (keyword === undefined) {
       continue;
     }
     if (
@@ -1465,10 +1637,10 @@ export function emitKeywordFields({
         eventName,
         flags: def,
         direction: "generated",
-        warn,
+        warn: value === true ? warn : undefined,
       })
     ) {
-      emitted[spec.tool] = spec.trueValue;
+      emitted[spec.tool] = keyword;
     }
   }
   return emitted;
@@ -1626,6 +1798,16 @@ function describeExportSkipReason({
       `(supported types: ${[...eventTypes].join(", ")}).`
     );
   }
+  if (
+    (hookType === "prompt" || hookType === "agent") &&
+    (eventTypes === undefined || eventTypes.has(hookType)) &&
+    (typeof def.prompt !== "string" || def.prompt.trim() === "")
+  ) {
+    return (
+      `Skipping a "${eventName}" ${hookType} hook with no "prompt": it is required, ` +
+      `and without it the tool cannot run the hook and may refuse the file.`
+    );
+  }
   const carriesWhen =
     isPlainObject(def.when) &&
     !(converterConfig.groupPassthroughFields ?? []).some(({ canonical }) => canonical === "when");
@@ -1726,7 +1908,9 @@ function buildToolHooks({
         warn,
       }),
       type: hookType,
-      ...(command !== undefined && command !== null && { command }),
+      // Only a command hook runs its `command`; on another type it is a
+      // leftover the tool would ignore or refuse.
+      ...(hookType === "command" && command !== undefined && command !== null && { command }),
       ...(def.timeout !== undefined &&
         def.timeout !== null && {
           timeout: emitTimeout({ timeout: def.timeout, converterConfig }),
@@ -1778,20 +1962,20 @@ export function canonicalToToolHooks({
   converterConfig: ToolHooksConverterConfig;
   logger?: Logger;
 }): Record<string, unknown[]> {
-  const effectiveHooks = buildEffectiveHooks({
-    config,
-    toolOverrideHooks,
-    supportedEvents: converterConfig.supportedEvents,
-  });
   // A field authored in the wrong place is usually authored once and matched by
   // several hooks of the same event, so the same sentence would otherwise be
   // repeated per hook. It names the canonical field, the hook type and the
   // event, so one line already says everything the user needs.
   const warn = warnOnce(logger);
+  const { effectiveHooks, replacedHooks } = buildEffectiveHooks({
+    config,
+    toolOverrideHooks,
+    converterConfig,
+    warn,
+  });
   const result: Record<string, unknown[]> = {};
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
-    const toolEventName =
-      lookupOwn({ record: converterConfig.canonicalToToolEventNames, key: eventName }) ?? eventName;
+    const toolEventName = toToolEventName({ eventName, converterConfig });
     const byMatcher = groupDefinitionsByMatcher({
       definitions,
       eventName,
@@ -1835,6 +2019,7 @@ export function canonicalToToolHooks({
       result[toolEventName] = entries;
     }
   }
+  warnOnEmptiedEvents({ replacedHooks, toolHooks: result, converterConfig, warn });
   return result;
 }
 
@@ -1934,7 +2119,7 @@ function resolveImportedHookType({
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.values(value).every((v) => typeof v === "string");
+  return Object.values(value).every((item) => typeof item === "string");
 }
 
 /** Compare object values without letting key order decide the answer. */

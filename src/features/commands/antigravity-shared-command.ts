@@ -10,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import {
   resolveAntigravityCommandSkillName,
   rulesyncSkillTakesPrecedence,
@@ -59,7 +60,7 @@ export class AntigravitySharedCommand extends ToolCommand {
 
   constructor({ frontmatter, body, ...rest }: AntigravitySharedCommandParams) {
     if (rest.validate) {
-      const result = AntigravityCommandFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(AntigravityCommandFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -222,7 +223,7 @@ export class AntigravitySharedCommand extends ToolCommand {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = AntigravityCommandFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(AntigravityCommandFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

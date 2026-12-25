@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import { RULESYNC_MCP_RELATIVE_FILE_PATH } from "../../constants/rulesync-paths.js";
 import { FeatureProcessor } from "../../types/feature-processor.js";
 import type { FeatureOptions } from "../../types/features.js";
@@ -10,6 +8,7 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
 import { AiderdeskMcp } from "./aiderdesk-mcp.js";
 import { AmpMcp } from "./amp-mcp.js";
@@ -110,7 +109,7 @@ import { ZeroMcp } from "./zero-mcp.js";
 export type McpProcessorToolTarget = (typeof mcpProcessorToolTargetTuple)[number];
 
 // Schema for runtime validation
-export const McpProcessorToolTargetSchema = z.enum(mcpProcessorToolTargetTuple);
+export const McpProcessorToolTargetSchema = v.picklist(mcpProcessorToolTargetTuple);
 
 /**
  * Factory entry for each tool MCP class.
@@ -1512,7 +1511,7 @@ export class McpProcessor extends FeatureProcessor {
     preserveUnownedMcpServers?: boolean;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = McpProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(McpProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for McpProcessor: ${toolTarget}. ${formatError(result.error)}`,

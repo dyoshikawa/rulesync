@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { MODELS_SOURCE } from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import * as v from "../../utils/valibot.js";
 import {
   forTargetModelConfig,
   RulesyncModels,
@@ -23,23 +24,25 @@ describe("RulesyncModels", () => {
   });
 
   it("accepts a models.dev-shaped source file and rejects bad shapes", () => {
-    expect(RulesyncModelsFileSchema.safeParse(MODELS_SOURCE).success).toBe(true);
+    expect(v.safeParse(RulesyncModelsFileSchema, MODELS_SOURCE).success).toBe(true);
     expect(
-      RulesyncModelsFileSchema.safeParse({
+      v.safeParse(RulesyncModelsFileSchema, {
         providers: { local: { models: { m: { id: "m", limit: { context: "lots" } } } } },
       }).success,
     ).toBe(false);
-    expect(RulesyncModelsFileSchema.safeParse({ default: { provider: "x" } }).success).toBe(false);
+    expect(v.safeParse(RulesyncModelsFileSchema, { default: { provider: "x" } }).success).toBe(
+      false,
+    );
   });
 
   it("rejects env entries that are not variable names", () => {
     for (const name of ["sk-literal-key", "A}{file:~/.ssh/id_rsa", ""]) {
       expect(
-        RulesyncModelsFileSchema.safeParse({ providers: { p: { env: [name] } } }).success,
+        v.safeParse(RulesyncModelsFileSchema, { providers: { p: { env: [name] } } }).success,
       ).toBe(false);
     }
     expect(
-      RulesyncModelsFileSchema.safeParse({ providers: { p: { env: ["OK_KEY_1"] } } }).success,
+      v.safeParse(RulesyncModelsFileSchema, { providers: { p: { env: ["OK_KEY_1"] } } }).success,
     ).toBe(true);
   });
 
@@ -54,7 +57,7 @@ describe("RulesyncModels", () => {
       { format: "litellm", path: "/v1/model/info" },
       null,
     ]) {
-      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(true);
+      expect(v.safeParse(RulesyncModelsFileSchema, withDiscovery(discovery)).success).toBe(true);
     }
     for (const discovery of [
       {},
@@ -65,12 +68,12 @@ describe("RulesyncModels", () => {
       { format: "openai", path: "/a\\b" },
       "openai",
     ]) {
-      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(false);
+      expect(v.safeParse(RulesyncModelsFileSchema, withDiscovery(discovery)).success).toBe(false);
     }
     // Only the opencode block checks it; elsewhere it is an unknown key that
     // generate warns about.
     expect(
-      RulesyncModelsFileSchema.safeParse({
+      v.safeParse(RulesyncModelsFileSchema, {
         providers: { gw: { discovery: { format: "ollama" } } },
       }).success,
     ).toBe(true);
@@ -81,31 +84,32 @@ describe("RulesyncModels", () => {
       providers: { p: { models: { m: { id: "m", ...model } } } },
     });
     expect(
-      RulesyncModelsFileSchema.safeParse(withModel({ release_date: "2025/01/15" })).success,
-    ).toBe(false);
-    expect(RulesyncModelsFileSchema.safeParse(withModel({ release_date: "2025-01" })).success).toBe(
-      true,
-    );
-    expect(RulesyncModelsFileSchema.safeParse(withModel({ limit: { context: 1.5 } })).success).toBe(
-      false,
-    );
-    expect(
-      RulesyncModelsFileSchema.safeParse(withModel({ modalities: { input: ["images"] } })).success,
+      v.safeParse(RulesyncModelsFileSchema, withModel({ release_date: "2025/01/15" })).success,
     ).toBe(false);
     expect(
-      RulesyncModelsFileSchema.safeParse({
+      v.safeParse(RulesyncModelsFileSchema, withModel({ release_date: "2025-01" })).success,
+    ).toBe(true);
+    expect(
+      v.safeParse(RulesyncModelsFileSchema, withModel({ limit: { context: 1.5 } })).success,
+    ).toBe(false);
+    expect(
+      v.safeParse(RulesyncModelsFileSchema, withModel({ modalities: { input: ["images"] } }))
+        .success,
+    ).toBe(false);
+    expect(
+      v.safeParse(RulesyncModelsFileSchema, {
         providers: {},
         default: { provider: "a/b", model: "m" },
       }).success,
     ).toBe(false);
     expect(
-      RulesyncModelsFileSchema.safeParse({
+      v.safeParse(RulesyncModelsFileSchema, {
         providers: {},
         default: { provider: "a", model: "m#x" },
       }).success,
     ).toBe(false);
     expect(
-      RulesyncModelsFileSchema.safeParse({
+      v.safeParse(RulesyncModelsFileSchema, {
         providers: {},
         default: { provider: "a", model: "b/c" },
       }).success,
@@ -130,12 +134,12 @@ describe("RulesyncModels", () => {
       providers: {},
       goose: { providers: { p: { api: "http://x/v1", dynamic_models: dynamicModels } } },
     });
-    expect(RulesyncModelsFileSchema.safeParse(withValue(true)).success).toBe(true);
-    expect(RulesyncModelsFileSchema.safeParse(withValue("yes")).success).toBe(false);
+    expect(v.safeParse(RulesyncModelsFileSchema, withValue(true)).success).toBe(true);
+    expect(v.safeParse(RulesyncModelsFileSchema, withValue("yes")).success).toBe(false);
   });
 
   it("resolves the tool-scoped override block", () => {
-    const config = RulesyncModelsFileSchema.parse({
+    const config = v.parse(RulesyncModelsFileSchema, {
       ...MODELS_SOURCE,
       opencode: {
         providers: { local: { name: "Override", models: {} } },

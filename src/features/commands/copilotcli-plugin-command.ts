@@ -1,21 +1,20 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOTCLI_PLUGIN_COMMANDS_DIR_NAME,
   COPILOTCLI_PLUGIN_EXTENSION_DIR,
 } from "../../constants/plugin-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const CopilotcliPluginCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+const CopilotcliPluginCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
 });
 
-export type CopilotcliPluginCommandFrontmatter = z.infer<
+export type CopilotcliPluginCommandFrontmatter = v.InferOutput<
   typeof CopilotcliPluginCommandFrontmatterSchema
 >;
 

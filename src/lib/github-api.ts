@@ -1,5 +1,6 @@
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { printToStderr } from "../utils/logger.js";
+import { truncateText } from "../utils/truncate.js";
 import { isRecord } from "../utils/type-guards.js";
 
 /**
@@ -12,6 +13,19 @@ export const GITHUB_API_BASE_URL = "https://api.github.com";
 
 /** The limit the Fetch standard sets when it follows redirects itself. */
 const MAX_REDIRECTS = 20;
+
+/**
+ * The most bytes read of a response, counted after decompression: a small gzip
+ * body can expand a thousandfold. The largest answer GitHub gives is the tree
+ * of a repository, up to 100,000 entries; a file is at most 10MB here, or 14MB
+ * as base64.
+ */
+export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+/** The same for a failed response, which is read only for its message. */
+export const MAX_ERROR_RESPONSE_BYTES = 64 * 1024;
+
+const MAX_ERROR_MESSAGE_LENGTH = 2_000;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -30,7 +44,14 @@ export class GitHubRequestError extends Error {
   public readonly status: number;
 
   constructor(params: { message: string; status: number; cause?: unknown }) {
-    super(params.message, { cause: params.cause });
+    super(
+      truncateText({
+        text: params.message,
+        maxLength: MAX_ERROR_MESSAGE_LENGTH,
+        suffix: "…(truncated)",
+      }),
+      { cause: params.cause },
+    );
     this.name = "GitHubRequestError";
     this.status = params.status;
   }
@@ -107,6 +128,39 @@ function resolveRedirect(params: { url: string; location: string }): URL {
     throw new Error("GitHub redirected the request to an invalid or insecure URL");
   }
   return target;
+}
+
+/**
+ * `response` with a body that fails once it is over the limit, however it is
+ * read afterwards.
+ */
+function limitBody(response: Response): Response {
+  if (response.body === null) {
+    return response;
+  }
+  const maxBytes = response.ok ? MAX_RESPONSE_BYTES : MAX_ERROR_RESPONSE_BYTES;
+  let bytes = 0;
+  const limiter = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) {
+        controller.error(new Error(`The response is larger than ${maxBytes / 1024 / 1024}MB`));
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+  });
+  const { status, headers } = response;
+  return new Response(response.body.pipeThrough(limiter), { status, headers });
+}
+
+/** Refuse a part of a body: no range is ever asked for, so it would pass for the whole. */
+async function assertNotPartial(response: Response): Promise<void> {
+  if (response.status === 206) {
+    // An unread body would keep the connection, and with it the process, open.
+    await response.body?.cancel();
+    throw new Error("GitHub answered with only a part of the content");
+  }
 }
 
 /**
@@ -235,7 +289,8 @@ async function send(params: {
   error?: GitHubRequestError;
 }> {
   try {
-    const response = await fetchFollowingRedirects(params);
+    const response = limitBody(await fetchFollowingRedirects(params));
+    await assertNotPartial(response);
     const { status } = response;
     const requestId = response.headers.get("x-github-request-id");
     if (response.ok) {

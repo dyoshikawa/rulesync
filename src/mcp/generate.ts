@@ -1,7 +1,5 @@
 import { resolve } from "node:path";
 
-import { z } from "zod/mini";
-
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
 import {
@@ -12,11 +10,13 @@ import {
   type RefusedWrite,
 } from "../lib/generate-plan.js";
 import {
+  formatStrictFailure,
   formatSourceLoadFailure,
   generate,
   inspectInputRoots,
   type GenerateResult,
 } from "../lib/generate.js";
+import type { FileDiff } from "../lib/preview-diff.js";
 import { type RulesyncFeatures } from "../types/features.js";
 import { ErrorCodes } from "../types/json-output.js";
 import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js";
@@ -24,6 +24,7 @@ import { stripControlCharactersKeepingLineFeeds } from "../utils/control-charact
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
 import { truncateText } from "../utils/truncate.js";
+import * as v from "../utils/valibot.js";
 import { runMcpOperation } from "./command-runner.js";
 import {
   assertConfigRootsWithinCwd,
@@ -120,42 +121,54 @@ const MAX_COLLECTED_ERRORS_TOTAL_LENGTH = 4_000;
  * - verbose: Meaningless in MCP (no console output)
  * - silent: Meaningless in MCP
  */
-export const generateOptionsSchema = z.object({
-  targets: z.optional(z.array(z.string())),
-  features: z.optional(z.array(z.string())),
-  delete: z.optional(z.boolean()),
-  global: z.optional(z.boolean()),
-  simulateCommands: z.optional(z.boolean()),
-  simulateSubagents: z.optional(z.boolean()),
-  simulateSkills: z.optional(z.boolean()),
+export const generateOptionsSchema = v.object({
+  targets: v.optional(v.array(v.string())),
+  features: v.optional(v.array(v.string())),
+  delete: v.optional(v.boolean()),
+  global: v.optional(v.boolean()),
+  simulateCommands: v.optional(v.boolean()),
+  simulateSubagents: v.optional(v.boolean()),
+  simulateSkills: v.optional(v.boolean()),
   /** Preview the run without writing or deleting anything (CLI: `--dry-run`). */
-  dryRun: z.optional(z.boolean()),
+  dryRun: v.optional(v.boolean()),
   /**
    * Report whether the outputs are up to date without writing anything
    * (CLI: `--check`). The result's `upToDate` carries the answer; the call
    * itself still succeeds either way.
    */
-  check: z.optional(z.boolean()),
+  check: v.optional(v.boolean()),
+  /**
+   * With `check` or `dryRun`, also return what would change in each file (CLI:
+   * `--diff`).
+   */
+  diff: v.optional(v.boolean()),
+  /**
+   * Fail when a target you named skips a feature you named, naming both, or
+   * when a feature you named does not exist (CLI: `--strict`). Targets or
+   * features that came only from `*` or a default do not count. The other
+   * targets' files are still written, and the result still describes them.
+   */
+  strict: v.optional(v.boolean()),
   /**
    * Tools the project no longer uses; deletes the outputs rulesync manages for
    * them (CLI: `--retire-targets`). Requires `features` and cannot be combined
    * with `targets`.
    */
-  retireTargets: z.optional(z.array(z.string())),
+  retireTargets: v.optional(v.array(v.string())),
   /** Output root directories, inside the project (CLI: `--output-roots`). */
-  outputRoots: z.optional(z.array(z.string())),
+  outputRoots: v.optional(v.array(v.string())),
   /** Ordered rulesync source trees, inside the project (CLI: `--input-roots`). */
-  inputRoots: z.optional(z.array(z.string())),
+  inputRoots: v.optional(v.array(v.string())),
   /**
    * Deprecated: parent directory of a `.rulesync/` source tree (CLI:
    * `--input-root`). Prefer `inputRoots`. Cannot be combined with `inputRoots`.
    */
-  inputRoot: z.optional(z.string()),
+  inputRoot: v.optional(v.string()),
   /** Path to the configuration file, inside the project (CLI: `--config`). */
-  configPath: z.optional(z.string()),
+  configPath: v.optional(v.string()),
 });
 
-export type GenerateOptions = z.infer<typeof generateOptionsSchema>;
+export type GenerateOptions = v.InferOutput<typeof generateOptionsSchema>;
 
 export type McpGenerateResult = {
   success: boolean;
@@ -198,6 +211,12 @@ export type McpGenerateResult = {
    * run would perform, in the same shape as `rulesync generate --json`'s plan.
    */
   plan?: GeneratePlan;
+  /**
+   * Present only with `diff`: what a real run would change in each file. The
+   * content of a file outside the working directory (a global configuration) is
+   * never shown, since this caller may have no other way to read it.
+   */
+  diffs?: FileDiff[];
   /**
    * Present only when some write was refused: the files left as they are,
    * with a warning, although they are not what this run would make them (so a
@@ -257,7 +276,11 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
         throw new Error(inputRootInspection.message);
       }
 
-      const generateResult = await generate({ config, logger });
+      const generateResult = await generate({
+        config,
+        logger,
+        diff: options.diff ? {} : undefined,
+      });
 
       // A source that could not be read writes nothing, and every count in
       // the result reads zero for it — the same shape as a run that had
@@ -268,7 +291,13 @@ export async function executeGenerate(options: GenerateOptions = {}): Promise<Mc
         throw new Error([sourceLoadFailureMessage, ...logger.getErrors()].join("\n"));
       }
 
-      return buildSuccessResponse({ generateResult, config, logger });
+      const response = buildSuccessResponse({ generateResult, config, logger });
+      const strictFailureMessage = options.strict ? formatStrictFailure(generateResult) : undefined;
+      // The rest of the run did what the response says (and a `check` or
+      // `dryRun` answers with its `upToDate` and `plan`), so it is kept.
+      return strictFailureMessage === undefined
+        ? response
+        : { ...response, success: false, error: strictFailureMessage };
     },
   });
 }
@@ -464,6 +493,7 @@ function buildSuccessResponse(params: {
           plan: buildGeneratePlanFromResult(generateResult),
         }
       : {}),
+    ...(generateResult.diffs !== undefined && { diffs: generateResult.diffs }),
     ...(refused.length > 0 && { refused }),
     ...warningsField(logger),
   };

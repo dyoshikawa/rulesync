@@ -664,13 +664,93 @@ describe("CopilotcliPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"copilotcli.sandbox"'));
     });
 
-    it("rejects an unknown sandbox key", () => {
+    it.each([
+      ["a new top-level key", { computerUseBypass: true }, "copilotcli.sandbox.computerUseBypass"],
+      [
+        "a misspelled restriction",
+        { userPolicy: { filesystem: { deniedPath: ["~/.ssh"] } } },
+        "copilotcli.sandbox.userPolicy.filesystem.deniedPath",
+      ],
+      [
+        "a new section",
+        { userPolicy: { other: { on: 1 } } },
+        "copilotcli.sandbox.userPolicy.other",
+      ],
+    ])("names %s as something it cannot generate", (_label, sandbox, path) => {
+      const problem = CopilotcliPermissions.describeSourceError({
+        config: { permission: {}, copilotcli: { sandbox: { enabled: true, ...sandbox } } },
+      });
+
+      expect(problem).toContain(`does not know "${path}"`);
+      expect(problem).toContain("by hand");
+    });
+
+    it.each(["failIfUnavailable", "learningMode"])(
+      "names %s as administrator-only, without advice to set it by hand",
+      (key) => {
+        const problem = CopilotcliPermissions.describeSourceError({
+          config: { permission: {}, copilotcli: { sandbox: { [key]: true } } },
+        });
+
+        expect(problem).toContain(`"copilotcli.sandbox.${key}" is administrator-only`);
+        expect(problem).not.toContain("by hand");
+      },
+    );
+
+    it("finds nothing wrong with a sandbox of known keys, or with none", () => {
+      const sandbox = {
+        enabled: true,
+        credentials: { envVars: { NPM_TOKEN: { injectHosts: ["registry.npmjs.org"] } } },
+        userPolicy: { network: { proxy: { url: "http://proxy.example:8080" } } },
+      };
+      for (const copilotcli of [undefined, {}, { sandbox: {} }, { sandbox }]) {
+        const config = { permission: {}, copilotcli };
+        expect(CopilotcliPermissions.describeSourceError({ config })).toBeUndefined();
+      }
+    });
+
+    it("refuses to import over a sandbox key it does not know", async () => {
+      const file = await CopilotcliPermissions.fromFile({ outputRoot: testDir, global: true });
+
       expect(() =>
-        createRulesyncPermissionsFromJson({
-          permission: {},
-          copilotcli: { sandbox: { enable: true } },
-        }),
-      ).toThrow();
+        file.getOverrideValuesNotRead({ existingBlock: { sandbox: { deniedPath: [".env"] } } }),
+      ).toThrow('"copilotcli.sandbox.deniedPath"');
+      expect(
+        file.getOverrideValuesNotRead({ existingBlock: { sandbox: { enabled: true } } }),
+      ).toEqual({});
+    });
+
+    it("still rejects a known sandbox key of the wrong type and an unknown proxy key", () => {
+      for (const sandbox of [
+        { enabled: "true" },
+        { sandboxMcpServers: "no" },
+        { userPolicy: { network: { proxy: { url: "http://proxy.example", token: "x" } } } },
+      ]) {
+        expect(() =>
+          createRulesyncPermissionsFromJson({ permission: {}, copilotcli: { sandbox } }),
+        ).toThrow();
+      }
+    });
+
+    it.each([
+      ["sandboxMcpServers", false],
+      ["sandboxLspServers", false],
+      ["allowDevToolAccess", true],
+      ["addCurrentWorkingDirectory", true],
+    ])("writes sandbox.%s, warns only when it is %s, and imports it", async (key, widening) => {
+      for (const value of [true, false]) {
+        const logger = createMockLogger();
+        const permissions = await generate({ logger, copilotcli: { sandbox: { [key]: value } } });
+
+        expect(JSON.parse(permissions.getFileContent()).sandbox).toEqual({ [key]: value });
+        const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+        expect(warnings).toEqual(
+          value === widening ? [expect.stringContaining(`'sandbox.${key}' —`)] : [],
+        );
+        expect(JSON.parse(permissions.toRulesyncPermissions().getFileContent()).copilotcli).toEqual(
+          { sandbox: { [key]: value } },
+        );
+      }
     });
 
     it("writes disabledSkills at project scope and leaves a hand-written list alone when not authored", async () => {

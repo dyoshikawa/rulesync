@@ -7,6 +7,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import { VibeSubagent, VibeSubagentTomlSchema } from "./vibe-subagent.js";
 
@@ -26,13 +27,13 @@ describe("VibeSubagent", () => {
 
   it("should validate Vibe agent and subagent TOML", () => {
     expect(() =>
-      VibeSubagentTomlSchema.parse({
+      v.parse(VibeSubagentTomlSchema, {
         agent_type: "agent",
         display_name: "Red team",
         safety: "safe",
       }),
     ).not.toThrow();
-    expect(() => VibeSubagentTomlSchema.parse({ display_name: "Missing type" })).toThrow();
+    expect(() => v.parse(VibeSubagentTomlSchema, { display_name: "Missing type" })).toThrow();
   });
 
   it("should export rulesync subagents as Vibe subagents by default", () => {
@@ -129,6 +130,53 @@ describe("VibeSubagent", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("reserves the agent name"));
     },
   );
+
+  it("should give subagents with non-ASCII file names their own prompt files", () => {
+    const files = VibeSubagent.fromRulesyncSubagents({
+      outputRoot: testDir,
+      rulesyncSubagents: ["検証", "設計"].map(
+        (name) =>
+          new RulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+            relativeFilePath: `${name}.md`,
+            frontmatter: { targets: ["vibe"], name },
+            body: `Prompt of ${name}.`,
+          }),
+      ),
+    });
+
+    const promptIds = files
+      .filter((file) => !file.isPromptFile())
+      .map((file) => smolToml.parse(file.getFileContent()).system_prompt_id);
+    const prompts = files
+      .filter((file) => file.isPromptFile())
+      .map((file) => [file.getRelativeFilePath(), file.getFileContent()]);
+
+    expect(promptIds).toEqual(["検証", "設計"]);
+    expect(prompts).toEqual([
+      ["検証.md", "Prompt of 検証."],
+      ["設計.md", "Prompt of 設計."],
+    ]);
+  });
+
+  it("should write the prompt id and file name of a decomposed file name as NFC", () => {
+    const [agentFile, promptFile] = VibeSubagent.fromRulesyncSubagents({
+      outputRoot: testDir,
+      rulesyncSubagents: [
+        new RulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath: "cafe\u0301.md",
+          frontmatter: { targets: ["vibe"], name: "cafe" },
+          body: "Do things.",
+        }),
+      ],
+    });
+
+    expect(smolToml.parse(agentFile?.getFileContent() ?? "").system_prompt_id).toBe("caf\u00e9");
+    expect(promptFile?.getRelativeFilePath()).toBe("caf\u00e9.md");
+  });
 
   it("should emit no prompt file for a subagent with an empty body", () => {
     const rulesyncSubagent = new RulesyncSubagent({

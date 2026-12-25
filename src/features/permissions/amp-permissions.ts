@@ -1063,6 +1063,10 @@ function applyAmpSiblingSettings({
  * Fail-closed action priority used to order generated plugin rules
  * for the same tool. Because Amp is first-match-wins, a more restrictive action
  * must appear before a more permissive one: `reject` < `ask` < `allow`.
+ *
+ * The plugin relies on `reject` before `ask` too: a command it cannot read in
+ * full counts as a match for every reject and ask rule, so an `ask` that came
+ * first would turn the refusal of such a command into a prompt.
  */
 const ACTION_PRIORITY: Record<AmpManagedAction, number> = {
   reject: 0,
@@ -1074,7 +1078,7 @@ const ACTION_PRIORITY: Record<AmpManagedAction, number> = {
  * Fail-closed action priority for merging the full plugin rule list
  * (generated + authored). `reject` leads so no `allow` can shadow it under
  * first-match-wins; `delegate` ranks with `ask`, because the plugin enforces it
- * as `ask`.
+ * as `ask`. `reject` must stay before `ask` as well (see {@link ACTION_PRIORITY}).
  */
 const MERGE_ACTION_PRIORITY: Record<AmpAction, number> = {
   reject: 0,

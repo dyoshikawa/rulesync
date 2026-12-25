@@ -36,7 +36,7 @@ Integrate and report the execution results from each subagent. Additionaly, plea
 
 Check the PR against the "Dependency Policy" in `CONTRIBUTING.md`, read from `origin/main` rather than from the PR, when it does any of the following:
 
-- changes dependency fields, `scripts` or `pnpm` settings in `package.json`, or `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs` or `patches/`;
+- changes dependency fields, `scripts` or `pnpm` settings in `package.json`, or `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`, `patches/`, `mise.toml` or `.devcontainer/`;
 - imports a package not used before, or adds code that downloads and runs one (`npx`, `pnpm dlx`, `curl`);
 - adds or changes an action in `.github/`. Apply `github-actions-security.md` there too.
 
@@ -47,7 +47,7 @@ What to report:
 - Allowing a build script, or weakening `minimumReleaseAge` or the registry setting, is `high` unless a maintainer agreed to it.
 - A new `devDependency` that is new or little used is `mid`.
 - Code that replaces a library must keep generated output and safety checks the same. Ask for the comparison if the PR does not show one.
-- A routine version update of a package already in use, from the same source, needs no agreement. Report as `low` any package it adds to the production install (`pnpm ls --prod --depth Infinity`).
+- A routine version update of a package already in use, from the same source, needs no agreement. Report as `low` any package it adds to the production install. Find them by comparing the PR's `pnpm-lock.yaml` with the one on `origin/main`, without switching the branch: `pnpm ls` would list the local tree instead.
 
 ## Reporting Rules
 

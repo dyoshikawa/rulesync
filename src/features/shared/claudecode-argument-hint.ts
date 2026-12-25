@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import * as v from "../../utils/valibot.js";
 
 type ArgumentHintEntry = string | number | boolean | null;
 
@@ -37,7 +37,7 @@ export function joinArgumentHint(value: string | ArgumentHintEntry[]): string | 
  * The unquoted multi-placeholder form (`argument-hint: [filename] [format]`)
  * is not valid YAML at all, so it fails before this schema is reached.
  */
-export const ClaudecodeArgumentHintSchema = z.pipe(
-  z.union([z.string(), z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))]),
-  z.transform(joinArgumentHint),
+export const ClaudecodeArgumentHintSchema = v.pipe(
+  v.union([v.string(), v.array(v.union([v.string(), v.number(), v.boolean(), v.null()]))]),
+  v.transform(joinArgumentHint),
 );

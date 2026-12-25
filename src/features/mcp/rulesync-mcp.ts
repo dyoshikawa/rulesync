@@ -1,7 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   RULESYNC_MCP_DEPRECATED_DOTFILE_NAME,
   RULESYNC_MCP_FILE_NAME,
@@ -33,15 +31,17 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 
 // Schema for rulesync MCP server (extends base schema with optional targets)
 // Note: `targets` is DEPRECATED — author tool-scoped `{toolname}.mcpServers`
 // blocks instead. It defaults to ["*"] when omitted (applied during
 // filtering, not at parse time).
-const RulesyncMcpServerSchema = z.extend(McpServerSchema, {
-  targets: z.optional(RulesyncTargetsSchema),
-  description: z.optional(z.string()),
-  exposed: z.optional(z.boolean()),
+const RulesyncMcpServerSchema = v.looseObject({
+  ...McpServerSchema.entries,
+  targets: v.optional(RulesyncTargetsSchema),
+  description: v.optional(v.string()),
+  exposed: v.optional(v.boolean()),
   // Rulesync-source-only generation filter: a server with `enabled: false` is
   // kept in the source file but emitted to NO tool config at all. Distinct
   // from the canonical `disabled`, which is a pass-through field the tools
@@ -49,13 +49,13 @@ const RulesyncMcpServerSchema = z.extend(McpServerSchema, {
   // tools that spell it that way) — `enabled: false` wins and drops the
   // server entirely; `disabled` only matters for servers still emitted.
   // Omitted = enabled, so existing configs keep generating everything.
-  enabled: z.optional(z.boolean()),
+  enabled: v.optional(v.boolean()),
 });
 
-const RulesyncMcpConfigSchema = z.object({
-  mcpServers: z.record(z.string(), RulesyncMcpServerSchema),
+const RulesyncMcpConfigSchema = v.object({
+  mcpServers: v.record(v.string(), RulesyncMcpServerSchema),
 });
-type RulesyncMcpConfig = z.infer<typeof RulesyncMcpConfigSchema>;
+type RulesyncMcpConfig = v.InferOutput<typeof RulesyncMcpConfigSchema>;
 
 /**
  * Tool-scoped MCP block: servers that apply only to one tool. A named entry
@@ -64,9 +64,24 @@ type RulesyncMcpConfig = z.infer<typeof RulesyncMcpConfigSchema>;
  * `.rulesync/hooks.jsonc` and `{toolname}.permission` in
  * `.rulesync/permissions.jsonc`.
  */
-const toolScopedMcpSchema = z.looseObject({
-  mcpServers: z.optional(z.record(z.string(), z.nullable(RulesyncMcpServerSchema))),
+const toolScopedMcpSchema = v.looseObject({
+  mcpServers: v.optional(v.record(v.string(), v.nullable(RulesyncMcpServerSchema))),
 });
+
+/**
+ * Upper bound of Kimi Code's `[mcp] startup_wait_ms`, which Kimi validates as a
+ * 32-bit signed integer (0 to 2147483647).
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
+
+/**
+ * Upper bound of Kimi Code's `[mcp] max_stdio_message_bytes`: Node's
+ * `buffer.constants.MAX_STRING_LENGTH` on 64-bit platforms, which Kimi uses as
+ * the cap because one message is decoded into a single string.
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+export const KIMI_CODE_MAX_STDIO_MESSAGE_BYTES = 536870888;
 
 /**
  * Kimi Code's tool-scoped block also carries the `[mcp]` defaults from its
@@ -91,14 +106,24 @@ const toolScopedMcpSchema = z.looseObject({
  *
  * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
  */
-const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
-  startupTimeoutMs: z.optional(z.number()),
-  startupWaitMs: z.optional(z.int().check(z.nonnegative(), z.lte(2147483647))),
-  toolTimeoutMs: z.optional(z.number()),
-  maxStdioMessageBytes: z.optional(z.int().check(z.gte(1), z.lte(536870888))),
-  defaultDeferred: z.optional(z.boolean()),
-  reconnectInitialDelayMs: z.optional(z.int().check(z.nonnegative())),
-  reconnectMaxDelayMs: z.optional(z.int().check(z.nonnegative())),
+const kimiCodeScopedMcpSchema = v.looseObject({
+  ...toolScopedMcpSchema.entries,
+  startupTimeoutMs: v.optional(v.number()),
+  startupWaitMs: v.optional(
+    v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(KIMI_CODE_MAX_STARTUP_WAIT_MS)),
+  ),
+  toolTimeoutMs: v.optional(v.number()),
+  maxStdioMessageBytes: v.optional(
+    v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(KIMI_CODE_MAX_STDIO_MESSAGE_BYTES),
+    ),
+  ),
+  defaultDeferred: v.optional(v.boolean()),
+  reconnectInitialDelayMs: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+  reconnectMaxDelayMs: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
 
 /**
@@ -110,14 +135,15 @@ const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
  *
  * @see https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/
  */
-const qwencodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
-  allowed: z.optional(z.array(z.string())),
-  excluded: z.optional(z.array(z.string())),
+const qwencodeScopedMcpSchema = v.looseObject({
+  ...toolScopedMcpSchema.entries,
+  allowed: v.optional(v.array(v.string())),
+  excluded: v.optional(v.array(v.string())),
 });
 
-export const RulesyncMcpFileSchema = z.looseObject({
-  $schema: z.optional(z.string()),
-  ...RulesyncMcpConfigSchema.shape,
+export const RulesyncMcpFileSchema = v.looseObject({
+  $schema: v.optional(v.string()),
+  ...RulesyncMcpConfigSchema.entries,
   // One optional tool-scoped block per MCP-capable tool target. The
   // deprecated `claudecode-legacy` target reads the `claudecode` block, and
   // the Kiro IDE/CLI targets read the `kiro` block (all three write the same
@@ -126,63 +152,63 @@ export const RulesyncMcpFileSchema = z.looseObject({
   // `codebuddy`, `commandcode`, `qoder` and `qodercn` share the root
   // `.mcp.json`, so all of them apply all four blocks there. `qodercn` reads
   // the `qoder` block at both scopes.
-  amp: z.optional(toolScopedMcpSchema),
-  "antigravity-cli": z.optional(toolScopedMcpSchema),
-  "antigravity-ide": z.optional(toolScopedMcpSchema),
-  aiassistant: z.optional(toolScopedMcpSchema),
-  aiderdesk: z.optional(toolScopedMcpSchema),
-  augmentcode: z.optional(toolScopedMcpSchema),
-  bob: z.optional(toolScopedMcpSchema),
-  claudecode: z.optional(toolScopedMcpSchema),
-  cline: z.optional(toolScopedMcpSchema),
-  codebuddy: z.optional(toolScopedMcpSchema),
-  codewhale: z.optional(toolScopedMcpSchema),
-  codexcli: z.optional(toolScopedMcpSchema),
-  commandcode: z.optional(toolScopedMcpSchema),
-  continue: z.optional(toolScopedMcpSchema),
-  copilot: z.optional(toolScopedMcpSchema),
-  copilotcli: z.optional(toolScopedMcpSchema),
-  cortexcode: z.optional(toolScopedMcpSchema),
-  crush: z.optional(toolScopedMcpSchema),
-  cursor: z.optional(toolScopedMcpSchema),
-  deepagents: z.optional(toolScopedMcpSchema),
-  devin: z.optional(toolScopedMcpSchema),
-  dsh: z.optional(toolScopedMcpSchema),
-  factorydroid: z.optional(toolScopedMcpSchema),
-  freehand: z.optional(toolScopedMcpSchema),
-  fx: z.optional(toolScopedMcpSchema),
-  gajaecode: z.optional(toolScopedMcpSchema),
-  gitlabduo: z.optional(toolScopedMcpSchema),
-  goose: z.optional(toolScopedMcpSchema),
-  grokbuild: z.optional(toolScopedMcpSchema),
-  hermesagent: z.optional(toolScopedMcpSchema),
-  jcode: z.optional(toolScopedMcpSchema),
-  junie: z.optional(toolScopedMcpSchema),
-  kilo: z.optional(toolScopedMcpSchema),
-  "kimi-code": z.optional(kimiCodeScopedMcpSchema),
-  kiro: z.optional(toolScopedMcpSchema),
-  maki: z.optional(toolScopedMcpSchema),
-  mimocode: z.optional(toolScopedMcpSchema),
-  omp: z.optional(toolScopedMcpSchema),
-  openclaw: z.optional(toolScopedMcpSchema),
-  opencode: z.optional(toolScopedMcpSchema),
-  opencodev1: z.optional(toolScopedMcpSchema),
-  pi: z.optional(toolScopedMcpSchema),
-  qoder: z.optional(toolScopedMcpSchema),
-  qwencode: z.optional(qwencodeScopedMcpSchema),
-  reasonix: z.optional(toolScopedMcpSchema),
-  roo: z.optional(toolScopedMcpSchema),
-  rovodev: z.optional(toolScopedMcpSchema),
-  tabnine: z.optional(toolScopedMcpSchema),
-  takt: z.optional(toolScopedMcpSchema),
-  theia: z.optional(toolScopedMcpSchema),
-  trae: z.optional(toolScopedMcpSchema),
-  vibe: z.optional(toolScopedMcpSchema),
-  warp: z.optional(toolScopedMcpSchema),
-  warpcli: z.optional(toolScopedMcpSchema),
-  warpfactory: z.optional(toolScopedMcpSchema),
-  xum: z.optional(toolScopedMcpSchema),
-  zed: z.optional(toolScopedMcpSchema),
+  amp: v.optional(toolScopedMcpSchema),
+  "antigravity-cli": v.optional(toolScopedMcpSchema),
+  "antigravity-ide": v.optional(toolScopedMcpSchema),
+  aiassistant: v.optional(toolScopedMcpSchema),
+  aiderdesk: v.optional(toolScopedMcpSchema),
+  augmentcode: v.optional(toolScopedMcpSchema),
+  bob: v.optional(toolScopedMcpSchema),
+  claudecode: v.optional(toolScopedMcpSchema),
+  cline: v.optional(toolScopedMcpSchema),
+  codebuddy: v.optional(toolScopedMcpSchema),
+  codewhale: v.optional(toolScopedMcpSchema),
+  codexcli: v.optional(toolScopedMcpSchema),
+  commandcode: v.optional(toolScopedMcpSchema),
+  continue: v.optional(toolScopedMcpSchema),
+  copilot: v.optional(toolScopedMcpSchema),
+  copilotcli: v.optional(toolScopedMcpSchema),
+  cortexcode: v.optional(toolScopedMcpSchema),
+  crush: v.optional(toolScopedMcpSchema),
+  cursor: v.optional(toolScopedMcpSchema),
+  deepagents: v.optional(toolScopedMcpSchema),
+  devin: v.optional(toolScopedMcpSchema),
+  dsh: v.optional(toolScopedMcpSchema),
+  factorydroid: v.optional(toolScopedMcpSchema),
+  freehand: v.optional(toolScopedMcpSchema),
+  fx: v.optional(toolScopedMcpSchema),
+  gajaecode: v.optional(toolScopedMcpSchema),
+  gitlabduo: v.optional(toolScopedMcpSchema),
+  goose: v.optional(toolScopedMcpSchema),
+  grokbuild: v.optional(toolScopedMcpSchema),
+  hermesagent: v.optional(toolScopedMcpSchema),
+  jcode: v.optional(toolScopedMcpSchema),
+  junie: v.optional(toolScopedMcpSchema),
+  kilo: v.optional(toolScopedMcpSchema),
+  "kimi-code": v.optional(kimiCodeScopedMcpSchema),
+  kiro: v.optional(toolScopedMcpSchema),
+  maki: v.optional(toolScopedMcpSchema),
+  mimocode: v.optional(toolScopedMcpSchema),
+  omp: v.optional(toolScopedMcpSchema),
+  openclaw: v.optional(toolScopedMcpSchema),
+  opencode: v.optional(toolScopedMcpSchema),
+  opencodev1: v.optional(toolScopedMcpSchema),
+  pi: v.optional(toolScopedMcpSchema),
+  qoder: v.optional(toolScopedMcpSchema),
+  qwencode: v.optional(qwencodeScopedMcpSchema),
+  reasonix: v.optional(toolScopedMcpSchema),
+  roo: v.optional(toolScopedMcpSchema),
+  rovodev: v.optional(toolScopedMcpSchema),
+  tabnine: v.optional(toolScopedMcpSchema),
+  takt: v.optional(toolScopedMcpSchema),
+  theia: v.optional(toolScopedMcpSchema),
+  trae: v.optional(toolScopedMcpSchema),
+  vibe: v.optional(toolScopedMcpSchema),
+  warp: v.optional(toolScopedMcpSchema),
+  warpcli: v.optional(toolScopedMcpSchema),
+  warpfactory: v.optional(toolScopedMcpSchema),
+  xum: v.optional(toolScopedMcpSchema),
+  zed: v.optional(toolScopedMcpSchema),
 });
 
 export type RulesyncMcpParams = RulesyncFileParams;
@@ -204,7 +230,7 @@ type RulesyncMcpSettablePaths = RulesyncSourceSettablePaths;
  * atomically.
  */
 const TOOL_SCOPED_MCP_KEYS = new Set<string>(
-  Object.keys(RulesyncMcpFileSchema.def.shape).filter(
+  Object.keys(RulesyncMcpFileSchema.entries).filter(
     (key) => key !== "$schema" && key !== "mcpServers",
   ),
 );
@@ -415,7 +441,7 @@ export class RulesyncMcp extends RulesyncFile {
         }),
       };
     }
-    const result = RulesyncMcpFileSchema.safeParse(this.json);
+    const result = v.safeParse(RulesyncMcpFileSchema, this.json);
     if (!result.success) {
       return { success: false, error: result.error };
     }
@@ -546,7 +572,7 @@ export class RulesyncMcp extends RulesyncFile {
           });
         }
 
-        const result = RulesyncMcpFileSchema.safeParse(parsed);
+        const result = v.safeParse(RulesyncMcpFileSchema, parsed);
 
         if (!result.success) {
           throw new Error(`Invalid MCP source file '${filePath}': ${formatError(result.error)}`, {
@@ -748,6 +774,7 @@ export class RulesyncMcp extends RulesyncFile {
               "dshOauth",
               "copilotcliOauthPublicClient",
               "copilotcliOauthGrantType",
+              "copilotcliOauthRedirectPath",
               "oauthPublicClient",
               "oauthGrantType",
               "copilotcliOidc",
@@ -975,18 +1002,26 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
 
 /** Targets that share the project-root `.mcp.json` with Claude Code. */
-function isProjectSharedRootMcpTarget(toolTarget: ToolTarget): boolean {
-  return (
-    toolTarget === "claudecode" ||
-    toolTarget === "claudecode-legacy" ||
-    toolTarget === "codebuddy" ||
-    toolTarget === "commandcode" ||
-    toolTarget === "qoder" ||
-    toolTarget === "qodercn" ||
-    toolTarget === "bb" ||
-    toolTarget === "copilot"
-  );
-}
+const PROJECT_SHARED_ROOT_MCP_TARGETS = [
+  "claudecode",
+  "claudecode-legacy",
+  "codebuddy",
+  "commandcode",
+  "qoder",
+  "qodercn",
+  "bb",
+  "copilot",
+] as const;
+
+const PROJECT_SHARED_ROOT_MCP_TARGET_SET: ReadonlySet<string> = new Set(
+  PROJECT_SHARED_ROOT_MCP_TARGETS,
+);
+
+const PROJECT_SHARED_ROOT_MCP_BLOCK_KEYS: readonly string[] = [
+  ...new Set(
+    PROJECT_SHARED_ROOT_MCP_TARGETS.map((target) => MCP_BLOCK_KEY_ALIASES[target] ?? target),
+  ),
+];
 
 type McpTargetResolution = {
   /** Tool-scoped block keys applied in order (a later block wins per server). */
@@ -1037,21 +1072,10 @@ function resolveMcpTarget({
   toolTarget: ToolTarget;
   global: boolean;
 }): McpTargetResolution {
-  const isClaudecode = toolTarget === "claudecode" || toolTarget === "claudecode-legacy";
-  const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
-  if (!global && isProjectSharedRootMcpTarget(toolTarget)) {
+  if (!global && PROJECT_SHARED_ROOT_MCP_TARGET_SET.has(toolTarget)) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
-      acceptedTargetNames: new Set([
-        "claudecode",
-        "claudecode-legacy",
-        "codebuddy",
-        "commandcode",
-        "qoder",
-        "qodercn",
-        "bb",
-        "copilot",
-      ]),
+      blockKeys: PROJECT_SHARED_ROOT_MCP_BLOCK_KEYS,
+      acceptedTargetNames: PROJECT_SHARED_ROOT_MCP_TARGET_SET,
     };
   }
   if (global && (toolTarget === "copilot" || toolTarget === "copilotcli")) {
@@ -1060,10 +1084,7 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["copilot", "copilotcli"]),
     };
   }
-  if (isQoder) {
-    return { blockKeys: ["qoder"], acceptedTargetNames: new Set([toolTarget]) };
-  }
-  if (isClaudecode) {
+  if (toolTarget === "claudecode" || toolTarget === "claudecode-legacy") {
     return {
       blockKeys: ["claudecode"],
       acceptedTargetNames: new Set(["claudecode", "claudecode-legacy"]),
@@ -1081,8 +1102,9 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  if (toolTarget === "rovo") {
-    return { blockKeys: ["rovodev"], acceptedTargetNames: new Set(["rovo"]) };
+  const aliasedBlockKey = MCP_BLOCK_KEY_ALIASES[toolTarget];
+  if (aliasedBlockKey !== undefined) {
+    return { blockKeys: [aliasedBlockKey], acceptedTargetNames: new Set([toolTarget]) };
   }
   return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
 }

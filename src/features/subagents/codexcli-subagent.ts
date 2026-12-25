@@ -1,13 +1,13 @@
 import { join } from "node:path";
 
 import * as smolToml from "smol-toml";
-import { z } from "zod/mini";
 
 import { CODEXCLI_AGENTS_DIR_PATH } from "../../constants/codexcli-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -17,16 +17,16 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-export const CodexCliSubagentTomlSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  developer_instructions: z.optional(z.string()),
-  model: z.optional(z.string()),
-  model_reasoning_effort: z.optional(z.string()),
-  sandbox_mode: z.optional(z.string()),
+export const CodexCliSubagentTomlSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  developer_instructions: v.optional(v.string()),
+  model: v.optional(v.string()),
+  model_reasoning_effort: v.optional(v.string()),
+  sandbox_mode: v.optional(v.string()),
 });
 
-type CodexCliSubagentToml = z.infer<typeof CodexCliSubagentTomlSchema>;
+type CodexCliSubagentToml = v.InferOutput<typeof CodexCliSubagentTomlSchema>;
 
 function stringifyCodexCliSubagentToml(tomlObj: CodexCliSubagentToml): string {
   const { developer_instructions, ...restFields } = tomlObj;
@@ -56,7 +56,7 @@ export class CodexCliSubagent extends ToolSubagent {
     if (rest.validate !== false) {
       try {
         const parsed = smolToml.parse(body);
-        CodexCliSubagentTomlSchema.parse(parsed);
+        v.parse(CodexCliSubagentTomlSchema, parsed);
       } catch (error) {
         throw new Error(
           `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
@@ -85,7 +85,7 @@ export class CodexCliSubagent extends ToolSubagent {
   toRulesyncSubagent(): RulesyncSubagent {
     let parsed: CodexCliSubagentToml;
     try {
-      parsed = CodexCliSubagentTomlSchema.parse(smolToml.parse(this.body));
+      parsed = v.parse(CodexCliSubagentTomlSchema, smolToml.parse(this.body));
     } catch (error) {
       throw new Error(
         `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -173,7 +173,7 @@ export class CodexCliSubagent extends ToolSubagent {
   validate(): ValidationResult {
     try {
       const parsed = smolToml.parse(this.body);
-      CodexCliSubagentTomlSchema.parse(parsed);
+      v.parse(CodexCliSubagentTomlSchema, parsed);
       return { success: true, error: null };
     } catch (error) {
       return {

@@ -875,7 +875,6 @@ describe("Junie models mapping", () => {
       `https://${["user", "LITERAL"].join(":")}@h.example.com/v1/chat/completions?api-version=1`,
       `${endpoint}?api-version=LITERAL VALUE`,
       `${endpoint}?api-version=1&`,
-      `${endpoint}?`,
       `${endpoint}?=LITERAL`,
       // Harmless, but not known to be: refused like every query string was.
       `${endpoint}?design=x`,
@@ -901,6 +900,8 @@ describe("Junie models mapping", () => {
       preview: `${endpoint}?api-version=2025-01-01-preview&api-key=\${AZ}`,
       capitalized: `${endpoint}?api-version=2023-07-01-Preview`,
       v1: `${endpoint}?api-version=v1`,
+      upper: `${endpoint}?API-VERSION=2024-10-21`,
+      bare: `${endpoint}?`,
       env: `${endpoint}?api-key=\${AZ}`,
     };
     for (const [name, baseUrl] of Object.entries(imported)) {
@@ -915,9 +916,11 @@ describe("Junie models mapping", () => {
     const json = junie.toRulesyncModels().getJson();
 
     expect(Object.keys(json.providers ?? {}).toSorted()).toEqual([
+      "ok-bare",
       "ok-capitalized",
       "ok-env",
       "ok-preview",
+      "ok-upper",
       "ok-v1",
       "ok-version",
     ]);
@@ -955,6 +958,8 @@ describe("Junie models mapping", () => {
       "ok-preview.json": imported.preview,
       "ok-capitalized.json": imported.capitalized,
       "ok-v1.json": imported.v1,
+      "ok-upper.json": imported.upper,
+      "ok-bare.json": imported.bare,
       "ok-env.json": imported.env,
     });
   });

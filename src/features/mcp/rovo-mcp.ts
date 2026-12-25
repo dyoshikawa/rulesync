@@ -18,6 +18,7 @@ export class RovoMcp extends RovodevMcp {
     dir: ROVO_DIR,
     configSharedFileKey: ROVO_CONFIG_SHARED_FILE_KEY,
     productName: ROVO_PRODUCT_NAME,
+    configErrorName: ROVO_PRODUCT_NAME,
     alternateMcpFileName: undefined,
     globalMcpFileIsDefault: true,
     disablesServersByName: false,

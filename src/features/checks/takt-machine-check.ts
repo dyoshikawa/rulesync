@@ -1,7 +1,6 @@
 import { join, posix } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import {
   TAKT_CHECKS_SUBDIR,
@@ -10,6 +9,7 @@ import {
   TAKT_MACHINE_CHECK_NAMESPACE,
 } from "../../constants/takt-paths.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import type { RulesyncCheck } from "./rulesync-check.js";
 import { SingleFileToolCheck } from "./single-file-tool-check.js";
@@ -121,73 +121,77 @@ export function isRepositoryRelativeGlob(pattern: string): boolean {
   );
 }
 
-const TaktMachineCheckGlobSchema = z
-  .string()
-  .check(
-    z.trim(),
-    z.minLength(1),
-    z.refine(
-      isRepositoryRelativeGlob,
-      'applicability globs must be repository-relative and cannot contain ".."',
-    ),
-  );
+const TaktMachineCheckGlobSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.minLength(1),
+  v.check(
+    isRepositoryRelativeGlob,
+    'applicability globs must be repository-relative and cannot contain ".."',
+  ),
+);
 
 /**
  * A machine check's `applicability` (Takt 0.80.0+). Every group is optional and
  * the groups are ANDed; an empty object makes the check unconditional. Mirrors
  * the strict `ApplicabilitySchema` of Takt's `definition-schema.ts` — the plain
- * `z.object` strips any other key, since Takt would refuse the file over it.
+ * `v.object` strips any other key, since Takt would refuse the file over it.
  *
  * @see https://github.com/nrslib/takt/blob/main/src/core/workflow/machine-checks/definition-schema.ts
  */
-export const TaktMachineCheckApplicabilitySchema = z.object({
-  changed_files: z.optional(
-    z.object({ any: z.array(TaktMachineCheckGlobSchema).check(z.minLength(1)) }),
+export const TaktMachineCheckApplicabilitySchema = v.object({
+  changed_files: v.optional(
+    v.object({ any: v.pipe(v.array(TaktMachineCheckGlobSchema), v.minLength(1)) }),
   ),
-  project_files: z.optional(
-    z.object({ any: z.array(TaktMachineCheckGlobSchema).check(z.minLength(1)) }),
+  project_files: v.optional(
+    v.object({ any: v.pipe(v.array(TaktMachineCheckGlobSchema), v.minLength(1)) }),
   ),
-  tools: z.optional(
-    z.object({
-      all: z
-        .array(
-          z
-            .string()
-            .check(
-              z.refine(
-                (tool) => /^[A-Za-z0-9._-]+$/.test(tool),
-                "tools must be bare executable names",
-              ),
+  tools: v.optional(
+    v.object({
+      all: v.pipe(
+        v.array(
+          v.pipe(
+            v.string(),
+            v.check(
+              (tool) => /^[A-Za-z0-9._-]+$/.test(tool),
+              "tools must be bare executable names",
             ),
-        )
-        .check(z.minLength(1)),
+          ),
+        ),
+        v.minLength(1),
+      ),
     }),
   ),
 });
 
-export type TaktMachineCheckApplicability = z.infer<typeof TaktMachineCheckApplicabilitySchema>;
+export type TaktMachineCheckApplicability = v.InferOutput<
+  typeof TaktMachineCheckApplicabilitySchema
+>;
 
 /**
  * The fields a rulesync-owned definition carries, read back on import. Only the
  * `command` executor is modelled: rulesync writes no other kind.
  */
-const TaktMachineCheckDefinitionSchema = z.object({
-  name: z.string(),
-  executor: z.object({
-    type: z.literal("command"),
-    command: z.string().check(z.trim(), z.minLength(1)),
-    cwd: z.optional(z.string().check(z.trim(), z.minLength(1))),
-    timeout_ms: z.optional(z.number().check(z.int(), z.positive(), z.maximum(TAKT_MAX_TIMEOUT_MS))),
+const TaktMachineCheckDefinitionSchema = v.object({
+  name: v.string(),
+  executor: v.object({
+    type: v.literal("command"),
+    command: v.pipe(v.string(), v.trim(), v.minLength(1)),
+    cwd: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
+    timeout_ms: v.optional(
+      v.pipe(v.number(), v.safeInteger(), v.gtValue(0), v.maxValue(TAKT_MAX_TIMEOUT_MS)),
+    ),
+    quint_replay: v.optional(v.boolean()),
   }),
   applicability: TaktMachineCheckApplicabilitySchema,
-  defaults: z.object({
-    enforcement: z.optional(z.enum(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
-    max_attempts: z.optional(z.number().check(z.int(), z.positive())),
-    on_exhausted: z.optional(z.enum(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
+  defaults: v.object({
+    enforcement: v.optional(v.picklist(TAKT_MACHINE_CHECK_ENFORCEMENTS)),
+    max_attempts: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+    on_exhausted: v.optional(v.picklist(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
   }),
 });
 
-export type TaktMachineCheckDefinitionData = z.infer<typeof TaktMachineCheckDefinitionSchema>;
+export type TaktMachineCheckDefinitionData = v.InferOutput<typeof TaktMachineCheckDefinitionSchema>;
 
 /** The namespace rulesync owns in the given scope. */
 export function machineCheckNamespace(global: boolean): string {
@@ -283,7 +287,7 @@ export function parseMachineCheckDefinition(
   if (!isPlainObject(parsed)) {
     return undefined;
   }
-  const result = TaktMachineCheckDefinitionSchema.safeParse(parsed);
+  const result = v.safeParse(TaktMachineCheckDefinitionSchema, parsed);
   return result.success ? result.data : undefined;
 }
 

@@ -12,4 +12,11 @@ import { OpencodePermissions } from "./opencode-permissions.js";
  */
 export class Opencodev1Permissions extends OpencodePermissions {
   protected static override readonly layout = OPENCODEV1_LAYOUT;
+  protected static override readonly underscoredBuiltinKeys: readonly string[] = [
+    "external_directory",
+    "doom_loop",
+    "plan_enter",
+    "plan_exit",
+    "workflow_tool_approval",
+  ];
 }

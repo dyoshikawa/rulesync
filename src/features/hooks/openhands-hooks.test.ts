@@ -100,6 +100,9 @@ describe("OpenhandsHooks", () => {
     it.each([
       ["Bash", "terminal"],
       ["Write|Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
+      ["\tWrite|Edit\t", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
+      ["Write, Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
+      ["Write | Edit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
       ["MultiEdit", "file_editor|apply_patch|write_file|edit|planning_file_editor"],
       ["Read|Bash", "file_editor|read_file|planning_file_editor|terminal"],
       ["Glob|Grep|TodoWrite|Task|LS", "glob|grep|task_tracker|task|list_directory"],
@@ -108,6 +111,7 @@ describe("OpenhandsHooks", () => {
       ["github_.*", "github_.*"],
       ["glob|edit", "glob|edit"],
       ["*", "*"],
+      ["Bash Read", "*"],
       ["terminal", "terminal"],
     ])("should translate the preToolUse matcher %s to %s", async (matcher, expected) => {
       const hooks = await OpenhandsHooks.fromRulesyncHooks({

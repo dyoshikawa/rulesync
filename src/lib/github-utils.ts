@@ -1,6 +1,6 @@
 import type { GitHubFileEntry } from "../types/fetch.js";
 import { Semaphore } from "../utils/concurrency.js";
-import { stripControlCharacters } from "../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
 import { type GitHubClient, GitHubClientError } from "./github-client.js";
@@ -25,6 +25,34 @@ export function isGitHubNotFoundError(error: unknown): boolean {
   return (
     typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404
   );
+}
+
+/** The bytes of a UTF-8 byte order mark, which decoding a file as text removes. */
+const BYTE_ORDER_MARK_LENGTH = 3;
+
+/**
+ * The text of a file whose size is known from a directory listing. A response
+ * with less in it than that is refused: an empty body, or one cut short inside
+ * its compression, would otherwise be written as if it were the file. Text can
+ * be longer than the listed size, since a byte that is not UTF-8 is replaced by
+ * a longer character.
+ */
+export async function getListedFileContent(params: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  file: Pick<GitHubFileEntry, "path" | "size">;
+  ref?: string;
+}): Promise<string> {
+  const { client, owner, repo, file, ref } = params;
+  const content = await client.getFileContent(owner, repo, file.path, ref);
+  const byteLength = Buffer.byteLength(content, "utf8");
+  if ((byteLength === 0 && file.size > 0) || byteLength < file.size - BYTE_ORDER_MARK_LENGTH) {
+    throw new GitHubClientError(
+      `Incomplete download of ${quoteForLog(file.path)}: expected ${file.size} bytes, received ${byteLength}`,
+    );
+  }
+  return content;
 }
 
 /**

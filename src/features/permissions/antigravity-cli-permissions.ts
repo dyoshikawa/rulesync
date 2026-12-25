@@ -69,7 +69,7 @@ function toStoredAgentMode(value: unknown): unknown {
 /**
  * Narrow an imported `settings.json` value to one of the documented values of
  * an enum-typed override key. The override schema declares `toolPermission`,
- * `artifactReviewPolicy` and `agentMode` as `z.enum`, so carrying an
+ * `artifactReviewPolicy` and `agentMode` as `v.picklist`, so carrying an
  * unrecognized value through — a hand-written typo, or a preset a newer
  * Antigravity release added — would fail validation of the whole imported
  * `.rulesync/permissions.jsonc` instead of dropping just that key. A dropped

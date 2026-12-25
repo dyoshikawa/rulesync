@@ -26,6 +26,19 @@ export function createLogger({
     : new ConsoleLogger();
 }
 
+/**
+ * Wait until what was written has left the process: `process.exit` drops
+ * whatever a pipe has not taken yet, past the first 64 KB.
+ */
+async function flushOutput(): Promise<void> {
+  const streams = [process.stdout, process.stderr];
+  // A reader that went away (`| head`) takes nothing more; its write fails.
+  for (const stream of streams) stream.on("error", () => {});
+  for (const stream of streams) {
+    await new Promise<void>((resolve) => stream.write("", () => resolve()));
+  }
+}
+
 export function wrapCommand({
   name,
   errorCode,
@@ -91,6 +104,7 @@ export function wrapCommand({
       const errorArg =
         formatParseErrorSafely(error) ?? (error instanceof Error ? error : formatError(error));
       logger.error(errorArg, code);
+      await flushOutput();
       process.exit(error instanceof CLIError ? error.exitCode : 1);
     }
   };

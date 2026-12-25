@@ -1,7 +1,5 @@
 import { basename, dirname, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   DEEPAGENTS_AGENTS_DIR_PATH,
   DEEPAGENTS_GLOBAL_AGENTS_DIR_PATH,
@@ -19,6 +17,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -29,13 +28,15 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-const DeepagentsSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
+const DeepagentsSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
 });
 
-export type DeepagentsSubagentFrontmatter = z.infer<typeof DeepagentsSubagentFrontmatterSchema>;
+export type DeepagentsSubagentFrontmatter = v.InferOutput<
+  typeof DeepagentsSubagentFrontmatterSchema
+>;
 
 export type DeepagentsSubagentParams = {
   frontmatter: DeepagentsSubagentFrontmatter;
@@ -60,7 +61,7 @@ export class DeepagentsSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: DeepagentsSubagentParams) {
     if (rest.validate !== false) {
-      const result = DeepagentsSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(DeepagentsSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -222,7 +223,7 @@ export class DeepagentsSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = DeepagentsSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(DeepagentsSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

@@ -1,11 +1,10 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   OPENCLAW_GLOBAL_SKILLS_DIR_PATH,
   OPENCLAW_PROJECT_SKILLS_DIR_PATH,
 } from "../../constants/openclaw-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -28,19 +27,19 @@ import {
 // `primaryEnv`, `install`, `skillKey`, ...). The schema stays loose so a
 // hand-written SKILL.md carrying other keys still parses and round-trips.
 // @see https://docs.openclaw.ai/tools/skills
-const OpenclawSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  homepage: z.optional(z.string()),
-  "user-invocable": z.optional(z.boolean()),
-  "disable-model-invocation": z.optional(z.boolean()),
-  "command-dispatch": z.optional(z.string()),
-  "command-tool": z.optional(z.string()),
-  "command-arg-mode": z.optional(z.string()),
-  metadata: z.optional(z.looseObject({})),
+const OpenclawSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  homepage: v.optional(v.string()),
+  "user-invocable": v.optional(v.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "command-dispatch": v.optional(v.string()),
+  "command-tool": v.optional(v.string()),
+  "command-arg-mode": v.optional(v.string()),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type OpenclawSkillFrontmatter = z.infer<typeof OpenclawSkillFrontmatterSchema>;
+export type OpenclawSkillFrontmatter = v.InferOutput<typeof OpenclawSkillFrontmatterSchema>;
 
 export type OpenclawSkillParams = {
   outputRoot?: string;
@@ -113,7 +112,7 @@ export class OpenclawSkill extends ToolSkill {
   }
 
   getFrontmatter(): OpenclawSkillFrontmatter {
-    return OpenclawSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(OpenclawSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

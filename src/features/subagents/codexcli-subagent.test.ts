@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { CodexCliSubagent, CodexCliSubagentTomlSchema } from "./codexcli-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import type { ToolSubagent } from "./tool-subagent.js";
@@ -36,27 +37,27 @@ describe("CodexCliSubagent", () => {
         sandbox_mode: "full",
       };
 
-      const result = CodexCliSubagentTomlSchema.parse(validData);
+      const result = v.parse(CodexCliSubagentTomlSchema, validData);
       expect(result).toEqual(validData);
     });
 
     it("should validate with only required fields", () => {
       const minimalData = { name: "test" };
-      const result = CodexCliSubagentTomlSchema.parse(minimalData);
+      const result = v.parse(CodexCliSubagentTomlSchema, minimalData);
       expect(result.name).toBe("test");
     });
 
     it("should throw for missing name", () => {
-      expect(() => CodexCliSubagentTomlSchema.parse({ description: "test" })).toThrow();
+      expect(() => v.parse(CodexCliSubagentTomlSchema, { description: "test" })).toThrow();
     });
 
     it("should throw for invalid name type", () => {
-      expect(() => CodexCliSubagentTomlSchema.parse({ name: 123 })).toThrow();
+      expect(() => v.parse(CodexCliSubagentTomlSchema, { name: 123 })).toThrow();
     });
 
     it("should allow additional properties (looseObject)", () => {
       const data = { name: "test", custom_field: "value" };
-      const result = CodexCliSubagentTomlSchema.parse(data);
+      const result = v.parse(CodexCliSubagentTomlSchema, data);
       expect(result).toHaveProperty("custom_field", "value");
     });
   });

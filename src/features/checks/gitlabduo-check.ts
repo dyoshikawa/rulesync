@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import {
   GITLABDUO_DIR,
@@ -11,6 +10,7 @@ import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-path
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContentOrNull } from "../../utils/file.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { checkStem, parseCheckOverride, slugifyCheckName, uniqueCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
@@ -25,9 +25,9 @@ import {
  * display `name` (GitLab quotes it in review comments) and its optional
  * `fileFilters` globs, neither of which the canonical check model carries.
  */
-const GitlabduoCheckOverrideSchema = z.looseObject({
-  name: z.optional(z.string().check(z.minLength(1))),
-  fileFilters: z.optional(z.array(z.string().check(z.minLength(1)))),
+const GitlabduoCheckOverrideSchema = v.looseObject({
+  name: v.optional(v.pipe(v.string(), v.minLength(1))),
+  fileFilters: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
 });
 
 type GitlabduoInstruction = { name: string; fileFilters?: string[]; instructions: string };

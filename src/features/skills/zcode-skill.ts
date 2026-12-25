@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ZCODE_SKILLS_DIR_PATH } from "../../constants/zcode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveLicense, resolveMetadata } from "./skills-utils.js";
 import {
@@ -25,24 +24,24 @@ import {
 // so the canonical `compatibility` is deliberately not emitted here.
 //
 // The three optional keys are typed to their documented shapes rather than left
-// as `z.unknown()`: they are the same shapes the canonical RulesyncSkill
+// as `v.unknown()`: they are the same shapes the canonical RulesyncSkill
 // frontmatter enforces, so a value this schema would reject could not have come
 // from — nor round-trip back into — a rulesync skill anyway. ZCode is not known
 // to validate them itself, so the strictness is rulesync's choice, not ZCode's.
 // @see https://zcode.z.ai/en/docs/plugin ("Skill SKILL.md Field Reference")
-const ZcodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  when_to_use: z.optional(z.string()),
-  license: z.optional(z.string()),
-  metadata: z.optional(z.looseObject({})),
+const ZcodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  when_to_use: v.optional(v.string()),
+  license: v.optional(v.string()),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type ZcodeSkillFrontmatter = z.infer<typeof ZcodeSkillFrontmatterSchema>;
+export type ZcodeSkillFrontmatter = v.InferOutput<typeof ZcodeSkillFrontmatterSchema>;
 
 /**
  * Shape of the `zcode` section stored inside a RulesyncSkill frontmatter.
- * The RulesyncSkill frontmatter schema is a `z.looseObject`, so this section is
+ * The RulesyncSkill frontmatter schema is a `v.looseObject`, so this section is
  * accepted at runtime even though it is not part of `RulesyncSkillFrontmatterInput`.
  */
 type ZcodeRulesyncSection = {
@@ -121,7 +120,7 @@ export class ZcodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): ZcodeSkillFrontmatter {
-    return ZcodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(ZcodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

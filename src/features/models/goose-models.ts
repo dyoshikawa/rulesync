@@ -14,8 +14,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   GOOSE_CONFIG_FILE_NAME,
   GOOSE_CUSTOM_PROVIDERS_DIR_PATH,
@@ -29,6 +27,7 @@ import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
@@ -54,31 +53,31 @@ import {
   type ToolModelsSettablePaths,
 } from "./tool-models.js";
 
-const GooseModelSchema = z.looseObject({
-  name: z.string(),
-  context_limit: z.optional(z.nullable(z.number())),
-  input_token_cost: z.optional(z.nullable(z.number())),
-  output_token_cost: z.optional(z.nullable(z.number())),
-  cache_read_token_cost: z.optional(z.nullable(z.number())),
-  cache_write_token_cost: z.optional(z.nullable(z.number())),
-  reasoning: z.optional(z.boolean()),
-  supports_vision: z.optional(z.nullable(z.boolean())),
+const GooseModelSchema = v.looseObject({
+  name: v.string(),
+  context_limit: v.optional(v.nullable(v.number())),
+  input_token_cost: v.optional(v.nullable(v.number())),
+  output_token_cost: v.optional(v.nullable(v.number())),
+  cache_read_token_cost: v.optional(v.nullable(v.number())),
+  cache_write_token_cost: v.optional(v.nullable(v.number())),
+  reasoning: v.optional(v.boolean()),
+  supports_vision: v.optional(v.nullable(v.boolean())),
 });
 
-const GooseProviderSchema = z.looseObject({
-  name: z.optional(z.string()),
-  engine: z.optional(z.string()),
-  display_name: z.optional(z.string()),
-  api_key_env: z.optional(z.string()),
-  base_url: z.optional(z.string()),
-  models: z.optional(z.array(GooseModelSchema)),
-  requires_auth: z.optional(z.boolean()),
+const GooseProviderSchema = v.looseObject({
+  name: v.optional(v.string()),
+  engine: v.optional(v.string()),
+  display_name: v.optional(v.string()),
+  api_key_env: v.optional(v.string()),
+  base_url: v.optional(v.string()),
+  models: v.optional(v.array(GooseModelSchema)),
+  requires_auth: v.optional(v.boolean()),
   // Goose writes `null` for a provider it creates without one.
-  dynamic_models: z.optional(z.nullable(z.boolean())),
+  dynamic_models: v.optional(v.nullable(v.boolean())),
 });
 
-type GooseModel = z.infer<typeof GooseModelSchema>;
-type GooseProvider = z.infer<typeof GooseProviderSchema>;
+type GooseModel = v.InferOutput<typeof GooseModelSchema>;
+type GooseProvider = v.InferOutput<typeof GooseProviderSchema>;
 
 /**
  * The Goose `engine` for each models.dev `npm` package whose protocol a Goose
@@ -607,7 +606,7 @@ function readGooseDefault(config: Record<string, unknown>): ModelsDefault | unde
         : undefined;
   if (model === undefined) return undefined;
   const candidate = { provider, model };
-  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  return v.safeParse(ModelsDefaultSchema, candidate).success ? candidate : undefined;
 }
 
 /**
@@ -730,7 +729,7 @@ export class GooseModels extends ToolModels {
         logger?.warn(`Goose models: skipping ${relativePath}: it is not valid JSON.`);
         continue;
       }
-      const result = GooseProviderSchema.safeParse(raw);
+      const result = v.safeParse(GooseProviderSchema, raw);
       if (!result.success) {
         logger?.warn(`Goose models: skipping ${relativePath}: ${formatError(result.error)}`);
         continue;
@@ -901,7 +900,12 @@ export class GooseModels extends ToolModels {
       const entry = fromGooseProvider({ id, provider, skippedProviderIds, logger: this.logger });
       if (!entry) continue;
       providers[id] = entry;
-      const dynamicModels = provider.dynamic_models;
+      // Goose Desktop writes `null` on the providers it creates, which Goose
+      // reads as `true`: generate would write `false` over it otherwise.
+      const dynamicModels =
+        provider.dynamic_models === null && Object.keys(entry.models ?? {}).length > 0
+          ? true
+          : provider.dynamic_models;
       if (
         typeof dynamicModels === "boolean" &&
         dynamicModels !== defaultGooseDynamicModels(Object.keys(entry.models ?? {}).length)

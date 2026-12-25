@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import { CURSOR_DIR } from "../../constants/cursor-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -19,6 +18,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   foldCursorGlobs,
   quoteGlobsForLog,
@@ -34,13 +34,13 @@ import {
   ToolRuleSettablePaths,
 } from "./tool-rule.js";
 
-const CursorRuleFrontmatterSchema = z.object({
-  description: z.optional(z.string()),
-  globs: z.optional(z.string()),
-  alwaysApply: z.optional(z.boolean()),
+const CursorRuleFrontmatterSchema = v.object({
+  description: v.optional(v.string()),
+  globs: v.optional(v.string()),
+  alwaysApply: v.optional(v.boolean()),
 });
 
-export type CursorRuleFrontmatter = z.infer<typeof CursorRuleFrontmatterSchema>;
+export type CursorRuleFrontmatter = v.InferOutput<typeof CursorRuleFrontmatterSchema>;
 
 /**
  * A top-level `description:` / `globs:` line written the way Cursor writes it.
@@ -124,7 +124,7 @@ export class CursorRule extends ToolRule {
   constructor({ frontmatter, body, ...rest }: CursorRuleParams) {
     // Set properties before calling super to ensure they're available for validation
     if (rest.validate) {
-      const result = CursorRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CursorRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -480,7 +480,7 @@ export class CursorRule extends ToolRule {
         : frontmatter;
 
     // Validate frontmatter using CursorRuleFrontmatterSchema
-    const result = CursorRuleFrontmatterSchema.safeParse(cursorFrontmatter);
+    const result = v.safeParse(CursorRuleFrontmatterSchema, cursorFrontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

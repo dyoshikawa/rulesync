@@ -1,7 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AMP_SUBAGENTS_FILE_NAME } from "../../constants/amp-paths.js";
 import { POOL_SETTINGS_FILE_NAME } from "../../constants/pool-paths.js";
 import {
@@ -38,6 +36,8 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
 import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
 import { AmpSubagent } from "./amp-subagent.js";
@@ -323,7 +323,7 @@ function skipsInvalidFiles(meta: ToolSubagentFactory["meta"], forDeletion: boole
 export type SubagentsProcessorToolTarget = (typeof subagentsProcessorToolTargetTuple)[number];
 
 // Schema for runtime validation
-export const SubagentsProcessorToolTargetSchema = z.enum(subagentsProcessorToolTargetTuple);
+export const SubagentsProcessorToolTargetSchema = v.picklist(subagentsProcessorToolTargetTuple);
 
 /**
  * Factory Map mapping tool targets to their subagent factories.
@@ -1457,7 +1457,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = SubagentsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(SubagentsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for SubagentsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -1842,22 +1842,6 @@ export class SubagentsProcessor extends FeatureProcessor {
   }
 
   /**
-   * Whether the `--delete` orphan sweep must leave the tool's directory alone:
-   * a `committedOutput` target is not swept at project scope, because nothing
-   * on disk tells a hand-written subagent there apart from one rulesync
-   * generated.
-   */
-  private skipsOrphanSweep({
-    factory,
-    forDeletion,
-  }: {
-    factory: ToolSubagentFactory;
-    forDeletion: boolean;
-  }): boolean {
-    return forDeletion && factory.meta.committedOutput === true && !this.global;
-  }
-
-  /**
    * Implementation of abstract method from Processor
    * Load tool-specific subagent configurations and parse them into ToolSubagent instances
    */
@@ -1867,7 +1851,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
-    if (this.skipsOrphanSweep({ factory, forDeletion })) {
+    if (skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion })) {
       return [];
     }
     const paths = factory.class.getSettablePaths({ global: this.global });
@@ -2277,7 +2261,7 @@ block of operations.`;
    */
   static getFactory(target: ToolTarget): ToolSubagentFactory | undefined {
     // Validate that target is supported
-    const result = SubagentsProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(SubagentsProcessorToolTargetSchema, target);
     if (!result.success) {
       return undefined;
     }

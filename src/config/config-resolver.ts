@@ -21,9 +21,11 @@ import {
   resolvePath,
   validateOutputRoot,
 } from "../utils/file.js";
+import { getFreehandHomeWarning } from "../utils/freehand.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
 import { assertKiroHomeOutsideInputRoots, getKiroCliHomeWarning } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
+import * as v from "../utils/valibot.js";
 import {
   assertInputRootFieldsExclusive,
   assertInputRootsNonEmpty,
@@ -132,7 +134,7 @@ const loadConfigFromFile = async (filePath: string): Promise<PartialConfigParams
   const fileContent = await readFileContent(filePath);
   const jsonData = parseConfigFileContent({ content: fileContent, filePath });
   // Parse with ConfigFileSchema to allow $schema property, then extract config params
-  const parsed: ConfigFile = ConfigFileSchema.parse(jsonData);
+  const parsed: ConfigFile = v.parse(ConfigFileSchema, jsonData);
   // Exclude $schema from config params, and rewrite deprecated target aliases
   // used as object keys (array-form `targets` is rewritten by the schema).
   const { $schema: _schema, ...parsedConfigParams } = parsed;
@@ -301,6 +303,7 @@ function resolveFeaturesAndTargets({
 }): {
   resolvedFeatures: ConfigParams["features"];
   resolvedTargets: ConfigParams["targets"];
+  defaultedSelection: NonNullable<ConfigParams["defaultedSelection"]>;
 } {
   const userProvidedFeatures = features ?? configByFile.features;
   const userProvidedTargets = targets ?? configByFile.targets;
@@ -308,7 +311,14 @@ function resolveFeaturesAndTargets({
   const resolvedFeatures =
     userProvidedFeatures ?? (targetsIsObject ? undefined : getDefaults().features);
   const resolvedTargets = userProvidedTargets ?? getDefaults().targets;
-  return { resolvedFeatures, resolvedTargets };
+  return {
+    resolvedFeatures,
+    resolvedTargets,
+    defaultedSelection: {
+      targets: userProvidedTargets === undefined,
+      features: userProvidedFeatures === undefined && !targetsIsObject,
+    },
+  };
 }
 
 /**
@@ -632,7 +642,7 @@ export class ConfigResolver {
       retireTargets,
       configByFile,
     });
-    const { resolvedFeatures, resolvedTargets } = resolveFeaturesAndTargets({
+    const { resolvedFeatures, resolvedTargets, defaultedSelection } = resolveFeaturesAndTargets({
       features: runFeatures,
       targets,
       configByFile,
@@ -741,6 +751,7 @@ export class ConfigResolver {
                 configByFile,
               }).resolvedFeatures,
             },
+      defaultedSelection,
     };
     const config = new Config(configParams);
     assertToolHomesOutsideInputRoots({ config, logger });
@@ -776,6 +787,10 @@ function assertToolHomesOutsideInputRoots({
             ],
           }),
     });
+  }
+  if (config.getTargets().includes("freehand")) {
+    const freehandHomeWarning = getFreehandHomeWarning();
+    if (freehandHomeWarning !== undefined) warnWithFallback(logger, freehandHomeWarning);
   }
   if (
     [...config.getTargets(), ...config.getConfigFileTargets()].some(

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 import {
   SimulatedSkill,
@@ -250,7 +251,7 @@ describe("SimulatedSkill", () => {
         description: "Test description",
       };
 
-      const result = SimulatedSkillFrontmatterSchema.safeParse(validFrontmatter);
+      const result = v.safeParse(SimulatedSkillFrontmatterSchema, validFrontmatter);
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual(validFrontmatter);
@@ -262,7 +263,7 @@ describe("SimulatedSkill", () => {
         description: "Test description",
       };
 
-      const result = SimulatedSkillFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(SimulatedSkillFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
 
@@ -271,7 +272,7 @@ describe("SimulatedSkill", () => {
         name: "Test Skill",
       };
 
-      const result = SimulatedSkillFrontmatterSchema.safeParse(invalidFrontmatter);
+      const result = v.safeParse(SimulatedSkillFrontmatterSchema, invalidFrontmatter);
       expect(result.success).toBe(false);
     });
   });

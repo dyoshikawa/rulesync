@@ -11,8 +11,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   JUNIE_CONFIG_FILE_NAME,
   JUNIE_DIR,
@@ -34,6 +32,7 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { quoteUrlForLog } from "../../utils/url-for-log.js";
+import * as v from "../../utils/valibot.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
@@ -62,17 +61,17 @@ import {
   type ToolModelsSettablePaths,
 } from "./tool-models.js";
 
-const JunieProfileSchema = z.looseObject({
-  id: z.optional(z.string()),
-  baseUrl: z.optional(z.string()),
-  apiType: z.optional(z.string()),
-  displayName: z.optional(z.string()),
-  providerName: z.optional(z.string()),
-  apiKey: z.optional(z.string()),
-  maxContextLength: z.optional(z.number()),
+const JunieProfileSchema = v.looseObject({
+  id: v.optional(v.string()),
+  baseUrl: v.optional(v.string()),
+  apiType: v.optional(v.string()),
+  displayName: v.optional(v.string()),
+  providerName: v.optional(v.string()),
+  apiKey: v.optional(v.string()),
+  maxContextLength: v.optional(v.number()),
 });
 
-type JunieProfile = z.infer<typeof JunieProfileSchema>;
+type JunieProfile = v.InferOutput<typeof JunieProfileSchema>;
 
 /**
  * The Junie `apiType` for each models.dev `npm` package whose protocol Junie
@@ -1158,7 +1157,7 @@ function fromJunieDefault(config: Record<string, unknown>): ModelsDefault | unde
   if (profileId === "") return undefined;
   const { providerId, modelKey } = fromJunieProfileId(profileId);
   const candidate = { provider: providerId, model: modelKey };
-  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  return v.safeParse(ModelsDefaultSchema, candidate).success ? candidate : undefined;
 }
 
 type ImportedProfile = { profileId: string; profile: JunieProfile };
@@ -1514,7 +1513,7 @@ export class JunieModels extends ToolModels {
         logger?.warn(`Junie models: skipping ${relativePath}: it is not valid JSON.`);
         continue;
       }
-      const result = JunieProfileSchema.safeParse(raw);
+      const result = v.safeParse(JunieProfileSchema, raw);
       if (!result.success) {
         logger?.warn(`Junie models: skipping ${relativePath}: ${formatError(result.error)}`);
         continue;

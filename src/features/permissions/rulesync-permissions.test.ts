@@ -572,6 +572,22 @@ describe("RulesyncPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
     });
 
+    it("should read the rovodev block for rovo and warn about a rovo block", () => {
+      const logger = createMockLogger();
+      const instance = makeInstance({
+        permission: { bash: { "*": "ask" } },
+        rovodev: { permission: { bash: { "*": "deny" } } },
+        rovo: { permission: { bash: { "*": "allow" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(effective.getJson().permission).toEqual({ bash: { "*": "deny" } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Author it under the "rovodev" key instead'),
+      );
+    });
+
     it("should alias hermesagent to the hermes override key", () => {
       const instance = makeInstance({
         permission: { bash: { "*": "ask" } },
@@ -1072,7 +1088,7 @@ describe("PermissionsConfigSchema tool keys", () => {
         ),
       ),
     ].toSorted();
-    const actual = Object.keys(PermissionsConfigSchema.shape)
+    const actual = Object.keys(PermissionsConfigSchema.entries)
       .filter((key) => key !== "permission")
       .toSorted();
 
@@ -1179,6 +1195,19 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     });
 
     expect(merged.qoder).toEqual({ autoMode: { enabled: true } });
+  });
+
+  it("keeps the shared rovodev block on a rovo import", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { rovodev: { permission: { bash: { "rm *": "deny" } } } },
+      imported: { permission: { bash: { "git *": "allow" }, read: { "*": "deny" } } },
+      toolTarget: "rovo",
+    });
+
+    expect(merged).toEqual({
+      permission: { read: { "*": "deny" } },
+      rovodev: { permission: { bash: { "rm *": "deny" } } },
+    });
   });
 
   it("replaces imported categories wholesale and keeps the others", () => {
@@ -1408,6 +1437,69 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     );
   });
 
+  // The file of a tool that applies the last matching rule holds restrictions
+  // generate restated into the block's keys, which are not the tool's own.
+  it("keeps the document as it is when a last-match tool's file is what generate wrote", () => {
+    const existing = {
+      permission: { "github_*": { "*": "deny" } },
+      kilo: { permission: { "*_search": "allow" }, sandbox: { enabled: true } },
+    };
+    const importedJson = {
+      permission: {},
+      kilo: {
+        permission: { "github_*": { "*": "deny" }, "*_search": { "*": "deny" } },
+        sandbox: { enabled: false },
+      },
+    };
+    const merge = (fullBlock: unknown) =>
+      RulesyncPermissions.mergeImportedJson({
+        existing,
+        imported: importedJson,
+        toolTarget: "kilo",
+        baseline: { full: {}, fullBlock, shared: {} },
+        lastMatchKeyOrder: ["github_*", "*_search"],
+      });
+
+    expect(merge(importedJson.kilo.permission)).toEqual({
+      ...existing,
+      kilo: { permission: { "*_search": "allow" }, sandbox: { enabled: false } },
+    });
+    // The same rules in another order decide differently, so they are read.
+    expect(merge({ "*_search": { "*": "deny" }, "github_*": { "*": "deny" } }).kilo).toEqual(
+      importedJson.kilo,
+    );
+  });
+
+  // MiMo Code's `agent` is read from `task` where the file has no `actor`, so
+  // the same rules can come from a file that says something else.
+  it("does not take a category read from another key of the file for the baseline's", () => {
+    const existing = {
+      permission: { read: { "*": "allow" } },
+      mimocode: { permission: { task: "deny" } },
+    };
+    const importedPermission = { read: { "*": "allow" }, agent: { "*": "deny" } };
+    const scopeOf = (agentKey: string) => (category: string) => ({
+      overrideKey: category === "agent" ? agentKey : category,
+      foldedKeys: [],
+    });
+    const merge = (fullKey: string) =>
+      RulesyncPermissions.mergeImportedJson({
+        existing,
+        imported: { permission: importedPermission },
+        toolTarget: "mimocode",
+        categoryScope: scopeOf("actor"),
+        baseline: {
+          full: importedPermission,
+          fullScope: scopeOf(fullKey),
+          shared: { read: { "*": "allow" } },
+        },
+        lastMatchKeyOrder: ["read", "actor", "task"],
+      });
+
+    expect(merge("actor")).toEqual(existing);
+    expect(merge("task").permission).toEqual(importedPermission);
+  });
+
   it("adds no shared restriction the key names, the import carries or the tool removed", () => {
     const merged = RulesyncPermissions.mergeImportedJson({
       existing: {
@@ -1496,6 +1588,46 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       bash: { "*": "ask", "/home/u/.ssh/*": "deny" },
     });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('bash "/home/u/.ssh/*"'));
+  });
+
+  it("keeps a Rovo CLI bash deny after the default loosens without changing the shared block", () => {
+    const logger = createMockLogger();
+    const rovodev = { permission: { read: { "*": "allow" } } };
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: { permission: { "*": { "*": "ask" }, bash: { "*": "allow" } }, rovodev },
+      imported: {
+        permission: { "*": { "*": "ask" }, bash: { "*": "deny" }, read: { "*": "deny" } },
+      },
+      readBack: {
+        permission: { "*": { "*": "ask" }, bash: { "*": "ask" }, read: { "*": "allow" } },
+      },
+      toolTarget: "rovo",
+      logger,
+    });
+
+    expect(document).toEqual({
+      permission: { "*": { "*": "ask" }, bash: { "*": "deny" } },
+      rovodev: { permission: { read: { "*": "allow" } } },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('kept bash "*"'));
+  });
+
+  it("keeps a Qoder CN deny the merged document loosens without changing the shared qoder block", () => {
+    const qoder = { permission: { read: { "*": "allow" } } };
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: { permission: { "*": { "*": "ask" }, bash: { "*": "allow" } }, qoder },
+      imported: {
+        permission: { "*": { "*": "ask" }, bash: { "rm *": "deny" }, read: { ".env": "deny" } },
+      },
+      readBack: { permission: { "*": { "*": "ask" }, bash: { "*": "ask" } } },
+      toolTarget: "qodercn",
+      logger: createMockLogger(),
+    });
+
+    expect(document).toEqual({
+      permission: { "*": { "*": "ask" }, bash: { "*": "allow", "rm *": "deny" } },
+      qoder: { permission: { read: { "*": "allow" } } },
+    });
   });
 
   it("puts a kept restriction into the block key of its category", () => {
@@ -1927,7 +2059,7 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       existing: { permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp },
       imported: { permission: {} },
       toolTarget: "amp",
-      keptBlock: (existingBlock) => existingBlock,
+      keptBlock: ({ existingBlock }) => existingBlock,
     });
 
     expect(merged).toEqual({ permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp });

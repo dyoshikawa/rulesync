@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { KIRO_AGENTS_DIR_PATH, KIRO_HOOKS_FILE_NAME } from "../../constants/kiro-paths.js";
-import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import type { KiroSandbox, PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -22,16 +21,16 @@ import {
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
 
-const KiroAgentSchema = z.looseObject({
-  allowedTools: z.optional(z.array(z.string())),
-  toolsSettings: z.optional(z.record(z.string(), z.unknown())),
+const KiroAgentSchema = v.looseObject({
+  allowedTools: v.optional(v.array(v.string())),
+  toolsSettings: v.optional(v.record(v.string(), v.unknown())),
   // The IDE 1.0 / CLI V3 capability rules (`{ rules: [...] }`); validated by
   // the writer that owns it.
-  permissions: z.optional(z.unknown()),
+  permissions: v.optional(v.unknown()),
 });
 
-export type KiroAgent = z.infer<typeof KiroAgentSchema>;
-const UnknownRecordSchema = z.record(z.string(), z.unknown());
+export type KiroAgent = v.InferOutput<typeof KiroAgentSchema>;
+const UnknownRecordSchema = v.record(v.string(), v.unknown());
 
 // Shell settings driven by the canonical `bash` category (allow/deny command
 // lists). Every OTHER `toolsSettings.shell` key (e.g. the auto-trust flags
@@ -56,7 +55,38 @@ export function kiroImportedCategoryScope(category: string): PermissionCategoryS
   return { overrideKey: category, foldedKeys: category === "write" ? ["edit"] : [] };
 }
 
+/** The values of the existing `kiro` block an import gives no reading of. */
+export function keptKiroOverrideValues({
+  existingBlock,
+  keys,
+}: {
+  existingBlock: Record<string, unknown>;
+  keys: readonly string[];
+}): Record<string, unknown> {
+  return Object.fromEntries(
+    keys.filter((key) => Object.hasOwn(existingBlock, key)).map((key) => [key, existingBlock[key]]),
+  );
+}
+
 export class KiroPermissions extends ToolPermissions {
+  /**
+   * The `sandbox.json` read beside the agent config, set by the `kiro-cli` /
+   * `kiro-ide` import (see `createKiroScopedPermissions`).
+   */
+  importedSandbox: KiroSandbox | undefined;
+
+  /** A `kiro.sandbox` this import read no file for is kept. */
+  override getOverrideValuesNotRead({
+    existingBlock,
+  }: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    return keptKiroOverrideValues({
+      existingBlock,
+      keys: this.importedSandbox === undefined ? ["sandbox"] : [],
+    });
+  }
+
   /**
    * Kiro has one `write` table for both file-writing categories: an `edit`
    * rule is written there and comes back as part of `write`.
@@ -107,7 +137,7 @@ export class KiroPermissions extends ToolPermissions {
         { cause: error },
       );
     }
-    const parsedResult = KiroAgentSchema.safeParse(existingJson);
+    const parsedResult = v.safeParse(KiroAgentSchema, existingJson);
     if (!parsedResult.success) {
       throw new Error(
         `Failed to parse existing Kiro agent config at ${filePath}: ${formatError(parsedResult.error)}`,
@@ -118,6 +148,11 @@ export class KiroPermissions extends ToolPermissions {
     if (!this.writesAskRules() && parsedResult.data.permissions !== undefined) {
       logger?.warn(
         `Kiro permissions: ${filePath} has a 'permissions' block (Kiro IDE 1.0 / CLI V3), which the deprecated 'kiro' target does not update; only the CLI 2.x fields are regenerated. Generate with 'kiro-cli' or 'kiro-ide' to keep it in sync, or delete it by hand.`,
+      );
+    }
+    if (!this.writesAskRules() && config.kiro?.sandbox !== undefined) {
+      logger?.warn(
+        "Kiro permissions: 'kiro.sandbox' is written only by the 'kiro-cli' and 'kiro-ide' targets; the deprecated 'kiro' target ignores it.",
       );
     }
     const next = buildKiroPermissionsFromRulesync({
@@ -171,7 +206,7 @@ export class KiroPermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let parsed: KiroAgent;
     try {
-      parsed = KiroAgentSchema.parse(JSON.parse(this.getFileContent()));
+      parsed = v.parse(KiroAgentSchema, JSON.parse(this.getFileContent()));
     } catch (error) {
       throw new Error(
         `Failed to parse Kiro permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -216,8 +251,11 @@ export class KiroPermissions extends ToolPermissions {
     this.amendImportedPermission({ parsed, permission });
 
     const result: Record<string, unknown> = { permission };
-    if (kiroOverride !== undefined) {
-      result.kiro = kiroOverride;
+    if (kiroOverride !== undefined || this.importedSandbox !== undefined) {
+      result.kiro = {
+        ...kiroOverride,
+        ...(this.importedSandbox !== undefined && { sandbox: this.importedSandbox }),
+      };
     }
 
     return this.toRulesyncPermissionsDefault({
@@ -605,7 +643,7 @@ function applyKiroWebPermission({
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
-  const result = UnknownRecordSchema.safeParse(value);
+  const result = v.safeParse(UnknownRecordSchema, value);
   return result.success ? result.data : {};
 }
 

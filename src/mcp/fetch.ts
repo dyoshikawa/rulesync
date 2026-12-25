@@ -1,9 +1,8 @@
-import { z } from "zod/mini";
-
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { fetchCommand } from "../lib/fetch-command.js";
 import { type Feature } from "../types/features.js";
 import { FetchTargetSchema } from "../types/fetch-targets.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import { assertPathOptionWithinCwd } from "./path-options.js";
 
@@ -15,19 +14,19 @@ import { assertPathOptionWithinCwd } from "./path-options.js";
  *   environment is used instead
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const fetchOptionsSchema = z.object({
-  source: z.string(),
-  target: z.optional(z.string()),
-  features: z.optional(z.array(z.string())),
-  ref: z.optional(z.string()),
-  path: z.optional(z.string()),
-  output: z.optional(z.string()),
-  conflict: z.optional(z.enum(["skip", "overwrite"])),
-  prune: z.optional(z.boolean()),
-  skills: z.optional(z.array(z.string())),
+export const fetchOptionsSchema = v.object({
+  source: v.string(),
+  target: v.optional(v.string()),
+  features: v.optional(v.array(v.string())),
+  ref: v.optional(v.string()),
+  path: v.optional(v.string()),
+  output: v.optional(v.string()),
+  conflict: v.optional(v.picklist(["skip", "overwrite"])),
+  prune: v.optional(v.boolean()),
+  skills: v.optional(v.array(v.string())),
 });
 
-export type FetchOptions = z.infer<typeof fetchOptionsSchema>;
+export type FetchOptions = v.InferOutput<typeof fetchOptionsSchema>;
 
 /**
  * Execute the rulesync fetch command via MCP. The output directory must stay
@@ -40,7 +39,7 @@ export async function executeFetch(options: FetchOptions): Promise<McpCommandRes
         throw new Error("source is required.");
       }
       const target =
-        options.target === undefined ? undefined : FetchTargetSchema.parse(options.target);
+        options.target === undefined ? undefined : v.parse(FetchTargetSchema, options.target);
       await assertPathOptionWithinCwd({
         path: options.output ?? RULESYNC_RELATIVE_DIR_PATH,
         label: "output",

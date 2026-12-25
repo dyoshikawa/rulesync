@@ -40,7 +40,7 @@ describe("createRulesyncMcpServer", () => {
     expect(client.getInstructions()).toContain("Rulesync files");
   });
 
-  it("lists rulesyncTool with a JSON Schema built from its zod parameters", async () => {
+  it("lists rulesyncTool with a JSON Schema built from its parameters", async () => {
     const { tools } = await client.listTools();
 
     expect(tools).toHaveLength(1);

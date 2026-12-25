@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COPILOT_AGENTS_DIR_PATH,
   COPILOTCLI_AGENTS_DIR_PATH,
@@ -15,6 +13,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -24,13 +23,13 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-const CopilotSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
+const CopilotSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-type CopilotSubagentFrontmatter = z.infer<typeof CopilotSubagentFrontmatterSchema>;
+type CopilotSubagentFrontmatter = v.InferOutput<typeof CopilotSubagentFrontmatterSchema>;
 
 type CopilotSubagentParams = {
   frontmatter: CopilotSubagentFrontmatter;
@@ -71,7 +70,7 @@ export class CopilotSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: CopilotSubagentParams) {
     if (rest.validate !== false) {
-      const result = CopilotSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(CopilotSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -214,7 +213,7 @@ export class CopilotSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = CopilotSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(CopilotSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

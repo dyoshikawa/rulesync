@@ -46,7 +46,7 @@ type ReasonixPlugin = Record<string, unknown> & {
 // it would surface in `.mcp.json` and the rest. Rulesync owns `plugins`, so the
 // next generate drops it from an older file too — which loses nothing Reasonix
 // still reads. The remaining fields have no deep canonical mapping and
-// round-trip as passthrough fields on the canonical McpServer (a loose zod
+// round-trip as passthrough fields on the canonical McpServer (a loose
 // object, so unknown keys survive), mirroring how other MCP adapters
 // preserve server-specific extra fields they don't deeply model.
 // `startup_timeout_seconds` caps the background

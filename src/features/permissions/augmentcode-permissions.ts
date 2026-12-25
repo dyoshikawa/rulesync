@@ -1,8 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { z } from "zod/mini";
-
 import {
   AUGMENTCODE_DIR,
   AUGMENTCODE_SETTINGS_FILE_NAME,
@@ -24,6 +22,7 @@ import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
@@ -56,8 +55,8 @@ const moduleLogger: Logger = fallbackLogger;
  */
 
 // Basic permission types map 1:1 onto rulesync's allow / deny / ask actions.
-const AugmentBasicPermissionTypeSchema = z.enum(["allow", "deny", "ask-user"]);
-type AugmentBasicPermissionType = z.infer<typeof AugmentBasicPermissionTypeSchema>;
+const AugmentBasicPermissionTypeSchema = v.picklist(["allow", "deny", "ask-user"]);
+type AugmentBasicPermissionType = v.InferOutput<typeof AugmentBasicPermissionTypeSchema>;
 
 const AUGMENT_BASIC_PERMISSION_TYPES = new Set<string>(["allow", "deny", "ask-user"]);
 
@@ -70,27 +69,27 @@ function isBasicAugmentType(type: string): type is AugmentBasicPermissionType {
 // fields. Rulesync's canonical permission model only represents allow/deny/ask, so these advanced
 // entries are not converted; instead they are recognized (so parsing does not fail) and preserved
 // verbatim through the generate/import round-trip. See https://docs.augmentcode.com/cli/permissions.
-const AugmentToolPermissionSchema = z.looseObject({
-  toolName: z.string(),
-  shellInputRegex: z.optional(z.string()),
+const AugmentToolPermissionSchema = v.looseObject({
+  toolName: v.string(),
+  shellInputRegex: v.optional(v.string()),
   // `tool-call` (default) checks before execution; `tool-response` checks after.
-  eventType: z.optional(z.string()),
-  permission: z.looseObject({
+  eventType: v.optional(v.string()),
+  permission: v.looseObject({
     // Broadened to a string so `webhook-policy` / `script-policy` (and any future type) parse
     // instead of throwing; basic-vs-special handling is done in code via `isBasicAugmentType`.
-    type: z.string(),
-    webhookUrl: z.optional(z.string()),
-    script: z.optional(z.string()),
+    type: v.string(),
+    webhookUrl: v.optional(v.string()),
+    script: v.optional(v.string()),
   }),
 });
 
-type AugmentToolPermission = z.infer<typeof AugmentToolPermissionSchema>;
+type AugmentToolPermission = v.InferOutput<typeof AugmentToolPermissionSchema>;
 
-const AugmentSettingsSchema = z.looseObject({
-  toolPermissions: z.optional(z.array(AugmentToolPermissionSchema)),
+const AugmentSettingsSchema = v.looseObject({
+  toolPermissions: v.optional(v.array(AugmentToolPermissionSchema)),
 });
 
-type AugmentSettings = z.infer<typeof AugmentSettingsSchema>;
+type AugmentSettings = v.InferOutput<typeof AugmentSettingsSchema>;
 
 const CANONICAL_TO_AUGMENT_TOOL_NAMES: Record<string, string> = {
   bash: "launch-process",
@@ -242,7 +241,7 @@ function coerceAuthoredEntries(
 ): AugmentToolPermission[] {
   const out: AugmentToolPermission[] = [];
   for (const item of entries) {
-    const parsed = AugmentToolPermissionSchema.safeParse(item);
+    const parsed = v.safeParse(AugmentToolPermissionSchema, item);
     if (parsed.success) {
       out.push(parsed.data);
     } else {
@@ -459,7 +458,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: existingContent,
         configPath: join(paths.relativeDirPath, paths.relativeFilePath),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -505,7 +504,8 @@ export class AugmentcodePermissions extends ToolPermissions {
     const basicExistingEntries = existingEntries.filter((entry) => !isSpecialEntry(entry));
 
     // Preservation policy (fail-closed) for basic entries:
-    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace).
+    // - Entries with unmanaged toolNames: kept verbatim (Rulesync does not own that namespace),
+    //   except the copies of the rows this generate writes (generated or authored in the override).
     // - Entries with managed toolNames AND `permission.type === "deny"`: preserved so user-added
     //   denies cannot be silently dropped by regeneration. This applies to ALL managed tools
     //   (launch-process / view / str-replace-editor / save-file / web-fetch / web-search, or the
@@ -514,13 +514,20 @@ export class AugmentcodePermissions extends ToolPermissions {
     //   the same row.
     // - Existing managed-tool `allow` / `ask-user` entries: replaced (rulesync owns the
     //   permissive surface for managed namespaces).
-    // Keyed by the spelling actually emitted: an existing row is a duplicate when a generated
+    // Keyed by the spelling actually emitted: an existing row is a duplicate when a written
     // row re-emits it under its own spelling or under the legacy spelling rulesync manages. A
     // passed-through current name (a canonical `terminal` category is emitted verbatim) must
     // not retire an existing legacy-named deny, which is the spelling the shipped CLI honours.
-    const generatedKeys = new Set(
-      generated.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
+    const writtenBasics = [...generated, ...authoredBasics];
+    const writtenKeys = new Set(
+      writtenBasics.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
     );
+
+    // The namespace rulesync does not own is kept, but a row equal to a written one is the
+    // previous generate's own (a passed-through category such as `github_*` or `read*`, or a basic
+    // row of the override): keeping it too would add one more copy on every generate.
+    const isWritten = (entry: AugmentToolPermission): boolean =>
+      writtenBasics.some((candidate) => isDeepStrictEqual(candidate, entry));
 
     const preservedBasicEntries = basicExistingEntries.filter((entry) => {
       // Older rulesync versions emitted the canonical all-tools category as this literal tool
@@ -530,16 +537,16 @@ export class AugmentcodePermissions extends ToolPermissions {
       // Keep all entries whose toolName is unmanaged. A current alias (`terminal`, `read`, ...)
       // names the same tool as the legacy name rulesync emits, so it is managed too.
       const legacyToolName = toLegacyAugmentToolName(entry.toolName);
-      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return true;
+      if (!MANAGED_AUGMENT_TOOL_NAMES.has(legacyToolName)) return !isWritten(entry);
 
       // For ANY managed tool: keep existing `deny` entries (fail-closed) unless they are
-      // duplicated by a generated entry (which would be re-emitted with the same shape under
+      // duplicated by a written entry (which would be re-emitted with the same shape under
       // the legacy name).
       if (entry.permission.type === "deny") {
         const suffix = `|${entry.shellInputRegex ?? ""}|${entry.permission.type}`;
         return (
-          !generatedKeys.has(`${entry.toolName}${suffix}`) &&
-          !generatedKeys.has(`${legacyToolName}${suffix}`)
+          !writtenKeys.has(`${entry.toolName}${suffix}`) &&
+          !writtenKeys.has(`${legacyToolName}${suffix}`)
         );
       }
 
@@ -585,7 +592,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: this.getFileContent(),
         configPath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -636,7 +643,7 @@ export class AugmentcodePermissions extends ToolPermissions {
         fileContent: this.fileContent || "{}",
         configPath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       });
-      const result = AugmentSettingsSchema.safeParse(parsed);
+      const result = v.safeParse(AugmentSettingsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };
       }
@@ -764,8 +771,8 @@ function warnAboutRemovedPluginIds({
   );
 }
 
-const RecommendedMarketplacesSchema = z.array(z.string());
-const EnabledPluginsSchema = z.record(z.string(), z.boolean());
+const RecommendedMarketplacesSchema = v.array(v.string());
+const EnabledPluginsSchema = v.record(v.string(), v.boolean());
 
 /**
  * Lift the plugin-consumption keys back into the `augmentcode` override on
@@ -785,14 +792,15 @@ function extractPluginConsumptionKeys({
   const result: { recommendedMarketplaces?: string[]; enabledPlugins?: Record<string, boolean> } =
     {};
   if (!global) {
-    const recommendedMarketplaces = RecommendedMarketplacesSchema.safeParse(
+    const recommendedMarketplaces = v.safeParse(
+      RecommendedMarketplacesSchema,
       settings.recommendedMarketplaces,
     );
     if (recommendedMarketplaces.success) {
       result.recommendedMarketplaces = recommendedMarketplaces.data;
     }
   }
-  const enabledPlugins = EnabledPluginsSchema.safeParse(settings.enabledPlugins);
+  const enabledPlugins = v.safeParse(EnabledPluginsSchema, settings.enabledPlugins);
   if (enabledPlugins.success) {
     result.enabledPlugins = enabledPlugins.data;
   }

@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
-import { refine, z } from "zod/mini";
 
 import {
   KILO_DIR,
@@ -17,6 +16,7 @@ import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   findKiloMcpToolKeyOwner,
   kiloPermissionToToolFilter,
@@ -66,36 +66,36 @@ import {
 // `McpOAuthConfig` object (clientId/clientSecret/scope/callbackPort/redirectUri)
 // or the literal `false` to disable auto-detection. Modeled permissively with a
 // looseObject so future fields round-trip unchanged.
-const KiloMcpOAuthSchema = z.union([z.looseObject({}), z.literal(false)]);
+const KiloMcpOAuthSchema = v.union([v.looseObject({}), v.literal(false)]);
 
-// Kilo native format for local servers. `z.object`, not `looseObject`: an
+// Kilo native format for local servers. `v.object`, not `looseObject`: an
 // unmodeled key would be stripped on import and, since `mcp` is a key Rulesync
 // owns and rewrites whole, deleted from kilo.jsonc on the next generate either
 // way. Carrying such keys through both directions needs a namespaced
 // passthrough like the OpenCode adapter's, which is its own change.
-const KiloMcpLocalServerSchema = z.object({
-  type: z.literal("local"),
-  command: z.array(z.string()),
-  environment: z.optional(z.record(z.string(), z.string())),
-  enabled: z._default(z.boolean(), true),
-  cwd: z.optional(z.string()),
+const KiloMcpLocalServerSchema = v.object({
+  type: v.literal("local"),
+  command: v.array(v.string()),
+  environment: v.optional(v.record(v.string(), v.string())),
+  enabled: v.optional(v.boolean(), true),
+  cwd: v.optional(v.string()),
   // Kilo documents `timeout` as a positive integer (milliseconds), but rulesync
   // preserves whatever value is already present so existing kilo.jsonc files
   // round-trip losslessly without the constructor's mandatory parse throwing.
-  timeout: z.optional(z.number()),
+  timeout: v.optional(v.number()),
 });
 
-// Kilo native format for remote servers. `z.object` for the same reason as the
+// Kilo native format for remote servers. `v.object` for the same reason as the
 // local schema above.
-const KiloMcpRemoteServerSchema = z.object({
-  type: z.literal("remote"),
-  url: z.string(),
-  headers: z.optional(z.record(z.string(), z.string())),
-  enabled: z._default(z.boolean(), true),
+const KiloMcpRemoteServerSchema = v.object({
+  type: v.literal("remote"),
+  url: v.string(),
+  headers: v.optional(v.record(v.string(), v.string())),
+  enabled: v.optional(v.boolean(), true),
   // See the local schema: documented as a positive integer (milliseconds), but
   // preserved as-is for lossless round-trip.
-  timeout: z.optional(z.number()),
-  oauth: z.optional(KiloMcpOAuthSchema),
+  timeout: v.optional(v.number()),
+  oauth: v.optional(KiloMcpOAuthSchema),
 });
 
 // Every field of the two transport schemas except `enabled`, which is what a
@@ -104,8 +104,8 @@ const KiloMcpRemoteServerSchema = z.object({
 // toggle and written back stripped of that field.
 const KILO_MCP_TRANSPORT_KEYS = [
   ...new Set([
-    ...Object.keys(KiloMcpLocalServerSchema.def.shape),
-    ...Object.keys(KiloMcpRemoteServerSchema.def.shape),
+    ...Object.keys(KiloMcpLocalServerSchema.entries),
+    ...Object.keys(KiloMcpRemoteServerSchema.entries),
   ]),
 ].filter((key) => key !== "enabled");
 
@@ -125,21 +125,20 @@ const KILO_MCP_TRANSPORT_KEYS = [
  * way it does today.
  * @see https://github.com/Kilo-Org/kilocode/blob/main/packages/core/src/v1/config/config.ts
  */
-const KiloMcpToggleSchema = z
-  .looseObject({
-    enabled: z.boolean(),
-  })
-  .check(
-    refine(
-      (entry) => KILO_MCP_TRANSPORT_KEYS.every((key) => !(key in entry)),
-      'not a valid Kilo MCP server: expected a local server ({type: "local", command: [...]}), ' +
-        'a remote server ({type: "remote", url: "..."}), or a bare toggle ({enabled: <bool>}) ' +
-        "carrying no field of either",
-    ),
-  );
+const KiloMcpToggleSchema = v.pipe(
+  v.looseObject({
+    enabled: v.boolean(),
+  }),
+  v.check(
+    (entry) => KILO_MCP_TRANSPORT_KEYS.every((key) => !(key in entry)),
+    'not a valid Kilo MCP server: expected a local server ({type: "local", command: [...]}), ' +
+      'a remote server ({type: "remote", url: "..."}), or a bare toggle ({enabled: <bool>}) ' +
+      "carrying no field of either",
+  ),
+);
 
 // Kilo MCP server schema (local, remote, or a toggle for a server defined elsewhere)
-const KiloMcpServerSchema = z.union([
+const KiloMcpServerSchema = v.union([
   KiloMcpLocalServerSchema,
   KiloMcpRemoteServerSchema,
   KiloMcpToggleSchema,
@@ -147,37 +146,37 @@ const KiloMcpServerSchema = z.union([
 
 // Use looseObject to allow additional properties like model, provider, agent,
 // etc.
-const KiloConfigSchema = z.looseObject({
-  $schema: z.optional(z.string()),
-  mcp: z.optional(z.record(z.string(), KiloMcpServerSchema)),
+const KiloConfigSchema = v.looseObject({
+  $schema: v.optional(v.string()),
+  mcp: v.optional(v.record(v.string(), KiloMcpServerSchema)),
   // Legacy top-level tool map. Kilo folds it into `permission` through a v1
   // shim; rulesync now writes MCP tool filters as `permission` keys instead
   // and only reads this map on import.
-  tools: z.optional(z.record(z.string(), z.boolean())),
+  tools: v.optional(v.record(v.string(), v.boolean())),
   // Shared with the permissions feature (see kilo-permissions.ts), which
   // validates it. Left unconstrained here — Kilo also accepts a bare action
   // string — so a value this adapter does not model cannot abort the whole
   // Kilo generate; read sites narrow it.
-  permission: z.optional(z.unknown()),
+  permission: v.optional(v.unknown()),
   // Project rule files/globs that Kilo auto-loads. Shared with the rules
   // feature (see kilo-rule.ts); preserved here so writing MCP never drops it.
-  instructions: z.optional(z.array(z.string())),
+  instructions: v.optional(v.array(v.string())),
   // Extra skill locations and remote skill manifest URLs configurable in
   // `kilo.jsonc`. Preserved here so writing MCP never drops them.
   // https://kilo.ai/docs/customize/skills
-  skills: z.optional(
-    z.looseObject({
-      paths: z.optional(z.array(z.string())),
-      urls: z.optional(z.array(z.string())),
+  skills: v.optional(
+    v.looseObject({
+      paths: v.optional(v.array(v.string())),
+      urls: v.optional(v.array(v.string())),
     }),
   ),
 });
 
-type KiloConfig = z.infer<typeof KiloConfigSchema>;
-type KiloMcpServer = z.infer<typeof KiloMcpServerSchema>;
+type KiloConfig = v.InferOutput<typeof KiloConfigSchema>;
+type KiloMcpServer = v.InferOutput<typeof KiloMcpServerSchema>;
 type KiloMcpTransportServer =
-  | z.infer<typeof KiloMcpLocalServerSchema>
-  | z.infer<typeof KiloMcpRemoteServerSchema>;
+  | v.InferOutput<typeof KiloMcpLocalServerSchema>
+  | v.InferOutput<typeof KiloMcpRemoteServerSchema>;
 
 /**
  * Tell the two transport arms from a toggle entry. Both carry a `type` literal
@@ -439,7 +438,7 @@ function convertServerToKiloFormat(
     // would be written out and then rejected by this adapter's own constructor
     // as it re-reads the file, failing the generate it is part of.
     const rawOauth = (serverConfig as { oauth?: unknown }).oauth;
-    const oauth = KiloMcpOAuthSchema.safeParse(rawOauth);
+    const oauth = v.safeParse(KiloMcpOAuthSchema, rawOauth);
     if (!oauth.success && rawOauth !== undefined) {
       logger?.warn(
         `Kilo MCP: dropping the oauth field of "${serverName}" because Kilo takes an object or false there.`,
@@ -489,7 +488,7 @@ function readExistingKiloMcpEntries(fileContent: string | null): Record<string, 
 
   const entries: Record<string, KiloMcpServer> = {};
   for (const [serverName, entry] of Object.entries(mcp)) {
-    const result = KiloMcpServerSchema.safeParse(entry);
+    const result = v.safeParse(KiloMcpServerSchema, entry);
     if (result.success) {
       entries[serverName] = result.data;
     }
@@ -745,7 +744,7 @@ export class KiloMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = KiloConfigSchema.parse(parseJsonc(this.fileContent || "{}"));
+    this.json = v.parse(KiloConfigSchema, parseJsonc(this.fileContent || "{}"));
   }
 
   getJson(): KiloConfig {
@@ -1053,7 +1052,7 @@ export class KiloMcp extends ToolMcp {
     // Strict JSONC rather than JSON: `kilo.json`/`kilo.jsonc` may carry the
     // user's comments, which the gateway preserves on write-back.
     const json = parseJsoncStrict(this.fileContent || "{}");
-    const result = KiloConfigSchema.safeParse(json);
+    const result = v.safeParse(KiloConfigSchema, json);
     if (!result.success) {
       return { success: false, error: result.error };
     }

@@ -1,20 +1,19 @@
-import { z } from "zod/mini";
-
 import {
   CORTEXCODE_GLOBAL_SKILLS_DIR_PATH,
   CORTEXCODE_SKILLS_DIR_PATH,
 } from "../../constants/cortexcode-paths.js";
+import * as v from "../../utils/valibot.js";
 import { SectionPassthroughSkill } from "./section-passthrough-skill.js";
 import { ToolSkillSettablePaths } from "./tool-skill.js";
 
 // Snowflake Cortex Code skill frontmatter: `name` and `description` as in the
 // Agent Skills spec, plus an optional `tools` allowlist.
 // @see https://docs.snowflake.com/en/user-guide/cortex-code/extensibility
-const CortexcodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const CortexcodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   /** Tool names the skill may use; omitted = every tool. */
-  tools: z.optional(z.array(z.string())),
+  tools: v.optional(v.array(v.string())),
 });
 
 /**

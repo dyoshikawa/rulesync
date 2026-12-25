@@ -6,13 +6,13 @@ import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { z } from "zod/mini";
 
 import {
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
 } from "../constants/rulesync-paths.js";
 import { fileExists, readFileContent } from "../utils/file.js";
+import * as v from "../utils/valibot.js";
 import { rulesyncArgs, rulesyncCmd, useTestDirectory } from "./e2e-helper.js";
 
 /**
@@ -60,19 +60,19 @@ async function connectRulesyncMcpServer(
 }
 
 /**
- * Shape of a `tools/call` response. Validated with zod so no type
+ * Shape of a `tools/call` response. Validated with a schema so no type
  * assertions are needed at the call sites.
  */
-const toolCallResponseSchema = z.object({
-  isError: z.optional(z.boolean()),
-  content: z.array(z.looseObject({ type: z.string(), text: z.optional(z.string()) })),
+const toolCallResponseSchema = v.object({
+  isError: v.optional(v.boolean()),
+  content: v.array(v.looseObject({ type: v.string(), text: v.optional(v.string()) })),
 });
 
 /**
  * Extract the concatenated text content from a `tools/call` result.
  */
 function resultText(result: unknown): string {
-  const parsed = toolCallResponseSchema.parse(result);
+  const parsed = v.parse(toolCallResponseSchema, result);
   return parsed.content
     .filter((part) => part.type === "text" && typeof part.text === "string")
     .map((part) => part.text ?? "")
@@ -340,7 +340,7 @@ describe("E2E: mcp server (daemon over stdio JSON-RPC)", () => {
     const stdout = await text(child.stdout);
 
     expect(resultText(JSON.parse(stdout).result)).toContain(
-      'Invalid option: expected one of "list"|"get"|"put"|"delete"|"run" at operation',
+      'is required, expected "list" | "get" | "put" | "delete" | "run" at operation',
     );
   });
 

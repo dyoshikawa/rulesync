@@ -1,7 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   COMMANDS_FEATURE_SUBDIR,
   CURATED_COMMANDS_FEATURE_SUBDIR,
@@ -34,6 +32,8 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdCommand } from "./agentsmd-command.js";
 import { AiderdeskCommand } from "./aiderdesk-command.js";
 import { AntigravityCliCommand } from "./antigravity-cli-command.js";
@@ -151,6 +151,7 @@ type ToolCommandFactory = {
       outputRoot?: string;
       global?: boolean;
       forDeletion?: boolean;
+      logger?: Logger;
     }): Promise<ToolFile[]> | ToolFile[];
     /**
      * Optional import-only filter: whether a file found in the commands
@@ -282,7 +283,7 @@ type ToolCommandFactory = {
 export type CommandsProcessorToolTarget = (typeof commandsProcessorToolTargetTuple)[number];
 
 // Schema for runtime validation
-export const CommandsProcessorToolTargetSchema = z.enum(commandsProcessorToolTargetTuple);
+export const CommandsProcessorToolTargetSchema = v.picklist(commandsProcessorToolTargetTuple);
 
 /**
  * Factory Map mapping tool targets to their command factories.
@@ -1323,7 +1324,7 @@ export class CommandsProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = CommandsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(CommandsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for CommandsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -1426,6 +1427,7 @@ export class CommandsProcessor extends FeatureProcessor {
       toolCommands,
       outputRoot: this.outputRoot,
       global: this.global,
+      logger: this.logger,
     });
 
     const result: ToolFile[] = [...toolCommands];
@@ -1662,9 +1664,8 @@ export class CommandsProcessor extends FeatureProcessor {
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
    * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
-   * not in global scope; a `committedOutput` target is not
-   * swept at project scope, because nothing on disk tells a hand-written
-   * command in such a committed root apart from one rulesync generated.
+   * not in global scope; a `committedOutput` target is not swept (see
+   * `skipsCommittedOutputSweep`).
    */
   private skipsToolFileScan({
     factory,
@@ -1675,7 +1676,7 @@ export class CommandsProcessor extends FeatureProcessor {
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
     if (factory.meta.skipGlobalToolFileScan && this.global) return true;
-    return forDeletion && factory.meta.committedOutput === true && !this.global;
+    return skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion });
   }
 
   /**
@@ -1728,6 +1729,7 @@ export class CommandsProcessor extends FeatureProcessor {
         outputRoot: this.outputRoot,
         global: this.global,
         forDeletion: true,
+        logger: this.logger,
       });
 
       this.logger.debug(
@@ -1922,7 +1924,7 @@ of that file as the block of operations.`;
    */
   static getFactory(target: ToolTarget): ToolCommandFactory | undefined {
     // Validate that target is supported
-    const result = CommandsProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(CommandsProcessorToolTargetSchema, target);
     if (!result.success) {
       return undefined;
     }

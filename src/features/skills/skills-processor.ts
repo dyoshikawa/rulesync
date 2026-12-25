@@ -1,7 +1,5 @@
 import { basename, dirname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
 import { CODEXCLI_OPENAI_YAML_RELATIVE_PATH } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
@@ -41,11 +39,13 @@ import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
+import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import {
   isZedCommandSkillFile,
   zedCommandSkillNameExists,
 } from "../commands/zed-command-skill-name.js";
+import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
@@ -312,7 +312,7 @@ type ToolSkillFactory = {
 export type SkillsProcessorToolTarget = (typeof skillsProcessorToolTargetTuple)[number];
 
 // Schema for runtime validation
-export const SkillsProcessorToolTargetSchema = z.enum(skillsProcessorToolTargetTuple);
+export const SkillsProcessorToolTargetSchema = v.picklist(skillsProcessorToolTargetTuple);
 
 /**
  * Factory Map mapping tool targets to their skill factories.
@@ -1224,7 +1224,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       avoidBlockScalars: toolTarget === "cursor" || toolTarget === "zero",
       logger,
     });
-    const result = SkillsProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(SkillsProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for SkillsProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -1994,7 +1994,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   async loadToolDirsToDelete(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
-    if (factory.meta.committedOutput === true && !this.global) {
+    if (skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion: true })) {
       return [];
     }
     const paths = await this.getToolSettablePaths();
@@ -2211,7 +2211,7 @@ ${toonContent}`;
    */
   static getFactory(target: ToolTarget): ToolSkillFactory | undefined {
     // Validate that target is supported
-    const result = SkillsProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(SkillsProcessorToolTargetSchema, target);
     if (!result.success) {
       return undefined;
     }

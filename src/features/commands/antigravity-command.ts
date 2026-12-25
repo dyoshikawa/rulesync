@@ -1,16 +1,18 @@
-import { z } from "zod/mini";
+import * as v from "../../utils/valibot.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const AntigravityWorkflowFrontmatterSchema = z.looseObject({
-  trigger: z.optional(z.string()),
-  turbo: z.optional(z.boolean()),
+// looseObject preserves unknown keys during parsing
+const AntigravityWorkflowFrontmatterSchema = v.looseObject({
+  trigger: v.optional(v.string()),
+  turbo: v.optional(v.boolean()),
 });
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-export const AntigravityCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+// looseObject preserves unknown keys during parsing
+export const AntigravityCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
   // Support for workflow-specific configuration
-  ...AntigravityWorkflowFrontmatterSchema.shape,
+  ...AntigravityWorkflowFrontmatterSchema.entries,
 });
 
-export type AntigravityCommandFrontmatter = z.infer<typeof AntigravityCommandFrontmatterSchema>;
+export type AntigravityCommandFrontmatter = v.InferOutput<
+  typeof AntigravityCommandFrontmatterSchema
+>;

@@ -7,6 +7,7 @@ import {
 } from "../../constants/agentsmd-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
+import { parseGeneratedAmpGlobsGate } from "./amp-globs-gate.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -148,7 +149,15 @@ export class AgentsMdRule extends ToolRule {
   toRulesyncRule(): RulesyncRule {
     const subprojectPath = this.getSubprojectPath();
     if (subprojectPath === undefined) {
-      return this.toRulesyncRuleDefault();
+      if (this.isRoot()) {
+        return this.toRulesyncRuleDefault();
+      }
+      // `.agents/memories/` files carry Amp's gate when `amp` writes them too.
+      const { globs, body } = parseGeneratedAmpGlobsGate({
+        fileContent: this.getFileContent(),
+        filePath: this.getFilePath(),
+      });
+      return this.toRulesyncRuleDefault({ globs, body });
     }
 
     return this.toRulesyncRuleNestedAgentsmd({ subprojectPath });

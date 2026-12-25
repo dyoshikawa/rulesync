@@ -1,5 +1,4 @@
 import { dump } from "js-yaml";
-import { refine, z } from "zod/mini";
 
 import {
   assertWritablePathInsideRoot,
@@ -7,15 +6,17 @@ import {
   readFileContent,
   writeFileContent,
 } from "../utils/file.js";
+import * as v from "../utils/valibot.js";
 import { loadYaml } from "../utils/yaml.js";
 
 /**
  * The 40-char hex commit SHA a YAML lockfile pins an entry to (`resolved_commit`
  * in both the apm and gh lockfiles).
  */
-export const ResolvedCommitShaSchema = z
-  .string()
-  .check(refine((v) => /^[0-9a-f]{40}$/.test(v), "resolved_commit must be a 40-char hex SHA"));
+export const ResolvedCommitShaSchema = v.pipe(
+  v.string(),
+  v.check((value) => /^[0-9a-f]{40}$/.test(value), "resolved_commit must be a 40-char hex SHA"),
+);
 
 /**
  * Parse YAML lockfile content against `schema`. Returns `null` when the
@@ -25,11 +26,11 @@ export const ResolvedCommitShaSchema = z
  * dropped — silently discarding a corrupt lockfile would erase previously
  * pinned commits.
  */
-export function parseYamlLockfile<T extends z.ZodMiniType>(params: {
+export function parseYamlLockfile<T extends v.GenericSchema>(params: {
   content: string;
   schema: T;
   fileName: string;
-}): z.infer<T> | null {
+}): v.InferOutput<T> | null {
   const { content, schema, fileName } = params;
   if (!content.trim()) {
     return null;
@@ -43,7 +44,7 @@ export function parseYamlLockfile<T extends z.ZodMiniType>(params: {
   if (!loaded || typeof loaded !== "object") {
     return null;
   }
-  const parsed = schema.safeParse(loaded);
+  const parsed = v.safeParse(schema, loaded);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((issue) => `  - ${issue.path.join(".") || "<root>"}: ${issue.message}`)

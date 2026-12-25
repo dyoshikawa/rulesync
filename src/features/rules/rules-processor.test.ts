@@ -17,6 +17,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import {
+  addTrailingNewline,
   ensureDir,
   fileExists,
   findFilesByGlobs,
@@ -2665,7 +2666,7 @@ Start with findings.`,
     ] as const)(
       "should refuse a nested $toolTarget file below a name holding a backslash",
       async ({ toolTarget, segments }) => {
-        // globby 17 reports `back\\slash` under its own name, but Rulesync reads
+        // The scan reports `back\\slash` under its own name, but Rulesync reads
         // a backslash as a separator when it derives the subproject path, so the
         // file would be imported as the subproject `back/slash` and written back
         // there by the next generate.
@@ -4227,6 +4228,153 @@ globs: ["packages/api/**/*"]
       });
     });
 
+    describe("agentsmd with amp writing the same files", () => {
+      const convert = async (toolTarget: "agentsmd" | "amp", sharesOutputRootWithAmp: boolean) => {
+        const rule = (relativeFilePath: string, frontmatter: RulesyncRuleFrontmatter) =>
+          new RulesyncRule({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath,
+            frontmatter,
+            body: `# ${relativeFilePath}`,
+          });
+        const files = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget,
+          sharesOutputRootWithAmp,
+        }).convertRulesyncFilesToToolFiles([
+          rule("overview.md", { root: true, targets: ["*"] }),
+          rule("ts.md", { root: false, targets: ["*"], globs: ["**/*.ts"] }),
+          rule("always.md", { root: false, targets: ["*"] }),
+          rule("api.md", {
+            root: false,
+            targets: ["*"],
+            globs: ["api/**"],
+            agentsmd: { subprojectPath: "api" },
+          }),
+          rule("not-amp.md", { root: false, targets: ["agentsmd"], globs: ["**/*.go"] }),
+        ]);
+        return Object.fromEntries(
+          files.map((file) => [toPosixPath(file.getRelativePathFromCwd()), file.getFileContent()]),
+        );
+      };
+
+      it("should give a file both write the content amp gives it", async () => {
+        const { "AGENTS.md": _root, ...amp } = await convert("amp", false);
+        const agentsmd = await convert("agentsmd", true);
+
+        expect(Object.keys(amp).toSorted()).toEqual([
+          ".agents/memories/always.md",
+          ".agents/memories/ts.md",
+          "api/AGENTS.md",
+        ]);
+        expect(agentsmd).toMatchObject(amp);
+        expect(agentsmd[".agents/memories/ts.md"]).toContain("globs:");
+        expect(agentsmd[".agents/memories/not-amp.md"]).toBe("# not-amp.md");
+      });
+
+      it.each(["agentsmd", "codexcli", "opencode", "warp"] as const)(
+        "should still compose the rules %s writes to one subproject file",
+        async (toolTarget) => {
+          const rule = (relativeFilePath: string, frontmatter: RulesyncRuleFrontmatter) =>
+            new RulesyncRule({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+              relativeFilePath,
+              frontmatter,
+              body: `# ${relativeFilePath}`,
+            });
+          const api = { root: false, targets: ["*"], agentsmd: { subprojectPath: "api" } } as const;
+          const files = await new RulesProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget,
+            sharesOutputRootWithAmp: true,
+          }).convertRulesyncFilesToToolFiles([
+            rule("overview.md", { root: true, targets: ["*"] }),
+            rule("one.md", { ...api, targets: ["*"], globs: ["api/one/**"] }),
+            rule("two.md", { ...api, targets: ["*"], globs: ["api/two/**"] }),
+          ]);
+
+          const nested = files.filter(
+            (file) => toPosixPath(file.getRelativePathFromCwd()) === "api/AGENTS.md",
+          );
+          expect(nested).toHaveLength(1);
+          expect(nested[0]?.getFileContent()).toContain("# one.md");
+          expect(nested[0]?.getFileContent()).toContain("# two.md");
+          expect(nested[0]?.getFileContent()).not.toContain("globs:");
+        },
+      );
+
+      it.each(["agentsmd", "codexcli"] as const)(
+        "should read amp's gate back into globs when %s imports the file",
+        async (toolTarget) => {
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root\n");
+          await writeFileContent(
+            join(testDir, "api", "AGENTS.md"),
+            '---\nglobs:\n  - "api/**/*.ts"\n---\n# API\n',
+          );
+          await writeFileContent(
+            join(testDir, ".agents", "memories", "ts.md"),
+            '---\nglobs:\n  - "**/*.ts"\n---\n# TS\n',
+          );
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const imported = await processor.convertToolFilesToRulesyncFiles(
+            await processor.loadToolFiles(),
+          );
+          const gates = Object.fromEntries(
+            imported
+              .filter((file): file is RulesyncRule => file instanceof RulesyncRule)
+              .map((file) => [
+                file.getRelativeFilePath(),
+                { globs: file.getFrontmatter().globs, body: file.getBody().trim() },
+              ]),
+          );
+
+          expect(gates["api.md"]).toEqual({ globs: ["api/**/*.ts"], body: "# API" });
+          if (toolTarget === "agentsmd") {
+            expect(gates["ts.md"]).toEqual({ globs: ["**/*.ts"], body: "# TS" });
+          }
+        },
+      );
+
+      it.each([
+        ["a glob outside the folder", 'globs:\n  - "**/*.ts"'],
+        ["a glob that leaves the folder", 'globs:\n  - "api/../**/*.ts"'],
+        ["another key", 'globs:\n  - "api/**/*.ts"\nowner: team-a'],
+        ["no glob", "globs: []"],
+      ])("should import hand-written frontmatter with %s as content", async (_, frontmatter) => {
+        const content = `---\n${frontmatter}\n---\n# API\n`;
+        await writeFileContent(join(testDir, "AGENTS.md"), "# Root\n");
+        await writeFileContent(join(testDir, "api", "AGENTS.md"), content);
+        await writeFileContent(join(testDir, ".agents", "memories", "ts.md"), content);
+        const isOwnGate = frontmatter.startsWith("globs:\n") && !frontmatter.includes("owner");
+
+        for (const toolTarget of ["agentsmd", "codexcli"] as const) {
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const imported = (
+            await processor.convertToolFilesToRulesyncFiles(await processor.loadToolFiles())
+          ).filter((file): file is RulesyncRule => file instanceof RulesyncRule);
+          const rule = (name: string) =>
+            imported.find((file) => file.getRelativeFilePath() === name);
+
+          expect(rule("api.md")?.getFrontmatter().globs).toEqual(["api/**/*"]);
+          expect(rule("api.md")?.getBody().trim()).toBe(content.trim());
+          if (toolTarget === "agentsmd" && !isOwnGate) {
+            expect(rule("ts.md")?.getFrontmatter().globs).toEqual([]);
+            expect(rule("ts.md")?.getBody().trim()).toBe(content.trim());
+          }
+        }
+      });
+
+      it("should keep the plain content without amp", async () => {
+        const agentsmd = await convert("agentsmd", false);
+
+        expect(agentsmd[".agents/memories/ts.md"]).toBe("# ts.md");
+      });
+    });
+
     describe("amp with claudecode writing .claude/rules/ into the same output root", () => {
       // Amp also reads `.claude/rules/` at the workspace root, so a rule the
       // claudecode target writes there must not be referenced a second time.
@@ -4286,6 +4434,29 @@ globs: ["packages/api/**/*"]
             "amp also reads the claudecode target's .claude/rules/, so 2 non-root rule(s)",
           ),
         );
+      });
+
+      it("should go by the files on disk when claudecode is not part of the run", async () => {
+        const claudecodeFiles = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "claudecode",
+        }).convertRulesyncFilesToToolFiles(buildRules());
+        const ts = claudecodeFiles.find((file) => file.getRelativeFilePath() === "ts.md");
+        await writeFileContent(ts!.getFilePath(), addTrailingNewline(ts!.getFileContent()));
+        // Another content than claudecode would write now, so Amp cannot rely on it.
+        await writeFileContent(join(testDir, ".claude", "rules", "always.md"), "# Old\n");
+
+        const result = await new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: { onlyFilesOnDisk: true },
+        }).convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).not.toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "always.md"));
+        expect(rootContent(result)).toContain("@.agents/memories/always.md");
       });
 
       it("should keep a rule claudecode's include option leaves out", async () => {

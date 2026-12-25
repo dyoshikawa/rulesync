@@ -1,5 +1,6 @@
 import { isAbsolute, sep } from "node:path";
 
+import { stripControlCharacters } from "../utils/control-characters.js";
 import type { GenerateResult } from "./generate.js";
 import type { DeletedPath, KeyOperation } from "./orphan-sweep.js";
 
@@ -157,9 +158,21 @@ const toRefusedPath = (path: string): string =>
  * the plan rather than in it, since nothing is written or deleted for them.
  */
 export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
-  const refusedPathsByFeature: Readonly<Record<string, readonly string[] | undefined>> =
-    result.refusedPathsByFeature;
-  return Object.keys(buildGenerateFeatureResults(result)).flatMap((feature) =>
+  return toRefusedWrites({
+    features: Object.keys(buildGenerateFeatureResults(result)),
+    refusedPathsByFeature: result.refusedPathsByFeature,
+  });
+}
+
+/** The refused paths of each of `features`, in their order, as one list. */
+export function toRefusedWrites({
+  features,
+  refusedPathsByFeature,
+}: {
+  features: readonly string[];
+  refusedPathsByFeature: Readonly<Record<string, readonly string[] | undefined>>;
+}): RefusedWrite[] {
+  return features.flatMap((feature) =>
     [...new Set((refusedPathsByFeature[feature] ?? []).map(toRefusedPath))]
       .toSorted()
       .map((path) => ({ feature, path })),
@@ -172,4 +185,29 @@ export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
  */
 export function countRefusedFiles(refused: readonly RefusedWrite[]): number {
   return new Set(refused.map(({ path }) => path)).size;
+}
+
+/** How many refused files an error names before it only counts them. */
+const MAX_NAMED_REFUSED_FILES = 10;
+
+/**
+ * The error of a run that left files out of date because their write was
+ * refused. It names them, since `--silent` keeps the warning about each one,
+ * and with it the reason, from being printed.
+ */
+export function describeRefusedWrites({
+  refused,
+  silent,
+}: {
+  refused: readonly RefusedWrite[];
+  silent: boolean;
+}): string {
+  const paths = [...new Set(refused.map(({ path }) => path))];
+  const named = paths.slice(0, MAX_NAMED_REFUSED_FILES).map(stripControlCharacters).join(", ");
+  const rest = paths.length - MAX_NAMED_REFUSED_FILES;
+  return (
+    `Refused to write ${paths.length} file(s), which stay out of date: ${named}` +
+    `${rest > 0 ? ` and ${rest} more` : ""}` +
+    (silent ? ". Run without --silent to see why." : " (see the warnings above)")
+  );
 }

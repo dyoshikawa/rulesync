@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_MB } from "../constants/rulesync-paths.js";
 import type {
   GitHubApiError,
@@ -17,6 +15,7 @@ import { quoteForLog, stripControlCharacters } from "../utils/control-characters
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import * as v from "../utils/valibot.js";
 import {
   GITHUB_API_BASE_URL,
   type GitHubApiPathSegment,
@@ -35,14 +34,14 @@ const GITHUB_CONTENTS_DIRECTORY_LIMIT = 1000;
 const MAX_TAG_PEEL_DEPTH = 8;
 
 /** The fields read from the endpoints whose response is not passed on. */
-const GitHubCommitSchema = z.looseObject({ sha: z.string() });
-const GitHubComparisonSchema = z.looseObject({ status: z.string() });
-const GitHubGitObjectSchema = z.looseObject({
-  object: z.looseObject({ type: z.string(), sha: z.string() }),
+const GitHubCommitSchema = v.looseObject({ sha: v.string() });
+const GitHubComparisonSchema = v.looseObject({ status: v.string() });
+const GitHubGitObjectSchema = v.looseObject({
+  object: v.looseObject({ type: v.string(), sha: v.string() }),
 });
-const GitHubTreeSchema = z.looseObject({
-  tree: z.array(z.unknown()),
-  truncated: z.optional(z.unknown()),
+const GitHubTreeSchema = v.looseObject({
+  tree: v.array(v.unknown()),
+  truncated: v.optional(v.unknown()),
 });
 
 /**
@@ -60,12 +59,12 @@ export class GitHubClientError extends Error {
 }
 
 /** Check the shape of a response; `name` says in the error which one it was. */
-function parseResponse<T extends z.ZodMiniType>(params: {
+function parseResponse<T extends v.GenericSchema>(params: {
   schema: T;
   data: unknown;
   name: string;
-}): z.output<T> {
-  const parsed = params.schema.safeParse(params.data);
+}): v.InferOutput<T> {
+  const parsed = v.safeParse(params.schema, params.data);
   if (!parsed.success) {
     throw new GitHubClientError(`Invalid ${params.name} response: ${formatError(parsed.error)}`);
   }
@@ -166,7 +165,7 @@ export class GitHubClient {
 
       const entries: GitHubFileEntry[] = [];
       for (const item of data) {
-        const parsed = GitHubFileEntrySchema.safeParse(item);
+        const parsed = v.safeParse(GitHubFileEntrySchema, item);
         if (parsed.success) {
           entries.push(parsed.data);
         }
@@ -294,7 +293,7 @@ export class GitHubClient {
         return null; // It's a directory
       }
 
-      const parsed = GitHubFileEntrySchema.safeParse(data);
+      const parsed = v.safeParse(GitHubFileEntrySchema, data);
       if (!parsed.success) {
         return null;
       }
@@ -446,7 +445,7 @@ export class GitHubClient {
         query: { per_page: perPage, page },
       });
       return parseResponse({
-        schema: z.array(z.unknown()),
+        schema: v.array(v.unknown()),
         data,
         name: "release list",
       }).map((item) => this.parseRelease(item));

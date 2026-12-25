@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   RulesyncCommand,
   RulesyncCommandFrontmatter,
@@ -216,7 +217,7 @@ describe("RulesyncCommand", () => {
         description: "Valid description",
       };
 
-      const result = RulesyncCommandFrontmatterSchema.safeParse(validData);
+      const result = v.safeParse(RulesyncCommandFrontmatterSchema, validData);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -231,7 +232,7 @@ describe("RulesyncCommand", () => {
         description: "Valid description",
       };
 
-      const result = RulesyncCommandFrontmatterSchema.safeParse(invalidData);
+      const result = v.safeParse(RulesyncCommandFrontmatterSchema, invalidData);
 
       expect(result.success).toBe(false);
     });
@@ -241,7 +242,7 @@ describe("RulesyncCommand", () => {
         targets: ["cursor"],
       };
 
-      const result = RulesyncCommandFrontmatterSchema.safeParse(data);
+      const result = v.safeParse(RulesyncCommandFrontmatterSchema, data);
 
       expect(result.success).toBe(true);
       expect(result.data?.description).toBeUndefined();
@@ -253,7 +254,7 @@ describe("RulesyncCommand", () => {
         description: 123,
       };
 
-      const result = RulesyncCommandFrontmatterSchema.safeParse(invalidData);
+      const result = v.safeParse(RulesyncCommandFrontmatterSchema, invalidData);
 
       expect(result.success).toBe(false);
     });
@@ -263,7 +264,7 @@ describe("RulesyncCommand", () => {
         description: "Valid description",
       };
 
-      const result = RulesyncCommandFrontmatterSchema.safeParse(dataWithoutTargets);
+      const result = v.safeParse(RulesyncCommandFrontmatterSchema, dataWithoutTargets);
 
       expect(result.success).toBe(true);
       if (result.success) {

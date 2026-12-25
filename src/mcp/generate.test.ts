@@ -51,6 +51,83 @@ describe("MCP Generate Tools", () => {
       expect(result.success).toBe(true);
     });
 
+    it("should not show the content of files outside the working directory in diffs", async () => {
+      const home = await setupTestDirectory({ home: true });
+      vi.stubEnv("HOME_DIR", home.testDir);
+      try {
+        await writeFileContent(
+          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+          "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+        );
+        const options = { targets: ["claudecode"], features: ["rules"], check: true };
+
+        const project = await executeGenerate({ ...options, diff: true });
+        const global = await executeGenerate({ ...options, diff: true, global: true });
+        const withoutDiff = await executeGenerate(options);
+
+        expect(project.diffs).toEqual([
+          { path: "CLAUDE.md", diff: "--- /dev/null\n+++ b/CLAUDE.md\n@@ -0,0 +1 @@\n+# Overview" },
+        ]);
+        expect(global.diffs).toEqual([
+          {
+            path: expect.stringContaining("CLAUDE.md"),
+            diff: expect.stringMatching(/^Diff of .* not shown: outside the working directory$/),
+          },
+        ]);
+        expect(withoutDiff).not.toHaveProperty("diffs");
+      } finally {
+        vi.unstubAllEnvs();
+        await home.cleanup();
+      }
+    });
+
+    it("should fail with strict when a requested target skips a feature", async () => {
+      await ensureDir(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH));
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+      );
+      await writeFileContent(
+        join(testDir, RULESYNC_RELATIVE_DIR_PATH, "commands", "hello.md"),
+        "---\ndescription: hi\n---\n\nHello.\n",
+      );
+      const options = {
+        targets: ["agentsmd", "claudecode"],
+        features: ["rules", "commands"],
+      };
+
+      const lenient = await executeGenerate(options);
+      const strict = await executeGenerate({ ...options, strict: true });
+
+      expect(lenient.success).toBe(true);
+      expect(strict.success).toBe(false);
+      expect(strict.error).toContain("target 'agentsmd', feature 'commands'");
+
+      const check = await executeGenerate({ ...options, strict: true, check: true });
+      expect(check.success).toBe(false);
+      expect(check.upToDate).toBe(true);
+      expect(check.plan?.operations).toEqual([]);
+    });
+
+    it("should still answer a strict check with its plan", async () => {
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        "---\nroot: true\ntargets: ['*']\ndescription: x\nglobs: ['**/*']\n---\n\n# Overview\n",
+      );
+
+      const result = await executeGenerate({
+        targets: ["agentsmd"],
+        features: ["rules", "hooks"],
+        strict: true,
+        check: true,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("target 'agentsmd', feature 'hooks'");
+      expect(result.upToDate).toBe(false);
+      expect(result.plan?.operations).toMatchObject([{ path: "AGENTS.md" }]);
+    });
+
     it("should report failure when a rulesync source cannot be loaded", async () => {
       await ensureDir(join(testDir, RULESYNC_RELATIVE_DIR_PATH));
       // `type` is constrained to a known transport list, so this source exists

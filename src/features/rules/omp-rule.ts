@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   OMP_LAYOUT,
   OMP_RULE_FILE_NAME,
@@ -21,6 +19,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { getOmpRulesyncOutputRoot, getPiLayoutDir } from "../../utils/omp.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -37,16 +36,16 @@ import {
  * maps are modeled; the rest (`condition`, `scope`, `agents`, ...) pass
  * through unchanged.
  */
-const OmpRuleFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
+const OmpRuleFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
   // `buildRule` accepts a single pattern or a list.
-  globs: z.optional(z.union([z.string(), z.array(z.string())])),
-  alwaysApply: z.optional(z.boolean()),
+  globs: v.optional(v.union([v.string(), v.array(v.string())])),
+  alwaysApply: v.optional(v.boolean()),
   // `false` makes discovery skip the file.
-  enabled: z.optional(z.boolean()),
+  enabled: v.optional(v.boolean()),
 });
 
-export type OmpRuleFrontmatter = z.infer<typeof OmpRuleFrontmatterSchema>;
+export type OmpRuleFrontmatter = v.InferOutput<typeof OmpRuleFrontmatterSchema>;
 
 export type OmpRuleParams = Omit<ToolRuleParams, "fileContent"> & {
   frontmatter: OmpRuleFrontmatter;
@@ -130,7 +129,7 @@ export class OmpRule extends ToolRule {
 
   constructor({ frontmatter, body, ...rest }: OmpRuleParams) {
     if (rest.validate) {
-      const result = OmpRuleFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(OmpRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -184,7 +183,7 @@ export class OmpRule extends ToolRule {
     const filePath = join(outputRoot, paths.nonRoot.relativeDirPath, relativeFilePath);
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
-    const result = OmpRuleFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(OmpRuleFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

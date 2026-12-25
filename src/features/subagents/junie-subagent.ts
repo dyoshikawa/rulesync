@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   JUNIE_AGENTS_DIR_PATH,
   JUNIE_ALT_AGENTS_DIR_PATH,
@@ -18,6 +16,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -36,36 +35,36 @@ import {
  *
  * @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
  */
-export const JunieSubagentFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
+export const JunieSubagentFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
   // Optional upstream: when it is missing (or the file has no frontmatter),
   // Junie uses the first non-heading paragraph of the body, truncated to
   // 1,024 characters. Import applies the same fallback (see `fromFile`).
-  description: z.optional(z.string()),
+  description: v.optional(v.string()),
   // Tool access controls.
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  disallowedTools: z.optional(z.union([z.string(), z.array(z.string())])),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  disallowedTools: v.optional(v.union([v.string(), v.array(v.string())])),
   // MCP servers the subagent may use.
-  mcpServers: z.optional(z.union([z.string(), z.array(z.string())])),
+  mcpServers: v.optional(v.union([v.string(), v.array(v.string())])),
   // Run controls, in upstream's documented order. The enum-shaped fields are
   // kept as plain strings so an upstream addition round-trips instead of
   // failing: `permissionMode` is `default` | `acceptEdits` | `dontAsk` |
   // `bypassPermissions` | `plan` (defaulting to `default`), and
   // `reasoningLevel` is low | medium | high.
-  model: z.optional(z.string()),
-  permissionMode: z.optional(z.string()),
-  reasoningLevel: z.optional(z.string()),
+  model: v.optional(v.string()),
+  permissionMode: v.optional(v.string()),
+  reasoningLevel: v.optional(v.string()),
   // Accepted by Junie as an alias of `reasoningLevel`, and preferred when both
   // are set. Import folds it into `reasoningLevel` (see `toRulesyncSubagent`).
-  effort: z.optional(z.string()),
-  maxTurns: z.optional(z.number()),
+  effort: v.optional(v.string()),
+  maxTurns: v.optional(v.number()),
   // Agent Skills the subagent should utilize.
-  skills: z.optional(z.union([z.string(), z.array(z.string())])),
+  skills: v.optional(v.union([v.string(), v.array(v.string())])),
   // Whether the subagent accepts a prompt argument.
-  allowPromptArgument: z.optional(z.boolean()),
+  allowPromptArgument: v.optional(v.boolean()),
 });
 
-export type JunieSubagentFrontmatter = z.infer<typeof JunieSubagentFrontmatterSchema>;
+export type JunieSubagentFrontmatter = v.InferOutput<typeof JunieSubagentFrontmatterSchema>;
 
 /**
  * Junie's fallback subagent name: the file name without its `.agent.md` or
@@ -106,7 +105,7 @@ export class JunieSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: JunieSubagentParams) {
     if (rest.validate !== false) {
-      const result = JunieSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(JunieSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -287,7 +286,7 @@ export class JunieSubagent extends ToolSubagent {
       frontmatter = derived === undefined ? rest : { ...rest, description: derived };
     }
 
-    const result = JunieSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(JunieSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

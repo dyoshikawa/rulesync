@@ -1047,8 +1047,8 @@ Body.`;
     it.skipIf(process.platform === "win32")(
       "should stay bounded when two symbolic links point back at an ancestor",
       async () => {
-        // Two links per directory double the paths globby walks per level, and
-        // it follows them to the kernel's ELOOP limit, so an unbounded walk of
+        // Two links per directory double the paths a glob walks per level, and
+        // unchecked it follows them to the kernel's ELOOP limit, so an unbounded walk of
         // a cloned tree exhausts the heap before anything filters the result.
         const skillDir = join(testDir, ".agents", "skills", "cycle-skill");
         const nestedDir = join(skillDir, "sub");

@@ -1,4 +1,5 @@
-import { join, resolve } from "node:path";
+import { lstat, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -11,7 +12,7 @@ import {
   sharedConfigFileKey,
 } from "../features/shared/shared-config-gateway.js";
 import type { SharedWritePath } from "../lib/shared-file-derive.js";
-import type { Logger } from "./logger.js";
+import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getToolRulesyncOutputRoot } from "./tool-home.js";
 import { isRecord } from "./type-guards.js";
 
@@ -26,6 +27,17 @@ import { isRecord } from "./type-guards.js";
 export function getFreehandHome(): string | undefined {
   const configuredHome = process.env[FREEHAND_HOME_ENV]?.trim();
   return configuredHome ? resolve(configuredHome) : undefined;
+}
+
+/**
+ * A warning for a relative `FREEHAND_HOME`, or `undefined`. Freehand resolves
+ * it against the directory it is started in, so it only finds the files
+ * rulesync writes when that is rulesync's own working directory.
+ */
+export function getFreehandHomeWarning(): string | undefined {
+  const configuredHome = process.env[FREEHAND_HOME_ENV]?.trim();
+  if (!configuredHome || isAbsolute(configuredHome)) return undefined;
+  return `${FREEHAND_HOME_ENV} ${JSON.stringify(configuredHome)} is a relative path, which Rulesync resolves against the current directory as ${JSON.stringify(resolve(configuredHome))} and Freehand against the directory it is started in (neither expands "~"). Use an absolute path.`;
 }
 
 /**
@@ -78,6 +90,32 @@ export function getFreehandRulesyncOutputRoot({
   global: boolean;
 }): string {
   return getToolRulesyncOutputRoot({ nativeOutputRoot, global, toolHome: getFreehandHome });
+}
+
+/**
+ * Warn when `config.json` is a symbolic link to a file that others can read:
+ * rulesync writes the file with mode 0600, but never changes the mode of a file
+ * behind a link, and it can hold MCP secrets.
+ */
+export async function warnOnReadableLinkedFreehandConfig({
+  filePath,
+  logger,
+}: {
+  filePath: string;
+  logger?: Logger;
+}): Promise<void> {
+  if (process.platform === "win32") return;
+  try {
+    if (!(await lstat(filePath)).isSymbolicLink()) return;
+    if (((await stat(filePath)).mode & 0o077) === 0) return;
+  } catch {
+    // No file yet, or a dangling link.
+    return;
+  }
+  warnOnceWithFallback(
+    logger,
+    `${filePath} is a symbolic link to a file that other users of this machine can access. Rulesync does not change the mode of a linked file; if it holds MCP secrets, run chmod 600 on it.`,
+  );
 }
 
 /**

@@ -1,7 +1,5 @@
 import { basename } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   JUNIE_COMMANDS_DIR_PATH,
   JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
@@ -11,6 +9,7 @@ import { quoteForLog, stripControlCharacters } from "../../utils/control-charact
 import { subdirectoryDepthOf } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
@@ -18,10 +17,10 @@ import type {
   ToolCommandSettablePaths,
 } from "./tool-command.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const JunieCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  allowPromptArgument: z.optional(z.boolean()),
+// looseObject preserves unknown keys during parsing
+const JunieCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  allowPromptArgument: v.optional(v.boolean()),
 });
 
 /**
@@ -56,7 +55,7 @@ function translateJunieBodyToRulesync(body: string): string {
   return body.replace(/\$prompt\b/g, "$ARGUMENTS");
 }
 
-export type JunieCommandFrontmatter = z.infer<typeof JunieCommandFrontmatterSchema>;
+export type JunieCommandFrontmatter = v.InferOutput<typeof JunieCommandFrontmatterSchema>;
 
 export class JunieCommand extends FrontmatterMarkdownToolCommand<JunieCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
@@ -131,9 +130,10 @@ export class JunieCommand extends FrontmatterMarkdownToolCommand<JunieCommandFro
     const { allowPromptArgument: _allowPromptArgument, ...fieldsWithoutFlag } = junieFields;
     const restFields = translatedBody !== this.body ? fieldsWithoutFlag : junieFields;
 
-    // Junie's frontmatter is optional: without a `description`, Junie shows
-    // the first non-heading paragraph of the body, truncated to 1,024
-    // characters. Import takes the same fallback so other targets get the
+    // Junie's frontmatter is optional: without it, Junie shows the first
+    // non-heading paragraph of the body, truncated to 1,024 characters. The
+    // docs do not say it for frontmatter without a `description`; the same is
+    // assumed there, as they state it for agents. Import takes the same fallback so other targets get the
     // description Junie shows; it is derived from the body as written, before
     // the `$prompt` rewrite. A body with no such paragraph leaves it unset, even
     // when the frontmatter held a blank one.

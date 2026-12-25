@@ -45,7 +45,7 @@ const TOOL_NAME = "Theia AI";
  * `oauth`, `serverAuthToken` or `serverAuthTokenHeader` written on the server
  * (or in the tool-scoped `theia.mcpServers` block) reaches the settings file.
  */
-const CANONICAL_MCP_SERVER_KEYS = new Set(Object.keys(McpServerSchema.def.shape));
+const CANONICAL_MCP_SERVER_KEYS = new Set(Object.keys(McpServerSchema.entries));
 
 /**
  * The server keys Theia documents for users to configure. Rulesync owns these

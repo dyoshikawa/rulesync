@@ -4,6 +4,7 @@ import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { RovoCommand } from "./rovo-command.js";
@@ -60,10 +61,17 @@ describe("RovoCommand", () => {
     expect(RovodevCommand.isTargetedByRulesyncCommand(makeRulesyncCommand(["rovo"]))).toBe(false);
   });
 
-  it("should rebuild ~/.rovo/prompts.yml, keeping its other keys", async () => {
+  it("should rebuild ~/.rovo/prompts.yml, keeping external entries and warning on dropped ones", async () => {
+    const logger = createMockLogger();
     await writeFileContent(
       join(testDir, ".rovo", "prompts.yml"),
-      dump({ keep: true, prompts: [{ name: "stale", content_file: "prompts/stale.md" }] }),
+      dump({
+        keep: true,
+        prompts: [
+          { name: "stale", content_file: "prompts/stale.md" },
+          { name: "custom", description: "Mine", content_file: "custom/mine.md" },
+        ],
+      }),
     );
     await writeFileContent(
       join(testDir, ".rovodev", "prompts.yml"),
@@ -79,6 +87,7 @@ describe("RovoCommand", () => {
       toolCommands: [command],
       outputRoot: testDir,
       global: true,
+      logger,
     });
 
     expect(rest).toEqual([]);
@@ -92,8 +101,12 @@ describe("RovoCommand", () => {
           description: "Review a pull request",
           content_file: "prompts/review-pr.md",
         },
+        { name: "custom", description: "Mine", content_file: "custom/mine.md" },
       ],
     });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Rovo CLI:"));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("~/.rovo/prompts.yml"));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"stale"'));
   });
 
   it("should keep rovodev's global manifest at ~/.rovodev/prompts.yml", async () => {

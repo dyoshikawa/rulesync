@@ -1,6 +1,5 @@
-import { z } from "zod/mini";
-
 import { listDocuments, readDocument, searchDocuments } from "../lib/docs.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 
 /**
@@ -11,12 +10,12 @@ import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./comm
  * Excluded parameters:
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const docsOptionsSchema = z.object({
-  document: z.optional(z.string()),
-  search: z.optional(z.string()),
+export const docsOptionsSchema = v.object({
+  document: v.optional(v.string()),
+  search: v.optional(v.string()),
 });
 
-export type DocsOptions = z.infer<typeof docsOptionsSchema>;
+export type DocsOptions = v.InferOutput<typeof docsOptionsSchema>;
 
 /**
  * Execute the rulesync docs command via MCP, returning the bundled

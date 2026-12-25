@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { CursorCommand, CursorCommandFrontmatterSchema } from "./cursor-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import type {
@@ -811,17 +812,17 @@ Local command body`,
 
   describe("CursorCommandFrontmatterSchema", () => {
     it("should validate frontmatter with description", () => {
-      const result = CursorCommandFrontmatterSchema.safeParse({ description: "Test" });
+      const result = v.safeParse(CursorCommandFrontmatterSchema, { description: "Test" });
       expect(result.success).toBe(true);
     });
 
     it("should validate empty frontmatter", () => {
-      const result = CursorCommandFrontmatterSchema.safeParse({});
+      const result = v.safeParse(CursorCommandFrontmatterSchema, {});
       expect(result.success).toBe(true);
     });
 
     it("should validate frontmatter with handoffs", () => {
-      const result = CursorCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(CursorCommandFrontmatterSchema, {
         description: "Test",
         handoffs: [
           { label: "Build Plan", agent: "planner", prompt: "Do it" },
@@ -836,12 +837,12 @@ Local command body`,
     });
 
     it("should reject non-string description", () => {
-      const result = CursorCommandFrontmatterSchema.safeParse({ description: 123 });
+      const result = v.safeParse(CursorCommandFrontmatterSchema, { description: 123 });
       expect(result.success).toBe(false);
     });
 
     it("should allow additional properties via looseObject", () => {
-      const result = CursorCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(CursorCommandFrontmatterSchema, {
         description: "Test",
         unknownField: "should pass through",
       });

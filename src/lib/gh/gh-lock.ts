@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
-import { optional, z } from "zod/mini";
-
+import * as v from "../../utils/valibot.js";
 import {
   parseYamlLockfile,
   readYamlLockfile,
@@ -19,35 +18,35 @@ import {
 const GH_LOCKFILE_FILE_NAME = "rulesync-gh.lock.yaml";
 export const GH_LOCKFILE_VERSION = "1" as const;
 
-const ScopeSchema = z.enum(["project", "user"]);
+const ScopeSchema = v.picklist(["project", "user"]);
 
 /**
  * Single installation entry in `rulesync-gh.lock.yaml`. Each entry pins one
  * skill from one source under one (agent, scope) pair — matching the gh CLI
  * model where `gh skill install` deploys exactly one skill at a time.
  */
-const GhLockInstallationSchema = z.looseObject({
-  source: z.string(),
-  owner: z.string(),
-  repo: z.string(),
-  agent: z.string(),
+const GhLockInstallationSchema = v.looseObject({
+  source: v.string(),
+  owner: v.string(),
+  repo: v.string(),
+  agent: v.string(),
   scope: ScopeSchema,
-  skill: z.string(),
-  requested_ref: optional(z.string()),
-  resolved_ref: z.string(),
+  skill: v.string(),
+  requested_ref: v.optional(v.string()),
+  resolved_ref: v.string(),
   resolved_commit: ResolvedCommitShaSchema,
-  install_dir: z.string(),
-  deployed_files: z.array(z.string()),
-  content_hash: optional(z.string()),
+  install_dir: v.string(),
+  deployed_files: v.array(v.string()),
+  content_hash: v.optional(v.string()),
 });
-export type GhLockInstallation = z.infer<typeof GhLockInstallationSchema>;
+export type GhLockInstallation = v.InferOutput<typeof GhLockInstallationSchema>;
 
-const GhLockSchema = z.looseObject({
-  lockfile_version: z.literal("1"),
-  generated_at: z.string(),
-  installations: z.array(GhLockInstallationSchema),
+const GhLockSchema = v.looseObject({
+  lockfile_version: v.literal("1"),
+  generated_at: v.string(),
+  installations: v.array(GhLockInstallationSchema),
 });
-export type GhLock = z.infer<typeof GhLockSchema>;
+export type GhLock = v.InferOutput<typeof GhLockSchema>;
 
 export function getGhLockPath(projectRoot: string): string {
   return join(projectRoot, GH_LOCKFILE_FILE_NAME);

@@ -3,8 +3,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
-import { ALL_FEATURES } from "../types/features.js";
+import { ALL_FEATURES, type RulesyncFeatures } from "../types/features.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
+import * as v from "../utils/valibot.js";
 import {
   assertTargetsFeaturesExclusive,
   Config,
@@ -14,7 +15,7 @@ import {
 } from "./config.js";
 
 const parseSources = (sources: unknown[]) =>
-  ConfigFileSchema.safeParse({ targets: ["cursor"], sources });
+  v.safeParse(ConfigFileSchema, { targets: ["cursor"], sources });
 
 describe("Config", () => {
   const defaultConfig: ConfigParams = {
@@ -43,6 +44,81 @@ describe("Config", () => {
       ...overrides,
     } as ConfigParams);
   };
+
+  describe("isNamedRequest", () => {
+    it("should be true for a named target and a named feature", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["commands"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+    });
+
+    it("should be false for a target that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["*"], features: ["commands"] });
+
+      expect(config.getTargets()).toContain("agentsmd");
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be false for a feature that only came from the * wildcard", () => {
+      const config = createConfig({ targets: ["agentsmd"], features: ["*"] });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(false);
+    });
+
+    it("should be true for a named target when only the feature is named in the object form", () => {
+      const config = createConfig({ targets: { agentsmd: ["rules", "commands"] } });
+
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(true);
+      expect(config.isNamedRequest({ target: "agentsmd", feature: "hooks" })).toBe(false);
+    });
+
+    it("should be false for features or targets that are only the defaults", () => {
+      const defaultFeatures = createConfig({
+        targets: ["claudecode-plugin"],
+        features: ["rules"],
+        defaultedSelection: { targets: false, features: true },
+      });
+      const defaultTargets = createConfig({
+        targets: ["agentsmd"],
+        features: ["commands"],
+        defaultedSelection: { targets: true, features: false },
+      });
+
+      expect(
+        defaultFeatures.isNamedRequest({ target: "claudecode-plugin", feature: "rules" }),
+      ).toBe(false);
+      expect(defaultFeatures.isNamedTarget("claudecode-plugin")).toBe(true);
+      expect(defaultTargets.isNamedRequest({ target: "agentsmd", feature: "commands" })).toBe(
+        false,
+      );
+      expect(defaultTargets.isNamedTarget("agentsmd")).toBe(false);
+    });
+  });
+
+  describe("getUnknownFeatures", () => {
+    it("should list misspelled features once, in both forms of targets", () => {
+      const features = ["rules", "rule"] as unknown as RulesyncFeatures;
+      const arrayForm = createConfig({ targets: ["agentsmd", "claudecode"], features });
+      const objectForm = createConfig({
+        targets: { agentsmd: { rules: true, rule: true, command: false } },
+      });
+      const besideWildcard = createConfig({
+        targets: ["agentsmd"],
+        features: ["*", "rule"] as unknown as RulesyncFeatures,
+      });
+      const besideObjectWildcard = createConfig({
+        targets: { agentsmd: { "*": true, hook: true, gitignoreDestination: "gitattributes" } },
+      });
+
+      expect(arrayForm.getUnknownFeatures()).toEqual(["rule"]);
+      expect(objectForm.getUnknownFeatures()).toEqual(["rule"]);
+      expect(besideWildcard.getUnknownFeatures()).toEqual(["rule"]);
+      expect(besideObjectWildcard.getUnknownFeatures()).toEqual(["hook"]);
+      expect(createConfig({ targets: ["agentsmd"], features: ["*"] }).getUnknownFeatures()).toEqual(
+        [],
+      );
+    });
+  });
 
   describe("conflicting targets validation", () => {
     it("should throw error when claudecode and claudecode-legacy are both specified", () => {
@@ -250,12 +326,16 @@ describe("Config", () => {
 
     it("should be accepted by the config file schema", () => {
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: true })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: true,
+        }).success,
       ).toBe(true);
       expect(
-        ConfigFileSchema.safeParse({ targets: ["agentsmd"], deriveSubprojectPathFromGlobs: "yes" })
-          .success,
+        v.safeParse(ConfigFileSchema, {
+          targets: ["agentsmd"],
+          deriveSubprojectPathFromGlobs: "yes",
+        }).success,
       ).toBe(false);
     });
   });
@@ -321,8 +401,12 @@ describe("Config", () => {
     });
 
     it("accepts gitexclude in the config file schema and rejects unknown values", () => {
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "gitexclude" }).success).toBe(true);
-      expect(ConfigFileSchema.safeParse({ gitignoreDestination: "exclude" }).success).toBe(false);
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "gitexclude" }).success).toBe(
+        true,
+      );
+      expect(v.safeParse(ConfigFileSchema, { gitignoreDestination: "exclude" }).success).toBe(
+        false,
+      );
     });
 
     it("supports root-level destination", () => {

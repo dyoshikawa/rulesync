@@ -1,6 +1,5 @@
-import { z } from "zod/mini";
-
 import { addCommand } from "../lib/add.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import { assertFileSourceWithinCwd, assertOptionalPathOptionWithinCwd } from "./path-options.js";
 
@@ -13,26 +12,26 @@ import { assertFileSourceWithinCwd, assertOptionalPathOptionWithinCwd } from "./
  * Without `force`, an existing scaffold file is never overwritten (there is no
  * prompt to confirm it).
  */
-export const addOptionsSchema = z.object({
-  source: z.string(),
-  name: z.optional(z.string()),
-  force: z.optional(z.boolean()),
-  skills: z.optional(z.array(z.string())),
-  rules: z.optional(z.array(z.string())),
-  commands: z.optional(z.array(z.string())),
-  subagents: z.optional(z.array(z.string())),
-  transport: z.optional(z.enum(["github", "git", "npm"])),
-  ref: z.optional(z.string()),
-  path: z.optional(z.string()),
-  rulesPath: z.optional(z.string()),
-  commandsPath: z.optional(z.string()),
-  subagentsPath: z.optional(z.string()),
-  registry: z.optional(z.string()),
-  tokenEnv: z.optional(z.string()),
-  configPath: z.optional(z.string()),
+export const addOptionsSchema = v.object({
+  source: v.string(),
+  name: v.optional(v.string()),
+  force: v.optional(v.boolean()),
+  skills: v.optional(v.array(v.string())),
+  rules: v.optional(v.array(v.string())),
+  commands: v.optional(v.array(v.string())),
+  subagents: v.optional(v.array(v.string())),
+  transport: v.optional(v.picklist(["github", "git", "npm"])),
+  ref: v.optional(v.string()),
+  path: v.optional(v.string()),
+  rulesPath: v.optional(v.string()),
+  commandsPath: v.optional(v.string()),
+  subagentsPath: v.optional(v.string()),
+  registry: v.optional(v.string()),
+  tokenEnv: v.optional(v.string()),
+  configPath: v.optional(v.string()),
 });
 
-export type AddOptions = z.infer<typeof addOptionsSchema>;
+export type AddOptions = v.InferOutput<typeof addOptionsSchema>;
 
 /**
  * Execute the rulesync add command via MCP: scaffold a feature file (when

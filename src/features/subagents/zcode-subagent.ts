@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ZCODE_AGENTS_DIR_PATH } from "../../constants/zcode-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -26,20 +25,20 @@ import {
 // `tools` / `disallowedTools`, `maxTurns`, `injectAgentsMd` and `mcpServers`
 // are optional. See https://zcode.z.ai/en/docs/subagents
 // looseObject preserves unknown keys so future fields round-trip cleanly.
-const ZcodeSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  thoughtLevel: z.optional(z.string()),
-  color: z.optional(z.string()),
-  tools: z.optional(z.array(z.string())),
-  disallowedTools: z.optional(z.array(z.string())),
-  maxTurns: z.optional(z.number().check(z.int(), z.positive())),
-  injectAgentsMd: z.optional(z.boolean()),
-  mcpServers: z.optional(z.array(z.string())),
+const ZcodeSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  thoughtLevel: v.optional(v.string()),
+  color: v.optional(v.string()),
+  tools: v.optional(v.array(v.string())),
+  disallowedTools: v.optional(v.array(v.string())),
+  maxTurns: v.optional(v.pipe(v.number(), v.safeInteger(), v.gtValue(0))),
+  injectAgentsMd: v.optional(v.boolean()),
+  mcpServers: v.optional(v.array(v.string())),
 });
 
-type ZcodeSubagentFrontmatter = z.infer<typeof ZcodeSubagentFrontmatterSchema>;
+type ZcodeSubagentFrontmatter = v.InferOutput<typeof ZcodeSubagentFrontmatterSchema>;
 
 type ZcodeSubagentParams = {
   frontmatter: ZcodeSubagentFrontmatter;
@@ -66,7 +65,7 @@ export class ZcodeSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: ZcodeSubagentParams) {
     if (rest.validate !== false) {
-      const result = ZcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(ZcodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -211,7 +210,7 @@ export class ZcodeSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = ZcodeSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(ZcodeSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

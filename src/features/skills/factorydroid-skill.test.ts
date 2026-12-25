@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { FactorydroidSkill, FactorydroidSkillFrontmatterSchema } from "./factorydroid-skill.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 
@@ -669,7 +670,7 @@ Global body content`;
 
   describe("schema", () => {
     it("should accept valid frontmatter with behavior flags", () => {
-      const result = FactorydroidSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(FactorydroidSkillFrontmatterSchema, {
         name: "skill-name",
         description: "Skill description",
         "user-invocable": true,
@@ -680,7 +681,7 @@ Global body content`;
     });
 
     it("should accept the packaging metadata shapes a typed schema would reject", () => {
-      const result = FactorydroidSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(FactorydroidSkillFrontmatterSchema, {
         name: "skill-name",
         description: "Skill description",
         license: 2024,
@@ -693,7 +694,10 @@ Global body content`;
     });
 
     it("should reject invalid frontmatter", () => {
-      const result = FactorydroidSkillFrontmatterSchema.safeParse({ name: 123, description: true });
+      const result = v.safeParse(FactorydroidSkillFrontmatterSchema, {
+        name: 123,
+        description: true,
+      });
 
       expect(result.success).toBe(false);
     });

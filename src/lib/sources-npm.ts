@@ -135,15 +135,24 @@ function npmPackageBaseName(packageName: string): string {
 }
 
 /**
- * Matches an exact semver version. npm refuses a dist-tag that reads as a
- * semver range, which every exact version does, so a `ref` like this names a
+ * Matches an exact semver version, also written as npm accepts it: with a
+ * leading `v` or `=` (`v1.2.3`, `=1.2.3`). npm refuses a dist-tag that reads as
+ * a semver range, which every exact version does, so a `ref` like this names a
  * version and never a tag.
  */
-const EXACT_NPM_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const EXACT_NPM_VERSION_PATTERN =
+  /^[v=\s]*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/;
 
-/** The version or dist-tag an npm source declares: its `ref`, else `latest`. */
+/**
+ * The version or dist-tag an npm source declares: its `ref`, else `latest`. An
+ * exact version comes back the way a registry spells it (`v1.2.3` is `1.2.3`).
+ */
 export function getDeclaredNpmVersion(sourceEntry: SourceEntry): string {
-  return sourceEntry.ref ?? "latest";
+  return normalizeNpmVersion(sourceEntry.ref ?? "latest");
+}
+
+function normalizeNpmVersion(version: string): string {
+  return EXACT_NPM_VERSION_PATTERN.exec(version)?.[1] ?? version;
 }
 
 /**
@@ -161,7 +170,10 @@ export function npmLockedVersionMatchesDeclared(params: {
   declaredVersion: string;
 }): boolean {
   const { locked, declaredVersion } = params;
-  if (locked.requestedVersion !== undefined && locked.requestedVersion !== declaredVersion) {
+  if (
+    locked.requestedVersion !== undefined &&
+    normalizeNpmVersion(locked.requestedVersion) !== declaredVersion
+  ) {
     return false;
   }
   return (

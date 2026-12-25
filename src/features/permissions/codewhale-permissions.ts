@@ -21,6 +21,7 @@ import { fileExists, readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import * as v from "../../utils/valibot.js";
 import {
   CODEWHALE_PROJECT_CONFIG_PATHS,
   createCodewhaleProjectConfigFile,
@@ -621,7 +622,7 @@ function partitionRuleRecords(document: Record<string, unknown>): {
   const valid: CodewhalePermissionRule[] = [];
   let invalidCount = 0;
   for (const raw of rawRules) {
-    const parsed = CodewhalePermissionRuleSchema.safeParse(raw);
+    const parsed = v.safeParse(CodewhalePermissionRuleSchema, raw);
     if (parsed.success) {
       valid.push(parsed.data);
     } else {

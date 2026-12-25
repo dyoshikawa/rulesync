@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { FACTORYDROID_DROIDS_DIR_PATH } from "../../constants/factorydroid-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -12,6 +10,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -22,22 +21,24 @@ import {
   ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3).
+// looseObject preserves unknown keys during parsing.
 // Factory Droid custom droids are native Markdown files with frontmatter.
 // See https://docs.factory.com/harness/subagents
 //   - `name`, `description`: identity fields.
 //   - `model`, `reasoningEffort`, `tools`, `mcpServers`: optional configuration
 //     fields, passed through verbatim when present.
-export const FactorydroidSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  model: z.optional(z.string()),
-  reasoningEffort: z.optional(z.string()),
-  tools: z.optional(z.union([z.string(), z.array(z.string())])),
-  mcpServers: z.optional(z.union([z.array(z.string()), z.record(z.string(), z.unknown())])),
+export const FactorydroidSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  model: v.optional(v.string()),
+  reasoningEffort: v.optional(v.string()),
+  tools: v.optional(v.union([v.string(), v.array(v.string())])),
+  mcpServers: v.optional(v.union([v.array(v.string()), v.record(v.string(), v.unknown())])),
 });
 
-export type FactorydroidSubagentFrontmatter = z.infer<typeof FactorydroidSubagentFrontmatterSchema>;
+export type FactorydroidSubagentFrontmatter = v.InferOutput<
+  typeof FactorydroidSubagentFrontmatterSchema
+>;
 
 export type FactorydroidSubagentParams = {
   frontmatter: FactorydroidSubagentFrontmatter;
@@ -50,7 +51,7 @@ export class FactorydroidSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, fileContent, ...rest }: FactorydroidSubagentParams) {
     if (rest.validate !== false) {
-      const result = FactorydroidSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(FactorydroidSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -183,7 +184,7 @@ export class FactorydroidSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = FactorydroidSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(FactorydroidSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

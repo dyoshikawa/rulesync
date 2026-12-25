@@ -1,6 +1,5 @@
-import { z } from "zod/mini";
-
 import { releaseNotesCommand } from "../lib/release-notes-command.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 
 /**
@@ -10,18 +9,18 @@ import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./comm
  *   environment is used instead
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const releaseNotesOptionsSchema = z.object({
-  source: z.string(),
-  latest: z.optional(z.union([z.string(), z.number()])),
-  since: z.optional(z.string()),
-  until: z.optional(z.string()),
-  tag: z.optional(z.string()),
-  from: z.optional(z.string()),
-  to: z.optional(z.string()),
-  includePrereleases: z.optional(z.boolean()),
+export const releaseNotesOptionsSchema = v.object({
+  source: v.string(),
+  latest: v.optional(v.union([v.string(), v.number()])),
+  since: v.optional(v.string()),
+  until: v.optional(v.string()),
+  tag: v.optional(v.string()),
+  from: v.optional(v.string()),
+  to: v.optional(v.string()),
+  includePrereleases: v.optional(v.boolean()),
 });
 
-export type ReleaseNotesOptions = z.infer<typeof releaseNotesOptionsSchema>;
+export type ReleaseNotesOptions = v.InferOutput<typeof releaseNotesOptionsSchema>;
 
 /**
  * Execute the rulesync release-notes command via MCP. `result.releases` holds

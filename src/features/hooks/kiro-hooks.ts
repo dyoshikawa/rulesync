@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { nonnegative, z } from "zod/mini";
-
 import { KIRO_AGENTS_DIR_PATH, KIRO_HOOKS_FILE_NAME } from "../../constants/kiro-paths.js";
 import type { HooksConfig } from "../../types/hooks.js";
 import {
@@ -14,6 +12,7 @@ import {
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
@@ -66,6 +65,47 @@ const KIRO_AGENT_CONFIG_EVENT_KEYS: ReadonlySet<string> = new Set([
   ...KIRO_AGENT_CONFIG_NATIVE_EVENT_NAMES,
 ]);
 
+/** The canonical session events, and the native name of `sessionStart`. */
+const KIRO_SESSION_EVENT_KEYS: ReadonlySet<string> = new Set([
+  "sessionStart",
+  "sessionEnd",
+  "agentSpawn",
+]);
+
+/**
+ * Handle `sessionTypes`, which this format cannot express, on the session
+ * events: a hook that does not run in main sessions is skipped, since it would
+ * otherwise start running in them, and the others are written without the
+ * field. Both are warned about.
+ */
+function dropSessionTypes({
+  eventName,
+  definitions,
+  logger,
+}: {
+  eventName: string;
+  definitions: HooksConfig["hooks"][string];
+  logger?: Logger;
+}): HooksConfig["hooks"][string] {
+  if (!KIRO_SESSION_EVENT_KEYS.has(eventName)) return definitions;
+  const kept = definitions.filter(
+    ({ sessionTypes }) => sessionTypes === undefined || sessionTypes.includes("main"),
+  );
+  const skipped = definitions.length - kept.length;
+  const widened = kept.filter(({ sessionTypes }) => sessionTypes !== undefined).length;
+  if (skipped > 0) {
+    logger?.warn(
+      `Skipped ${skipped} "${eventName}" hook(s) for the deprecated kiro agent config: their "sessionTypes" leave out main sessions, which this format cannot express. They are written for the kiro-cli / kiro-ide targets.`,
+    );
+  }
+  if (widened > 0) {
+    logger?.warn(
+      `Writing ${widened} "${eventName}" hook(s) without their "sessionTypes" to the deprecated kiro agent config, which cannot select session types.`,
+    );
+  }
+  return kept;
+}
+
 function canonicalToKiroHooks({
   config,
   logger,
@@ -110,7 +150,7 @@ function canonicalToKiroHooks({
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     const kiroEventName =
       lookupOwn({ record: CANONICAL_TO_KIRO_EVENT_NAMES, key: eventName }) ?? eventName;
-    const entries = buildKiroEntriesForEvent(definitions);
+    const entries = buildKiroEntriesForEvent(dropSessionTypes({ eventName, definitions, logger }));
     if (entries.length > 0) {
       if (kiro[kiroEventName]) {
         kiro[kiroEventName].push(...entries);
@@ -124,18 +164,18 @@ function canonicalToKiroHooks({
 
 /**
  * Hook entry as stored in each event's array of the agent config.
- * Uses `z.looseObject` so that unknown fields added by future Kiro
+ * Uses `v.looseObject` so that unknown fields added by future Kiro
  * versions are accepted and silently ignored during import.
  */
-const KiroHookEntrySchema = z.looseObject({
-  command: z.optional(safeString),
-  matcher: z.optional(z.string()),
-  timeout_ms: z.optional(z.number()),
-  cache_ttl_seconds: z.optional(z.number().check(nonnegative())),
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
+const KiroHookEntrySchema = v.looseObject({
+  command: v.optional(safeString),
+  matcher: v.optional(v.string()),
+  timeout_ms: v.optional(v.number()),
+  cache_ttl_seconds: v.optional(v.pipe(v.number(), v.minValue(0))),
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
 });
-type KiroHookEntry = z.infer<typeof KiroHookEntrySchema>;
+type KiroHookEntry = v.InferOutput<typeof KiroHookEntrySchema>;
 
 function importCacheTtl(entry: KiroHookEntry): { cacheTtl?: number } {
   if (entry.cache_ttl_seconds === undefined) return {};
@@ -156,7 +196,7 @@ function kiroHooksToCanonical(kiroHooks: unknown): HooksConfig["hooks"] {
     if (!Array.isArray(entries)) continue;
     const defs: HooksConfig["hooks"][string] = [];
     for (const rawEntry of entries) {
-      const parseResult = KiroHookEntrySchema.safeParse(rawEntry);
+      const parseResult = v.safeParse(KiroHookEntrySchema, rawEntry);
       if (!parseResult.success) continue;
       const entry = parseResult.data;
       if (!entry.command) continue;

@@ -7,6 +7,7 @@ import {
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { RulesyncSourceNotFoundError } from "../../utils/rulesync-source-path.js";
+import * as v from "../../utils/valibot.js";
 import { AntigravityCliMcp } from "./antigravity-cli-mcp.js";
 import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
 import { AntigravityPluginMcp } from "./antigravity-plugin-mcp.js";
@@ -1432,23 +1433,23 @@ describe("McpProcessor", () => {
 
   describe("McpProcessorToolTargetSchema", () => {
     it("should validate valid tool targets", () => {
-      expect(() => McpProcessorToolTargetSchema.parse("copilot")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("copilotcli")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("cursor")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("claudecode")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("claudecode-legacy")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("cline")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("codexcli")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("roo")).not.toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("vibe")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "copilot")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "copilotcli")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "cursor")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "claudecode")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "claudecode-legacy")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "cline")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "codexcli")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "roo")).not.toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "vibe")).not.toThrow();
     });
 
     it("should reject invalid tool targets", () => {
-      expect(() => McpProcessorToolTargetSchema.parse("invalid")).toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse("")).toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse(123)).toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse(null)).toThrow();
-      expect(() => McpProcessorToolTargetSchema.parse(undefined)).toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "invalid")).toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, "")).toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, 123)).toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, null)).toThrow();
+      expect(() => v.parse(McpProcessorToolTargetSchema, undefined)).toThrow();
     });
   });
 

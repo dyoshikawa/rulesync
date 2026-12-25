@@ -22,6 +22,12 @@ The `permissions` feature operates on `.rulesync/permissions.jsonc` and the `hoo
 
 The server writes nothing to a console the calling agent can read, so a diagnostic raised while reading the source tool's files, or while generating — for example, that a machine-local overrides file such as `.factory/settings.local.json` was read into files rulesync commits — travels back in the result instead, as a `warnings` array of strings. The field is omitted when the operation had nothing to report, and is present on failures too, since a run that warned and then failed is exactly when the warnings matter. At most 100 warnings are returned, each truncated to 1,000 characters and 8,000 characters in total; a run that exceeds any of those limits says so in a final entry rather than growing the result without bound. Every `run` operation reports warnings this way — the `list` / `get` / `put` / `delete` operations read and write `.rulesync/` files that the caller can inspect for itself, and say nothing.
 
+### Limits
+
+- A request may be at most 10MB long. The server stops at a longer one.
+- An error text is cut after 10,000 characters and then ends in `…(truncated)`.
+- The server queues what the client has not read yet. It stops with an error when a response is due while more than 64MB is still waiting; calls that are running then finish first.
+
 ### `rule` frontmatter
 
 The `rule` operations expose the authored frontmatter, the value written in the file, not the resolved placement: `agentsmd.subprojectPath: "auto"` is returned as `"auto"`, whether or not a directory could be derived from `globs`, so a `get` → edit → `put` round trip leaves the request in place, and `put` answers with the frontmatter it wrote.
@@ -57,26 +63,28 @@ A `"base64"` body must be canonical base64 (the standard or the URL-safe alphabe
 
 When invoking `feature: "generate"` with `operation: "run"`, pass `generateOptions` (optional; every field is optional and falls back to `rulesync.jsonc`, then the defaults). The options mirror the CLI's `rulesync generate` flags, except `--watch` (long-running), `--verbose`, `--silent` and `--json`, which have no meaning for a single MCP call:
 
-| Option              | Type       | Description                                                                                                                                                  |
-| ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `targets`           | `string[]` | Tools to generate for (e.g. `["claudecode", "cursor"]` or `["*"]`).                                                                                          |
-| `features`          | `string[]` | Features to generate (e.g. `["rules", "skills"]` or `["*"]`).                                                                                                |
-| `delete`            | `boolean`  | Delete existing generated files before generating.                                                                                                           |
-| `global`            | `boolean`  | Generate global (user-scope) configuration files.                                                                                                            |
-| `simulateCommands`  | `boolean`  | Generate simulated commands.                                                                                                                                 |
-| `simulateSubagents` | `boolean`  | Generate simulated subagents.                                                                                                                                |
-| `simulateSkills`    | `boolean`  | Generate simulated skills.                                                                                                                                   |
-| `dryRun`            | `boolean`  | Preview the run without writing or deleting anything.                                                                                                        |
-| `check`             | `boolean`  | Report whether the outputs are up to date without writing anything. Unlike the CLI, the call does not fail when changes are needed; read `upToDate` instead. |
-| `retireTargets`     | `string[]` | Tools the project no longer uses; deletes the outputs rulesync manages for them. Requires `features` (not `"*"`) and cannot be combined with `targets`.      |
-| `outputRoots`       | `string[]` | Output root directories.                                                                                                                                     |
-| `inputRoots`        | `string[]` | Ordered rulesync source trees (each directly contains `rules/`, `skills/`, ...). Cannot be combined with `inputRoot`.                                        |
-| `inputRoot`         | `string`   | Deprecated: parent directory of a `.rulesync/` source tree. Prefer `inputRoots`. Cannot be combined with `inputRoots`.                                       |
-| `configPath`        | `string`   | Path to the configuration file.                                                                                                                              |
+| Option              | Type       | Description                                                                                                                                                                                                                  |
+| ------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `targets`           | `string[]` | Tools to generate for (e.g. `["claudecode", "cursor"]` or `["*"]`).                                                                                                                                                          |
+| `features`          | `string[]` | Features to generate (e.g. `["rules", "skills"]` or `["*"]`).                                                                                                                                                                |
+| `delete`            | `boolean`  | Delete existing generated files before generating.                                                                                                                                                                           |
+| `global`            | `boolean`  | Generate global (user-scope) configuration files.                                                                                                                                                                            |
+| `simulateCommands`  | `boolean`  | Generate simulated commands.                                                                                                                                                                                                 |
+| `simulateSubagents` | `boolean`  | Generate simulated subagents.                                                                                                                                                                                                |
+| `simulateSkills`    | `boolean`  | Generate simulated skills.                                                                                                                                                                                                   |
+| `dryRun`            | `boolean`  | Preview the run without writing or deleting anything.                                                                                                                                                                        |
+| `check`             | `boolean`  | Report whether the outputs are up to date without writing anything. Unlike the CLI, the call does not fail when changes are needed; read `upToDate` instead.                                                                 |
+| `diff`              | `boolean`  | With `check` or `dryRun`, also return what would change in each file as `diffs`.                                                                                                                                             |
+| `strict`            | `boolean`  | Fail when a target you named skips a feature you named (not one that came only from `*` or a default), or when a feature you named does not exist. The other targets are still written, and the result still describes them. |
+| `retireTargets`     | `string[]` | Tools the project no longer uses; deletes the outputs rulesync manages for them. Requires `features` (not `"*"`) and cannot be combined with `targets`.                                                                      |
+| `outputRoots`       | `string[]` | Output root directories.                                                                                                                                                                                                     |
+| `inputRoots`        | `string[]` | Ordered rulesync source trees (each directly contains `rules/`, `skills/`, ...). Cannot be combined with `inputRoot`.                                                                                                        |
+| `inputRoot`         | `string`   | Deprecated: parent directory of a `.rulesync/` source tree. Prefer `inputRoots`. Cannot be combined with `inputRoots`.                                                                                                       |
+| `configPath`        | `string`   | Path to the configuration file.                                                                                                                                                                                              |
 
 Every path option (`outputRoots`, `inputRoots`, `inputRoot`, `configPath`) must stay inside the directory the server runs in: relative paths are resolved against it, symbolic links are followed, and a `..` segment or a path whose real location is outside it is rejected. As on the CLI, `configPath` is resolved against `inputRoot` when both are given (and cannot leave it). When `configPath` or `inputRoot` selects the configuration file, the `outputRoots` and `inputRoots` that file declares must stay inside the directory too (the home directory used under `global` is exempt). This is stricter than the CLI on purpose — an agent may only point rulesync at the project it was connected to.
 
-With `check` or `dryRun`, the result also carries `upToDate` (`true` when a real run would change nothing; a pending deletion counts as a change) and `plan`, the list of writes and deletions a real run would perform, in the same shape as the `plan` of `rulesync generate --json`. The result's `config` echoes the resolved `dryRun`, `check`, `retireTargets`, `outputRoots` and `inputRoots`. `result.hasFailedRemoval` is `true` when `delete` (or `retireTargets`) could not delete a file or directory it decided on; `warnings` names each one, and the `message` says the outputs are not up to date.
+With `check` or `dryRun`, the result also carries `upToDate` (`true` when a real run would change nothing; a pending deletion counts as a change) and `plan`, the list of writes and deletions a real run would perform, in the same shape as the `plan` of `rulesync generate --json`. Adding `diff` returns `diffs`, a list of `{ path, diff }` entries with a unified diff each. That is file content and can include tokens. A file outside the directory the server runs in (a global configuration, say), or one reached through a symbolic link, is named without its content; what the sources provide is shown wherever they are. The result's `config` echoes the resolved `dryRun`, `check`, `retireTargets`, `outputRoots` and `inputRoots`. `result.hasFailedRemoval` is `true` when `delete` (or `retireTargets`) could not delete a file or directory it decided on; `warnings` names each one, and the `message` says the outputs are not up to date.
 
 ### `import` / `run` options
 
@@ -101,6 +109,8 @@ When invoking `feature: "convert"` with `operation: "run"`, pass `convertOptions
 | `features` | `string[]` | No       | Features to convert (e.g. `["rules", "commands"]`). Defaults to `["*"]`.           |
 | `global`   | `boolean`  | No       | Convert global (user-scope) configurations. Defaults to `false`.                   |
 | `dryRun`   | `boolean`  | No       | Preview changes without writing files. Defaults to `false`.                        |
+
+When a file is left as it is because its write was refused, the result lists it in `refused` as `{ "feature", "path" }` entries, as the result of `generate` does, and `success` stays `true`.
 
 Both `import` and `convert` reject an output root inside the `.rulesync/` source directory, spelled so or reached through a symbolic link: the `outputRoot` option of `import`, and the output roots the configuration file declares for either (the home directory used under `global` is exempt). Each reads the tool files under the output root and copies them into `.rulesync/` or into other tools' files, and the sources are no tool's own tree.
 

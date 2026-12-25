@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   FactorydroidCommand,
   FactorydroidCommandFrontmatterSchema,
@@ -310,7 +311,7 @@ Body content`;
 
   describe("FactorydroidCommandFrontmatterSchema", () => {
     it("should accept the two documented fields, and pass unknown keys through loosely", () => {
-      const result = FactorydroidCommandFrontmatterSchema.safeParse({
+      const result = v.safeParse(FactorydroidCommandFrontmatterSchema, {
         description: "Test",
         "argument-hint": "[arg]",
         "allowed-tools": "Read",
@@ -319,7 +320,7 @@ Body content`;
     });
 
     it("should reject non-string description", () => {
-      const result = FactorydroidCommandFrontmatterSchema.safeParse({ description: 123 });
+      const result = v.safeParse(FactorydroidCommandFrontmatterSchema, { description: 123 });
       expect(result.success).toBe(false);
     });
   });

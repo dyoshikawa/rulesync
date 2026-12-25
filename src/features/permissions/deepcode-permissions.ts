@@ -332,28 +332,33 @@ const CODE_TOOL = "code";
 const SPAWN_AGENT_TOOL = "spawn_agent";
 
 /**
- * The imported `notebookedit` patterns whose action is exactly the one
- * generate carries to `notebook_edit` from the imported `write` / `edit`
- * rules (see {@link coverFileEditTools}): what a DeepCode file rulesync
- * generated holds for them, but also what a hand-written file that restricts
- * notebooks like other edits holds. Import cannot tell the two apart, so the
- * rules stay in the shared category, the side that restricts the other
- * targets, and the caller warns about them instead.
+ * The patterns of `rules` (the imported rules of a file tool generate carries
+ * restrictions to, `notebook_edit` or `apply_patch`) whose action is exactly
+ * the one generate carries there from the imported `write` / `edit` rules (see
+ * {@link coverFileEditTools}): what a DeepCode file rulesync generated holds
+ * for them, but also what a hand-written file that restricts the tool like
+ * other edits holds. Import cannot tell the two apart, so the rules are kept
+ * and the caller warns about them instead.
  */
-function notebookPatternsGenerateCarries(shared: Record<string, Rules>): string[] {
-  const notebookRules = shared[NOTEBOOK_EDIT_CATEGORY];
-  if (notebookRules === undefined) return [];
+function fileEditPatternsGenerateCarries({
+  rules,
+  shared,
+}: {
+  rules: Rules | undefined;
+  shared: Record<string, Rules>;
+}): string[] {
+  if (rules === undefined) return [];
   const carried = fileEditRestrictions((tool) =>
     Object.hasOwn(shared, tool) ? shared[tool] : undefined,
   );
-  // Generate may have raised a narrower carried pattern to the catch-all
-  // notebooks already had (see raiseToDestinationCatchAll).
+  // Generate may have raised a narrower carried pattern to the catch-all the
+  // tool already had (see raiseToDestinationCatchAll).
   const catchAlls = [
-    catchAllAction(notebookRules),
+    catchAllAction(rules),
     catchAllAction(shared[ALL_TOOLS_PERMISSION_CATEGORY]),
   ].filter((action) => action !== undefined);
   const destinationCatchAll = catchAlls.length === 0 ? undefined : strictestAction(catchAlls);
-  return Object.entries(notebookRules)
+  return Object.entries(rules)
     .filter(([pattern, action]) => {
       if (!Object.hasOwn(carried, pattern)) return false;
       const carriedAction = carried[pattern];
@@ -366,6 +371,58 @@ function notebookPatternsGenerateCarries(shared: Record<string, Rules>): string[
       );
     })
     .map(([pattern]) => pattern);
+}
+
+/**
+ * Warn about the `apply_patch` and `code` rules an import keeps in the
+ * tool-scoped block although generate carries the same ones there from the
+ * imported `write` / `edit` and `bash` rules. Kept, they are safe on their own
+ * (generate merges them with the carried rules, the stricter action winning),
+ * but the block's category replaces a shared category of the same name for
+ * DeepCode, so a stricter shared `apply_patch` or `code` rule added later
+ * would not reach it, and a `write` / `edit` / `bash` rule loosened later
+ * would not loosen these tools.
+ */
+function warnOnCarriedToolScopedRules({
+  shared,
+  toolScoped,
+  logger,
+}: {
+  shared: Record<string, Rules>;
+  toolScoped: Record<string, Rules>;
+  logger?: Logger;
+}): void {
+  const bashCatchAll = catchAllAction(shared[SHELL_TOOL]);
+  const codeRules = Object.hasOwn(toolScoped, CODE_TOOL) ? toolScoped[CODE_TOOL] : undefined;
+  const carried = [
+    {
+      tool: APPLY_PATCH_TOOL,
+      source: "write/edit",
+      patterns: fileEditPatternsGenerateCarries({
+        rules: Object.hasOwn(toolScoped, APPLY_PATCH_TOOL)
+          ? toolScoped[APPLY_PATCH_TOOL]
+          : undefined,
+        shared,
+      }),
+    },
+    {
+      tool: CODE_TOOL,
+      source: "bash",
+      patterns:
+        bashCatchAll !== undefined &&
+        bashCatchAll !== "allow" &&
+        codeRules?.[CATCH_ALL_PATTERN] === bashCatchAll
+          ? [CATCH_ALL_PATTERN]
+          : [],
+    },
+  ].filter(({ patterns }) => patterns.length > 0);
+  for (const { tool, source, patterns } of carried) {
+    const block = `"${DEEPCODE_OVERRIDE_KEY}.permission.${tool}"`;
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} ${tool} rule(s) for ${patterns.map((pattern) => quoteValueForWarning(pattern)).join(", ")} match the ${source} ask/deny rules that generate also writes for ${tool}, and were imported into ${block}. If they came from a rulesync generate rather than being written for ${tool} on purpose, remove them there: generate keeps writing them from the ${source} rules, while ${block} replaces a shared "${tool}" category for ${TOOL_LABEL}, so a rule added to that later would not apply.`,
+    );
+  }
 }
 
 /**
@@ -869,9 +926,10 @@ function writesAfterOnRegenerate({
  * skipped with a warning. `notebook_edit` rules that only repeat the `write` /
  * `edit` restrictions generate carries to it stay in the shared
  * `notebookedit` category too, with a warning (see
- * {@link notebookPatternsGenerateCarries}). The `apply_patch` and `code` rules
+ * {@link fileEditPatternsGenerateCarries}). The `apply_patch` and `code` rules
  * generate carries from `write` / `edit` and `bash` are kept as they stand in
- * the tool-scoped block: only DeepCode reads it, regenerating merges them with
+ * the tool-scoped block, with a warning as well (see
+ * {@link warnOnCarriedToolScopedRules}): only DeepCode reads it, regenerating merges them with
  * the same carried rules (the stricter action wins), and dropping them would
  * let a later edit of `write` / `edit` / `bash` silently loosen a rule that
  * was written for those tools on purpose.
@@ -936,13 +994,17 @@ export function convertFromDeepcodePermissions({
       toolScoped[toolKey] = rules;
     }
   }
-  const carried = notebookPatternsGenerateCarries(shared);
+  const carried = fileEditPatternsGenerateCarries({
+    rules: shared[NOTEBOOK_EDIT_CATEGORY],
+    shared,
+  });
   if (carried.length > 0) {
     warnWithFallback(
       logger,
       `${TOOL_LABEL} ${NOTEBOOK_EDIT_TOOL} rule(s) for ${carried.map((pattern) => quoteValueForWarning(pattern)).join(", ")} match the write/edit ask/deny rules that generate also writes for ${NOTEBOOK_EDIT_TOOL}, and were imported into the shared "${NOTEBOOK_EDIT_CATEGORY}" category, which other targets read too. If they came from a rulesync generate rather than being written for notebooks on purpose, remove them from "${NOTEBOOK_EDIT_CATEGORY}": generate keeps writing them for DeepCode from the write/edit rules.`,
     );
   }
+  warnOnCarriedToolScopedRules({ shared, toolScoped, logger });
   if (widened.length > 0) {
     warnWithFallback(
       logger,

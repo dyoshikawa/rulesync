@@ -8,6 +8,7 @@ import {
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -45,10 +46,19 @@ export type AmpPluginSubagent = {
 
 type AmpSubagentParams = Omit<AiFileParams, "fileContent"> & { fileContent?: string };
 
-/** The default tool name for a subagent: its name with unsafe characters replaced. */
+/**
+ * The default tool name for a subagent: its name with unsafe characters
+ * replaced, plus a short hash if it is not ASCII (see {@link toAsciiSubagentId}).
+ */
 export function toAmpSubagentToolName(name: string): string {
-  const base = name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
-  return `${base.length > 0 ? base : "agent"}_subagent`;
+  const id = toAsciiSubagentId({
+    name,
+    sanitize: (value) => {
+      const base = value.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+      return base.length > 0 ? base : "agent";
+    },
+  });
+  return `${id}_subagent`;
 }
 
 function quote(value: string): string {

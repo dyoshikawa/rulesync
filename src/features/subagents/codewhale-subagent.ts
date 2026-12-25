@@ -1,7 +1,6 @@
 import { basename, join } from "node:path";
 
 import * as smolToml from "smol-toml";
-import { z } from "zod/mini";
 
 import { CODEWHALE_AGENTS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -15,6 +14,9 @@ import {
   readFileContentOrNull,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import {
   CodewhaleMarkdownProfile,
   hasClosedMarkdownProfileFrontmatter,
@@ -118,25 +120,27 @@ function filterNarrowingTable(
   return { kept: Object.keys(kept).length > 0 ? kept : undefined, dropped };
 }
 
-const CodewhaleSubagentTomlSchema = z.looseObject({
-  id: z.optional(z.string()),
-  name: z.optional(z.string()),
-  display_name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  persona: z.optional(z.string()),
-  instructions: z.optional(z.looseObject({ text: z.optional(z.string()) })),
+const CodewhaleSubagentTomlSchema = v.looseObject({
+  id: v.optional(v.string()),
+  name: v.optional(v.string()),
+  display_name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  persona: v.optional(v.string()),
+  instructions: v.optional(v.looseObject({ text: v.optional(v.string()) })),
 });
 
-type CodewhaleSubagentToml = z.infer<typeof CodewhaleSubagentTomlSchema>;
+type CodewhaleSubagentToml = v.InferOutput<typeof CodewhaleSubagentTomlSchema>;
 
 /**
  * Codewhale validates a profile id as a simple token of ASCII letters, digits,
- * `-`, `_` and `.`; any other character is replaced so the profile loads.
+ * `-`, `_` and `.`; any other character is replaced so the profile loads, and
+ * {@link toAsciiSubagentId} keeps non-ASCII names distinct.
  */
 function toProfileId(relativeFilePath: string): string {
-  return basename(relativeFilePath)
-    .replace(/\.(md|toml)$/, "")
-    .replace(/[^A-Za-z0-9._-]/g, "_");
+  return toAsciiSubagentId({
+    name: basename(relativeFilePath).replace(/\.(md|toml)$/, ""),
+    sanitize: (name) => name.replace(/[^A-Za-z0-9._-]/g, "_"),
+  });
 }
 
 function isMarkdownProfilePath(relativeFilePath: string): boolean {
@@ -218,7 +222,7 @@ export class CodewhaleSubagent extends ToolSubagent {
     | { format: "toml"; toml: CodewhaleSubagentToml }
     | { format: "markdown"; profile: CodewhaleMarkdownProfile } {
     if (!isMarkdownProfilePath(relativeFilePath)) {
-      return { format: "toml", toml: CodewhaleSubagentTomlSchema.parse(smolToml.parse(body)) };
+      return { format: "toml", toml: v.parse(CodewhaleSubagentTomlSchema, smolToml.parse(body)) };
     }
     const profile = parseCodewhaleMarkdownProfile(body);
     if (profile === undefined) {
@@ -536,11 +540,15 @@ export class CodewhaleSubagent extends ToolSubagent {
     if (!isMarkdownProfilePath(relativeFilePath)) {
       return true;
     }
-    const filePath = join(relativeDirPath, relativeFilePath);
-    const content = await readFileContentOrNull(join(outputRoot, filePath));
+    const content = await readFileContentOrNull(
+      join(outputRoot, relativeDirPath, relativeFilePath),
+    );
     if (content === null) {
       return false;
     }
+    // The file name and the frontmatter are someone else's data, and a quoted
+    // value may decode to a line break or a terminal escape.
+    const filePath = stripControlCharacters(join(relativeDirPath, relativeFilePath));
     let profile: CodewhaleMarkdownProfile | undefined;
     try {
       profile = parseCodewhaleMarkdownProfile(content);
@@ -553,20 +561,20 @@ export class CodewhaleSubagent extends ToolSubagent {
     }
     if (profile.problems.length > 0) {
       logger?.warn(
-        `Codewhale refuses the Markdown agent profile ${filePath}: ${profile.problems.join("; ")}; importing it as read.`,
+        `Codewhale refuses the Markdown agent profile ${filePath}: ${stripControlCharacters(profile.problems.join("; "))}; importing it as read.`,
       );
     }
     const unsupportedKeys = unsupportedMarkdownProfileKeys(profile);
     if (unsupportedKeys.length > 0) {
       logger?.warn(
-        `Codewhale refuses the Markdown agent profile ${filePath} because of its frontmatter keys ${unsupportedKeys.join(", ")}; importing it without them.`,
+        `Codewhale refuses the Markdown agent profile ${filePath} because of its frontmatter keys ${unsupportedKeys.map((key) => stripControlCharacters(key)).join(", ")}; importing it without them.`,
       );
     }
     const name = markdownProfileName(profile);
     if (name !== undefined && !isCodewhaleProfileToken(name)) {
       const stem = markdownProfileStem(relativeFilePath);
       logger?.warn(
-        `The name "${name}" of the Codewhale Markdown agent profile ${filePath} is not a valid profile id (letters, digits, ".", "_" and "-"); importing it under the file name, so the regenerated profile id is "${toProfileId(stem)}".`,
+        `The name ${quoteValueForWarning(name)} of the Codewhale Markdown agent profile ${filePath} is not a valid profile id (letters, digits, ".", "_" and "-"); importing it under the file name, so the regenerated profile id is "${toProfileId(stem)}".`,
       );
     }
     return true;

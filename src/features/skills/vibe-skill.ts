@@ -1,12 +1,11 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import * as v from "../../utils/valibot.js";
 import {
   RulesyncSkill,
   RulesyncSkillFrontmatter,
@@ -27,20 +26,20 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const VibeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  license: z.optional(z.string()),
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
-  "user-invocable": z.optional(z.boolean()),
+export const VibeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  license: v.optional(v.string()),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
+  "user-invocable": v.optional(v.boolean()),
   // Vibe v2.25.5+: `true` makes the skill explicit-only (slash invocation
   // still works, the model cannot load it on its own).
-  "disable-model-invocation": z.optional(z.boolean()),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "disable-model-invocation": v.optional(v.boolean()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-export type VibeSkillFrontmatter = z.infer<typeof VibeSkillFrontmatterSchema>;
+export type VibeSkillFrontmatter = v.InferOutput<typeof VibeSkillFrontmatterSchema>;
 
 export type VibeSkillParams = {
   outputRoot?: string;
@@ -178,7 +177,7 @@ export class VibeSkill extends ToolSkill {
   }
 
   getFrontmatter(): VibeSkillFrontmatter {
-    return VibeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(VibeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {

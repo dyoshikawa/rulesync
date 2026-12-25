@@ -7,6 +7,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import { CommandsProcessor, toolCommandFactories } from "./commands-processor.js";
 import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
 import {
@@ -819,7 +820,7 @@ Body content`;
         description: "Test description",
       };
 
-      const result = CopilotCommandFrontmatterSchema.parse(validFrontmatter);
+      const result = v.parse(CopilotCommandFrontmatterSchema, validFrontmatter);
       expect(result).toEqual(validFrontmatter);
     });
 
@@ -828,7 +829,7 @@ Body content`;
         description: "Test",
       };
 
-      const result = CopilotCommandFrontmatterSchema.parse(validFrontmatter);
+      const result = v.parse(CopilotCommandFrontmatterSchema, validFrontmatter);
       expect(result).toEqual(validFrontmatter);
     });
 
@@ -837,7 +838,7 @@ Body content`;
         mode: "agent",
       };
 
-      const result = CopilotCommandFrontmatterSchema.parse(frontmatter);
+      const result = v.parse(CopilotCommandFrontmatterSchema, frontmatter);
       expect(result.mode).toBe("agent");
       expect(result.description).toBeUndefined();
     });
@@ -848,7 +849,7 @@ Body content`;
         description: "Test",
       };
 
-      const result = CopilotCommandFrontmatterSchema.parse(validFrontmatter);
+      const result = v.parse(CopilotCommandFrontmatterSchema, validFrontmatter);
       expect(result).toEqual(validFrontmatter);
     });
 
@@ -858,7 +859,7 @@ Body content`;
         description: 123, // Should be string
       };
 
-      expect(() => CopilotCommandFrontmatterSchema.parse(invalidFrontmatter)).toThrow();
+      expect(() => v.parse(CopilotCommandFrontmatterSchema, invalidFrontmatter)).toThrow();
     });
   });
 

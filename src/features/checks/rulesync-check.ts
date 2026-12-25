@@ -1,7 +1,5 @@
 import { basename, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import {
@@ -17,25 +15,26 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import * as v from "../../utils/valibot.js";
 
-// looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
+// looseObject preserves unknown keys during parsing
 // so unknown tool-specific keys survive a generate/import round-trip.
-export const RulesyncCheckFrontmatterSchema = z.looseObject({
-  targets: z._default(RulesyncTargetsSchema, ["*"]),
-  description: z.optional(z.string()),
+export const RulesyncCheckFrontmatterSchema = v.looseObject({
+  targets: v.optional(RulesyncTargetsSchema, ["*"]),
+  description: v.optional(v.string()),
   // Kept generically named `severity` in the canonical source so a future tool
   // with its own severity naming can map onto it; maps to Amp's `severity-default`.
   // Bounded and well-documented, so a strict enum is appropriate here.
   // @see https://ampcode.com/docs/review
-  severity: z.optional(z.enum(["low", "medium", "high", "critical"])),
-  tools: z.optional(z.array(z.string())),
+  severity: v.optional(v.picklist(["low", "medium", "high", "critical"])),
+  tools: v.optional(v.array(v.string())),
 });
 
 // Input type allows targets to be omitted (will use default value)
-type RulesyncCheckFrontmatterInput = z.input<typeof RulesyncCheckFrontmatterSchema> &
+type RulesyncCheckFrontmatterInput = v.InferInput<typeof RulesyncCheckFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 // Output type has targets always present after parsing
-export type RulesyncCheckFrontmatter = z.infer<typeof RulesyncCheckFrontmatterSchema> &
+export type RulesyncCheckFrontmatter = v.InferOutput<typeof RulesyncCheckFrontmatterSchema> &
   Partial<Record<ToolTarget, Record<string, unknown>>>;
 
 type RulesyncCheckParams = Omit<RulesyncFileParams, "fileContent"> & {
@@ -55,7 +54,7 @@ export class RulesyncCheck extends RulesyncFile {
 
   constructor({ frontmatter, body, ...rest }: RulesyncCheckParams) {
     // Parse frontmatter to apply defaults and validate
-    const parseResult = RulesyncCheckFrontmatterSchema.safeParse(frontmatter);
+    const parseResult = v.safeParse(RulesyncCheckFrontmatterSchema, frontmatter);
     if (!parseResult.success && rest.validate !== false) {
       throw new Error(
         `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(parseResult.error)}`,
@@ -125,7 +124,7 @@ export class RulesyncCheck extends RulesyncFile {
     }
 
     // Validate frontmatter using RulesyncCheckFrontmatterSchema
-    const result = RulesyncCheckFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(RulesyncCheckFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${relativeFilePath}: ${formatError(result.error)}`);
     }

@@ -1876,7 +1876,7 @@ This is the rule content
         relativeFilePath: "no-desc.mdc",
       });
 
-      // Should parse successfully without Zod validation error
+      // Should parse successfully without validation error
       expect(reimported.getFrontmatter().description).toBeUndefined();
       expect(reimported.getFrontmatter().alwaysApply).toBe(true);
       expect(reimported.getBody()).toBe("Rule without description");
@@ -1894,7 +1894,7 @@ Rule with null description`;
 
       await writeFileContent(filePath, fileContent);
 
-      // Should NOT throw a Zod validation error
+      // Should NOT throw a validation error
       const rule = await CursorRule.fromFile({
         outputRoot: testDir,
         relativeFilePath: "null-desc.mdc",

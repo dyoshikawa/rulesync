@@ -10,7 +10,12 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
-import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
+import {
+  type KeptBlock,
+  type PermissionCategoryScope,
+  type PermissionsImportBaseline,
+  RulesyncPermissions,
+} from "../features/permissions/rulesync-permissions.js";
 import { ToolPermissions } from "../features/permissions/tool-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { serializeSharedConfig } from "../features/shared/shared-config-gateway.js";
@@ -37,6 +42,7 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
+import { isRecord } from "../utils/type-guards.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
@@ -365,18 +371,30 @@ async function readBackPermissionsBaseline({
   existing: Record<string, unknown>;
   withContent: (fileContent: string) => RulesyncPermissions;
   tool: ToolTarget;
-}): Promise<{ full: unknown; shared: unknown } | undefined> {
+}): Promise<PermissionsImportBaseline | undefined> {
   if (processor === undefined) {
     return undefined;
   }
-  const readBack = async (json: Record<string, unknown>) =>
-    (await processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) }))
-      ?.permission;
-  const full = await readBack(existing);
-  const shared = await readBack(
+  let fullScope: PermissionsImportBaseline["fullScope"];
+  const readBack = (
+    json: Record<string, unknown>,
+    onCategoryScope?: (categoryScope: (category: string) => PermissionCategoryScope) => void,
+  ) =>
+    processor.readBackGenerated({
+      rulesyncPermissions: withContent(JSON.stringify(json)),
+      ...(onCategoryScope && { onCategoryScope }),
+    });
+  const generated = await readBack(existing, (categoryScope) => {
+    fullScope = categoryScope;
+  });
+  const sharedOnly = await readBack(
     RulesyncPermissions.withoutToolScopedPermission({ json: existing, toolTarget: tool }),
   );
-  return full === undefined || shared === undefined ? undefined : { full, shared };
+  const full = generated?.permission;
+  const shared = sharedOnly?.permission;
+  if (full === undefined || shared === undefined) return undefined;
+  const block: unknown = generated?.[tool];
+  return { full, fullBlock: isRecord(block) ? block.permission : undefined, fullScope, shared };
 }
 
 /**
@@ -395,6 +413,7 @@ async function settleAgainstReadBack({
   imported,
   processor,
   withContent,
+  categoryScope,
   tool,
   logger,
 }: {
@@ -403,16 +422,25 @@ async function settleAgainstReadBack({
   imported: unknown;
   processor: PermissionsProcessor | undefined;
   withContent: (fileContent: string) => RulesyncPermissions;
+  categoryScope: ((category: string) => PermissionCategoryScope) | undefined;
   tool: ToolTarget;
   logger: Logger;
 }): Promise<Record<string, unknown>> {
   if (processor === undefined) {
     return merged;
   }
-  const readBack = (json: Record<string, unknown>) =>
-    processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) });
+  let readBackScope: ((category: string) => PermissionCategoryScope) | undefined;
+  const readBack = (json: Record<string, unknown>, withCategories = false) =>
+    processor.readBackGenerated({
+      rulesyncPermissions: withContent(JSON.stringify(json)),
+      withCategories,
+      onCategoryScope: (scope) => {
+        readBackScope = scope;
+      },
+    });
   const sharedReadBack = await readBack(
     RulesyncPermissions.withoutToolScopedPermission({ json: merged, toolTarget: tool }),
+    true,
   );
   const pruned =
     sharedReadBack === undefined
@@ -430,8 +458,9 @@ async function settleAgainstReadBack({
         document: pruned,
         imported,
         readBack: fullReadBack,
+        readBackScope,
         toolTarget: tool,
-        categoryScope: PermissionsProcessor.getImportedCategoryScope(tool),
+        categoryScope,
         logger,
       });
 }
@@ -448,13 +477,17 @@ async function mergeIntoExistingPermissions({
   files,
   keptBlock,
   addedRestrictions,
+  lastMatchKeyOrder,
+  categoryScope,
   processor,
   tool,
   logger,
 }: {
   files: RulesyncFile[];
-  keptBlock: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
+  keptBlock: KeptBlock;
   addedRestrictions: Record<string, Record<string, PermissionAction>>;
+  lastMatchKeyOrder: readonly string[] | undefined;
+  categoryScope: ((category: string) => PermissionCategoryScope) | undefined;
   processor: PermissionsProcessor | undefined;
   tool: ToolTarget;
   logger: Logger;
@@ -497,10 +530,11 @@ async function mergeIntoExistingPermissions({
             existing: document,
             imported: file.getJson(),
             toolTarget: tool,
-            categoryScope: PermissionsProcessor.getImportedCategoryScope(tool),
+            categoryScope,
             keptBlock,
             baseline,
             addedRestrictions,
+            lastMatchKeyOrder,
             logger,
           })
         : document,
@@ -512,6 +546,7 @@ async function mergeIntoExistingPermissions({
     imported: files.find((file) => file instanceof RulesyncPermissions)?.getJson(),
     processor,
     withContent,
+    categoryScope,
     tool,
     logger,
   });
@@ -519,6 +554,9 @@ async function mergeIntoExistingPermissions({
     format: "jsonc",
     document: settled,
     existingContent,
+    // The merge decided the order of these for a tool that reads its rules in
+    // order; for any other tool the file's own order (and comments) stays.
+    orderedKeys: lastMatchKeyOrder === undefined ? [] : ["permission", tool],
     filePath: first.getRelativePathFromCwd(),
     logger,
   });
@@ -761,11 +799,11 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
         paths: RulesyncPermissions.getSettablePaths(),
         sourceClass: RulesyncPermissions,
       }),
-      keptBlock: (existingBlock) =>
+      keptBlock: (blocks) =>
         Object.assign(
           {},
           ...toolFiles.map((file) =>
-            file instanceof ToolPermissions ? file.getOverrideValuesNotRead({ existingBlock }) : {},
+            file instanceof ToolPermissions ? file.getOverrideValuesNotRead(blocks) : {},
           ),
         ),
       addedRestrictions: Object.assign(
@@ -774,6 +812,15 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
           file instanceof ToolPermissions ? file.getAddedRestrictions() : {},
         ),
       ),
+      categoryScope: (() => {
+        const file = toolFiles.find((candidate) => candidate instanceof ToolPermissions);
+        return file === undefined
+          ? undefined
+          : (category: string) => file.getImportedCategoryScope(category);
+      })(),
+      lastMatchKeyOrder: toolFiles
+        .map((file) => (file instanceof ToolPermissions ? file.getLastMatchKeyOrder() : undefined))
+        .find((order) => order !== undefined),
       processor: processor instanceof PermissionsProcessor ? processor : undefined,
       tool,
       logger,

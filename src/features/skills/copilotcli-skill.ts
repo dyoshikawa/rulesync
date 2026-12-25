@@ -1,5 +1,3 @@
-import { z } from "zod/mini";
-
 import {
   COPILOT_SKILLS_DIR_PATH,
   COPILOT_SKILLS_GLOBAL_DIR_PATH,
@@ -8,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { isCopilotCommandSkillDir } from "../commands/copilot-command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -23,26 +22,26 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-export const CopilotcliSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  license: z.optional(z.string()),
+export const CopilotcliSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  license: v.optional(v.string()),
   // Pre-approved tools the agent may run without per-use confirmation.
   // https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // Hint shown for the skill's expected arguments. Added in Copilot CLI v1.0.62
   // (2026-06-13). https://github.com/github/copilot-cli/blob/main/changelog.md
-  "argument-hint": z.optional(z.string()),
+  "argument-hint": v.optional(v.string()),
   // Whether users can invoke the skill with `/SKILL-NAME` (default true).
   // v1.0.71 (2026-07-16) marks disabled skills in `copilot skill list`.
-  "user-invocable": z.optional(z.boolean()),
+  "user-invocable": v.optional(v.boolean()),
   // Prevent the agent from automatically invoking the skill (default false).
   // v1.0.74 (2026-07-23) "fully honors" the flag.
   // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
-  "disable-model-invocation": z.optional(z.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type CopilotcliSkillFrontmatter = z.infer<typeof CopilotcliSkillFrontmatterSchema>;
+export type CopilotcliSkillFrontmatter = v.InferOutput<typeof CopilotcliSkillFrontmatterSchema>;
 
 export type CopilotcliSkillParams = {
   outputRoot?: string;
@@ -107,7 +106,7 @@ export class CopilotcliSkill extends ToolSkill {
   }
 
   getFrontmatter(): CopilotcliSkillFrontmatter {
-    const result = CopilotcliSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(CopilotcliSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

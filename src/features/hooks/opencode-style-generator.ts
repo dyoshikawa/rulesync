@@ -4,7 +4,12 @@ import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { buildBlockReasonSanitizerLines } from "./hook-block-reason.js";
 import { sanitizeMatcherRegex } from "./hook-matcher-regex.js";
-import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import {
+  capitalizedMatcherNames,
+  EXACT_NAMES_MATCHER_PATTERN,
+  normalizeExactNamesMatcher,
+  replaceMatcherNames,
+} from "./hook-matcher-tool-names.js";
 
 /**
  * Tool events emitted as named `(input, ...)` hooks rather than through the
@@ -124,8 +129,8 @@ export const BLOCKING_HOOKS: ReadonlySet<string> = new Set(
  * `opencode serve --stdio`) blocks forever once any part of it reads stdin. So
  * `__rulesyncRunCommand` runs the command in the host's own Bun-compiled binary
  * as the Bun CLI (`BUN_BE_BUN=1`, without the project's `.env`): `exec` runs it
- * with the same Bun Shell, parsing the text the template literal of earlier
- * versions held, with the payload as stdin. The script clears `BUN_BE_BUN` for
+ * with the same Bun Shell, parsing the command as authored, with the payload as
+ * stdin. The script clears `BUN_BE_BUN` for
  * the programs the command starts: Bun Shell has no `unset`, so it exports an
  * empty value, which Bun treats as unset (only a non-empty value other than
  * `0` makes a Bun-compiled binary act as the Bun CLI). A host without the Bun
@@ -493,10 +498,6 @@ export function wrapSessionStartLines(
   ];
 }
 
-function escapeForTemplateLiteral(command: string): string {
-  return command.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
-}
-
 export function validateAndSanitizeMatcher(matcher: string): string {
   const sanitized = sanitizeMatcherRegex(matcher);
   return sanitized.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -533,6 +534,7 @@ export function hookTimingOf(def: { timeout?: number; failClosed?: boolean }) {
 }
 
 const FAIL_CLOSED_TOOL_LABELS = {
+  dsh: "DeepSeek Harness",
   kilo: "Kilo Code",
   mimocode: "MiMo Code",
   opencode: "OpenCode",
@@ -541,8 +543,9 @@ const FAIL_CLOSED_TOOL_LABELS = {
 
 /**
  * Canonical events other than `preToolUse` whose hook runs before its action in
- * every OpenCode-style plugin (V1 and V2): a failing or timed-out command always
- * aborts the action there. A test checks it against `BLOCKING_HOOKS` and the V2
+ * every OpenCode-style plugin (V1 and V2), and in the DeepSeek Harness plugin
+ * (`beforeSubmitPrompt` only): a failing or timed-out command always aborts the
+ * action there. A test checks it against `BLOCKING_HOOKS` and the V2
  * generator's `isBlockingOpencodeV2Target`.
  */
 export const ALWAYS_BLOCKING_EVENTS: ReadonlySet<string> = new Set([
@@ -602,12 +605,6 @@ const CANONICAL_TO_OPENCODE_V1_TOOL_NAMES: Readonly<Record<string, string>> = {
   Edit: "edit",
 };
 
-/**
- * A matcher made only of plain names joined by `|`, which Claude Code matches
- * as an exact tool name list rather than as a regex.
- */
-const PLAIN_NAME_MATCHER_PATTERN = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
-
 /** Translates one matcher of one canonical event to the tool's names. */
 export type OpencodeMatcherTranslator = (matcher: string, eventName: string) => string;
 
@@ -618,10 +615,11 @@ export type OpencodeMatcherTranslator = (matcher: string, eventName: string) => 
  * matcher of an event is translated once, so hooks sharing one do not repeat
  * its warning.
  *
- * The plugins test the matcher unanchored, so a translated plain-name matcher
+ * The plugins test the matcher unanchored, so a translated exact-names matcher
  * is anchored as `^(?:...)$` to keep Claude Code's exact-name semantics:
  * otherwise `write` would also match OpenCode's `todowrite`. Regex-style and
- * untranslated matchers are left as written.
+ * untranslated matchers are left as written, except that a comma list of exact
+ * names is written as `a|b`.
  */
 export function createOpencodeMatcherTranslator({
   toolNames,
@@ -638,9 +636,10 @@ export function createOpencodeMatcherTranslator({
     const key = `${eventName}\0${matcher}`;
     const cached = translated.get(key);
     if (cached !== undefined) return cached;
-    const replaced = replaceMatcherNames(matcher, toolNames);
+    const written = normalizeExactNamesMatcher(stripControlChars(matcher));
+    const replaced = replaceMatcherNames(written, toolNames);
     const result =
-      replaced !== matcher && PLAIN_NAME_MATCHER_PATTERN.test(stripControlChars(matcher))
+      replaced !== written && EXACT_NAMES_MATCHER_PATTERN.test(written)
         ? `^(?:${replaced})$`
         : replaced;
     const unmatched = capitalizedMatcherNames(result);
@@ -845,12 +844,14 @@ export function buildPayloadClosureLines({
 
 /**
  * A handler's command and stdin expressions as the run helpers take them. The
- * command keeps the escaping it had in the template literal earlier versions
- * emitted, so `bun exec` parses the same text.
+ * command is a plain string literal of the authored text: both `bun exec` and
+ * Bun Shell's `{ raw }` parse it unchanged, so any escaping beyond the literal's
+ * own would alter the command (a doubled backslash turns `\"` into a closing
+ * quote, which Bun 1.5 refuses).
  */
 export function commandAndInputOf(handler: RunnableHandler): { command: string; input: string } {
   return {
-    command: JSON.stringify(escapeForTemplateLiteral(handler.command)),
+    command: JSON.stringify(handler.command),
     input: handler.payload ? `${stdinPayloadVariable(handler.payload.name)}()` : '""',
   };
 }

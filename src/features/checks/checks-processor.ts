@@ -1,7 +1,5 @@
 import { basename, dirname, join, relative } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AUGMENTCODE_CODE_REVIEW_GUIDELINES_FILE_NAME } from "../../constants/augmentcode-paths.js";
 import { CURSOR_BUGBOT_FILE_NAME } from "../../constants/cursor-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
@@ -24,6 +22,7 @@ import {
   listDirectoryEntryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { CODEX_REVIEW_SECTION_FILE_NAME } from "../shared/codex-review-section.js";
 import { AmpCheck } from "./amp-check.js";
 import { AugmentcodeCheck } from "./augmentcode-check.js";
@@ -105,7 +104,7 @@ type ToolCheckFactory = {
 export type ChecksProcessorToolTarget = (typeof checksProcessorToolTargetTuple)[number];
 
 // Schema for runtime validation
-export const ChecksProcessorToolTargetSchema = z.enum(checksProcessorToolTargetTuple);
+export const ChecksProcessorToolTargetSchema = v.picklist(checksProcessorToolTargetTuple);
 
 /**
  * Factory Map mapping tool targets to their check factories.
@@ -398,7 +397,7 @@ export class ChecksProcessor extends FeatureProcessor {
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    const result = ChecksProcessorToolTargetSchema.safeParse(toolTarget);
+    const result = v.safeParse(ChecksProcessorToolTargetSchema, toolTarget);
     if (!result.success) {
       throw new Error(
         `Invalid tool target for ChecksProcessor: ${toolTarget}. ${formatError(result.error)}`,
@@ -634,7 +633,7 @@ export class ChecksProcessor extends FeatureProcessor {
    * @returns The factory for the target, or undefined if not found.
    */
   static getFactory(target: ToolTarget): ToolCheckFactory | undefined {
-    const result = ChecksProcessorToolTargetSchema.safeParse(target);
+    const result = v.safeParse(ChecksProcessorToolTargetSchema, target);
     if (!result.success) {
       return undefined;
     }

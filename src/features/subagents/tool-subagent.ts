@@ -1,11 +1,10 @@
-import type { z } from "zod/mini";
-
 import { AiFileFromFileParams, AiFileParams } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 
 export type ToolSubagentFromRulesyncSubagentParams = Omit<
@@ -60,7 +59,7 @@ export type ToolSubagentForDeletionParams = {
  * Parse the tool frontmatter built from a Rulesync subagent, failing with
  * `Invalid <toolTarget> subagent frontmatter in <rulesync file>: <details>`.
  */
-export function parseGeneratedSubagentFrontmatter<TSchema extends z.ZodMiniType>({
+export function parseGeneratedSubagentFrontmatter<TSchema extends v.GenericSchema>({
   schema,
   frontmatter,
   toolTarget,
@@ -70,8 +69,8 @@ export function parseGeneratedSubagentFrontmatter<TSchema extends z.ZodMiniType>
   frontmatter: unknown;
   toolTarget: ToolTarget;
   rulesyncSubagent: RulesyncSubagent;
-}): z.infer<TSchema> {
-  const result = schema.safeParse(frontmatter);
+}): v.InferOutput<TSchema> {
+  const result = v.safeParse(schema, frontmatter);
   if (!result.success) {
     throw new Error(
       `Invalid ${toolTarget} subagent frontmatter in ${rulesyncSubagent.getRelativeFilePath()}: ${formatError(result.error)}`,

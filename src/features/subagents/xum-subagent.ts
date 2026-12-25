@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { XUM_AGENTS_DIR_PATH } from "../../constants/xum-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
@@ -13,6 +11,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -38,19 +37,19 @@ const XUM_DEFAULT_BASE_AGENT = "exec";
  *
  * @see https://xum.cdr.dev/agents
  */
-const XumSubagentFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.optional(z.string()),
-  base: z.optional(z.string()),
-  disabled: z.optional(z.boolean()),
-  ui: z.optional(z.looseObject({})),
-  prompt: z.optional(z.looseObject({})),
-  subagent: z.optional(z.looseObject({})),
-  ai: z.optional(z.looseObject({})),
-  tools: z.optional(z.looseObject({})),
+const XumSubagentFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.optional(v.string()),
+  base: v.optional(v.string()),
+  disabled: v.optional(v.boolean()),
+  ui: v.optional(v.looseObject({})),
+  prompt: v.optional(v.looseObject({})),
+  subagent: v.optional(v.looseObject({})),
+  ai: v.optional(v.looseObject({})),
+  tools: v.optional(v.looseObject({})),
 });
 
-export type XumSubagentFrontmatter = z.infer<typeof XumSubagentFrontmatterSchema>;
+export type XumSubagentFrontmatter = v.InferOutput<typeof XumSubagentFrontmatterSchema>;
 
 export type XumSubagentParams = {
   frontmatter: XumSubagentFrontmatter;
@@ -80,7 +79,7 @@ export class XumSubagent extends ToolSubagent {
 
   constructor({ frontmatter, body, ...rest }: XumSubagentParams) {
     if (rest.validate !== false) {
-      const result = XumSubagentFrontmatterSchema.safeParse(frontmatter);
+      const result = v.safeParse(XumSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
         throw new Error(
           `Invalid frontmatter in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(result.error)}`,
@@ -209,7 +208,7 @@ export class XumSubagent extends ToolSubagent {
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);
 
-    const result = XumSubagentFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(XumSubagentFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

@@ -2,8 +2,6 @@
 // models.dev field names verbatim.
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   RULESYNC_MODELS_FILE_NAME,
   RULESYNC_RELATIVE_DIR_PATH,
@@ -21,90 +19,97 @@ import {
   RulesyncSourceNotFoundError,
   type RulesyncSourceSettablePaths,
 } from "../../utils/rulesync-source-path.js";
+import * as v from "../../utils/valibot.js";
 
 // models.dev fields, reused verbatim. Unknown fields are stripped per tool.
 // Value constraints follow models.dev (and OpenCode, which rejects values
 // outside them): token limits are integers, modalities come from a fixed set,
 // and release dates are `YYYY-MM` or `YYYY-MM-DD`.
-const ModelsDevLimitSchema = z.looseObject({
-  context: z.optional(z.int()),
-  input: z.optional(z.int()),
-  output: z.optional(z.int()),
+const ModelsDevLimitSchema = v.looseObject({
+  context: v.optional(v.pipe(v.number(), v.safeInteger())),
+  input: v.optional(v.pipe(v.number(), v.safeInteger())),
+  output: v.optional(v.pipe(v.number(), v.safeInteger())),
 });
 
 export const MODELS_DEV_MODALITIES = ["text", "audio", "image", "video", "pdf"] as const;
 
-const ModelsDevModalitiesSchema = z.looseObject({
-  input: z.optional(z.array(z.enum(MODELS_DEV_MODALITIES))),
-  output: z.optional(z.array(z.enum(MODELS_DEV_MODALITIES))),
+const ModelsDevModalitiesSchema = v.looseObject({
+  input: v.optional(v.array(v.picklist(MODELS_DEV_MODALITIES))),
+  output: v.optional(v.array(v.picklist(MODELS_DEV_MODALITIES))),
 });
 
 export const MODELS_DEV_RELEASE_DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
 
-const EnvVarNameSchema = z.string().check(z.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
+const EnvVarNameSchema = v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
 
-const ModelsDevCostSchema = z.looseObject({
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
-  cache_read: z.optional(z.number()),
-  cache_write: z.optional(z.number()),
+const ModelsDevCostSchema = v.looseObject({
+  input: v.optional(v.number()),
+  output: v.optional(v.number()),
+  cache_read: v.optional(v.number()),
+  cache_write: v.optional(v.number()),
 });
 
-const RulesyncModelSchema = z.looseObject({
-  id: z.string(),
-  name: z.optional(z.string()),
-  family: z.optional(z.string()),
-  limit: z.optional(ModelsDevLimitSchema),
-  tool_call: z.optional(z.boolean()),
-  reasoning: z.optional(z.boolean()),
-  attachment: z.optional(z.boolean()),
-  modalities: z.optional(ModelsDevModalitiesSchema),
-  temperature: z.optional(z.boolean()),
-  open_weights: z.optional(z.boolean()),
-  knowledge: z.optional(z.string()),
-  release_date: z.optional(z.string().check(z.regex(MODELS_DEV_RELEASE_DATE_PATTERN))),
-  cost: z.optional(ModelsDevCostSchema),
+const RulesyncModelSchema = v.looseObject({
+  id: v.string(),
+  name: v.optional(v.string()),
+  family: v.optional(v.string()),
+  limit: v.optional(ModelsDevLimitSchema),
+  tool_call: v.optional(v.boolean()),
+  reasoning: v.optional(v.boolean()),
+  attachment: v.optional(v.boolean()),
+  modalities: v.optional(ModelsDevModalitiesSchema),
+  temperature: v.optional(v.boolean()),
+  open_weights: v.optional(v.boolean()),
+  knowledge: v.optional(v.string()),
+  release_date: v.optional(v.pipe(v.string(), v.regex(MODELS_DEV_RELEASE_DATE_PATTERN))),
+  cost: v.optional(ModelsDevCostSchema),
 });
 
-const RulesyncModelProviderSchema = z.looseObject({
-  name: z.optional(z.string()),
+const RulesyncModelProviderSchema = v.looseObject({
+  name: v.optional(v.string()),
   // `api` is the OpenAI-compatible base URL, `env` the key's env vars.
-  api: z.optional(z.string()),
+  api: v.optional(v.string()),
   // Names of the environment variables holding the credential (never the
   // credential itself), so each must look like a variable name.
-  env: z.optional(z.array(EnvVarNameSchema)),
-  npm: z.optional(z.string()),
-  doc: z.optional(z.string()),
-  models: z.optional(z.record(z.string(), RulesyncModelSchema)),
+  env: v.optional(v.array(EnvVarNameSchema)),
+  npm: v.optional(v.string()),
+  doc: v.optional(v.string()),
+  models: v.optional(v.record(v.string(), RulesyncModelSchema)),
 });
 
 // OpenCode joins these as `<provider>/<model>`, where the provider cannot
 // contain `/` or `#` and `#` starts a variant.
-export const ModelsDefaultSchema = z.object({
-  provider: z.string().check(z.regex(/^[^/#]+$/)),
-  model: z.string().check(z.regex(/^[^#]+$/)),
+export const ModelsDefaultSchema = v.object({
+  provider: v.pipe(v.string(), v.regex(/^[^/#]+$/)),
+  model: v.pipe(v.string(), v.regex(/^[^#]+$/)),
 });
 
 // Tool-scoped override block (preferred over a `targets` field):
 // `{ "opencode": { default: {...}, providers: {...} } }`. A provider named in
 // the block replaces the shared provider of the same id wholesale for that
 // tool, and the block's `default` replaces the shared default.
-const ModelsToolOverrideSchema = z.looseObject({
-  default: z.optional(ModelsDefaultSchema),
-  providers: z.optional(z.record(z.string(), RulesyncModelProviderSchema)),
+function toolOverrideSchema<T extends v.GenericSchema>({ providerSchema }: { providerSchema: T }) {
+  return v.looseObject({
+    default: v.optional(ModelsDefaultSchema),
+    providers: v.optional(v.record(v.string(), providerSchema)),
+  });
+}
+
+const ModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: RulesyncModelProviderSchema,
 });
 
 // Goose's block also takes `dynamic_models` on a provider: whether Goose asks
 // the endpoint for its model list instead of using the declared `models`.
 // It is Goose-only, so it is read from this block and not from the shared
 // providers.
-const GooseModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
-  dynamic_models: z.optional(z.boolean()),
+const GooseModelProviderSchema = v.looseObject({
+  ...RulesyncModelProviderSchema.entries,
+  dynamic_models: v.optional(v.boolean()),
 });
 
-const GooseModelsToolOverrideSchema = z.looseObject({
-  default: z.optional(ModelsDefaultSchema),
-  providers: z.optional(z.record(z.string(), GooseModelProviderSchema)),
+const GooseModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: GooseModelProviderSchema,
 });
 
 /** Tool targets that read a tool-scoped override block from the models file. */
@@ -128,41 +133,41 @@ export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[num
 // @see https://opencode.ai/docs/providers/#gateway-model-discovery
 const OPENCODE_DISCOVERY_FORMATS = ["openai", "openrouter", "litellm"] as const;
 
-export const OpencodeDiscoverySchema = z.looseObject({
-  format: z.enum(OPENCODE_DISCOVERY_FORMATS),
-  path: z.optional(z.string().check(z.regex(/^\/(?![/\\])[^\\\s]*$/u))),
+export const OpencodeDiscoverySchema = v.looseObject({
+  format: v.picklist(OPENCODE_DISCOVERY_FORMATS),
+  path: v.optional(v.pipe(v.string(), v.regex(/^\/(?![/\\])[^\\\s]*$/u))),
 });
 
-const OpencodeModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
-  discovery: z.optional(z.nullable(OpencodeDiscoverySchema)),
+const OpencodeModelProviderSchema = v.looseObject({
+  ...RulesyncModelProviderSchema.entries,
+  discovery: v.optional(v.nullable(OpencodeDiscoverySchema)),
 });
 
-const OpencodeModelsToolOverrideSchema = z.looseObject({
-  default: z.optional(ModelsDefaultSchema),
-  providers: z.optional(z.record(z.string(), OpencodeModelProviderSchema)),
+const OpencodeModelsToolOverrideSchema = toolOverrideSchema({
+  providerSchema: OpencodeModelProviderSchema,
 });
 
-export type OpencodeDiscovery = z.infer<typeof OpencodeDiscoverySchema>;
-export type OpencodeModelProvider = z.infer<typeof OpencodeModelProviderSchema>;
+export type OpencodeDiscovery = v.InferOutput<typeof OpencodeDiscoverySchema>;
+export type OpencodeModelProvider = v.InferOutput<typeof OpencodeModelProviderSchema>;
 
-export const RulesyncModelsFileSchema = z.looseObject({
-  $schema: z.optional(z.string()),
-  providers: z.record(z.string(), RulesyncModelProviderSchema),
-  default: z.optional(ModelsDefaultSchema),
-  goose: z.optional(GooseModelsToolOverrideSchema),
-  hermesagent: z.optional(ModelsToolOverrideSchema),
-  junie: z.optional(ModelsToolOverrideSchema),
-  opencode: z.optional(OpencodeModelsToolOverrideSchema),
-  opencodev1: z.optional(ModelsToolOverrideSchema),
-  pi: z.optional(ModelsToolOverrideSchema),
-  qwencode: z.optional(ModelsToolOverrideSchema),
+export const RulesyncModelsFileSchema = v.looseObject({
+  $schema: v.optional(v.string()),
+  providers: v.record(v.string(), RulesyncModelProviderSchema),
+  default: v.optional(ModelsDefaultSchema),
+  goose: v.optional(GooseModelsToolOverrideSchema),
+  hermesagent: v.optional(ModelsToolOverrideSchema),
+  junie: v.optional(ModelsToolOverrideSchema),
+  opencode: v.optional(OpencodeModelsToolOverrideSchema),
+  opencodev1: v.optional(ModelsToolOverrideSchema),
+  pi: v.optional(ModelsToolOverrideSchema),
+  qwencode: v.optional(ModelsToolOverrideSchema),
 });
 
-export type RulesyncModel = z.infer<typeof RulesyncModelSchema>;
-export type RulesyncModelProvider = z.infer<typeof RulesyncModelProviderSchema>;
-export type GooseModelProvider = z.infer<typeof GooseModelProviderSchema>;
-export type RulesyncModelsFile = z.infer<typeof RulesyncModelsFileSchema>;
-export type ModelsDefault = z.infer<typeof ModelsDefaultSchema>;
+export type RulesyncModel = v.InferOutput<typeof RulesyncModelSchema>;
+export type RulesyncModelProvider = v.InferOutput<typeof RulesyncModelProviderSchema>;
+export type GooseModelProvider = v.InferOutput<typeof GooseModelProviderSchema>;
+export type RulesyncModelsFile = v.InferOutput<typeof RulesyncModelsFileSchema>;
+export type ModelsDefault = v.InferOutput<typeof ModelsDefaultSchema>;
 
 export type RulesyncModelsParams = RulesyncFileParams;
 
@@ -213,7 +218,7 @@ export class RulesyncModels extends RulesyncFile {
         }),
       };
     }
-    const result = RulesyncModelsFileSchema.safeParse(this.json);
+    const result = v.safeParse(RulesyncModelsFileSchema, this.json);
     if (!result.success) {
       return { success: false, error: result.error };
     }

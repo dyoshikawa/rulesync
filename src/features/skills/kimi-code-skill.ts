@@ -1,7 +1,5 @@
 import { basename, extname, join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   KIMI_CODE_SKILLS_DIR_NAME,
@@ -19,6 +17,7 @@ import {
   getKimiCodeRelativeDirPath,
   getKimiCodeRulesyncOutputRoot,
 } from "../../utils/kimi-code.js";
+import * as v from "../../utils/valibot.js";
 import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
 import {
   RulesyncSkill,
@@ -35,25 +34,25 @@ import {
   reportEmptyLoadedDescription,
 } from "./tool-skill.js";
 
-const KimiCodeSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
-  type: z.optional(z.enum(["prompt", "inline", "flow"])),
-  whenToUse: z.optional(z.string()),
-  disableModelInvocation: z.optional(z.boolean()),
-  arguments: z.optional(z.union([z.string(), z.array(z.string())])),
+const KimiCodeSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
+  type: v.optional(v.picklist(["prompt", "inline", "flow"])),
+  whenToUse: v.optional(v.string()),
+  disableModelInvocation: v.optional(v.boolean()),
+  arguments: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-const KimiCodeFlatSkillFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  type: z.optional(z.enum(["prompt", "inline", "flow"])),
-  whenToUse: z.optional(z.string()),
-  disableModelInvocation: z.optional(z.boolean()),
-  arguments: z.optional(z.union([z.string(), z.array(z.string())])),
+const KimiCodeFlatSkillFrontmatterSchema = v.looseObject({
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  type: v.optional(v.picklist(["prompt", "inline", "flow"])),
+  whenToUse: v.optional(v.string()),
+  disableModelInvocation: v.optional(v.boolean()),
+  arguments: v.optional(v.union([v.string(), v.array(v.string())])),
 });
 
-type KimiCodeSkillFrontmatter = z.infer<typeof KimiCodeSkillFrontmatterSchema>;
+type KimiCodeSkillFrontmatter = v.InferOutput<typeof KimiCodeSkillFrontmatterSchema>;
 
 type KimiCodeSkillParams = {
   outputRoot?: string;
@@ -129,7 +128,7 @@ export class KimiCodeSkill extends ToolSkill {
   }
 
   getFrontmatter(): KimiCodeSkillFrontmatter {
-    return KimiCodeSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    return v.parse(KimiCodeSkillFrontmatterSchema, this.requireMainFileFrontmatter());
   }
 
   override getImportIdentity(): string {
@@ -267,7 +266,7 @@ export class KimiCodeSkill extends ToolSkill {
     const filePath = join(outputRoot, relativeDirPath, relativeFilePath);
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatterWithYamlRepair(fileContent, filePath);
-    const result = KimiCodeFlatSkillFrontmatterSchema.safeParse(frontmatter);
+    const result = v.safeParse(KimiCodeFlatSkillFrontmatterSchema, frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

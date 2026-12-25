@@ -1,13 +1,12 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import { type Logger } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import {
   RulesyncSkill,
   type RulesyncSkillFrontmatter,
@@ -34,23 +33,23 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const AgentsSkillsSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const AgentsSkillsSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // Optional Agent Skills standard frontmatter. https://agentskills.io/specification
-  license: z.optional(z.string()),
+  license: v.optional(v.string()),
   // The spec defines `compatibility` as a free-form string (1–500 chars). The
   // object form is also accepted to stay permissive for existing inputs.
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
   // Not part of the Agent Skills spec, but honored by several clients that read
   // `.agents/skills/` (e.g. pi). Emitted only on explicit opt-in; see
   // `toAgentsSkillsInvocationField`.
-  "disable-model-invocation": z.optional(z.boolean()),
+  "disable-model-invocation": v.optional(v.boolean()),
 });
 
-export type AgentsSkillsSkillFrontmatter = z.infer<typeof AgentsSkillsSkillFrontmatterSchema>;
+export type AgentsSkillsSkillFrontmatter = v.InferOutput<typeof AgentsSkillsSkillFrontmatterSchema>;
 
 // Normative limit from the Agent Skills specification; the `name` and
 // `description` limits live in `skills-utils.ts` because Zed shares them.
@@ -403,7 +402,7 @@ export class AgentsSkillsSkill extends ToolSkill {
   }
 
   getFrontmatter(): AgentsSkillsSkillFrontmatter {
-    const result = AgentsSkillsSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(AgentsSkillsSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

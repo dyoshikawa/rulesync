@@ -403,6 +403,26 @@ describe("RovodevMcp", () => {
     });
   });
 
+  it("should not write a disabled server when disabledMcpServers is not a list", async () => {
+    await ensureDir(join(testDir, ".rovodev"));
+    await writeFileContent(
+      join(testDir, ".rovodev", "config.yml"),
+      "mcp:\n  disabledMcpServers: kept\n",
+    );
+
+    const mcp = await RovodevMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { off: { command: "off", disabled: true } } }),
+      }),
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({});
+  });
+
   describe("round-trip conversion", () => {
     it("should round-trip RulesyncMcp through RovodevMcp and back", async () => {
       const rulesyncMcp = new RulesyncMcp({
@@ -1518,6 +1538,74 @@ describe("RovodevMcp", () => {
       await expect(RovodevMcp.fromFile({ outputRoot: testDir, validate: true })).rejects.toThrow();
     });
 
+    it.each([
+      ["a string", "mcp:\n  disabledMcpServers: srv\n", "is not a list"],
+      ["a mapping", "mcp:\n  disabledMcpServers:\n    srv: true\n", "is not a list"],
+      ["below a list", "mcp:\n  - srv\n", "is not a mapping"],
+    ])("fails import closed when disabledMcpServers is %s", async (_, config, reason) => {
+      await ensureDir(join(testDir, ".rovodev"));
+      await writeFileContent(
+        join(testDir, ".rovodev", "mcp.json"),
+        JSON.stringify({ mcpServers: { srv: { command: "node" } } }),
+      );
+      await writeFileContent(join(testDir, ".rovodev", "config.yml"), config);
+
+      await expect(RovodevMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(reason);
+    });
+
+    it.each(["{}", '""'])("reads disabledMcpServers: %s as an empty list", async (value) => {
+      const logger = createMockLogger();
+      const mcpServers = { srv: { command: "node", disabled: true } };
+      await ensureDir(join(testDir, ".rovodev"));
+      await writeFileContent(
+        join(testDir, ".rovodev", "mcp.json"),
+        JSON.stringify({ mcpServers: { srv: { command: "node" } } }),
+      );
+      await writeFileContent(
+        join(testDir, ".rovodev", "config.yml"),
+        `mcp:\n  disabledMcpServers: ${value}\n`,
+      );
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+      const params = { outputRoot: testDir, rulesyncMcp, logger };
+
+      const imported = await RovodevMcp.fromFile(params);
+      expect(JSON.parse(imported.getFileContent()).mcpServers).toEqual({
+        srv: { command: "node" },
+      });
+      const generated = await RovodevMcp.fromRulesyncMcp(params);
+      expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({
+        srv: { command: "node" },
+      });
+      const [config] = await RovodevMcp.getAuxiliaryFiles(params);
+      expect(config?.getFileContent()).toContain("    - srv");
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("disabledMcpServers"));
+    });
+
+    it("warns about an mcp block that is not a mapping and leaves it alone", async () => {
+      const logger = createMockLogger();
+      await ensureDir(join(testDir, ".rovodev"));
+      await writeFileContent(join(testDir, ".rovodev", "config.yml"), "mcp:\n  - srv\n");
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: { srv: { command: "node", disabled: true }, on: { command: "on" } },
+        }),
+      });
+      const params = { outputRoot: testDir, rulesyncMcp, logger };
+
+      expect(await RovodevMcp.getAuxiliaryFiles(params)).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("is not a mapping"));
+      const generated = await RovodevMcp.fromRulesyncMcp(params);
+      expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({ on: { command: "on" } });
+    });
+
     it("skips a disabled server on generate when config.yml cannot be parsed", async () => {
       const logger = createMockLogger();
       await ensureDir(join(testDir, ".rovodev"));
@@ -1570,7 +1658,9 @@ describe("RovodevMcp", () => {
       });
       expect(auxiliary[0]!.getFileContent()).not.toContain("- managed");
       expect(
-        logger.warn.mock.calls.some(([message]) => String(message).includes("re-enabling managed")),
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes('re-enabling "managed"'),
+        ),
       ).toBe(true);
     });
 

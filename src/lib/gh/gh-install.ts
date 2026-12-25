@@ -27,13 +27,19 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
-import { isGitHubNotFoundError, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
+import {
+  getListedFileContent,
+  isGitHubNotFoundError,
+  listDirectoryRecursive,
+  withSemaphore,
+} from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
 import {
   redactSourceForLog,
   sourceHasCredentials,
   stripSourceCredentials,
 } from "../source-credentials.js";
+import { findCommitHistoryProblem, findLockedCommitProblem } from "../source-lock-pin.js";
 import { parseSource } from "../source-parser.js";
 import {
   injectSourceMetadata,
@@ -198,7 +204,18 @@ export async function installGh(params: {
   };
 
   const results: SourceResult[] = frozen
-    ? await Promise.all(resolvedSources.map(runOne))
+    ? await Promise.all(
+        resolvedSources.map((rs) =>
+          runOne(rs).catch((error: unknown) => {
+            // GitHub's own error ("Not found") names no source.
+            if (!(error instanceof GitHubClientError)) throw error;
+            throw new Error(
+              `Failed to install gh source "${redactSourceForLog(rs.entry.source)}": ${formatError(error)}`,
+              { cause: error },
+            );
+          }),
+        ),
+      )
     : await Promise.all(
         resolvedSources.map(async (rs): Promise<SourceResult> => {
           try {
@@ -1086,25 +1103,17 @@ async function lockOnlyPinProblem(params: {
     const refCommit =
       (await client.getRefCommitSha({ owner, repo, ref: `heads/${ref}` })) ??
       (await client.getRefCommitSha({ owner, repo, ref: `tags/${ref}` }));
-    let head: string;
-    let what: string;
-    if (refCommit !== undefined) {
-      head = refCommit;
-      what = `${quoteForLog(ref)} (${refCommit})`;
-    } else {
-      head = await client.getDefaultBranch(owner, repo);
-      what = `the default branch ${quoteForLog(head)}, as the repository has no branch or tag by that name`;
-    }
-    const status = await client.compareCommits({
+    // Without a branch or tag by that name, the default branch has to hold it.
+    const problem = await findCommitHistoryProblem({
+      client,
       owner,
       repo,
-      base: installation.resolved_commit,
-      head,
+      commit: installation.resolved_commit,
+      ref: refCommit ?? (await client.getDefaultBranch(owner, repo)),
+      pin: "the lockfile pins it to",
     });
-    if (status !== "identical" && status !== "ahead") {
-      return stripControlCharacters(
-        `${pinned}, but that commit is not in the history of ${what} (${status})`,
-      );
+    if (problem !== undefined) {
+      return stripControlCharacters(`${pinned}, but ${problem.detail}`);
     }
     return undefined;
   } catch (error) {
@@ -1543,12 +1552,9 @@ async function checkLockedGhPin(params: {
     }
     usedTag = false;
   } else {
-    let defaultBranch: string;
-    try {
-      defaultBranch = await client.getDefaultBranch(owner, repo);
-    } catch (error) {
-      throw pinError(`the repository could not be read: ${formatError(error)}`, error);
-    }
+    // A repository that cannot be read fails with its own error, not with
+    // `pinError`: `--update` would run into it too.
+    const defaultBranch = await client.getDefaultBranch(owner, repo);
     usedTag = pin.resolved_ref !== defaultBranch;
     if (usedTag) {
       let releaseTag: string;
@@ -1556,6 +1562,7 @@ async function checkLockedGhPin(params: {
         releaseTag = (await client.getReleaseByTag({ owner, repo, tag: pin.resolved_ref }))
           .tag_name;
       } catch (error) {
+        if (!isGitHubNotFoundError(error)) throw error;
         throw pinError(
           `${pin.resolved_ref} is neither the default branch nor a release of the repository: ${formatError(error)}`,
           error,
@@ -1567,26 +1574,20 @@ async function checkLockedGhPin(params: {
     }
   }
   // The locked commit must still be part of that ref's history in this very
-  // repository. That stops two things. A commit that disappeared upstream (a
-  // force-push, a deleted branch) would otherwise make the skill listing read
-  // the 404 as "no skills/ directory", install nothing and sweep the deployed
-  // files as stale. And GitHub serves commits of a whole fork network through
-  // the parent repository, so a lockfile edited to pin a commit that only
-  // exists in a fork would otherwise install the fork's bytes under the
-  // trusted source's name.
-  let status: string;
-  try {
-    status = await client.compareCommits({
-      owner,
-      repo,
-      base: pin.resolved_commit,
-      head: pin.resolved_ref,
-    });
-  } catch (error) {
-    throw pinError(`it could not be checked against the ref: ${formatError(error)}`, error);
-  }
-  if (status !== "identical" && status !== "ahead") {
-    throw pinError(`that commit is not in the ref's history (${status})`);
+  // repository. A commit that disappeared upstream (a force-push, a deleted
+  // branch) would otherwise make the skill listing read the 404 as "no skills/
+  // directory", install nothing and sweep the deployed files as stale; for one
+  // that only exists in a fork, see `findLockedCommitProblem`.
+  const problem = await findLockedCommitProblem({
+    client,
+    owner,
+    repo,
+    commit: pin.resolved_commit,
+    ref: pin.resolved_ref,
+    pin: `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to`,
+  });
+  if (problem !== undefined) {
+    throw pinError(problem.detail, problem.cause);
   }
   return { usedTag };
 }
@@ -1806,7 +1807,7 @@ async function buildSkillDeployment(params: {
     checkPathTraversal({ relativePath: withinInstallDir, intendedRootDir: installAbs });
 
     let content = await withSemaphore(semaphore, () =>
-      client.getFileContent(owner, repo, file.path, resolvedSha),
+      getListedFileContent({ client, owner, repo, file, ref: resolvedSha }),
     );
     const byteLength = Buffer.byteLength(content, "utf8");
     if (byteLength > MAX_FILE_SIZE) {

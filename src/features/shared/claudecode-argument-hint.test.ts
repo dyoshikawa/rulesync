@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import * as v from "../../utils/valibot.js";
 import { ClaudecodeArgumentHintSchema, joinArgumentHint } from "./claudecode-argument-hint.js";
 
 describe("joinArgumentHint", () => {
@@ -21,13 +22,13 @@ describe("joinArgumentHint", () => {
 
 describe("ClaudecodeArgumentHintSchema", () => {
   it("normalizes a YAML list to the bracketed string", () => {
-    expect(ClaudecodeArgumentHintSchema.parse(["issue-number"])).toBe("[issue-number]");
+    expect(v.parse(ClaudecodeArgumentHintSchema, ["issue-number"])).toBe("[issue-number]");
   });
 
   it("rejects values that are neither a string nor a list of scalars", () => {
-    expect(ClaudecodeArgumentHintSchema.safeParse({ a: 1 }).success).toBe(false);
-    expect(ClaudecodeArgumentHintSchema.safeParse([{ a: 1 }]).success).toBe(false);
-    expect(ClaudecodeArgumentHintSchema.safeParse(true).success).toBe(false);
-    expect(ClaudecodeArgumentHintSchema.safeParse([["nested"]]).success).toBe(false);
+    expect(v.safeParse(ClaudecodeArgumentHintSchema, { a: 1 }).success).toBe(false);
+    expect(v.safeParse(ClaudecodeArgumentHintSchema, [{ a: 1 }]).success).toBe(false);
+    expect(v.safeParse(ClaudecodeArgumentHintSchema, true).success).toBe(false);
+    expect(v.safeParse(ClaudecodeArgumentHintSchema, [["nested"]]).success).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileBuffer, writeFileContent } from "../../utils/file.js";
+import * as v from "../../utils/valibot.js";
 import {
   QwencodeSkill,
   type QwencodeSkillFrontmatter,
@@ -578,7 +579,7 @@ Invalid frontmatter.`;
 
   describe("QwencodeSkillFrontmatterSchema", () => {
     it("should validate valid frontmatter", () => {
-      const result = QwencodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(QwencodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test description",
       });
@@ -586,21 +587,21 @@ Invalid frontmatter.`;
     });
 
     it("should reject frontmatter without name", () => {
-      const result = QwencodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(QwencodeSkillFrontmatterSchema, {
         description: "Test description",
       });
       expect(result.success).toBe(false);
     });
 
     it("should reject frontmatter without description", () => {
-      const result = QwencodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(QwencodeSkillFrontmatterSchema, {
         name: "test-skill",
       });
       expect(result.success).toBe(false);
     });
 
     it("should reject non-number priority", () => {
-      const result = QwencodeSkillFrontmatterSchema.safeParse({
+      const result = v.safeParse(QwencodeSkillFrontmatterSchema, {
         name: "test-skill",
         description: "Test",
         priority: "high",
@@ -610,14 +611,14 @@ Invalid frontmatter.`;
 
     it("should validate paths as string or array", () => {
       expect(
-        QwencodeSkillFrontmatterSchema.safeParse({
+        v.safeParse(QwencodeSkillFrontmatterSchema, {
           name: "test-skill",
           description: "Test",
           paths: "src/**/*.ts",
         }).success,
       ).toBe(true);
       expect(
-        QwencodeSkillFrontmatterSchema.safeParse({
+        v.safeParse(QwencodeSkillFrontmatterSchema, {
           name: "test-skill",
           description: "Test",
           paths: ["src/**/*.ts"],

@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { gitignoreCommand } from "../lib/gitignore.js";
 import { resolveGitignoreTargets } from "../lib/resolve-gitignore-targets.js";
 import { type RulesyncFeatures } from "../types/features.js";
+import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 
 /**
@@ -10,12 +9,12 @@ import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./comm
  * Excluded parameters:
  * - verbose/silent: Meaningless in MCP (no console output)
  */
-export const gitignoreOptionsSchema = z.object({
-  targets: z.optional(z.array(z.string())),
-  features: z.optional(z.array(z.string())),
+export const gitignoreOptionsSchema = v.object({
+  targets: v.optional(v.array(v.string())),
+  features: v.optional(v.array(v.string())),
 });
 
-export type GitignoreOptions = z.infer<typeof gitignoreOptionsSchema>;
+export type GitignoreOptions = v.InferOutput<typeof gitignoreOptionsSchema>;
 
 /**
  * Execute the rulesync gitignore command via MCP. Targets are resolved the same

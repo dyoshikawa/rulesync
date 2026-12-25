@@ -66,6 +66,7 @@ Generates configuration files for the specified targets and features.
 | `simulateSkills`    | `boolean`      | `false`             | Generate simulated skills                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `dryRun`            | `boolean`      | `false`             | Show changes without writing files                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `check`             | `boolean`      | `false`             | Exit with code 1 if files are not up to date                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `diff`              | `boolean`      | `false`             | With `check` or `dryRun`, also return what would change in each file as `diffs`                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 > **Unreadable sources do not throw here.** Unlike the CLI, which exits
 > non-zero, `generate()` resolves and reports the problem on the result:
@@ -74,6 +75,19 @@ Generates configuration files for the specified targets and features.
 > a feature that had nothing to write, so check the flag rather than the counts
 > before treating a run as successful. (Those features also keep their existing
 > generated files: `delete` skips their orphan sweep.)
+
+> **Skipped targets do not throw either.** A target you named that cannot render
+> a feature you named is skipped with a warning, and the result lists each one
+> in `skippedTargets` (skips that came only from a `*` wildcard or from the default features are left out) as `{ target, feature, reason }`. A target
+> you named that renders nothing at all is listed once, without a `feature`: an unknown one, one without an output root in the object form of the
+> configuration file's `outputRoots`, or a plugin packaging target with `global: true`. `unknownFeatures` lists the selected features that do not
+> exist. The CLI's `--strict` option turns either non-empty list into a non-zero exit; check both yourself before treating a run as complete.
+
+With `diff: true` and `check` or `dryRun`, the result's `diffs` lists what would
+change in each file, as `{ path, diff }` entries sorted by path. The diffs are
+file content, so they can include secrets, also from sources outside the project.
+[Dry Run](../guide/dry-run.md#--diff) says which files are only named; the
+options `global: true` and `outputRoots` count like the flags there.
 
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as
@@ -139,7 +153,7 @@ Imports existing tool configurations into `.rulesync/` directory.
 
 ## `convertFromTool(options)`
 
-Converts configuration files between AI tools without writing intermediate `.rulesync/` files to disk.
+Converts configuration files between AI tools without writing intermediate `.rulesync/` files to disk. The result holds the number of files per feature, and in `refusedPathsByFeature` the files whose write was refused with a warning, per feature as in the result of `generate()`: they are left as they are, which the CLI exits 1 on.
 
 | Option       | Type           | Default       | Description                                                                                 |
 | ------------ | -------------- | ------------- | ------------------------------------------------------------------------------------------- |

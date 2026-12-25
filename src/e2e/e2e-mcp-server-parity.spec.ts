@@ -6,9 +6,10 @@ import { McpServer as SdkMcpServer } from "@modelcontextprotocol/sdk/server/mcp.
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { z } from "zod/mini";
+import * as z from "zod";
 
 import { rulesyncTool } from "../mcp/tools.js";
+import * as v from "../utils/valibot.js";
 import { rulesyncArgs, rulesyncCmd, useTestDirectory } from "./e2e-helper.js";
 
 const RULESYNC_TOOL = "rulesyncTool";
@@ -59,22 +60,65 @@ async function exchange({ streams, line }: { streams: Streams; line: string }): 
     .join("\n");
 }
 
-const initializedSchema = z.object({
-  result: z.object({
-    instructions: z.string(),
-    serverInfo: z.object({ name: z.string(), version: z.string() }),
+/**
+ * Split a response into what has to be the same and the places it complains
+ * about. The SDK words a refusal its own way and builds the tool's JSON Schema
+ * from its own schema, so the two servers differ in those texts.
+ */
+function comparable({ response, isSdk }: { response: string; isSdk: boolean }) {
+  const parsed = JSON.parse(response);
+  const paths: string[] = [];
+  const tool = parsed.result?.tools?.[0];
+  if (tool) delete tool.inputSchema;
+  const refusal = /^(MCP error -32602: Input validation error: .*? rulesyncTool: )(.*)$/s.exec(
+    parsed.result?.content?.[0]?.text ?? "",
+  );
+  if (refusal) {
+    parsed.result.content[0].text = refusal[1];
+    paths.push(...refusal[2]!.split("\n").map((line) => line.slice(line.lastIndexOf(" at ") + 4)));
+  }
+  const message: string | undefined = parsed.error?.message;
+  if (isSdk ? message?.startsWith("[") : message?.startsWith("params")) {
+    parsed.error.message = "";
+    paths.push(
+      ...(isSdk
+        ? z
+            .array(z.object({ path: z.array(z.string()) }))
+            .parse(JSON.parse(message!))
+            .map(({ path }) => path.join("."))
+        : message!.split("; ").map((issue) => issue.slice(0, issue.search(/:? (?:is|expected) /)))),
+    );
+  }
+  return { response: JSON.stringify(parsed), paths };
+}
+
+const initializedSchema = v.object({
+  result: v.object({
+    instructions: v.string(),
+    serverInfo: v.object({ name: v.string(), version: v.string() }),
   }),
 });
 
 async function startSdkServer({
   instructions,
   serverInfo,
-}: z.infer<typeof initializedSchema>["result"]): Promise<Streams> {
+}: v.InferOutput<typeof initializedSchema>["result"]): Promise<Streams> {
   const server = new SdkMcpServer(serverInfo, { instructions });
   server.registerTool(
     rulesyncTool.name,
-    { description: rulesyncTool.description, inputSchema: rulesyncTool.parameters },
-    async (args) => ({ content: [{ type: "text", text: await rulesyncTool.execute(args) }] }),
+    // The SDK takes zod schemas only.
+    {
+      description: rulesyncTool.description,
+      inputSchema: z.fromJSONSchema(rulesyncTool.inputSchema),
+    },
+    async (args: unknown) => ({
+      content: [
+        {
+          type: "text",
+          text: await rulesyncTool.execute(v.parse(rulesyncTool.parameters, args)),
+        },
+      ],
+    }),
   );
   const input = new PassThrough();
   const output = new PassThrough();
@@ -183,7 +227,7 @@ const ignored: [string, string][] = [
 ];
 
 // `rulesync mcp` runs in a process of its own. The SDK changes process-wide
-// state (it sets zod's locale), which would hide a difference.
+// state, which could hide a difference.
 describe("E2E: mcp server parity with the MCP SDK", () => {
   useTestDirectory();
 
@@ -201,7 +245,7 @@ describe("E2E: mcp server parity with the MCP SDK", () => {
       streams: ours,
       line: JSON.stringify(request({ method: "initialize", params: INITIALIZE_PARAMS })),
     });
-    sdk = await startSdkServer(initializedSchema.parse(JSON.parse(initialized)).result);
+    sdk = await startSdkServer(v.parse(initializedSchema, JSON.parse(initialized)).result);
   });
 
   afterEach(async () => {
@@ -210,13 +254,17 @@ describe("E2E: mcp server parity with the MCP SDK", () => {
     await exit;
   });
 
-  it("answers byte for byte like a server built on the SDK", async () => {
+  it("answers like a server built on the SDK, apart from the wording of refusals", async () => {
     for (const [name, message] of answered) {
       const line = JSON.stringify(message);
       const actual = await exchange({ streams: ours, line });
 
       expect(actual, name).not.toBe("");
-      expect(actual, name).toBe(await exchange({ streams: sdk, line }));
+      const expected = await exchange({ streams: sdk, line });
+      if (actual === expected) continue;
+      expect(comparable({ response: actual, isSdk: false }), name).toEqual(
+        comparable({ response: expected, isSdk: true }),
+      );
     }
   });
 

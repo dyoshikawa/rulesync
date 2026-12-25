@@ -1,11 +1,10 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { PI_LAYOUT, type PiLayout } from "../../constants/pi-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
 import { getPiLayoutDir } from "../../utils/omp.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
@@ -17,12 +16,12 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  * frontmatter. Unknown keys are preserved via `looseObject` so the schema
  * stays tolerant to Pi's evolving command metadata.
  */
-export const PiCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  "argument-hint": z.optional(z.string()),
+export const PiCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  "argument-hint": v.optional(v.string()),
 });
 
-export type PiCommandFrontmatter = z.infer<typeof PiCommandFrontmatterSchema>;
+export type PiCommandFrontmatter = v.InferOutput<typeof PiCommandFrontmatterSchema>;
 
 /**
  * Command generator for Pi Coding Agent.

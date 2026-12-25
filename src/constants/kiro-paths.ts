@@ -35,6 +35,12 @@ export const KIRO_GLOBAL_IGNORE_FILE_NAME = "kiroignore";
  */
 export const KIRO_PERMISSIONS_FILE_NAME = "permissions.yaml";
 /**
+ * Kiro's local command sandbox (IDE 1.3, CLI 2.31), in `.kiro/settings/` of the
+ * project and of the home directory.
+ * @see https://kiro.dev/docs/sandbox/
+ */
+export const KIRO_SANDBOX_FILE_NAME = "sandbox.json";
+/**
  * Kiro reviewer's enforced review rules, read from the repository root (at the
  * merge base of a pull request).
  * @see https://github.com/kirodotdev/kiro-reviewer-action#give-kiro-repository-specific-guidance

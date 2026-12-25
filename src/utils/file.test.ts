@@ -1,4 +1,4 @@
-import { chmod, link, lstat, realpath, stat, symlink } from "node:fs/promises";
+import { chmod, chown, link, lstat, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -9,6 +9,7 @@ import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  createFileContent,
   assertDirectoryIfExists,
   assertLandingOutsideVcsMetadata,
   firstLinkBelowRoot,
@@ -29,6 +30,7 @@ import {
   isFileNotFoundError,
   isPermissionError,
   isFileSystemError,
+  isPathAbsent,
   isPresentButUnresolvable,
   isSameFileOnDisk,
   landingEntersVcsMetadata,
@@ -720,8 +722,7 @@ describe("file utilities", () => {
       });
 
       it("should not consult the .gitignore of a parent repository", async () => {
-        // globby 17's `isGitIgnoredSync` reads every `.gitignore` up to the
-        // repository root; the scans honour only those at and below `rootDir`,
+        // The scans honour only the `.gitignore` files at and below `rootDir`,
         // so a project kept inside a directory its parent repository ignores
         // still has its nested files found.
         const repoDir = join(testDir, "repo");
@@ -839,7 +840,7 @@ describe("file utilities", () => {
       it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         "should not warn about an unreadable .gitignore inside an ignored directory",
         async () => {
-          // Neither git nor globby reads a `.gitignore` below an ignored
+          // Neither git nor this filter reads a `.gitignore` below an ignored
           // directory, so this one, above the dropped file, changes nothing.
           await writeFileContent(join(testDir, ".gitignore"), "vendored/\n");
           const gitignorePath = join(testDir, "vendored", "dep", ".gitignore");
@@ -1018,9 +1019,9 @@ describe("file utilities", () => {
     });
 
     describe("listSubdirectoryNames and listFileNames", () => {
-      it("should keep a name containing a backslash, which a glob rewrites", async () => {
-        // The bug this exists for: globby ≤16 read the backslash as a separator
-        // and returned `<root>/back/slash`, whose basename names nothing on disk.
+      it("should keep a name containing a backslash", async () => {
+        // Read as a separator, the backslash would turn the name into
+        // `back/slash`, whose basename names nothing on disk.
         await ensureDir(join(testDir, "back\\slash"));
         await ensureDir(join(testDir, "plain"));
         await writeFileContent(join(testDir, "back\\slash.md"), "content");
@@ -1233,9 +1234,8 @@ describe("file utilities", () => {
       it.skipIf(process.platform === "win32")(
         "should spell a name the way the filesystem does",
         async () => {
-          // The reason this exists rather than a `**` glob: globby reads the
-          // backslash as a separator and reports the file at `back/slash.md`,
-          // a path that belongs to no file.
+          // Read as a separator, the backslash would turn the name into
+          // `back/slash.md`, a path that belongs to no file.
           const root = join(testDir, "root");
           await writeFileContent(join(root, "back\\slash.md"), "content");
 
@@ -2079,7 +2079,7 @@ describe("file utilities", () => {
 
       describe("type filtering", () => {
         it("should find only files when type is 'file'", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "file" });
+          const results = await findFilesByGlobs("**/*", { cwd: testDir, type: "file" });
 
           expect(results.length).toBeGreaterThan(0);
           expect(results).toContain(join(testDir, "file1.md"));
@@ -2092,7 +2092,7 @@ describe("file utilities", () => {
         });
 
         it("should find only directories when type is 'dir'", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "dir" });
+          const results = await findFilesByGlobs("**/*", { cwd: testDir, type: "dir" });
 
           expect(results.length).toBeGreaterThan(0);
           expect(results).toContain(join(testDir, "emptyDir"));
@@ -2105,7 +2105,7 @@ describe("file utilities", () => {
         });
 
         it("should find both files and directories when type is 'all'", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "all" });
+          const results = await findFilesByGlobs("**/*", { cwd: testDir, type: "all" });
 
           // Should contain files
           expect(results).toContain(join(testDir, "file1.md"));
@@ -2118,7 +2118,7 @@ describe("file utilities", () => {
         });
 
         it("should default to 'all' when type is not specified", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*"));
+          const results = await findFilesByGlobs("**/*", { cwd: testDir });
 
           // Should contain both files and directories
           expect(results).toContain(join(testDir, "file1.md"));
@@ -2128,14 +2128,15 @@ describe("file utilities", () => {
 
       describe("glob patterns", () => {
         it("should accept a single glob pattern string", async () => {
-          const results = await findFilesByGlobs(join(testDir, "*.md"), { type: "file" });
+          const results = await findFilesByGlobs("*.md", { cwd: testDir, type: "file" });
 
           expect(results).toHaveLength(1);
           expect(results).toContain(join(testDir, "file1.md"));
         });
 
         it("should accept an array of glob patterns", async () => {
-          const results = await findFilesByGlobs([join(testDir, "*.md"), join(testDir, "*.txt")], {
+          const results = await findFilesByGlobs(["*.md", "*.txt"], {
+            cwd: testDir,
             type: "file",
           });
 
@@ -2145,7 +2146,7 @@ describe("file utilities", () => {
         });
 
         it("should find files in nested directories with ** pattern", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*.md"), { type: "file" });
+          const results = await findFilesByGlobs("**/*.md", { cwd: testDir, type: "file" });
 
           expect(results).toHaveLength(2);
           expect(results).toContain(join(testDir, "file1.md"));
@@ -2180,30 +2181,27 @@ describe("file utilities", () => {
 
       describe("Windows path normalization", () => {
         it("should normalize Windows-style backslashes to forward slashes for single pattern", async () => {
-          // Simulate Windows path with backslashes
-          const windowsPattern = testDir.replaceAll("/", "\\") + "\\*.md";
-          const results = await findFilesByGlobs(windowsPattern, { type: "file" });
+          const results = await findFilesByGlobs("nested\\*.md", { cwd: testDir, type: "file" });
 
           expect(results).toHaveLength(1);
-          expect(results).toContain(join(testDir, "file1.md"));
+          expect(results).toContain(join(testDir, "nested", "file3.md"));
         });
 
         it("should normalize Windows-style backslashes in array of patterns", async () => {
-          const windowsPatterns = [
-            testDir.replaceAll("/", "\\") + "\\*.md",
-            testDir.replaceAll("/", "\\") + "\\*.txt",
-          ];
-          const results = await findFilesByGlobs(windowsPatterns, { type: "file" });
+          const results = await findFilesByGlobs(["nested\\*.md", "**\\*.txt"], {
+            cwd: testDir,
+            type: "file",
+          });
 
           expect(results).toHaveLength(2);
-          expect(results).toContain(join(testDir, "file1.md"));
+          expect(results).toContain(join(testDir, "nested", "file3.md"));
           expect(results).toContain(join(testDir, "file2.txt"));
         });
       });
 
       describe("result ordering", () => {
         it("should return sorted results for consistent ordering", async () => {
-          const results = await findFilesByGlobs(join(testDir, "**/*.md"), { type: "file" });
+          const results = await findFilesByGlobs("**/*.md", { cwd: testDir, type: "file" });
 
           // Results should be sorted alphabetically
           const sortedResults = [...results].toSorted();
@@ -2213,13 +2211,13 @@ describe("file utilities", () => {
 
       describe("edge cases", () => {
         it("should return empty array when no matches found", async () => {
-          const results = await findFilesByGlobs(join(testDir, "*.nonexistent"), { type: "file" });
+          const results = await findFilesByGlobs("*.nonexistent", { cwd: testDir, type: "file" });
 
           expect(results).toEqual([]);
         });
 
         it("should return absolute paths", async () => {
-          const results = await findFilesByGlobs(join(testDir, "*.md"), { type: "file" });
+          const results = await findFilesByGlobs("*.md", { cwd: testDir, type: "file" });
 
           expect(results.length).toBeGreaterThan(0);
           for (const result of results) {
@@ -2233,7 +2231,7 @@ describe("file utilities", () => {
           await writeFileContent(join(dotDir, ".hidden.md"), "hidden");
           await writeFileContent(join(dotDir, ".hidden-dir", "inside.md"), "inside");
 
-          const results = await findFilesByGlobs(join(dotDir, "**/*.md"), { type: "file" });
+          const results = await findFilesByGlobs("**/*.md", { cwd: dotDir, type: "file" });
 
           expect(results).toEqual([join(dotDir, "visible.md")]);
         });
@@ -2244,7 +2242,8 @@ describe("file utilities", () => {
           await writeFileContent(join(dotDir, ".hidden.md"), "hidden");
           await writeFileContent(join(dotDir, ".hidden-dir", "inside.md"), "inside");
 
-          const results = await findFilesByGlobs(join(dotDir, "**/*.md"), {
+          const results = await findFilesByGlobs("**/*.md", {
+            cwd: dotDir,
             type: "file",
             dot: true,
           });
@@ -2263,7 +2262,8 @@ describe("file utilities", () => {
           await writeFileContent(join(dotDir, "visible.md"), "visible");
           await writeFileContent(join(dotDir, ".git", "HEAD"), "ref: refs/heads/main");
 
-          const results = await findFilesByGlobs(join(dotDir, "**/*"), {
+          const results = await findFilesByGlobs("**/*", {
+            cwd: dotDir,
             type: "file",
             dot: true,
             ignore: ["**/.git/**"],
@@ -2283,7 +2283,8 @@ describe("file utilities", () => {
             await symlink(sharedDir, join(aliasDir, ".hidden-link"));
             await symlink(sharedDir, join(aliasDir, "docs"));
 
-            const results = await findFilesByGlobs(join(aliasDir, "**/*"), {
+            const results = await findFilesByGlobs("**/*", {
+              cwd: aliasDir,
               type: "file",
               dot: true,
             });
@@ -2306,7 +2307,7 @@ describe("file utilities", () => {
 
           // The link is the only path matching the glob, so nothing else can
           // represent the file it reaches.
-          const results = await findFilesByGlobs(join(testDir, "linked*.md"), { type: "file" });
+          const results = await findFilesByGlobs("linked*.md", { cwd: testDir, type: "file" });
 
           expect(results).toContain(linkedFile);
         });
@@ -2321,12 +2322,10 @@ describe("file utilities", () => {
           const linkedDir = join(skillsDir, "linked-skill");
           await symlink(realDir, linkedDir);
 
-          const dirResults = await findFilesByGlobs(join(skillsDir, "*"), { type: "dir" });
+          const dirResults = await findFilesByGlobs("*", { cwd: skillsDir, type: "dir" });
           expect(dirResults).toContain(linkedDir);
 
-          const fileResults = await findFilesByGlobs(join(skillsDir, "**", "*.md"), {
-            type: "file",
-          });
+          const fileResults = await findFilesByGlobs("**/*.md", { cwd: skillsDir, type: "file" });
           expect(fileResults).toContain(join(linkedDir, "SKILL.md"));
         });
 
@@ -2339,9 +2338,7 @@ describe("file utilities", () => {
           await writeFileContent(join(skillA, "SKILL.md"), "skill content");
           await symlink(skillsDir, join(skillA, "loop"));
 
-          const fileResults = await findFilesByGlobs(join(skillsDir, "**", "*.md"), {
-            type: "file",
-          });
+          const fileResults = await findFilesByGlobs("**/*.md", { cwd: skillsDir, type: "file" });
 
           // Exactly one entry survives per real file despite the cycle.
           const uniqueRealPaths = new Set(await Promise.all(fileResults.map((p) => realpath(p))));
@@ -2391,19 +2388,18 @@ describe("file utilities", () => {
           expect(results).toEqual([join(loopDir, "sub", "a.md"), join(loopDir, "x.txt")]);
         });
 
-        it("should apply a negative pattern only to the patterns before it", async () => {
-          const negDir = join(testDir, "negative-per-walk");
-          await writeFileContent(join(negDir, "a.md"), "a");
-          await writeFileContent(join(negDir, "b.md"), "b");
-          await writeFileContent(join(negDir, "a.txt"), "a");
-
-          const results = await findFilesByGlobs(["*.md", "!a.*", "*.txt"], {
-            cwd: negDir,
-            type: "file",
-          });
-
-          expect(results).toEqual([join(negDir, "a.txt"), join(negDir, "b.md")]);
-        });
+        it.each(["!a.*", "/tmp/*.md", "C:/tmp/*.md", "C:\\tmp\\*.md", "\\\\server\\share\\*.md"])(
+          "should refuse the pattern %j",
+          async (pattern) => {
+            // An exclusion belongs in `ignore`, an absolute directory in `cwd`.
+            await expect(findFilesByGlobs(["*.md", pattern], { cwd: testDir })).rejects.toThrow(
+              "Unsupported file search pattern",
+            );
+            await expect(
+              findFilesByGlobs("*.md", { cwd: testDir, ignore: [pattern] }),
+            ).rejects.toThrow("Unsupported file search pattern");
+          },
+        );
 
         it("should still walk a link to a directory above the walk root", async () => {
           // `up -> ..` leaves the walk, so its files are reachable through it; only the
@@ -2428,7 +2424,8 @@ describe("file utilities", () => {
           await writeFileContent(join(realSubDir, "x.md"), "content");
           await symlink(realSubDir, join(aliasDir, "aaa"));
 
-          const results = await findFilesByGlobs(join(aliasDir, "**", "*"), {
+          const results = await findFilesByGlobs("**/*", {
+            cwd: aliasDir,
             type: "file",
             dot: true,
           });
@@ -2449,10 +2446,7 @@ describe("file utilities", () => {
           const viaLink = join(testDir, "via-link");
           await symlink(aliasDir, viaLink);
 
-          const results = await findFilesByGlobs(join(viaLink, "**", "*"), {
-            type: "file",
-            dot: true,
-          });
+          const results = await findFilesByGlobs("**/*", { cwd: viaLink, type: "file", dot: true });
 
           expect(results).toEqual([join(viaLink, "zzz", "x.md")]);
         });
@@ -2466,7 +2460,8 @@ describe("file utilities", () => {
           await writeFileContent(join(nestedDir, "note.md"), "note");
           await symlink(cycleDir, join(nestedDir, "aaa"));
 
-          const results = await findFilesByGlobs(join(cycleDir, "**", "*"), {
+          const results = await findFilesByGlobs("**/*", {
+            cwd: cycleDir,
             type: "file",
             dot: true,
           });
@@ -2481,7 +2476,7 @@ describe("file utilities", () => {
           await writeFileContent(realFile, "content");
           await symlink(realFile, linkedFile);
 
-          const results = await findFilesByGlobs(join(sideBySideDir, "*.md"), { type: "file" });
+          const results = await findFilesByGlobs("*.md", { cwd: sideBySideDir, type: "file" });
 
           // One file is one result, however many names reach it: a discovery glob
           // asks what exists, and reading the same bytes once per link is what a
@@ -2498,7 +2493,7 @@ describe("file utilities", () => {
           await ensureDir(docsDir);
           await symlink(realFile, join(docsDir, "reference.md"));
 
-          const results = await findFilesByGlobs(join(skillDir, "**/*.md"), { type: "file" });
+          const results = await findFilesByGlobs("**/*.md", { cwd: skillDir, type: "file" });
 
           // The alias resolves to the file above it, so the real path represents
           // it. (A skill that ships both names keeps both: its supporting files
@@ -2512,7 +2507,8 @@ describe("file utilities", () => {
           await writeFileContent(realFile, "TOKEN=");
           await symlink(realFile, aliasFile);
 
-          const results = await findFilesByGlobs(join(testDir, "*.example"), {
+          const results = await findFilesByGlobs("*.example", {
+            cwd: testDir,
             type: "file",
             dot: true,
           });
@@ -3092,6 +3088,27 @@ describe("file utilities", () => {
     );
   });
 
+  describe("isPathAbsent", () => {
+    it("should return true when nothing is at the path or its parent is a file", async () => {
+      const filePath = join(testDir, "present.md");
+      await writeFileContent(filePath, "content");
+
+      expect(await isPathAbsent(join(testDir, "absent"))).toBe(true);
+      expect(await isPathAbsent(join(filePath, "child"))).toBe(true);
+      expect(await isPathAbsent(filePath)).toBe(false);
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should return false for a broken symlink",
+      async () => {
+        const linkPath = join(testDir, "broken");
+        await symlink(join(testDir, "gone"), linkPath);
+
+        expect(await isPathAbsent(linkPath)).toBe(false);
+      },
+    );
+  });
+
   describe("isFileSystemError", () => {
     it("should recognize an errno-carrying error", () => {
       expect(isFileSystemError(Object.assign(new Error("denied"), { code: "EACCES" }))).toBe(true);
@@ -3289,5 +3306,72 @@ describe("writeFileContentAtomic", () => {
     expect(await listDirectoryEntryNames(join(testDir, "dotfiles"))).toEqual([
       "dangling-settings.json",
     ]);
+  });
+
+  // The only change of owner an unprivileged user may make is to another group
+  // of their own.
+  const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.() && gid !== 0);
+  it.skipIf(otherGroup === undefined)("should keep the owner of the file it replaces", async () => {
+    const targetPath = join(testDir, "settings.json");
+    await writeFileContent(targetPath, '{"a":1}\n');
+    await chown(targetPath, process.getuid!(), otherGroup!);
+    const logger = createMockLogger();
+    await writeFileContentAtomic(targetPath, '{"a":2}\n', { logger });
+    expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
+    expect((await stat(targetPath)).gid).toBe(otherGroup);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  skipOnWindows("should create a file with the given mode and keep an existing one's", async () => {
+    const targetPath = join(testDir, "settings.json");
+    await writeFileContentAtomic(targetPath, "{}\n", { newFileMode: 0o600 });
+    expect((await stat(targetPath)).mode & 0o777).toBe(0o600);
+    await chmod(targetPath, 0o644);
+    await writeFileContentAtomic(targetPath, "{}\n", { newFileMode: 0o600 });
+    expect((await stat(targetPath)).mode & 0o777).toBe(0o644);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "should write although the directory cannot be listed for old temp files",
+    async () => {
+      const dir = join(testDir, "write-only");
+      await ensureDir(dir);
+      await chmod(dir, 0o300);
+      try {
+        await writeFileContentAtomic(join(dir, "a.json"), "{}\n", { removeStaleTempFiles: true });
+      } finally {
+        await chmod(dir, 0o755);
+      }
+      expect(await listDirectoryEntryNames(dir)).toEqual(["a.json"]);
+    },
+  );
+
+  it("should remove temp files of its own naming for the same file only when asked to", async () => {
+    const targetPath = join(testDir, "settings.json");
+    const stale = ".settings.json.rulesync-1-0123456789ab.tmp";
+    const other = ".settings.json.rulesync-1-backup.tmp";
+    await writeFileContent(join(testDir, stale), "{}");
+    await writeFileContent(join(testDir, other), "{}");
+    await writeFileContentAtomic(targetPath, "{}\n");
+    expect(await listDirectoryEntryNames(testDir)).toEqual([stale, other, "settings.json"]);
+    await writeFileContentAtomic(targetPath, "{}\n", { removeStaleTempFiles: true });
+    expect(await listDirectoryEntryNames(testDir)).toEqual([other, "settings.json"]);
+  });
+});
+
+describe("createFileContent", () => {
+  it("should create a file and its directory, and never replace one", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const filePath = join(testDir, "nested", "settings.json");
+      await createFileContent({ filePath, content: "first", mode: 0o600 });
+      await expect(
+        createFileContent({ filePath, content: "second", mode: 0o600 }),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(await readFileContent(filePath)).toBe("first");
+      if (process.platform !== "win32") expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+    } finally {
+      await cleanup();
+    }
   });
 });

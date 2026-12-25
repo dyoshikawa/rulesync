@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import type { z } from "zod/mini";
-
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
@@ -13,6 +11,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, type RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -98,7 +97,10 @@ export class FrontmatterMarkdownToolSubagent<
     return this.getToolTarget();
   }
 
-  protected static getFrontmatterSchema(): z.ZodMiniType<FrontmatterMarkdownToolSubagentFrontmatter> {
+  protected static getFrontmatterSchema(): v.GenericSchema<
+    unknown,
+    FrontmatterMarkdownToolSubagentFrontmatter
+  > {
     throw new Error("Please implement this method in the subclass.");
   }
 
@@ -263,7 +265,7 @@ export class FrontmatterMarkdownToolSubagent<
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body: content } = parseFrontmatter(fileContent, filePath);
 
-    const result = this.getFrontmatterSchema().safeParse(frontmatter);
+    const result = v.safeParse(this.getFrontmatterSchema(), frontmatter);
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

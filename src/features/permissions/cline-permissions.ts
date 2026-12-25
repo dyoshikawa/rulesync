@@ -1,7 +1,5 @@
 import { join } from "node:path";
 
-import { z } from "zod/mini";
-
 import { CLINE_DIR, CLINE_PERMISSIONS_FILE_NAME } from "../../constants/cline-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
@@ -9,6 +7,7 @@ import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
@@ -52,13 +51,13 @@ const CLINE_PERMISSIONS_DEPRECATION_WARNING =
   "the whole Cline task, not just that one tool call " +
   "(https://github.com/cline/cline/issues/14697). See https://docs.cline.bot/cli/cli-reference.";
 
-const ClineCommandPermissionsSchema = z.looseObject({
-  allow: z.optional(z.array(z.string())),
-  deny: z.optional(z.array(z.string())),
-  allowRedirects: z.optional(z.boolean()),
+const ClineCommandPermissionsSchema = v.looseObject({
+  allow: v.optional(v.array(v.string())),
+  deny: v.optional(v.array(v.string())),
+  allowRedirects: v.optional(v.boolean()),
 });
 
-type ClineCommandPermissions = z.infer<typeof ClineCommandPermissionsSchema>;
+type ClineCommandPermissions = v.InferOutput<typeof ClineCommandPermissionsSchema>;
 
 type ClineTranslationResult = {
   allow: string[];
@@ -340,7 +339,7 @@ export class ClinePermissions extends ToolPermissions {
     let existing: ClineCommandPermissions;
     try {
       const parsed = JSON.parse(existingContent);
-      const result = ClineCommandPermissionsSchema.safeParse(parsed);
+      const result = v.safeParse(ClineCommandPermissionsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -420,7 +419,7 @@ export class ClinePermissions extends ToolPermissions {
     let parsed: ClineCommandPermissions;
     try {
       const json = JSON.parse(this.getFileContent());
-      const result = ClineCommandPermissionsSchema.safeParse(json);
+      const result = v.safeParse(ClineCommandPermissionsSchema, json);
       if (!result.success) {
         throw new Error(formatError(result.error));
       }
@@ -462,7 +461,7 @@ export class ClinePermissions extends ToolPermissions {
     // pipeline.
     try {
       const parsed = JSON.parse(this.fileContent || "{}");
-      const result = ClineCommandPermissionsSchema.safeParse(parsed);
+      const result = v.safeParse(ClineCommandPermissionsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };
       }

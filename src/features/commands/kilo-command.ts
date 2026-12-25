@@ -1,29 +1,28 @@
 import { basename } from "node:path";
 
-import { z } from "zod/mini";
-
 import {
   KILO_COMMANDS_DIR_PATH,
   KILO_GLOBAL_COMMANDS_DIR_PATH,
 } from "../../constants/kilo-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import * as v from "../../utils/valibot.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
-export const KiloCommandFrontmatterSchema = z.looseObject({
-  description: z.optional(z.string()),
-  agent: z.optional(z.string()),
-  subtask: z.optional(z.boolean()),
-  model: z.optional(z.string()),
+export const KiloCommandFrontmatterSchema = v.looseObject({
+  description: v.optional(v.string()),
+  agent: v.optional(v.string()),
+  subtask: v.optional(v.boolean()),
+  model: v.optional(v.string()),
   // Reasoning-effort override (e.g. `low` / `high`) for models that support
   // variants — the fifth field of Kilo's command schema, and the same key
   // `KiloSubagentFrontmatterSchema` models.
   // https://kilo.ai/docs/customize/workflows
-  variant: z.optional(z.string()),
+  variant: v.optional(v.string()),
 });
 
-export type KiloCommandFrontmatter = z.infer<typeof KiloCommandFrontmatterSchema>;
+export type KiloCommandFrontmatter = v.InferOutput<typeof KiloCommandFrontmatterSchema>;
 
 /**
  * Command names Kilo keeps for itself. Its loader throws on a custom command

@@ -17,6 +17,7 @@ import {
   COMMANDCODE_SETTINGS_LOCAL_FILE_NAME,
 } from "../constants/commandcode-paths.js";
 import { CRUSH_LOCAL_RULE_FILE_NAME } from "../constants/crush-paths.js";
+import { DSH_DIR, DSH_HOOKS_FILE_NAME } from "../constants/dsh-paths.js";
 import {
   FACTORYDROID_DIR,
   FACTORYDROID_SETTINGS_LOCAL_FILE_NAME,
@@ -36,6 +37,7 @@ import {
   type RulesyncFeatures,
 } from "../types/features.js";
 import { ALL_TOOL_TARGETS_WITH_WILDCARD, PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
 import {
   deriveAllGitignoreEntries,
@@ -291,6 +293,14 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   { target: "copilotcli", feature: "subagents", entry: "**/.copilot/agents/" },
   { target: "copilotcli", feature: "mcp", entry: "**/.copilot/mcp-config.json" },
   { target: "copilotcli", feature: "hooks", entry: "**/.copilot/hooks/" },
+  // DeepSeek Harness hooks are global-only. Only the generated plugin is listed:
+  // the user may keep plugins of their own beside it, and the home
+  // `cordis.patch.yml` that mounts it is the user's file.
+  {
+    target: "dsh",
+    feature: "hooks",
+    entry: `**/${DSH_DIR}/plugins/${DSH_HOOKS_FILE_NAME}`,
+  },
   // Hermes project plugins include generated Python/manifest/ownership files
   // alongside the primary patterns/check specs exposed by getSettablePaths.
   { target: "hermesagent", feature: "ignore", entry: "**/.hermes/plugins/rulesync-ignore/" },
@@ -467,7 +477,7 @@ const warnInvalidTargets = (targets: ReadonlyArray<string>, logger?: Logger): vo
   for (const target of targets) {
     if (!validTargets.has(target)) {
       logger?.warn(
-        `Unknown target '${target}'. Valid targets: ${ALL_TOOL_TARGETS_WITH_WILDCARD.join(", ")}`,
+        `Unknown target '${stripControlCharacters(target)}'. Valid targets: ${ALL_TOOL_TARGETS_WITH_WILDCARD.join(", ")}`,
       );
     }
   }
@@ -480,7 +490,7 @@ const warnInvalidFeatures = (features: RulesyncFeatures, logger?: Logger): void 
     if (!validFeatures.has(feature) && !warned.has(feature)) {
       warned.add(feature);
       logger?.warn(
-        `Unknown feature '${feature}'. Valid features: ${ALL_FEATURES_WITH_WILDCARD.join(", ")}`,
+        `Unknown feature '${stripControlCharacters(feature)}'. Valid features: ${ALL_FEATURES_WITH_WILDCARD.join(", ")}`,
       );
     }
   }

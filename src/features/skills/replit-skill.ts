@@ -1,8 +1,7 @@
-import { z } from "zod/mini";
-
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { REPLIT_SKILLS_DIR_PATH } from "../../constants/replit-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   pickStandardSkillFields,
@@ -18,21 +17,21 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const ReplitSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+const ReplitSkillFrontmatterSchema = v.looseObject({
+  name: v.string(),
+  description: v.string(),
   // The Agent Skills spec, which Replit's skills page states conformance to,
   // types this as a space-separated string. The array form stays accepted so
   // existing rulesync inputs keep working. https://agentskills.io/specification
-  "allowed-tools": z.optional(z.union([z.string(), z.array(z.string())])),
-  license: z.optional(z.string()),
+  "allowed-tools": v.optional(v.union([v.string(), v.array(v.string())])),
+  license: v.optional(v.string()),
   // The spec types this as a 1-500 character string; the object form stays
   // accepted for back-compat.
-  compatibility: z.optional(z.union([z.string(), z.looseObject({})])),
-  metadata: z.optional(z.looseObject({})),
+  compatibility: v.optional(v.union([v.string(), v.looseObject({})])),
+  metadata: v.optional(v.looseObject({})),
 });
 
-export type ReplitSkillFrontmatter = z.infer<typeof ReplitSkillFrontmatterSchema>;
+export type ReplitSkillFrontmatter = v.InferOutput<typeof ReplitSkillFrontmatterSchema>;
 
 export type ReplitSkillParams = {
   outputRoot?: string;
@@ -96,7 +95,7 @@ export class ReplitSkill extends ToolSkill {
   }
 
   getFrontmatter(): ReplitSkillFrontmatter {
-    const result = ReplitSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+    const result = v.parse(ReplitSkillFrontmatterSchema, this.requireMainFileFrontmatter());
     return result;
   }
 

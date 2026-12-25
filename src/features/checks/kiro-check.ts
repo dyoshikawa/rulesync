@@ -1,7 +1,6 @@
 import { join } from "node:path";
 
 import { dump } from "js-yaml";
-import { z } from "zod/mini";
 
 import { KIRO_REVIEW_RULES_FILE_NAME } from "../../constants/kiro-paths.js";
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
@@ -10,6 +9,7 @@ import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { checkStem, parseCheckOverride, slugifyCheckName, uniqueCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
@@ -46,20 +46,19 @@ const KIRO_CHECK_TARGETS = ["kiro-cli", "kiro-ide"] as const;
  * check's file stem), `blocking` (defaults from `severity`), and
  * `filePatterns`, written as Kiro's `file-patterns`.
  */
-const KiroCheckOverrideSchema = z.looseObject({
-  id: z.optional(
-    z
-      .string()
-      .check(
-        z.refine(
-          (value) => KIRO_RULE_ID_PATTERN.test(value),
-          "id must be 1-64 letters, digits, '-' or '_'",
-        ),
+const KiroCheckOverrideSchema = v.looseObject({
+  id: v.optional(
+    v.pipe(
+      v.string(),
+      v.check(
+        (value) => KIRO_RULE_ID_PATTERN.test(value),
+        "id must be 1-64 letters, digits, '-' or '_'",
       ),
+    ),
   ),
-  blocking: z.optional(z.boolean()),
-  filePatterns: z.optional(
-    z.array(z.string().check(z.minLength(1))).check(z.maxLength(KIRO_MAX_FILE_PATTERNS)),
+  blocking: v.optional(v.boolean()),
+  filePatterns: v.optional(
+    v.pipe(v.array(v.pipe(v.string(), v.minLength(1))), v.maxLength(KIRO_MAX_FILE_PATTERNS)),
   ),
 });
 
