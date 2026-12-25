@@ -8,9 +8,12 @@ import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
+import { warnAboutSharedSubagentIds } from "./shared-subagent-id.js";
 import {
   ToolSubagent,
   ToolSubagentForDeletionParams,
@@ -61,14 +64,20 @@ export type RooSubagentParams = {
 /**
  * Sanitize a string into a valid Roo mode slug (`^[a-zA-Z0-9-]+$`): lowercase,
  * non-alphanumeric runs collapsed to a single hyphen, leading/trailing hyphens
- * trimmed. Falls back to `"mode"` if nothing usable remains.
+ * trimmed. Falls back to `"mode"` if nothing usable remains. A name with
+ * non-ASCII characters also gets a short hash, see {@link toAsciiSubagentId}.
  */
 export function sanitizeRooSlug(raw: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug.length > 0 ? slug : "mode";
+  return toAsciiSubagentId({
+    name: raw,
+    sanitize: (name) => {
+      const slug = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      return slug.length > 0 ? slug : "mode";
+    },
+  });
 }
 
 function stringifyRooModes(modes: RooMode[]): string {
@@ -184,24 +193,33 @@ export class RooSubagent extends ToolSubagent {
 
   /**
    * Aggregate every targeted rulesync subagent into a single `.roomodes` file.
-   * Modes are de-duplicated by `slug` (last one wins) to keep the array unique.
+   * Modes are de-duplicated by `slug` (last one wins, with a warning) to keep
+   * the array unique.
    */
   static fromRulesyncSubagents({
     outputRoot = process.cwd(),
     rulesyncSubagents,
     validate = true,
     global = false,
+    logger,
   }: {
     outputRoot?: string;
     rulesyncSubagents: RulesyncSubagent[];
     validate?: boolean;
     global?: boolean;
+    logger?: Logger;
   }): RooSubagent {
-    const bySlug = new Map<string, RooMode>();
-    for (const rulesyncSubagent of rulesyncSubagents) {
-      const mode = this.toRooMode(rulesyncSubagent);
-      bySlug.set(mode.slug, mode);
-    }
+    const modes = rulesyncSubagents.map((rulesyncSubagent) => this.toRooMode(rulesyncSubagent));
+    const bySlug = new Map(modes.map((mode) => [mode.slug, mode]));
+    warnAboutSharedSubagentIds({
+      subagents: modes.map(({ slug }, index) => ({
+        id: slug,
+        path: rulesyncSubagents[index]!.getRelativeFilePath(),
+      })),
+      describe: ({ id, earlier, later }) =>
+        `Subagents ${earlier} and ${later} both get the mode slug "${id}" in ${this.modesFileName}, so only ${later} is written; rename one or set a distinct \`${this.modeSectionKey}.slug\` to keep both.`,
+      logger,
+    });
 
     return new this({
       outputRoot,

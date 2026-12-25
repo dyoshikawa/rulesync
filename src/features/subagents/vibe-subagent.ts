@@ -5,10 +5,11 @@ import * as smolToml from "smol-toml";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
+import { warnAboutSharedSubagentIds } from "./shared-subagent-id.js";
 import {
   ToolSubagent,
   ToolSubagentForDeletionParams,
@@ -563,6 +564,8 @@ export class VibeSubagent extends ToolSubagent {
    * one named after an approval policy (`ask`, `accept-edits`, `smart-approve`,
    * `auto-approve`): Vibe ignores such a file in a project and treats it as a
    * redefinition of that policy in `~/.vibe/agents/`, never as an agent.
+   *
+   * Two subagents whose prompts land in one file get a warning.
    */
   static fromRulesyncSubagents({
     rulesyncSubagents,
@@ -570,7 +573,8 @@ export class VibeSubagent extends ToolSubagent {
     global = false,
     logger,
   }: VibeSubagentsFromRulesyncSubagentsParams): VibeSubagent[] {
-    return rulesyncSubagents.flatMap((rulesyncSubagent) => {
+    const prompts: { id: string; path: string }[] = [];
+    const files = rulesyncSubagents.flatMap((rulesyncSubagent) => {
       const sourcePath = rulesyncSubagent.getRelativeFilePath();
       if (isReservedVibeAgentFileName(sourcePath)) {
         logger?.warn(
@@ -603,7 +607,8 @@ export class VibeSubagent extends ToolSubagent {
         return [agentFile];
       }
 
-      const slug = promptSlug(rulesyncSubagent.getRelativeFilePath());
+      const slug = promptSlug(sourcePath);
+      prompts.push({ id: slug, path: sourcePath });
       return [
         agentFile,
         new VibeSubagent({
@@ -618,6 +623,13 @@ export class VibeSubagent extends ToolSubagent {
         }),
       ];
     });
+    warnAboutSharedSubagentIds({
+      subagents: prompts,
+      describe: ({ id, earlier, later }) =>
+        `Subagents ${earlier} and ${later} share the Vibe prompt file ${toPosixPath(join(VIBE_PROMPTS_DIR_PATH, `${id}.md`))}, which keeps only the prompt of ${later}; rename one so that each runs with its own prompt.`,
+      logger,
+    });
+    return files;
   }
 
   validate(): ValidationResult {

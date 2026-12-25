@@ -17,12 +17,15 @@ import {
   getHermesagentRulesyncOutputRoot,
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
+import type { Logger } from "../../utils/logger.js";
 import {
   getHermesPluginEnabledConfigContent,
   getHermesQueueUserMessagePython,
   hermesSlashName,
 } from "../shared/hermes-plugin-commands.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
+import { warnAboutSharedSubagentIds } from "./shared-subagent-id.js";
 import {
   ToolSubagent,
   type ToolSubagentForDeletionParams,
@@ -34,10 +37,14 @@ type ToolSubagentsFromRulesyncSubagentsParams = {
   rulesyncSubagents: RulesyncSubagent[];
   outputRoot?: string;
   global?: boolean;
+  logger?: Logger;
 };
 
 function subagentSlug(relativeFilePath: string): string {
-  return basename(relativeFilePath, ".md").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return toAsciiSubagentId({
+    name: basename(relativeFilePath, ".md"),
+    sanitize: (name) => name.replace(/[^a-zA-Z0-9_-]/g, "_"),
+  });
 }
 
 function hermesCommandName(slug: string): string {
@@ -235,7 +242,18 @@ export class HermesagentSubagent extends ToolSubagent {
     rulesyncSubagents,
     outputRoot,
     global = false,
+    logger,
   }: ToolSubagentsFromRulesyncSubagentsParams): HermesagentSubagent[] {
+    // Subagents that share a spec file share its command too, so this finds both.
+    warnAboutSharedSubagentIds({
+      subagents: rulesyncSubagents.map((rulesyncSubagent) => ({
+        id: hermesCommandName(subagentSlug(rulesyncSubagent.getRelativeFilePath())),
+        path: rulesyncSubagent.getRelativeFilePath(),
+      })),
+      describe: ({ id, earlier, later }) =>
+        `Subagents ${earlier} and ${later} both become the Hermes Agent command /${id}, so only one of them is available; rename one to keep both.`,
+      logger,
+    });
     const pluginDirPath = getHermesagentRelativeDirPath({
       global,
       relativeDirPath: HERMESAGENT_RULESYNC_SUBAGENTS_PLUGIN_DIR_PATH,

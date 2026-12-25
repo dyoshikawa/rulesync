@@ -28,7 +28,9 @@ export function createLogger({
 
 /**
  * Wait until what was written has left the process: `process.exit` drops
- * whatever a pipe has not taken yet, past the first 64 KB.
+ * whatever a pipe has not taken yet, past the first 64 KB. A reader that keeps
+ * the pipe open without reading it therefore holds the command up, as it does
+ * for a command that succeeds; cutting the JSON document short would be worse.
  */
 async function flushOutput(): Promise<void> {
   const streams = [process.stdout, process.stderr];

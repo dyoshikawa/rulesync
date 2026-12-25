@@ -557,6 +557,173 @@ describe("CodexcliPermissions", () => {
     );
   });
 
+  describe("grants on the file system root (#4449)", () => {
+    type Permission = Record<string, Record<string, string>>;
+
+    const generate = async (permission: Permission) => {
+      const generated = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission }),
+        }),
+      });
+      const parsed = smolToml.parse(generated.getFileContent()) as ParsedToml;
+      return { generated, filesystem: parsed.permissions.rulesync.filesystem as ParsedToml };
+    };
+
+    const importFilesystem = (filesystem: string) =>
+      new CodexcliPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: `[permissions.rulesync.filesystem]\n${filesystem}\n`,
+      })
+        .toRulesyncPermissions()
+        .getJson().permission;
+
+    it.each([
+      ["read", "read"],
+      ["edit", "write"],
+    ])("writes a %s allow on /** as :root", async (category, access) => {
+      const { generated, filesystem } = await generate({
+        [category]: { "/**": "allow", "C:/**": "allow" },
+      });
+
+      expect(filesystem).toMatchObject({ ":root": access, "C:/": access });
+      for (const key of ["/", "/**", "C:/**"]) expect(filesystem).not.toHaveProperty(key);
+
+      const imported = generated.toRulesyncPermissions().getJson().permission;
+      expect(imported[category]).toEqual({ ":root": "allow", "C:/": "allow" });
+      expect((await generate(imported as Permission)).filesystem).toEqual(filesystem);
+    });
+
+    it("writes a read-only /** as :root", async () => {
+      const { filesystem } = await generate({ edit: { "/**": "deny" } });
+
+      expect(filesystem[":root"]).toBe("read");
+      expect(filesystem).not.toHaveProperty("/**");
+    });
+
+    // Codex would let the looser of two spellings win: write beats read.
+    it.each([
+      [{ "/": "deny", "/**": "allow" }, "read"],
+      [{ "/**": "allow", "/": "deny" }, "read"],
+      [{ "/**": "deny", "/": "allow" }, "read"],
+      [{ ":root": "deny", "/**": "allow" }, "read"],
+      [{ "/**": "deny", ":root": "allow" }, "read"],
+      [{ "/": "allow", ":root": "allow", "/**": "allow" }, "write"],
+    ])("merges the write rules %j into the stricter :root", async (edit, access) => {
+      const { filesystem } = await generate({ edit: edit as Record<string, string> });
+
+      expect(filesystem[":root"]).toBe(access);
+      expect(filesystem).not.toHaveProperty("/");
+      expect(filesystem).not.toHaveProperty("/**");
+    });
+
+    it.each([["/"], [":root"]])("keeps a read deny on %s over an allow on /**", async (denied) => {
+      for (const read of [
+        { [denied]: "deny", "/**": "allow" },
+        { "/**": "allow", [denied]: "deny" },
+      ]) {
+        const { filesystem } = await generate({ read, edit: { "/**": "allow" } });
+
+        expect(filesystem[":root"]).toBe("deny");
+        expect(filesystem).not.toHaveProperty("/");
+      }
+    });
+
+    it("keeps a drive deny over an allow on the whole drive", async () => {
+      const { filesystem } = await generate({ read: { "C:/": "deny", "C:/**": "allow" } });
+
+      expect(filesystem["C:/"]).toBe("deny");
+      expect(filesystem).not.toHaveProperty("C:/**");
+    });
+
+    it("leaves / and :root as authored without a /** rule", async () => {
+      const { filesystem } = await generate({ read: { "/": "allow", ":root": "deny" } });
+
+      expect(filesystem).toMatchObject({ "/": "read", ":root": "deny" });
+    });
+
+    it("keeps a deny glob beside a grant on the root through import", async () => {
+      const permission = importFilesystem(
+        [
+          '"C:/**" = "deny"',
+          '"C:/" = "read"',
+          '"/**" = "deny"',
+          '"/" = "write"',
+          '":root" = "write"',
+        ].join("\n"),
+      );
+
+      expect(permission.read).toEqual({
+        "C:/**": "deny",
+        "C:/": "allow",
+        "/**": "deny",
+        "/": "allow",
+        ":root": "allow",
+      });
+      expect(permission.edit).toEqual({
+        "C:/**": "deny",
+        "/**": "deny",
+        "/": "allow",
+        ":root": "allow",
+      });
+    });
+
+    it.each([
+      { read: { "C:/**": "deny", "C:/": "allow" } },
+      { read: { "C:/": "allow", "C:/**": "deny" } },
+      { read: { "/**": "deny", "/": "allow" }, edit: { "/": "allow" } },
+      { read: { "/**": "deny", ":root": "allow" }, edit: { ":root": "allow" } },
+    ] as Permission[])("keeps the deny of %j through a round trip", async (permission) => {
+      const first = await generate(permission);
+      const imported = first.generated.toRulesyncPermissions().getJson().permission as Permission;
+      const second = await generate(imported);
+
+      const denied = "C:/**" in permission["read"]! ? "C:/**" : "/**";
+      expect(first.filesystem[denied]).toBe("deny");
+      expect(second.filesystem).toEqual(first.filesystem);
+    });
+
+    it("keeps every deny on a folder as a glob, which wins over narrower allows", async () => {
+      const { filesystem } = await generate({
+        read: { "/**": "deny", "~/.ssh/**": "deny", "secrets/**": "deny", "/etc": "deny" },
+      });
+
+      expect(filesystem).toMatchObject({
+        "/**": "deny",
+        "~/.ssh/**": "deny",
+        "/etc": "deny",
+        ":workspace_roots": { "secrets/**": "deny" },
+      });
+      expect(filesystem).not.toHaveProperty("/");
+    });
+
+    it("replaces the /** grant an earlier generate wrote", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[permissions.rulesync.filesystem]\n"/**" = "read"\n',
+      );
+
+      const { filesystem } = await generate({ read: { "/**": "allow" } });
+
+      expect(filesystem[":root"]).toBe("read");
+      expect(filesystem).not.toHaveProperty("/**");
+    });
+
+    it("imports each spelling of the root as it is", () => {
+      expect(importFilesystem('"/**" = "read"').read).toEqual({ "/**": "allow" });
+      expect(importFilesystem('"/" = "deny"').read).toEqual({ "/": "deny" });
+      expect(importFilesystem('"/" = "read"').read).toEqual({ "/": "allow" });
+      expect(importFilesystem('":root" = "read"').read).toEqual({ ":root": "allow" });
+    });
+  });
+
   describe("read-deny coverage and :workspace_roots preservation (#3152)", () => {
     const generate = async ({
       permission,
@@ -4956,7 +5123,6 @@ default_permissions = "rulesync"
 
       it.each([
         ["/", ":root", ":root"],
-        ["/**", ":root", ":root"],
         [":root", "/", "/"],
       ])(
         "keeps a root deny beside a write allow on %s (deny on %s)",
@@ -4969,6 +5135,15 @@ default_permissions = "rulesync"
           expect(profile.filesystem[key]).toBe("deny");
         },
       );
+
+      it("lets a deny on :root win over a write allow on /**, which is the same path", async () => {
+        const { profile } = await generate({
+          source: { permission: { edit: { "/**": "allow", ":root": "deny" } }, codexcli },
+        });
+
+        expect(profile.filesystem[":root"]).toBe("deny");
+        expect(profile.filesystem).not.toHaveProperty("/**");
+      });
 
       it.each(["*", "**", "./**"])(
         "makes the workspace read-only for a read allow on it and an edit deny on %s",

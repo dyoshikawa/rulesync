@@ -174,9 +174,13 @@ const CODEBUFF_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedHookTypes: new Set(["command"]),
   matcherTranslation: {
     // Freebuff takes the Claude Code names as they are (and widens `Bash`,
-    // `Edit` and `Write` to the related Freebuff tools), so generate keeps them.
-    // It splits on `|` only, so a comma list is rewritten with `|`.
-    toTool: ({ matcher }) => normalizeExactNamesMatcher(matcher),
+    // `Edit` and `Write` to the related Freebuff tools), so generate keeps them
+    // unless the matcher holds something Freebuff cannot read: a comma list
+    // (it splits on `|` only) or a character outside the printable ASCII its
+    // approval dialog accepts, such as a tab or no-break space. Rewriting a matcher that already
+    // works would also ask the user to approve it again.
+    toTool: ({ matcher }) =>
+      /,|[^\x20-\x7e]/.test(matcher) ? normalizeExactNamesMatcher(matcher) : matcher,
     toCanonical: codebuffMatcherToCanonical,
   },
 };

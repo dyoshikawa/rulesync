@@ -6,15 +6,21 @@
  */
 export const EXACT_NAMES_MATCHER_PATTERN = /^[A-Za-z0-9_\-, |]+$/;
 
+/** One trimmed name in an exact-names matcher (it may have hyphens, or a space inside). */
+const EXACT_NAME_PATTERN = /^[A-Za-z0-9_\- ]+$/;
+
 /** The names of an exact-names matcher, or `undefined` when the matcher is a regular expression. */
 export function exactMatcherNames(matcher: string): string[] | undefined {
-  // Surrounding tabs or no-break spaces do not turn a list of names into a regex.
-  if (!EXACT_NAMES_MATCHER_PATTERN.test(matcher.trim())) return undefined;
   const names = matcher
     .split(/[|,]/)
     .map((name) => name.trim())
     .filter((name) => name !== "");
-  return names.length > 0 ? names : undefined;
+  // Test each trimmed name, so tabs or no-break spaces inside a list do not
+  // make the matcher look like a regular expression.
+  if (names.length === 0 || !names.every((name) => EXACT_NAME_PATTERN.test(name))) {
+    return undefined;
+  }
+  return names;
 }
 
 /**
