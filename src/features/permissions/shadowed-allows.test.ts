@@ -1024,7 +1024,7 @@ describe("translators never leave an allow that covers a restriction they cannot
         generator: CodexcliPermissions,
         permission: { "*": { "secret/**": "ask" }, read: { "*": "allow" } },
       });
-      expect(readable).toContain('"secret/**" = "deny"');
+      expect(readable).toContain('"secret/" = "deny"');
       const catchAll = await generate({
         generator: CodexcliPermissions,
         permission: { "*": { "*": "deny" }, edit: { "src/**": "allow" } },

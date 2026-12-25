@@ -622,6 +622,7 @@ function convertRulesyncToCodexProfile({
     logger,
   });
 
+  writeSubtreesAsPaths({ filesystem, workspaceRootFilesystem, logger });
   attachWorkspaceRootTable({ filesystem, workspaceRootFilesystem, logger });
   if (config.codexcli?.glob_scan_max_depth !== undefined) {
     filesystem.glob_scan_max_depth = config.codexcli.glob_scan_max_depth;
@@ -665,6 +666,191 @@ function buildCodexNetwork({
     ...(networkEnabled !== undefined ? { enabled: networkEnabled } : {}),
     ...(Object.keys(domains).length > 0 ? { domains } : {}),
   };
+}
+
+// Write the folder rules (`<path>/**`) of the finished tables as plain paths
+// where Codex needs it:
+//
+// - A read or write rule on the file system root: Codex strips the trailing
+//   `/**` and rejects the empty path that is left, with the whole config.
+// - A deny: on Linux, Codex expands a deny glob to the files it finds and runs
+//   no command when it cannot read a folder below it. A path needs no scan. It
+//   gets a trailing slash, which Codex ignores, so that import can tell a
+//   denied folder from a denied file.
+//
+// A deny stays a glob where the path would be weaker (see plainDenyWeakness).
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/config/permissions.rs
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/linux-sandbox/src/bwrap.rs
+function writeSubtreesAsPaths({
+  filesystem,
+  workspaceRootFilesystem,
+  logger,
+}: {
+  filesystem: CodexFilesystem;
+  workspaceRootFilesystem: CodexFilesystemRuleTable;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  const tables = [filesystem, workspaceRootFilesystem];
+  const grants = listGrantedPaths(filesystem, workspaceRootFilesystem);
+  const minimalAccess = filesystem[CODEX_MINIMAL_KEY];
+  for (const table of tables) {
+    // Rebuild the table in place, so that a renamed key keeps its position.
+    const entries = Object.entries(table);
+    for (const [pattern] of entries) delete table[pattern];
+    for (const [pattern, access] of entries) {
+      let key = pattern;
+      if (access === "deny" && isPlainSubtree(pattern)) {
+        const weakness = plainDenyWeakness({ pattern, grants, minimalAccess });
+        if (weakness === undefined) {
+          key = toDirectoryPath(pattern);
+        } else {
+          logger?.warn(
+            `Codex CLI: ${quoteValueForWarning(pattern)} stays a deny glob, because a deny on the plain path would be weaker: ${weakness}. The glob wins over every narrower allow, and on Linux Codex runs no sandboxed command when it cannot expand the glob, for example because of an unreadable folder in it. If that is not what you want, write the rule as ${quoteValueForWarning(toSubtreePath(pattern))}.`,
+          );
+        }
+      } else if (isCodexFilesystemAccess(access) && /^(?:[A-Za-z]:)?\/+\*\*$/.test(pattern)) {
+        key = toDirectoryPath(pattern);
+      }
+      const existing = table[key];
+      table[key] =
+        isCodexFilesystemAccess(existing) && isCodexFilesystemAccess(access)
+          ? moreRestrictiveCodexAccess({ a: existing, b: access })
+          : (access as CodexFilesystemAccess);
+    }
+  }
+}
+
+// The paths the tables open for reading or writing.
+function listGrantedPaths(...tables: CodexFilesystem[]): string[] {
+  return tables.flatMap((table) =>
+    Object.entries(table)
+      .filter(([, access]) => access === "read" || access === "write")
+      .map(([pattern]) => pattern),
+  );
+}
+
+// Whether a pattern is `<path>/**` with nothing else in it that Codex may read
+// as a pattern. Its glob engines also know braces and backslash escapes, which
+// a plain path takes literally.
+function isPlainSubtree(pattern: string): boolean {
+  const path = toSubtreePath(pattern);
+  return path !== pattern && !path.startsWith(":") && !/[*?[\]{}\\]/.test(path);
+}
+
+// `<path>/**` as the path of the folder, with a trailing slash.
+function toDirectoryPath(pattern: string): string {
+  return `${toSubtreePath(pattern).replace(/\/+$/, "")}/`;
+}
+
+// Folders that Codex's `:minimal` keeps readable for commands on macOS even
+// when their path is denied: its Seatbelt rules follow the path denies, and
+// only deny globs come after them. A leading `/private` is left out.
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl
+const CODEX_MINIMAL_MACOS_ROOTS = [
+  "/Applications",
+  "/bin",
+  "/dev",
+  "/etc",
+  "/Library/Apple",
+  "/Library/Filesystems/NetFSPlugins",
+  "/Library/Preferences",
+  "/opt/homebrew/lib",
+  "/sbin",
+  "/System",
+  "/usr",
+  "/var",
+].map((path) => toPathSegments(path));
+
+/**
+ * Why a `"deny"` on the plain path of a `<path>/**` pattern would protect less
+ * than the glob, or `undefined` when it does not. A deny glob wins over every
+ * other rule, while of two path entries the more specific one wins, so a grant
+ * at or below the denied folder would reopen part of it. What Codex itself
+ * grants counts too: the workspace, the temp directories and `:minimal`.
+ */
+function plainDenyWeakness({
+  pattern,
+  grants,
+  minimalAccess,
+}: {
+  pattern: string;
+  grants: string[];
+  minimalAccess: unknown;
+}): string | undefined {
+  const folder = toSubtreePath(pattern);
+  const segments = toPathSegments(folder);
+  const isRooted = canBeCodexFilesystemRoot(folder);
+  if (isRooted && mayHoldWorkspacesOrTemp({ folder, segments })) {
+    return "Codex would reopen a workspace or temp directory in it";
+  }
+  const grant = grants.find((path) => mayGrantBelow({ grant: path, folder }));
+  if (grant !== undefined) {
+    return `Codex would let the narrower rule for ${quoteValueForWarning(grant)} win`;
+  }
+  const isMacosReadable =
+    folder.startsWith("/") &&
+    minimalAccess !== "deny" &&
+    CODEX_MINIMAL_MACOS_ROOTS.some(
+      (root) => startsWithSegments(root, segments) || startsWithSegments(segments, root),
+    );
+  return isMacosReadable
+    ? `on macOS, Codex's "${CODEX_MINIMAL_KEY}" rule would keep files in it readable`
+    : undefined;
+}
+
+// Whether a folder is the file system root, a home directory, a parent of
+// home directories, or `/tmp`. A workspace in any other denied folder cannot
+// be known here.
+function mayHoldWorkspacesOrTemp({
+  folder,
+  segments,
+}: {
+  folder: string;
+  segments: string[];
+}): boolean {
+  if (segments.length === 0 || segments.includes("..")) return true;
+  if (folder.startsWith("~")) return false;
+  const [first = ""] = segments;
+  if (first === "root" || first === "tmp") return segments.length === 1;
+  return ["home", "users"].includes(first) && segments.length <= 2;
+}
+
+/**
+ * Whether a grant may lie at or below a denied folder. Paths of different
+ * kinds (`~/...`, absolute, workspace-relative) are compared by the part they
+ * share, since rulesync cannot know where Codex resolves them; a doubtful case
+ * counts as a yes, which keeps the stronger glob.
+ */
+function mayGrantBelow({ grant, folder }: { grant: string; folder: string }): boolean {
+  if (grant.startsWith(":")) return false;
+  const path = toPathSegments(toSubtreePath(grant));
+  const parent = toPathSegments(folder);
+  if (path.includes("..")) return true;
+  if (codexPathKind(grant) === codexPathKind(folder)) return startsWithSegments(path, parent);
+  // `~/keys` may hold `/home/me/keys/pub`, and `/home/me/keys` may hold
+  // `~/keys/pub`.
+  return (
+    path.some((_, index) => startsWithSegments(path.slice(index), parent)) ||
+    (path.length > 0 && parent.some((_, index) => startsWithSegments(path, parent.slice(index))))
+  );
+}
+
+// The segments of a path below its anchor (`/`, a drive, `~` or the
+// workspace), lowercase, because macOS and Windows ignore case. `/private` is
+// dropped: on macOS `/etc`, `/tmp` and `/var` are links into it.
+function toPathSegments(path: string): string[] {
+  const segments = normalizeCoverageKey(path)
+    .toLowerCase()
+    .split(/[\\/]/)
+    .filter((segment) => segment !== "" && segment !== ".");
+  if (/^(?:~|[a-z]:)$/.test(segments[0] ?? "") && canBeCodexFilesystemRoot(path)) {
+    return segments.slice(1);
+  }
+  return path.startsWith("/") && segments[0] === "private" ? segments.slice(1) : segments;
+}
+
+function startsWithSegments(path: string[], prefix: string[]): boolean {
+  return prefix.every((segment, index) => path[index] === segment);
 }
 
 // Put the workspace-relative rules, if any, into the `filesystem` table.
@@ -1137,6 +1323,7 @@ function convertCodexProfileToRulesync({
   if (profile?.filesystem) {
     permission.read = {};
     permission.edit = {};
+    const toAuthoredPattern = createAuthoredPatternReader(profile.filesystem);
     for (const [pattern, access] of Object.entries(profile.filesystem)) {
       // `:minimal` is the always-emitted fixed baseline and is not user-managed, so it is not
       // imported into rulesync's model (it would otherwise pollute it and is re-added on every
@@ -1149,7 +1336,7 @@ function convertCodexProfileToRulesync({
       }
 
       if (isCodexFilesystemAccess(access)) {
-        addRulesyncFilesystemRule(permission, pattern, access);
+        addRulesyncFilesystemRule(permission, toAuthoredPattern(pattern, access), access);
         continue;
       }
 
@@ -1177,7 +1364,11 @@ function convertCodexProfileToRulesync({
           // `:workspace_roots` special path: other tools do not understand
           // `:workspace_roots`, and generation already emits a direct
           // `:workspace_roots` rule as this same `"."` entry.
-          addRulesyncFilesystemRule(permission, nestedPattern, nestedAccess);
+          addRulesyncFilesystemRule(
+            permission,
+            toAuthoredPattern(nestedPattern, nestedAccess),
+            nestedAccess,
+          );
         }
       }
     }
@@ -1203,6 +1394,32 @@ function convertCodexProfileToRulesync({
   }
 
   return { permission };
+}
+
+// Read back what writeSubtreesAsPaths wrote: a denied folder with a trailing
+// slash and a grant on the file system root become `<path>/**` again. A path
+// that generate would not write that way was written by hand and stays as it is,
+// and so does any path without a trailing slash, which may name a file.
+function createAuthoredPatternReader(
+  filesystem: CodexFilesystem,
+): (pattern: string, access: CodexFilesystemAccess) => string {
+  const workspaceRoots = filesystem[CODEX_WORKSPACE_ROOTS_KEY];
+  const grants = listGrantedPaths(
+    filesystem,
+    isCodexFilesystemRuleTable(workspaceRoots) ? workspaceRoots : {},
+  );
+  const minimalAccess = filesystem[CODEX_MINIMAL_KEY];
+  return (pattern, access) => {
+    if (!pattern.endsWith("/")) return pattern;
+    const subtree = `${pattern}**`;
+    if (access === "read" || access === "write") {
+      return /^(?:[A-Za-z]:)?\/$/.test(pattern) ? subtree : pattern;
+    }
+    return isPlainSubtree(subtree) &&
+      plainDenyWeakness({ pattern: subtree, grants, minimalAccess }) === undefined
+      ? subtree
+      : pattern;
+  };
 }
 
 function toCodexProfile(value: unknown): CodexProfileParseResult {
