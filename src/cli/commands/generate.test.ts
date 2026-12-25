@@ -1805,6 +1805,30 @@ describe("generateCommand", () => {
       expect(mockLogger.success).not.toHaveBeenCalled();
     });
 
+    it("should also name a file refused in a run whose source could not be loaded", async () => {
+      mockConfig.getFeatures.mockReturnValue(["mcp"]);
+      vi.mocked(McpProcessor).mockImplementation(function () {
+        return {
+          ...mockProcessorBase(),
+          hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(true),
+          loadToolFiles: vi.fn().mockResolvedValue([]),
+          loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+          writeAiFiles: vi
+            .fn()
+            .mockResolvedValue({ count: 0, paths: [], refusedPaths: [".mcp.json"] }),
+        } as any;
+      });
+
+      await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
+        message: expect.stringMatching(/mcp could not be fully generated.*\n.*\.mcp\.json/),
+        details: {
+          sourceLoadFailedFeatures: ["mcp"],
+          refused: [{ feature: "mcp", path: ".mcp.json" }],
+        },
+      });
+    });
+
     it("should not delete generated files when a rulesync source could not be loaded", async () => {
       // The run has no idea what it should have produced, so every generated
       // file would look like an orphan. Sweeping there deletes a working config

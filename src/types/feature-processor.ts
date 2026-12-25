@@ -22,6 +22,7 @@ import {
   applyFileMode,
   createFileContent,
   displayPath,
+  fileExists,
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
@@ -339,6 +340,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
       const advisoryLockPath = await this.resolveAdvisoryLockPath({ aiFile, lockHandle });
       if (advisoryLockPath === null) {
+        refusedPaths.push(displayPath({ filePath }));
         continue;
       }
 
@@ -460,8 +462,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
    * The two contents a write of `aiFile` is composed from, or `undefined` when
    * the write is refused: its path leads out of the output root through a
-   * link, or the file declines it (see `AiFile.describeWriteRefusal`; such a
-   * path is warned about and added to `refusedPaths`).
+   * link, or the file declines it (see `AiFile.describeWriteRefusal`). Such a
+   * path is warned about and added to `refusedPaths`, unless it is only about
+   * a new file that would not be created anyway.
    */
   private async prepareWrite({
     aiFile,
@@ -481,6 +484,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         targetPath: filePath,
       })
     ) {
+      if (!(await leavesMissingFileUncreated(aiFile))) {
+        refusedPaths.push(displayPath({ filePath }));
+      }
       return undefined;
     }
 
@@ -797,6 +803,19 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
  * {@link resetRootShadowingWarnings} clears the set at the start of each one.
  */
 const warnedRootShadowingByLogger = new WeakMap<Logger, Set<string>>();
+
+/**
+ * Whether there is nothing to write for `aiFile`: its payload is empty, and the
+ * file, which is never created just to hold an empty payload, does not exist.
+ */
+async function leavesMissingFileUncreated(aiFile: AiFile): Promise<boolean> {
+  const filePath = aiFile.getFilePath();
+  return (
+    (aiFile.shouldSkipCreationWhenPayloadEmpty() || aiFile.shouldRemoveWhenPayloadEmpty()) &&
+    fileContentIsEmptyPayload({ filePath, content: aiFile.getFileContent() }) &&
+    !(await fileExists(filePath))
+  );
+}
 
 /**
  * Add the paths of `result` to the lists a batch reports, returning its count.

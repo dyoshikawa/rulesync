@@ -52,17 +52,21 @@ class SourceLoadFailedError extends CLIError {
     message,
     features,
     plan,
+    refused,
     diffs,
   }: {
     message: string;
     features: readonly string[];
     /** What the rest of the run wrote and deleted, which a failing JSON document would otherwise drop. */
     plan?: GeneratePlan;
+    /** The files the rest of the run refused to write. */
+    refused: readonly RefusedWrite[];
     diffs?: GenerateResult["diffs"];
   }) {
     super(message, ErrorCodes.GENERATION_FAILED, 1, {
       sourceLoadFailedFeatures: [...features],
       ...(plan === undefined ? {} : { plan }),
+      refused,
       ...(diffs === undefined ? {} : { diffs }),
     });
     this.name = "SourceLoadFailedError";
@@ -277,9 +281,13 @@ async function generateOnce(
   const sourceLoadFailureMessage = formatSourceLoadFailure(result);
   if (sourceLoadFailureMessage !== undefined) {
     throw new SourceLoadFailedError({
-      message: sourceLoadFailureMessage,
+      message: [
+        sourceLoadFailureMessage,
+        ...(refused.length > 0 ? [describeRefusedWrites({ refused, silent: logger.silent })] : []),
+      ].join("\n"),
       features: result.sourceLoadFailedFeatures,
       plan,
+      refused,
       ...diffDetails,
     });
   }

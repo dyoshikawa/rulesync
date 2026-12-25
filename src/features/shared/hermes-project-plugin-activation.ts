@@ -7,6 +7,7 @@ import {
 import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
 import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
 import {
+  displayPath,
   addTrailingNewline,
   getHomeDirectory,
   readFileContentOrNull,
@@ -130,7 +131,13 @@ export async function activateHermesProjectPlugins({
   // The same file the commands processor rewrites, guarded the same way: a
   // link planted at the config path must not send the rewrite elsewhere.
   if (await refusesWriteOutsideRoot({ logger, rootPath: configRoot, targetPath: configPath })) {
-    return { count: 0, paths: [], hasDiff: false, sourceLoadFailed: false };
+    return {
+      count: 0,
+      paths: [],
+      refusedPaths: [displayPath({ filePath: configPath })],
+      hasDiff: true,
+      sourceLoadFailed: false,
+    };
   }
   const existingConfig = (await readFileContentOrNull(configPath)) ?? "";
   const expectedConfig = mergeEnabledPlugins({

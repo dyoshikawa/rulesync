@@ -1375,6 +1375,7 @@ This is the fallback skill body content.`;
       linkTarget: (testDir: string) => dirname(testDir),
       // The write through the link is refused, not just its claim.
       leadsOutside: true,
+      refused: true,
     },
     {
       label: "onto the project root",
@@ -1382,20 +1383,23 @@ This is the fallback skill body content.`;
       // A write landing on the root itself is refused too, so the hand-written
       // root `SKILL.md` below is not overwritten.
       leadsOutside: false,
+      refused: true,
     },
     {
       label: "onto its own skills directory",
       linkTarget: () => ".",
       leadsOutside: false,
+      refused: false,
     },
     {
       label: "onto an ancestor inside the project",
       linkTarget: () => "..",
       leadsOutside: false,
+      refused: false,
     },
   ])(
     "should not let a skill directory linked $label silence other sweeps",
-    async ({ linkTarget, leadsOutside }) => {
+    async ({ linkTarget, leadsOutside, refused }) => {
       // A skill directory that does not land directly below its own skills
       // directory must not claim the tree it lands on, or no file under that
       // tree would ever read as an orphan again.
@@ -1417,11 +1421,16 @@ This is the fallback skill body content.`;
       await writeFileContent(rootSkillPath, handWrittenSkill);
       await symlink(linkTarget(testDir), join(testDir, ".claude", "skills", "review"));
 
-      await runGenerate({
+      const run = runGenerate({
         target: "claudecode",
         features: "skills,commands",
         deleteFiles: true,
       });
+      if (refused) {
+        await expect(run).rejects.toMatchObject({ code: 1 });
+      } else {
+        await run;
+      }
 
       expect(await fileExists(stalePath)).toBe(false);
       expect(await fileExists(staleSkillPath)).toBe(false);

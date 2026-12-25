@@ -103,7 +103,7 @@ not delete (`EACCES`, say) is not listed there: it is warned about, and
 date). `refusedPathsByFeature` lists, per
 feature and sorted, the files whose write was refused with a warning (the
 project-root `AGENTS.md` while its Codex review section markers are malformed,
-for example): they are left as they are although they are not what the run
+or a path that leads out of the output root through a symbolic link, for example): they are left as they are although they are not what the run
 would make them, so `hasDiff` is `true` (and `check` fails) on them. Each path
 names the file the way its warning does: relative to the working directory
 when the file is inside it, absolute otherwise, so the same file under two

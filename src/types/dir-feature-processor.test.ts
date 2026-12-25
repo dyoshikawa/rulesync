@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
+  displayPath,
   applyFileMode,
   ensureDir,
   readFileBufferOrNull,
@@ -1396,7 +1397,11 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath: keptDir, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(keptDir, "SKILL.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(keptDir, "SKILL.md")],
+          refusedPaths: [displayPath({ filePath: join(linkedDir, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalledWith(linkedDir);
         expect(writeFileContent).not.toHaveBeenCalledWith(
           join(linkedDir, "SKILL.md"),
@@ -1429,7 +1434,11 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath: keptDir, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(keptDir, "SKILL.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(keptDir, "SKILL.md")],
+          refusedPaths: [displayPath({ filePath: join(linkedDir, "SKILL.md") })],
+        });
         expect(writeFileContent).not.toHaveBeenCalledWith(
           join(linkedDir, "SKILL.md"),
           expect.anything(),
@@ -1460,7 +1469,11 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: join(dirPath, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalled();
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(readFileContentOrNull).not.toHaveBeenCalled();
@@ -1497,7 +1510,11 @@ describe("DirFeatureProcessor", () => {
           }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: join(dirPath, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalled();
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(writeFileBuffer).not.toHaveBeenCalled();
