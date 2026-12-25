@@ -116,8 +116,8 @@ for which rules stay in Amp's own output.
 
 ## Hermes Agent compatibility
 
-The `hermesagent` target is validated against Hermes Agent v1.0.7 (release
-`v1.0.7`). The supported contract covers project rules, ignore patterns,
+The `hermesagent` target is validated against Hermes Agent v1.1.1 (release
+`v1.1.1`). The supported contract covers project rules, ignore patterns,
 commands, subagents, skills, and checks, plus global MCP servers, commands,
 subagents, skills, hooks, and permissions. Generation, `--check`, and import round-trips are
 covered for both advertised scopes.
