@@ -85,9 +85,10 @@ Generates configuration files for the specified targets and features.
 
 With `diff: true` and `check` or `dryRun`, the result's `diffs` lists what would
 change in each file, as `{ path, diff }` entries sorted by path. The diffs are
-file content, so they can include secrets, also from sources outside the project.
+file content, so they can include secrets.
 [Dry Run](../guide/dry-run.md#--diff) says which files are only named; the
-options `global: true` and `outputRoots` count like the flags there.
+options `global: true`, `outputRoots` and `inputRoots` count like the flags
+there. The `FileDiff` type describes an entry.
 
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as
@@ -103,7 +104,7 @@ not delete (`EACCES`, say) is not listed there: it is warned about, and
 date). `refusedPathsByFeature` lists, per
 feature and sorted, the files whose write was refused with a warning (the
 project-root `AGENTS.md` while its Codex review section markers are malformed,
-for example): they are left as they are although they are not what the run
+or a path that leads out of the output root through a symbolic link, for example): they are left as they are although they are not what the run
 would make them, so `hasDiff` is `true` (and `check` fails) on them. Each path
 names the file the way its warning does: relative to the working directory
 when the file is inside it, absolute otherwise, so the same file under two

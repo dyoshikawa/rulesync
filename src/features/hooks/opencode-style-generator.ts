@@ -592,6 +592,49 @@ export function warnIgnoredFailClosed({
 }
 
 /**
+ * A word that starts as a Windows path (`.\x`, `.\.x`, `..\..\x`, `X:\x`), in
+ * a command whose quoted parts were blanked. `X:\\x` is escaped already, and
+ * `X:\ ` is an escaped space.
+ */
+const UNQUOTED_WINDOWS_PATH_PATTERN =
+  /(?:^|[\s;&|(<>=`])((?:\.{1,2}\\(?:\.{1,2}\\|\.?\w)|[A-Za-z]:\\(?![\s\\]|$))[^\s;&|()<>`]*)/;
+
+/** Quoted strings, and escaped characters outside them that could look like a quote. */
+const QUOTED_PATTERN = /\\["']|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
+
+/**
+ * Warn about each hook command with an unquoted Windows path: Bun Shell reads
+ * an unquoted backslash as an escape, as `bash` does, and drops it.
+ */
+export function warnUnquotedWindowsPaths({
+  config,
+  supportedEvents,
+  toolConfigKey,
+  logger,
+}: {
+  config: HooksConfig;
+  supportedEvents: readonly string[];
+  toolConfigKey: "kilo" | "mimocode" | "opencode" | "opencodev1";
+  logger?: Logger;
+}): void {
+  const configHooks = { ...config.hooks, ...config[toolConfigKey]?.hooks };
+  const paths = Object.entries(configHooks)
+    .filter(([event]) => supportedEvents.includes(event))
+    .flatMap(([, definitions]) => definitions)
+    .flatMap(({ command }) => {
+      const path =
+        typeof command === "string"
+          ? UNQUOTED_WINDOWS_PATH_PATTERN.exec(command.replace(QUOTED_PATTERN, '""'))?.[1]
+          : undefined;
+      return path === undefined ? [] : [quoteValueForWarning(path)];
+    });
+  if (paths.length === 0) return;
+  logger?.warn(
+    `${FAIL_CLOSED_TOOL_LABELS[toolConfigKey]} hook commands have an unquoted Windows path (${[...new Set(paths)].join(", ")}): the shell that runs them drops an unquoted backslash, so the path is not found. Quote the path, or write it with forward slashes.`,
+  );
+}
+
+/**
  * Canonical (Claude Code) tool names mapped to the lowercase tool ids OpenCode
  * 1.x and its forks (Kilo, MiMo Code) pass as `input.tool`, which a matcher is
  * tested against case-sensitively. The shell tool is `bash` here, the same id

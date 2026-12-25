@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { lstat, mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -860,6 +860,29 @@ describe("MusecodeMcp", () => {
         );
         expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({ schema_version: 1 });
       });
+
+      it.skipIf(process.platform !== "linux")(
+        "should refuse only settings.json when the flock helper starts and then fails",
+        async () => {
+          const bin = join(testDir, "failing-bin");
+          await mkdir(bin, { recursive: true });
+          await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 66\n", { mode: 0o755 });
+          vi.stubEnv("PATH", bin);
+          vi.stubEnv(ALLOW_UNLOCKED_WRITES_ENV, "");
+          const logger = createMockLogger();
+          const { processor, toolFiles } = await prepareWrite({
+            settings: { schema_version: 1 },
+            logger,
+          });
+
+          const result = await processor.writeAiFiles(toolFiles);
+
+          expect(result.count).toBe(0);
+          expect(result.refusedPaths).toEqual([join(".config", "muse", "settings.json")]);
+          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("exit code 66"));
+          expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({ schema_version: 1 });
+        },
+      );
 
       it("should create a settings.json that does not exist yet, without the lock", async () => {
         await makeLockUnavailable();

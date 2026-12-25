@@ -143,7 +143,8 @@ export const generateOptionsSchema = v.object({
    */
   diff: v.optional(v.boolean()),
   /**
-   * Fail when a target you named skips a feature you named, naming both, or
+   * Fail when a target you named skips a feature you named, naming both, when
+   * a target you named renders nothing at all (misspelled, no output root), or
    * when a feature you named does not exist (CLI: `--strict`). Targets or
    * features that came only from `*` or a default do not count. The other
    * targets' files are still written, and the result still describes them.
@@ -214,7 +215,9 @@ export type McpGenerateResult = {
   /**
    * Present only with `diff`: what a real run would change in each file. The
    * content of a file outside the working directory (a global configuration) is
-   * never shown, since this caller may have no other way to read it.
+   * never shown, since this caller may have no other way to read it, and neither
+   * is what may come from a source behind a symbolic link, which the `get`
+   * operations refuse to return.
    */
   diffs?: FileDiff[];
   /**

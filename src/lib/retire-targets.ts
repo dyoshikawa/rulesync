@@ -19,7 +19,6 @@ import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { fileExists } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import type { OrphanSweepPlan } from "./orphan-sweep.js";
 import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
@@ -285,14 +284,9 @@ async function sweepFiles({
       getPath: (f) => f.getFilePath(),
     })
   ).filter((f) => !unownedPaths.has(resolve(f.getFilePath())));
-  // Single-file features list their settable path whether or not it exists,
-  // so a target that left nothing behind would otherwise report a deletion
-  // on every run and keep `--check` failing.
-  const present = await Promise.all(candidates.map((f) => fileExists(f.getFilePath())));
-  const removed = await processor.removeOrphanAiFiles(
-    candidates.filter((_, index) => present[index]),
-    [],
-  );
+  // A single-file feature lists its settable path whether or not it exists;
+  // the shared sweep skips a path with nothing at it.
+  const removed = await processor.removeOrphanAiFiles(candidates, []);
   // A file that could not be deleted is not in the count, and is still a
   // change this run owes.
   return removed > 0 || processor.hasFailedRemoval();
