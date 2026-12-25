@@ -241,6 +241,22 @@ describe("FeatureProcessor", () => {
       },
     );
 
+    it("should preview a path two processors sweep once", async () => {
+      const logger = createMockLogger();
+      const sweep = () =>
+        new TestProcessor({ logger, outputRoot: testDir, dryRun: true }).removeOrphanAiFiles(
+          [createMockFile("/path/to/shared.json")],
+          [],
+        );
+
+      const counts = await withPreviewWriteOverlay(async () => [await sweep(), await sweep()]);
+
+      expect(counts).toEqual([1, 0]);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+        "[DRY RUN] Would delete: /path/to/shared.json",
+      );
+    });
+
     it("should strip control characters from the deletion log", async () => {
       const logger = createMockLogger();
       const processor = new TestProcessor({ logger, outputRoot: testDir });

@@ -122,6 +122,45 @@ describe("E2E: generate --diff", () => {
     },
   );
 
+  it("should preview a file and a directory several targets sweep once, as the real run does", async () => {
+    await writeFileContent(
+      join(getTestDir(), ".rulesync", "mcp.json"),
+      JSON.stringify({ mcpServers: { demo: { type: "stdio", command: "demo" } } }),
+    );
+    await writeFileContent(skillPath("old", "SKILL.md"), skill("old"));
+    const args = ["--targets", "claudecode,codebuddy,codexcli,antigravity-ide"];
+    args.push("--features", "mcp,skills");
+    expect((await run(args)).code).toBe(0);
+    await removeFile(join(getTestDir(), ".rulesync", "mcp.json"));
+    await removeDirectory(skillPath("old"));
+
+    const preview = await run([...args, "--delete", "--dry-run", "--diff"]);
+    const planOf = (stdout: string) => JSON.parse(stdout).data.plan;
+    const json = { globalArgs: ["--json"] };
+    const previewPlan = planOf((await run([...args, "--delete", "--dry-run"], json)).stdout);
+    const previewed = [...preview.stdout.matchAll(/Would (delete(?: directory)?: .*)/g)].map(
+      (match) => match[1],
+    );
+    const applied = await run([...args, "--delete"]);
+    const deleted = [...applied.stdout.matchAll(/Deleted((?: directory)?: .*)/g)].map(
+      (match) => `delete${match[1]}`,
+    );
+
+    expect(previewed).toEqual(deleted);
+    expect(new Set(previewed).size).toBe(previewed.length);
+    // The log spells a path the way the platform does: with backslashes on Windows.
+    const previewedPosix = previewed.map((line) => line?.replaceAll(/\\+/g, "/"));
+    expect(previewedPosix.filter((line) => line?.includes(".mcp.json"))).toHaveLength(1);
+    expect(previewedPosix.filter((line) => line?.includes("agents/skills/old"))).toHaveLength(1);
+    expect(previewPlan.operations.map(({ path }: { path: string }) => path)).toEqual(
+      expect.arrayContaining([".mcp.json", ".agents/skills/old", ".claude/skills/old"]),
+    );
+    expect(preview.stdout.split("--- a/.mcp.json\n+++ /dev/null\n")).toHaveLength(2);
+    expect(preview.stdout.split("--- a/.agents/skills/old/SKILL.md\n+++ /dev/null\n")).toHaveLength(
+      2,
+    );
+  });
+
   it("should put diffs in the JSON document only with the flag", async () => {
     await writeFileContent(rulePath("overview.md"), rule("# Style\n"));
     const json = { globalArgs: ["--json"] };
