@@ -102,6 +102,26 @@ describe("HermesagentSubagent", () => {
     expect(manifest?.getFileContent()).toContain("name: rulesync-subagents");
   });
 
+  test("gives subagents with non-ASCII file names their own spec files and commands", () => {
+    const specs = ["検証", "設計"].map((name) => {
+      const subagent = HermesagentSubagent.fromRulesyncSubagent({
+        relativeDirPath: HERMESAGENT_RULESYNC_SUBAGENTS_DIR_PATH,
+        rulesyncSubagent: new RulesyncSubagent({
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath: `${RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH}/${name}.md`,
+          frontmatter: { name },
+          body: "Review the code carefully.",
+        }),
+      });
+      return [subagent.getRelativeFilePath(), JSON.parse(subagent.getFileContent()).hermes.command];
+    });
+
+    expect(specs).toEqual([
+      ["__-30f9a0e7.json", "rulesync-subagent-30f9a0e7"],
+      ["__-19f4b272.json", "rulesync-subagent-19f4b272"],
+    ]);
+  });
+
   test("hyphenates and lowercases the Hermes command name of an underscored slug", () => {
     const rulesyncSubagent = new RulesyncSubagent({
       relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,

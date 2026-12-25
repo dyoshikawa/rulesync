@@ -90,6 +90,19 @@ describe("CodewhaleSubagent", () => {
       expect(smolToml.parse(subagent.getFileContent()).id).toBe("code_reviewer_");
     });
 
+    it("should give subagents with non-ASCII file names their own profile ids", () => {
+      const ids = ["検証.md", "設計.md"].map((relativeFilePath) => {
+        const subagent = CodewhaleSubagent.fromRulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: join(".codewhale", "agents"),
+          rulesyncSubagent: buildRulesyncSubagent({ relativeFilePath }),
+        });
+        return smolToml.parse(subagent.getFileContent()).id;
+      });
+
+      expect(ids).toEqual(["__-30f9a0e7", "__-19f4b272"]);
+    });
+
     it("should drop codewhale section keys Codewhale would reject, with a warning", () => {
       const logger = createMockLogger();
       const subagent = CodewhaleSubagent.fromRulesyncSubagent({

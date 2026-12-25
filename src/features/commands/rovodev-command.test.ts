@@ -109,6 +109,21 @@ describe("RovodevCommand", () => {
       expect(load(await readFileContent(path))).toEqual({ prompts: keep });
     });
 
+    it("prunes a content_file that reaches prompts/ through a ../ detour", async () => {
+      const path = join(testDir, ".rovodev", "prompts.yml");
+      const keep = [{ name: "outside", content_file: "../mine.md" }];
+      await writeFileContent(
+        path,
+        dump({
+          prompts: [{ name: "review", content_file: "../.rovodev/prompts/review.md" }, ...keep],
+        }),
+      );
+      await writeFileContent(join(testDir, ".rovodev", "prompts", "review.md"), "body");
+
+      await sweep({ toolTarget: "rovodev", global: false });
+      expect(load(await readFileContent(path))).toEqual({ prompts: keep });
+    });
+
     it.each(["invalid: [", "prompts: {}\n", "# mine\nprompts: []\n"])(
       "leaves unrelated or malformed YAML unchanged: %s",
       async (content) => {

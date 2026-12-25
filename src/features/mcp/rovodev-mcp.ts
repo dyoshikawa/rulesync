@@ -392,22 +392,30 @@ async function resolveRovodevMcpImportPath({
  * `mcp.disabledMcpServers` split into what rulesync understands (`names`) and
  * what it has to leave as written: the non-string items of a list (`others`,
  * e.g. an unquoted `- stdio:npx:`, which YAML reads as a mapping), or a value
- * that is not a list at all (`unreadable`), which nothing can be merged into.
+ * nothing can be merged into (`unreadable` says why). An empty `{}` or `""`
+ * switches nothing off, so it reads as an empty list.
  */
 function readDisabledList(config: Record<string, unknown> | null): {
   names: string[];
   others: unknown[];
-  unreadable: boolean;
+  unreadable?: string;
 } {
-  const mcpBlock = config && isRecord(config.mcp) ? config.mcp : {};
-  const value = mcpBlock.disabledMcpServers;
+  const mcpBlock = config?.mcp ?? {};
+  if (!isRecord(mcpBlock)) {
+    return { names: [], others: [], unreadable: "the mcp block is not a mapping" };
+  }
+  const value = mcpBlock.disabledMcpServers ?? [];
   if (!Array.isArray(value)) {
-    return { names: [], others: [], unreadable: value !== undefined && value !== null };
+    const isEmpty = value === "" || (isRecord(value) && Object.keys(value).length === 0);
+    return {
+      names: [],
+      others: [],
+      ...(!isEmpty && { unreadable: "mcp.disabledMcpServers is not a list" }),
+    };
   }
   return {
     names: value.filter((item): item is string => typeof item === "string"),
     others: value.filter((item) => typeof item !== "string"),
-    unreadable: false,
   };
 }
 
@@ -426,7 +434,7 @@ function writeDisabledList({
   mcpBlock: Record<string, unknown>;
   names: readonly string[];
   others: readonly unknown[];
-  unreadable: boolean;
+  unreadable?: string;
   productName: string;
   logger?: Logger;
 }): void {
@@ -455,10 +463,7 @@ function writeDisabledList({
 function stdioServerIdentifierParts(
   server: Record<string, unknown>,
 ): { full: string; bare?: string } | null {
-  // An empty `url` is no endpoint, and a transport rulesync does not know is
-  // not proof of a remote one: reading either as remote would switch a disabled
-  // stdio server back on.
-  if ([server.url, server.httpUrl].some((url) => url !== undefined && url !== "")) {
+  if (server.url !== undefined || server.httpUrl !== undefined) {
     return null;
   }
   const declared =
@@ -535,19 +540,35 @@ function overlayIdentifierDisabledServers({
   logger?: Logger;
 }): void {
   const disabledIdentifiers = new Set(disabledEntries);
-  const fullIdentifiers = collectFullStdioIdentifiers(Object.values(servers));
+  // An empty `url` is no endpoint, and generate would read it as a remote one.
+  const withoutEmptyUrls = (server: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(server).filter(
+        ([key, value]) => !["url", "httpUrl"].includes(key) || (value !== "" && value !== null),
+      ),
+    );
+  // Read as they will be imported, so that generate resolves a shared
+  // identifier the same way.
+  const fullIdentifiers = collectFullStdioIdentifiers(
+    Object.values(servers)
+      .filter(isPlainObject)
+      .map((server) => fromRovodevServer(withoutEmptyUrls(server))),
+  );
   const matchedEntries = new Set<string>();
   for (const [name, server] of Object.entries(servers)) {
     if (!isPlainObject(server)) {
       continue;
     }
-    const matching = stdioServerIdentifiers(server, fullIdentifiers).filter((identifier) =>
-      disabledIdentifiers.has(identifier),
+    // An entry names a server by its command and args alone. Whatever else the
+    // server says, not matching it here would switch it back on.
+    const { command, args } = server;
+    const matching = stdioServerIdentifiers({ command, args }, fullIdentifiers).filter(
+      (identifier) => disabledIdentifiers.has(identifier),
     );
     if (matching.length === 0) {
       continue;
     }
-    servers[name] = { ...server, disabled: true };
+    servers[name] = { ...withoutEmptyUrls(server), disabled: true };
     for (const identifier of matching) {
       matchedEntries.add(identifier);
     }
@@ -1319,14 +1340,19 @@ export class RovodevMcp extends ToolMcp {
     // there instead (for a stdio server, `stdio:<command>:<args>`). Overlay
     // `disabled: true` on the entries the list actually switches off so import
     // round-trips the toggle into the canonical config. A malformed config.yml
-    // throws here (fail-closed): importing past it would re-enable every
+    // or list throws here (fail-closed): importing past it would re-enable every
     // disabled server in the canonical config.
     const { names: disabledEntries, others, unreadable } = readDisabledList(rovodevConfig);
-    if (unreadable || others.length > 0) {
+    if (unreadable !== undefined) {
+      throw new Error(
+        `Failed to import ${layout.productName} MCP config: ${unreadable} in ` +
+          `${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)}, so the servers it switches off are unknown.`,
+      );
+    }
+    if (others.length > 0) {
       logger?.warn(
         `${layout.productName} MCP: mcp.disabledMcpServers in ${ROVODEV_CONFIG_FILE_NAME} ` +
-          `${unreadable ? "is not a list" : "has items that are not strings (quote each entry)"}, ` +
-          `so servers it was meant to disable may be imported as enabled.`,
+          `has items that are not strings (quote each entry), so servers it was meant to disable may be imported as enabled.`,
       );
     }
     if (disabledEntries.length > 0 && isMcpServers(newJson.mcpServers)) {
@@ -1392,8 +1418,8 @@ export class RovodevMcp extends ToolMcp {
       blockedReason = "config.yml cannot be parsed";
     }
     const disabledList = readDisabledList(existingConfig);
-    if (disabledList.unreadable) {
-      blockedReason = "mcp.disabledMcpServers in config.yml is not a list";
+    if (disabledList.unreadable !== undefined) {
+      blockedReason = `${disabledList.unreadable} in config.yml`;
     }
     const existingDisabledSet = new Set(disabledList.names);
 
@@ -1511,6 +1537,14 @@ export class RovodevMcp extends ToolMcp {
       // even when a hand-edited `config.yml` cannot be parsed.
       logger?.warn(
         `Skipping the ${layout.productName} mcp.disabledMcpServers update: ${formatError(error)}`,
+      );
+      return [];
+    }
+
+    if (!isRecord(existingParsed.mcp ?? {})) {
+      logger?.warn(
+        `Skipping the ${layout.productName} mcp.disabledMcpServers update: the mcp block in ` +
+          `${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)} is not a mapping, so it is left as written.`,
       );
       return [];
     }
