@@ -354,12 +354,16 @@ export function warnOnVibeAgentThinking({
  * Vibe resolves a `system_prompt_id` by file name, and
  * `VibeConfigSchema._check_system_prompt` evaluates it during validation — an
  * unresolvable id raises and the agent is dropped at discovery. The id must
- * therefore stay a bare slug with no path separators.
+ * therefore stay a bare slug with no path separators. Letters of any script are
+ * kept: replacing them would give `検証` and `設計` the same id, so one
+ * subagent would run with the other's prompt. The id is NFC because Git on macOS
+ * commits names as NFC by default: an NFD id would not find its prompt on Linux.
  */
 function promptSlug(relativeFilePath: string): string {
   return basename(relativeFilePath)
     .replace(/\.(md|toml)$/, "")
-    .replace(/[^a-zA-Z0-9_-]/g, "_");
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}_-]/gu, "_");
 }
 
 export const VibeSubagentTomlSchema = v.looseObject({
