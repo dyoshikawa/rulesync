@@ -459,6 +459,35 @@ globs: ["src/**/*"]
     expect(await fileExists(join(testDir, ".agents", "memories", "detail.md"))).toBe(false);
   });
 
+  it("should write, import and sweep omp per-model instruction files", async () => {
+    const testDir = getTestDir();
+    const instructionsDir = join(testDir, ".omp", "model-instructions");
+    const sourceDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const handWritten = "---\nmodels: deepseek/*\n---\nBy hand.\n";
+    await writeFileContent(
+      join(sourceDir, "plain.md"),
+      '---\ntargets: ["omp"]\nglobs: ["**/*"]\n---\nPlain.\n',
+    );
+    await writeFileContent(join(instructionsDir, "hand.md"), handWritten);
+    await writeFileContent(join(instructionsDir, "invalid.md"), "---\nfoo: 1\n---\nInvalid.\n");
+
+    // No rule opts in yet, so the directory is not rulesync's to sweep.
+    await runGenerate({ target: "omp", features: "rules", deleteFiles: true });
+    expect(await readFileContent(join(instructionsDir, "hand.md"))).toBe(handWritten);
+
+    // The invalid file does not keep the others from being imported.
+    await runImport({ target: "omp", features: "rules" });
+    expect(await readFileContent(join(sourceDir, "hand.md"))).toContain("modelInstructions:");
+    expect(await fileExists(join(sourceDir, "invalid.md"))).toBe(false);
+
+    // Now it is: like `.omp/rules/`, files without a source rule are removed.
+    await runGenerate({ target: "omp", features: "rules", deleteFiles: true });
+    expect(await readFileContent(join(instructionsDir, "hand.md"))).toBe(handWritten);
+    expect(await fileExists(join(testDir, ".omp", "rules", "hand.md"))).toBe(false);
+    expect(await fileExists(join(testDir, ".omp", "rules", "plain.md"))).toBe(true);
+    expect(await fileExists(join(instructionsDir, "invalid.md"))).toBe(false);
+  });
+
   it("should route pi.systemPrompt:append rules to .pi/APPEND_SYSTEM.md and round-trip", async () => {
     const testDir = getTestDir();
 

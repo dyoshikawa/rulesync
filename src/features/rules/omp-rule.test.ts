@@ -194,6 +194,131 @@ describe("OmpRule", () => {
     });
   });
 
+  describe("omp.modelInstructions", () => {
+    const buildInstructions = ({
+      modelInstructions = { models: "**/qwen*" } as Record<string, unknown>,
+      relativeFilePath = "qwen.md",
+      body = "Keep replies short.",
+      ...frontmatter
+    }: Record<string, unknown> & {
+      modelInstructions?: Record<string, unknown>;
+      relativeFilePath?: string;
+      body?: string;
+    } = {}): RulesyncRule =>
+      new RulesyncRule({
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath,
+        frontmatter: { targets: ["omp"], omp: { modelInstructions }, ...frontmatter } as never,
+        body,
+      });
+
+    it.each([
+      { global: false, dir: join(".omp", "model-instructions") },
+      { global: true, dir: join(".omp", "agent", "model-instructions") },
+    ])("should write only the three accepted keys (global: $global)", ({ global, dir }) => {
+      const rule = OmpRule.fromRulesyncRule({
+        rulesyncRule: buildInstructions({
+          relativeFilePath: join("models", "qwen.md"),
+          description: "Qwen",
+          globs: ["src/**"],
+          modelInstructions: {
+            models: ["qwen/*", "openrouter/qwen/*"],
+            exclude: "**/*coder*",
+            at: "critical",
+            extra: true,
+          },
+        }),
+        global,
+      });
+
+      expect(rule.getRelativeDirPath()).toBe(dir);
+      expect(rule.getRelativeFilePath()).toBe("models-qwen.md");
+      expect(rule.getFrontmatter()).toEqual({
+        models: ["qwen/*", "openrouter/qwen/*"],
+        exclude: "**/*coder*",
+        at: "critical",
+      });
+      expect(rule.isExcludedFromRootReferences()).toBe(true);
+    });
+
+    it("should ignore the block on a root rule and for gajaecode", () => {
+      expect(
+        OmpRule.fromRulesyncRule({
+          rulesyncRule: buildInstructions({ root: true }),
+        }).getRelativeFilePath(),
+      ).toBe("AGENTS.md");
+
+      const rulesyncRule = buildInstructions({ targets: ["gajaecode"] });
+      const rule = GajaecodeRule.fromRulesyncRule({ rulesyncRule });
+      expect(rule.getRelativeDirPath()).toBe(join(".gjc", "rules"));
+      expect(rule.getFrontmatter()).toEqual({ alwaysApply: true });
+      expect(GajaecodeRule.getExtraFixedFiles()).toEqual([]);
+      expect(GajaecodeRule.getRuleOptionWarnings([rulesyncRule])).toEqual([]);
+    });
+
+    it.each([{ models: "" }, { models: [] }, { at: "critical" }])(
+      "should reject a source block oh-my-pi would skip: %j",
+      (modelInstructions) => {
+        expect(() => buildInstructions({ modelInstructions })).toThrow(/Invalid frontmatter/);
+      },
+    );
+
+    it("should warn about blocks that do not do what they look like", () => {
+      const warningsFor = (params: Parameters<typeof buildInstructions>[0]) =>
+        OmpRule.getRuleOptionWarnings([buildInstructions(params)]);
+
+      expect(warningsFor({})).toEqual([]);
+      expect(warningsFor({ root: true })).toEqual([expect.stringContaining("non-root")]);
+      expect(warningsFor({ targets: ["*"] })).toEqual([expect.stringContaining("every model")]);
+      expect(warningsFor({ globs: ["src/**"] })).toEqual([expect.stringContaining("globs")]);
+      expect(warningsFor({ modelInstructions: { models: "a", excludes: "b" } })).toEqual([
+        expect.stringContaining('"excludes"'),
+      ]);
+      expect(warningsFor({ modelInstructions: { models: "a", at: "nope" } })).toEqual([
+        expect.stringContaining('"nope"'),
+      ]);
+      expect(warningsFor({ body: "" })).toEqual([expect.stringContaining("no body")]);
+    });
+
+    it("should import a file back into the same block", async () => {
+      const dir = join(".omp", "model-instructions");
+      const content = "---\nmodels: qwen/*\nat: critical\n---\nKeep replies short.\n";
+      await writeFileContent(join(testDir, dir, "qwen.md"), content);
+
+      const rule = await OmpRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: dir,
+        relativeFilePath: "qwen.md",
+      });
+      const rulesyncRule = rule.toRulesyncRule();
+
+      expect(rule.getImportSkipReason()).toBeUndefined();
+      expect(rulesyncRule.getRelativeFilePath()).toBe("qwen.md");
+      expect(rulesyncRule.getFrontmatter()).toMatchObject({
+        targets: ["omp"],
+        omp: { modelInstructions: { models: "qwen/*", at: "critical" } },
+      });
+      expect(OmpRule.fromRulesyncRule({ rulesyncRule }).getFileContent()).toBe(content);
+    });
+
+    it.each([
+      ["an unknown key", "---\nmodels: a\ndescription: x\n---\nBody", '"description"'],
+      ["no models", "---\nat: critical\n---\nBody", "missing or malformed"],
+      ["no frontmatter", "Body", "missing or malformed"],
+      ["broken YAML", "---\nmodels: *.x\n---\nBody", "not valid YAML"],
+      ["no body", "---\nmodels: a\n---\n", "no body"],
+    ])("should give a skip reason for a file with %s", async (_, content, reason) => {
+      const dir = join(".omp", "model-instructions");
+      await writeFileContent(join(testDir, dir, "bad.md"), content);
+      const rule = await OmpRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: dir,
+        relativeFilePath: "bad.md",
+      });
+      expect(rule.getImportSkipReason()).toContain(reason);
+    });
+  });
+
   describe("isTargetedByRulesyncRule", () => {
     it("should be targeted by omp and wildcard rules only", () => {
       expect(OmpRule.isTargetedByRulesyncRule(buildRule({ targets: ["omp"] }))).toBe(true);
