@@ -4,7 +4,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ZED_SKILLS_DIR_PATH } from "../../constants/zed-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import {
-  resolveAntigravityCommandSkillName,
+  isCommandEmittedByAntigravity,
   rulesyncSkillTakesPrecedence,
 } from "./antigravity-command-skill-name.js";
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
@@ -14,8 +14,6 @@ import {
   collectZedCommandSkillNameViolations,
   resolveZedCommandSkillName,
 } from "./zed-command-skill-name.js";
-
-const ANTIGRAVITY_COMMAND_TARGETS: readonly ToolTarget[] = ["antigravity-ide", "antigravity-cli"];
 
 /**
  * Represents a Zed slash command, emitted as a Zed Agent Skill.
@@ -64,7 +62,8 @@ export class ZedCommand extends SkillBackedToolCommand {
   }): Record<string, unknown> {
     return {
       name: slug,
-      description: frontmatter.description ?? `${slug} command`,
+      // Codex CLI commands write the same file and need a non-blank description.
+      description: frontmatter.description?.trim() || `${slug} command`,
       "disable-model-invocation": true,
     };
   }
@@ -119,35 +118,13 @@ export class ZedCommand extends SkillBackedToolCommand {
       return "a rulesync skill with the same name targets the same skill directory and takes precedence; rename one of them to keep both";
     }
 
-    if (!global && this.isEmittedByAntigravity({ rulesyncCommand, name, runToolTargets })) {
+    if (
+      !global &&
+      isCommandEmittedByAntigravity({ rulesyncCommand, skillName: name, runToolTargets })
+    ) {
       return "an Antigravity target in this run writes the same command to the same `.agents/skills/` directory, which Zed also loads as a slash command";
     }
 
     return null;
-  }
-
-  private static isEmittedByAntigravity({
-    rulesyncCommand,
-    name,
-    runToolTargets,
-  }: {
-    rulesyncCommand: RulesyncCommand;
-    name: string;
-    runToolTargets: readonly ToolTarget[];
-  }): boolean {
-    const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
-    const antigravityTargets = ANTIGRAVITY_COMMAND_TARGETS.filter(
-      (target) =>
-        runToolTargets.includes(target) && (targets.includes("*") || targets.includes(target)),
-    );
-    if (antigravityTargets.length === 0) {
-      return false;
-    }
-    try {
-      return resolveAntigravityCommandSkillName(rulesyncCommand) === name;
-    } catch {
-      // Antigravity skips a command whose trigger sanitizes to nothing.
-      return false;
-    }
   }
 }

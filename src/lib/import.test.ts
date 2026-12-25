@@ -901,6 +901,7 @@ describe("importFromTool", () => {
 
       const mockProcessor = {
         loadToolDirs: vi.fn().mockResolvedValue([]),
+        getSkippedDirCount: () => 0,
         convertToolDirsToRulesyncDirs: vi.fn(),
         writeAiDirs: vi.fn(),
       };

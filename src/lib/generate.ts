@@ -2223,8 +2223,9 @@ function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerat
 
 /**
  * The targets that generate commands into `outputRoot` in this run, so a
- * target whose output collides with another's (Zed and Antigravity both emit
- * commands into `.agents/skills/`) can defer to it regardless of target order.
+ * target whose output collides with another's (Zed, Codex CLI and
+ * Antigravity emit commands into `.agents/skills/`) can defer to it regardless
+ * of target order.
  */
 function getCommandsRunToolTargets({
   config,

@@ -392,6 +392,10 @@ async function importSkillsCore(params: {
   const outputRoot = getToolOutputRoot({ config, tool });
   const skillsProcessor = new SkillsProcessor({
     outputRoot,
+    // Read to tell a skill directory a command generated from a skill: the
+    // sources generate reads and, as commands may just have been imported
+    // there, the tree this import writes to (`~/.rulesync` in global mode).
+    inputRoots: [...new Set([...config.getInputRoots(), getImportDestination({ config, tool })])],
     toolTarget: tool,
     global,
     logger,
@@ -405,7 +409,13 @@ async function importSkillsCore(params: {
     load: () => skillsProcessor.loadToolDirs(),
   });
   if (toolDirs.length === 0) {
-    logger.warn(`No skill directories found for ${tool}. Skipping import.`);
+    const skippedCount = skillsProcessor.getSkippedDirCount();
+    logger.warn(
+      skippedCount > 0
+        ? `No skills to import for ${tool}: every skill directory found (${skippedCount}) was ` +
+            "generated from a command or belongs to another feature. Skipping import."
+        : `No skill directories found for ${tool}. Skipping import.`,
+    );
     return 0;
   }
 
