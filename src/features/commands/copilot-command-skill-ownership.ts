@@ -1,28 +1,18 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 import {
   COPILOT_SKILLS_DIR_PATH,
   COPILOT_SKILLS_GLOBAL_DIR_PATH,
 } from "../../constants/copilot-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
-import {
-  COMMANDS_FEATURE_SUBDIR,
-  CURATED_COMMANDS_FEATURE_SUBDIR,
-} from "../../constants/rulesync-paths.js";
-import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import {
-  findFilesByGlobs,
-  isFileNotFoundError,
-  isPermissionError,
-  toPosixPath,
-} from "../../utils/file.js";
+import { isFileNotFoundError, isPermissionError } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { RulesyncCommand } from "./rulesync-command.js";
+import { commandSkillNameExists } from "./command-skill-ownership.js";
 
 /** VS Code's documented maximum skill name length. */
 const COPILOT_SKILL_NAME_MAX_LENGTH = 64;
@@ -211,65 +201,6 @@ export async function globalCommandSkillDirWriteBlockReason({
 }
 
 /**
- * Whether a rulesync command targeting `copilot` is emitted under the skill
- * name `dirName`. Commands are merged across input roots by relative path
- * with the last root winning, as in the commands feature. Nested commands are
- * flattened before they are named, either to their basename or to their
- * dash-joined path depending on configuration, so both spellings count.
- */
-async function copilotCommandSkillNameExists({
-  inputRoots,
-  dirName,
-}: {
-  inputRoots: readonly string[];
-  dirName: string;
-}): Promise<boolean> {
-  // Curated (`sources`) commands are read before local ones so a local
-  // command of the same relative path shadows them, as in the commands feature.
-  // Keyed case-insensitively, as the commands feature merges roots.
-  const commandsByPath = new Map<
-    string,
-    { root: string; relativeDirPath: string; relativeFilePath: string }
-  >();
-  for (const root of inputRoots) {
-    for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
-      const commandsDirPath = join(root, relativeDirPath);
-      for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-        const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
-        commandsByPath.set(caseFoldIdentity(relativeFilePath), {
-          root,
-          relativeDirPath,
-          relativeFilePath,
-        });
-      }
-    }
-  }
-
-  for (const { root, relativeDirPath, relativeFilePath } of commandsByPath.values()) {
-    const spellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
-    if (!spellings.some((spelling) => copilotCommandSkillName(spelling) === dirName)) {
-      continue;
-    }
-    let targets: readonly string[];
-    try {
-      const rulesyncCommand = await RulesyncCommand.fromFile({
-        outputRoot: root,
-        relativeDirPath,
-        relativeFilePath,
-      });
-      targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
-    } catch {
-      // An unreadable command is reported by the commands feature itself.
-      continue;
-    }
-    if (targets.includes("*") || targets.includes("copilot")) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Whether the skill directory `dirName` under `relativeDirPath` is one the
  * `copilot` commands feature emits: the skills tree of the scope (project
  * `.github/skills/`, global `~/.copilot/skills/`), a rulesync command
@@ -302,7 +233,14 @@ export async function isCopilotCommandSkillDir({
   if (relativeDirPath !== skillsRelativeDirPath) {
     return false;
   }
-  if (!(await copilotCommandSkillNameExists({ inputRoots, dirName }))) {
+  if (
+    !(await commandSkillNameExists({
+      inputRoots,
+      dirName,
+      toolTarget: "copilot",
+      toSkillName: copilotCommandSkillName,
+    }))
+  ) {
     return false;
   }
   if (

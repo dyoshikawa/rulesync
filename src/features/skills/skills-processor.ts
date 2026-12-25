@@ -41,6 +41,7 @@ import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
+import { isCodexcliCommandSkillDir } from "../commands/codexcli-command-skill-ownership.js";
 import {
   isZedCommandSkillFile,
   zedCommandSkillNameExists,
@@ -1891,6 +1892,19 @@ export class SkillsProcessor extends DirFeatureProcessor {
       (await isZedCommandSkillFile({
         skillDirPath: join(outputRoot, relativeDirPath, dirName),
       }))
+    ) {
+      return false;
+    }
+    // Codex CLI commands are emitted into the same tree in both scopes. Their
+    // directories carry a marker, so a same-named skill stays a skill.
+    if (
+      await isCodexcliCommandSkillDir({
+        outputRoot,
+        relativeDirPath,
+        dirName,
+        inputRoots: this.inputRoots,
+        global: this.global,
+      })
     ) {
       return false;
     }

@@ -14,6 +14,8 @@ export type ToolCommandFromRulesyncCommandParams = Omit<
   rulesyncCommand: RulesyncCommand;
   /** Used to report frontmatter a target drops or rewrites during generation. */
   logger?: Logger;
+  /** See `getWriteBlockReason`'s `runToolTargets` in the commands processor. */
+  runToolTargets?: readonly ToolTarget[];
 };
 
 export type ToolCommandFromFileParams = AiFileFromFileParams;

@@ -56,6 +56,40 @@ export function resolveAntigravityCommandSkillName(rulesyncCommand: RulesyncComm
   return sanitized;
 }
 
+const ANTIGRAVITY_COMMAND_TARGETS: readonly ToolTarget[] = ["antigravity-ide", "antigravity-cli"];
+
+/**
+ * Whether an Antigravity target among `runToolTargets` emits the command under
+ * the skill name `skillName`, for a target that emits commands into the same
+ * project `.agents/skills/` tree and defers to Antigravity there (Zed, Codex
+ * CLI).
+ */
+export function isCommandEmittedByAntigravity({
+  rulesyncCommand,
+  skillName,
+  runToolTargets,
+}: {
+  rulesyncCommand: RulesyncCommand;
+  skillName: string;
+  runToolTargets: readonly ToolTarget[];
+}): boolean {
+  const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
+  if (
+    !ANTIGRAVITY_COMMAND_TARGETS.some(
+      (target) =>
+        runToolTargets.includes(target) && (targets.includes("*") || targets.includes(target)),
+    )
+  ) {
+    return false;
+  }
+  try {
+    return resolveAntigravityCommandSkillName(rulesyncCommand) === skillName;
+  } catch {
+    // Antigravity skips a command whose trigger sanitizes to nothing.
+    return false;
+  }
+}
+
 /**
  * Whether a rulesync skill named `dirName` takes precedence over an
  * Antigravity command of the same name emitted into `skillsRelativeDirPath`.

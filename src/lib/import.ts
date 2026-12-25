@@ -392,6 +392,10 @@ async function importSkillsCore(params: {
   const outputRoot = getToolOutputRoot({ config, tool });
   const skillsProcessor = new SkillsProcessor({
     outputRoot,
+    // Read to tell a skill directory a command generated from a skill: the
+    // sources generate reads and, as commands may just have been imported
+    // there, the tree this import writes to (`~/.rulesync` in global mode).
+    inputRoots: [...new Set([...config.getInputRoots(), getImportDestination({ config, tool })])],
     toolTarget: tool,
     global,
     logger,
