@@ -285,11 +285,17 @@ The `config.yaml` that enables Hermes Agent's project plugins is the user's own,
 >   retired tool, matched with exactly the same spelling, case and Unicode
 >   normalization included; any other skill there is kept. With a list of skill names
 >   instead, it removes every skill of the retired tool except the named ones
->   that the current sources do not generate.
+>   that the current sources do not generate. A command written as a skill
+>   (next point) counts as generated when its `SKILL.md` is exactly what the
+>   current command generates.
 > - Some tools get commands as skills (`warp`, `devin`, `kimi-code`, `copilot`,
 >   `zed`, `antigravity-ide`, `antigravity-cli`). Name both features,
 >   `--features commands,skills`, to remove the directories of their current
->   commands. With only one of the two, those directories stay.
+>   commands. With only one of the two, those directories stay. A directory is
+>   removed whole, with any file you added to it. One whose `SKILL.md` differs
+>   from what the command generates is kept when `preserveUnownedSkills` is
+>   set, and otherwise when it holds other files too, since it may be a skill
+>   of your own with the same name.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the

@@ -19,7 +19,15 @@ import type { AiDir } from "../types/ai-dir.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
+import type { ToolFile } from "../types/tool-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
+import { formatError } from "../utils/error.js";
+import {
+  addTrailingNewline,
+  listDirectoryEntryNames,
+  readFileContentOrNull,
+} from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import type { OrphanSweepPlan } from "./orphan-sweep.js";
 import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
@@ -147,8 +155,11 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
  * The skill directories the current commands are written as for the tool, for
  * one whose commands are skills (Warp, Zed, Antigravity, ...); empty for every
  * other. Exactly the paths generation writes, so a directory of a command that
- * only another tool gets is not among them. The conversion repeats every
- * warning of a generate for a tool the run is removing, so its logger is silent.
+ * only another tool gets is not among them.
+ *
+ * A hand-written skill can share a command's name, so a directory whose
+ * `SKILL.md` is not what the command generates is left out when either form of
+ * `preserveUnownedSkills` is set, and otherwise when it holds other files too.
  */
 async function loadCommandSkillDirPaths({
   params,
@@ -160,19 +171,44 @@ async function loadCommandSkillDirPaths({
   if (!RETIREMENT_SPECS.commands.supportedTargets(config).includes(params.toolTarget)) {
     return new Set();
   }
+  // The conversion repeats every warning of a generate for a tool the run is
+  // removing, so its logger is silent.
   const processor = createCommandsProcessor(
     { ...params, logger: new ConsoleLogger({ verbose: false, silent: true }) },
     config,
   );
-  const commandFiles = await processor.convertRulesyncFilesToToolFiles(
-    await processor.loadRulesyncFiles(),
-  );
-  return new Set(
-    commandFiles
-      .map((file) => file.getFilePath())
-      .filter((filePath) => basename(filePath) === SKILL_FILE_NAME)
-      .map((filePath) => resolve(dirname(filePath))),
-  );
+  let commandFiles: ToolFile[];
+  try {
+    commandFiles = await processor.convertRulesyncFilesToToolFiles(
+      await processor.loadRulesyncFiles(),
+    );
+  } catch (error) {
+    // No configured target may load the commands, so this can be the first
+    // step that meets a source it cannot read.
+    params.logger.warn(
+      `Skipping the skill directories written for commands while retiring ${params.toolTarget}: ` +
+        stripControlCharacters(formatError(error)),
+    );
+    return new Set();
+  }
+  const keepsUnownedSkills =
+    config.getPreserveUnownedSkills() || config.getPreservedSkillNames().length > 0;
+  const dirPaths = new Set<string>();
+  for (const file of commandFiles) {
+    const filePath = file.getFilePath();
+    if (basename(filePath) !== SKILL_FILE_NAME) continue;
+    const existing = await readFileContentOrNull(filePath);
+    if (existing === null) continue;
+    const dirPath = resolve(dirname(filePath));
+    const isGenerated = addTrailingNewline(existing) === addTrailingNewline(file.getFileContent());
+    if (
+      isGenerated ||
+      (!keepsUnownedSkills && (await listDirectoryEntryNames(dirPath)).length === 1)
+    ) {
+      dirPaths.add(dirPath);
+    }
+  }
+  return dirPaths;
 }
 
 /**

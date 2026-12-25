@@ -1221,7 +1221,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
      * lists the absolute paths of the skill directories its commands are
      * written as. The commands feature sweeps none of them, so the skills
      * sweep takes them although {@link isOwnedSkillDir} leaves them to it.
-     * Asked at most once, and only when there is such a directory.
+     * Asked at most once, and only when there is a directory to sweep.
      */
     loadRetiredCommandDirPaths?: () => Promise<ReadonlySet<string>>;
     logger: Logger;
@@ -1248,8 +1248,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
   }
 
   /**
-   * Whether the last {@link loadToolDirsToDelete} listed `dirPath` only because
-   * a retired command is written there (see `loadRetiredCommandDirPaths`).
+   * Whether {@link loadToolDirsToDelete} listed `dirPath` as the directory of a
+   * retired command (see `loadRetiredCommandDirPaths`).
    */
   isRetiredCommandDir(dirPath: string): boolean {
     return this.sweptCommandDirPaths.has(resolve(dirPath));
@@ -2033,7 +2033,11 @@ export class SkillsProcessor extends DirFeatureProcessor {
           rootPath: skillsDirPath,
           targetPath: join(skillsDirPath, dirName),
         });
-        if (
+        retiredCommandDirPaths ??= (await this.loadRetiredCommandDirPaths?.()) ?? new Set();
+        const dirPath = resolve(skillsDirPath, dirName);
+        if (retiredCommandDirPaths.has(dirPath)) {
+          this.sweptCommandDirPaths.add(dirPath);
+        } else if (
           !(await this.isOwnedSkillDir({
             factory,
             outputRoot: this.outputRoot,
@@ -2041,11 +2045,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
             dirName,
           }))
         ) {
-          if (this.loadRetiredCommandDirPaths === undefined) continue;
-          retiredCommandDirPaths ??= await this.loadRetiredCommandDirPaths();
-          const dirPath = resolve(skillsDirPath, dirName);
-          if (!retiredCommandDirPaths.has(dirPath)) continue;
-          this.sweptCommandDirPaths.add(dirPath);
+          continue;
         }
         const toolSkill = factory.class.forDeletion({
           outputRoot: this.outputRoot,
