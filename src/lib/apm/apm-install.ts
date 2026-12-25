@@ -15,12 +15,16 @@ import {
   PathOutsideRootError,
   removeFileWithoutFollowingSymlinks,
   toPosixPath,
-  writeFileContent,
+  writeFileBuffer,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
-import { getListedFileContent, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
-import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
+import { getListedFileBuffer, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
+import {
+  assertLockedContentHashMatches,
+  computeInstallContentHash,
+  RULESYNC_CONTENT_HASH_REGEX,
+} from "../install-content-hash.js";
 import { findLockedCommitProblem } from "../source-lock-pin.js";
 import {
   type ApmLock,
@@ -56,7 +60,7 @@ const APM_PRIMITIVES: Array<{ sourceDir: string; deployDir: string; packageType:
 ];
 
 /** One file a dependency deploys: its project-relative path and its content. */
-type ApmDeployment = { path: string; content: string };
+type ApmDeployment = { path: string; content: Buffer };
 
 export type ApmInstallOptions = {
   /** Force re-resolve all refs, ignoring the lockfile. */
@@ -421,7 +425,7 @@ async function installDependency(params: {
   const deployedFiles = deployed.map((d) => d.path);
   const contentHash = computeInstallContentHash(deployed);
 
-  assertFrozenContentHashMatches({ frozen, locked, contentHash, repoUrl, logger });
+  assertFrozenContentHashMatches({ frozen, locked, deployed, contentHash, repoUrl, logger });
 
   const lockEntry: ApmLockDependency = {
     repo_url: repoUrl,
@@ -569,11 +573,11 @@ async function collectPrimitiveDeployments(params: {
       intendedRootDir: projectRoot,
     });
     const content = await withSemaphore(semaphore, () =>
-      getListedFileContent({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
+      getListedFileBuffer({ client, owner: dep.owner, repo: dep.repo, file, ref: resolvedSha }),
     );
     // The tree-listing size can lie (LFS pointers, filter-driver output),
     // so enforce the cap on the fetched bytes as well.
-    const byteLength = Buffer.byteLength(content, "utf8");
+    const byteLength = content.length;
     if (byteLength > MAX_FILE_SIZE) {
       logger.warn(
         `Skipping "${file.path}" from ${repoUrl}: fetched ${formatMegabytes(byteLength)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
@@ -598,12 +602,12 @@ async function collectPrimitiveDeployments(params: {
 async function writeApmFile(params: {
   projectRoot: string;
   deployRelative: string;
-  content: string;
+  content: Buffer;
 }): Promise<void> {
   const { projectRoot, deployRelative, content } = params;
   const targetPath = join(projectRoot, deployRelative);
   await assertNoSymlinkBelowRoot({ rootPath: projectRoot, targetPath });
-  await writeFileContent(targetPath, content);
+  await writeFileBuffer(targetPath, content);
 }
 
 /**
@@ -623,18 +627,21 @@ async function writeApmFile(params: {
 function assertFrozenContentHashMatches(params: {
   frozen: boolean;
   locked: ApmLockDependency | undefined;
+  deployed: readonly ApmDeployment[];
   contentHash: string;
   repoUrl: string;
   logger: Logger;
 }): void {
-  const { frozen, locked, contentHash, repoUrl, logger } = params;
+  const { frozen, locked, deployed, contentHash, repoUrl, logger } = params;
   if (frozen && locked?.content_hash) {
     if (RULESYNC_CONTENT_HASH_REGEX.test(locked.content_hash)) {
-      if (locked.content_hash !== contentHash) {
-        throw new Error(
-          `content_hash mismatch for ${repoUrl}: lock=${locked.content_hash} computed=${contentHash}. Refuse to trust the deployment under --frozen.`,
-        );
-      }
+      assertLockedContentHashMatches({
+        files: deployed,
+        contentHash,
+        lockedContentHash: locked.content_hash,
+        subject: repoUrl,
+        updateCommand: "rulesync install --mode apm --update",
+      });
     } else {
       logger.debug(
         `Skipping content_hash integrity check for ${repoUrl}: recorded hash "${locked.content_hash}" was not written by rulesync.`,

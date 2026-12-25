@@ -58,6 +58,7 @@ import {
   isFileSystemError,
   removeTempDirectory,
   toPosixPath,
+  writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
@@ -70,10 +71,11 @@ import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { GitHubClient, GitHubClientError } from "./github-client.js";
 import {
   isGitHubNotFoundError,
+  getListedFileBuffer,
   getListedFileContent,
   listDirectoryRecursive,
   MAX_RECURSION_DEPTH,
-  resolveExecutablePaths,
+  resolveSpecialFilePaths,
   withSemaphore,
 } from "./github-utils.js";
 import { isInteractiveTerminal, promptSkillSelection } from "./skill-prompt.js";
@@ -1784,13 +1786,15 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
   // being fetched: a rules-only fetch has nothing to chmod and gets no request
   // and no truncation warning about scripts it never wrote.
   const executablePaths = filesToFetch.some((file) => isSkillSupportingPath(file.relativePath))
-    ? await resolveExecutablePaths({
-        client,
-        owner: parsed.owner,
-        repo: parsed.repo,
-        ref,
-        logger,
-      })
+    ? (
+        await resolveSpecialFilePaths({
+          client,
+          owner: parsed.owner,
+          repo: parsed.repo,
+          ref,
+          logger,
+        })
+      ).executablePaths
     : new Set<string>();
 
   // Validate paths and check file sizes first (synchronous checks)
@@ -1830,16 +1834,22 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
         return { relativePath, status: "skipped" as const };
       }
 
-      const content = await withSemaphore(semaphore, () =>
-        getListedFileContent({
-          client,
-          owner: parsed.owner,
-          repo: parsed.repo,
-          file: { path: remotePath, size },
-          ref,
-        }),
-      );
-      await writeFileContent(localPath, content);
+      const listed = {
+        client,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        file: { path: remotePath, size },
+        ref,
+      };
+      // A skill can carry any kind of file beside its SKILL.md, so those are
+      // copied as bytes; everything else that is fetched is text.
+      if (isSkillSupportingPath(relativePath)) {
+        const content = await withSemaphore(semaphore, () => getListedFileBuffer(listed));
+        await writeFileBuffer(localPath, content);
+      } else {
+        const content = await withSemaphore(semaphore, () => getListedFileContent(listed));
+        await writeFileContent(localPath, content);
+      }
       if (isSkillSupportingPath(relativePath) && executablePaths.has(remotePath)) {
         await applyFileMode(localPath, 0o755);
       }

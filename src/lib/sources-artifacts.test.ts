@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vite-plus/test";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../test-utils/mock-logger.js";
-import { shouldSkipFile, shouldSkipSkill } from "./sources-artifacts.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { writeFileBuffer } from "../utils/file.js";
+import {
+  checkLockedSkillsAreValid,
+  shouldSkipFile,
+  shouldSkipSkill,
+  writeSkillAndComputeIntegrity,
+} from "./sources-artifacts.js";
+import { computeSkillIntegrity } from "./sources-lock.js";
 
 // Every C0/C1 control character and the bidi controls a terminal acts on.
 const isRawControl = (code: number): boolean =>
@@ -116,5 +126,62 @@ describe("shouldSkipFile for commands and subagents", () => {
     expect(logger.debug).toHaveBeenCalledWith(
       expect.stringContaining("local subagent takes precedence"),
     );
+  });
+});
+
+describe("skills locked by a version that read every file as text", () => {
+  const binary = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff]);
+  const damaged = Buffer.from(binary.toString("utf8"));
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  // The git and npm transports pass the files alone.
+  it.each([
+    { name: "a binary file", content: binary, message: /older Rulesync/ },
+    // Those transports always kept the mark, so a lock without it is no older one.
+    { name: "a dropped byte order mark", content: Buffer.from("\uFEFFa"), message: /tampered/ },
+  ])("refuses a lock with the old hash of $name under --frozen", async ({ content, message }) => {
+    const lockedText = new TextDecoder().decode(content);
+    await expect(
+      writeSkillAndComputeIntegrity({
+        skillName: "demo",
+        files: [{ relativePath: "asset", content }],
+        curatedDir: testDir,
+        locked: {
+          resolvedRef: "sha",
+          skills: {
+            demo: { integrity: computeSkillIntegrity([{ path: "asset", content: lockedText }]) },
+          },
+          rules: {},
+        },
+        resolvedSha: "sha",
+        sourceKey: "owner/repo",
+        frozen: true,
+        logger: createMockLogger(),
+      }),
+    ).rejects.toThrow(message);
+  });
+
+  it.each([
+    { name: "a damaged binary file", content: damaged, refused: true },
+    { name: "an intact binary file", content: binary, refused: false },
+    { name: "text with a replacement character", content: Buffer.from("a \uFFFD"), refused: false },
+  ])("turns down $name only when asked to", async ({ content, refused }) => {
+    await writeFileBuffer(join(testDir, "demo", "asset"), content);
+    const params = {
+      curatedDir: testDir,
+      skills: { demo: { integrity: computeSkillIntegrity([{ path: "asset", content }]) } },
+    };
+
+    expect(await checkLockedSkillsAreValid(params)).toBe(true);
+    expect(await checkLockedSkillsAreValid({ ...params, refuseDamagedFiles: true })).toBe(!refused);
   });
 });

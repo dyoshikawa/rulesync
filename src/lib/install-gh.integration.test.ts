@@ -43,6 +43,7 @@ vi.mock("./github-client.js", () => ({
       this.statusCode = statusCode;
     }
   },
+  GitHubFileSizeError: class GitHubFileSizeError extends Error {},
   logGitHubAuthHints: vi.fn(),
 }));
 

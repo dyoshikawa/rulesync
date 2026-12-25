@@ -16,11 +16,13 @@ import { Semaphore, mapWithConcurrency } from "../utils/concurrency.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
-import { GitHubClient, GitHubClientError } from "./github-client.js";
+import { GitHubClient, GitHubClientError, GitHubFileSizeError } from "./github-client.js";
 import {
   getListedFileContent,
+  getSymlinkTargetSize,
   listDirectoryRecursive,
-  resolveExecutablePaths,
+  resolveSpecialFilePaths,
+  type SpecialFilePaths,
   withSemaphore,
 } from "./github-utils.js";
 import { redactSourceForLog, redactSourceInText } from "./source-credentials.js";
@@ -891,48 +893,121 @@ export async function fetchFilesViaGithub(params: {
   };
 }
 
-/** Lists the paths a GitHub source records as executable, at most once per source. */
-type ExecutablePathsLoader = () => Promise<Set<string>>;
+/** Lists the executable files and symlinks of a GitHub source, at most once per source. */
+type SpecialFilePathsLoader = () => Promise<SpecialFilePaths>;
 
 /**
- * The tree listing behind the executable bits of a GitHub source's skill
- * files. It is requested lazily and shared by every skill of the source, so a
- * source whose skills are only `SKILL.md` files sends no extra request.
+ * The tree listing behind the file modes of a GitHub source's skill files. It
+ * is requested lazily and shared by every skill of the source, so a source
+ * whose skills are only `SKILL.md` files sends no extra request.
  */
-function createExecutablePathsLoader(params: {
+function createSpecialFilePathsLoader(params: {
   client: GitHubClient;
   owner: string;
   repo: string;
   ref: string;
   logger: Logger;
-}): ExecutablePathsLoader {
-  let pending: Promise<Set<string>> | undefined;
+}): SpecialFilePathsLoader {
+  let pending: Promise<SpecialFilePaths> | undefined;
   return () => {
-    pending ??= resolveExecutablePaths(params);
+    pending ??= resolveSpecialFilePaths(params);
     return pending;
   };
 }
 
+/** A skill's downloaded files, and what an older rulesync would have made of them. */
+type DownloadedSkill = {
+  files: RemoteSkillFile[];
+  getLegacyFiles: () => Promise<RemoteSkillFile[]>;
+};
+
 /**
- * Mark the fetched files git records as executable (mode `100755`). The
- * contents API carries no mode, so the tree listing supplies it; `SKILL.md`
- * itself is never run, so a skill made of nothing else needs no lookup.
+ * Download the files of one skill, without those over the size limit and
+ * without symlinks, which no transport follows. The contents API carries no
+ * mode and lists a symlink to a file as that file, so the tree listing tells
+ * both the symlinks and the executable files (mode `100755`). `SKILL.md` itself
+ * is never run, so a skill made of nothing else needs no lookup; that it is a
+ * symlink, like one a cut-short tree left out, shows in its size.
  */
-async function markExecutableRemoteFiles(params: {
-  files: Array<{ remotePath: string; file: RemoteSkillFile }>;
-  getExecutablePaths: ExecutablePathsLoader;
-}): Promise<RemoteSkillFile[]> {
-  const { files, getExecutablePaths } = params;
+async function downloadGithubSkillFiles(params: {
+  files: Array<{ entry: GitHubFileEntry; relativePath: string }>;
+  parsed: ParsedSource;
+  ref: string;
+  client: GitHubClient;
+  semaphore: Semaphore;
+  getSpecialFilePaths: SpecialFilePathsLoader;
+  logger: Logger;
+}): Promise<DownloadedSkill> {
+  const { parsed, ref, client, semaphore, getSpecialFilePaths, logger } = params;
+  const { owner, repo } = parsed;
+  const files = params.files.filter(({ entry }) => {
+    if (entry.size > MAX_FILE_SIZE) {
+      logger.warn(
+        `Skipping file ${quoteForLog(entry.path)} (${formatMegabytes(entry.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
+      );
+      return false;
+    }
+    return true;
+  });
   const hasSupportingFile = files.some(
-    ({ file }) => posix.basename(file.relativePath) !== SKILL_FILE_NAME,
+    ({ relativePath }) => posix.basename(relativePath) !== SKILL_FILE_NAME,
   );
-  if (!hasSupportingFile) {
-    return files.map(({ file }) => file);
+  const special = hasSupportingFile ? await getSpecialFilePaths() : undefined;
+
+  /** The bytes of a file, or `undefined` when it is a symlink. */
+  const download = async (entry: GitHubFileEntry): Promise<Buffer | undefined> => {
+    if (special?.symlinkPaths.has(entry.path)) {
+      return undefined;
+    }
+    try {
+      return await client.getFileBuffer({ owner, repo, file: entry, ref });
+    } catch (error) {
+      if (
+        error instanceof GitHubFileSizeError &&
+        (await getSymlinkTargetSize({ client, owner, repo, file: entry, ref })) !== undefined
+      ) {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+
+  const downloaded: Array<{ relativePath: string; content: Buffer; executable?: boolean }> = [];
+  const symlinks: typeof files = [];
+  for (const file of files) {
+    const { entry, relativePath } = file;
+    const content = await withSemaphore(semaphore, () => download(entry));
+    if (content === undefined) {
+      logger.warn(`Skipping symlink ${quoteForLog(entry.path)}.`);
+      symlinks.push(file);
+      continue;
+    }
+    downloaded.push({
+      relativePath,
+      content,
+      ...(special?.executablePaths.has(entry.path) && { executable: true }),
+    });
   }
-  const executablePaths = await getExecutablePaths();
-  return files.map(({ remotePath, file }) =>
-    executablePaths.has(remotePath) ? { ...file, executable: true } : file,
-  );
+
+  return {
+    files: downloaded,
+    // Older versions read every file with `Response.text()`, which drops a byte
+    // order mark, and installed the target of a symlink in its place.
+    getLegacyFiles: async () => [
+      ...downloaded.map(({ relativePath, content }) => ({
+        relativePath,
+        content: new TextDecoder().decode(content),
+      })),
+      ...(await Promise.all(
+        symlinks.map(async ({ entry, relativePath }) => ({
+          relativePath,
+          content: await withSemaphore(semaphore, () =>
+            client.getFileContent(owner, repo, entry.path, ref),
+          ),
+        })),
+      )),
+    ],
+  };
 }
 
 /**
@@ -954,7 +1029,7 @@ async function fetchRootLevelFallbackSkill(params: {
   alreadyFetchedSkillNames: Set<string>;
   client: GitHubClient;
   semaphore: Semaphore;
-  getExecutablePaths: ExecutablePathsLoader;
+  getSpecialFilePaths: SpecialFilePathsLoader;
   fetchedSkills: Record<string, LockedSkill>;
   frozen: boolean;
   logger: Logger;
@@ -973,30 +1048,22 @@ async function fetchRootLevelFallbackSkill(params: {
     alreadyFetchedSkillNames,
     client,
     semaphore,
-    getExecutablePaths,
+    getSpecialFilePaths,
     fetchedSkills,
     frozen,
     logger,
   } = params;
 
-  const rootFiles = entries.filter((entry) => entry.type === "file");
-  const fetchedRootFiles: Array<{ remotePath: string; file: RemoteSkillFile }> = [];
-
-  for (const file of rootFiles) {
-    if (file.size > MAX_FILE_SIZE) {
-      logger.warn(
-        `Skipping file ${quoteForLog(file.path)} (${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
-      );
-      continue;
-    }
-    const content = await withSemaphore(semaphore, () =>
-      client.getFileBuffer({ owner: parsed.owner, repo: parsed.repo, file, ref }),
-    );
-    fetchedRootFiles.push({ remotePath: file.path, file: { relativePath: file.name, content } });
-  }
-  const rootSkillFiles = await markExecutableRemoteFiles({
-    files: fetchedRootFiles,
-    getExecutablePaths,
+  const { files: rootSkillFiles, getLegacyFiles } = await downloadGithubSkillFiles({
+    files: entries
+      .filter((entry) => entry.type === "file")
+      .map((entry) => ({ entry, relativePath: entry.name })),
+    parsed,
+    ref,
+    client,
+    semaphore,
+    getSpecialFilePaths,
+    logger,
   });
 
   const groupedRootFiles = groupRemoteFilesBySkillRoot({
@@ -1021,6 +1088,7 @@ async function fetchRootLevelFallbackSkill(params: {
     fetchedSkills[fallbackSkillName] = await writeSkillAndComputeIntegrity({
       skillName: fallbackSkillName,
       files: groupedRootFiles.get(fallbackSkillName) ?? [],
+      getLegacyFiles,
       curatedDir,
       locked,
       resolvedSha,
@@ -1036,7 +1104,8 @@ async function fetchRootLevelFallbackSkill(params: {
 
 /**
  * Recursively fetch and write a single skill directory's files via the GitHub
- * REST API, returning its computed LockedSkill entry.
+ * REST API, returning its computed LockedSkill entry, or `undefined` for a skill
+ * left without a file, which is not installed.
  */
 async function fetchGithubSkillDir(params: {
   skillDir: { name: string; path: string };
@@ -1048,10 +1117,10 @@ async function fetchGithubSkillDir(params: {
   sourceKey: string;
   client: GitHubClient;
   semaphore: Semaphore;
-  getExecutablePaths: ExecutablePathsLoader;
+  getSpecialFilePaths: SpecialFilePathsLoader;
   frozen: boolean;
   logger: Logger;
-}): Promise<LockedSkill> {
+}): Promise<LockedSkill | undefined> {
   const {
     skillDir,
     parsed,
@@ -1062,7 +1131,7 @@ async function fetchGithubSkillDir(params: {
     sourceKey,
     client,
     semaphore,
-    getExecutablePaths,
+    getSpecialFilePaths,
     frozen,
     logger,
   } = params;
@@ -1077,30 +1146,25 @@ async function fetchGithubSkillDir(params: {
     semaphore,
   });
 
-  // Filter out files exceeding MAX_FILE_SIZE
-  const files = allFiles.filter((file) => {
-    if (file.size > MAX_FILE_SIZE) {
-      logger.warn(
-        `Skipping file ${quoteForLog(file.path)} (${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
-      );
-      return false;
-    }
-    return true;
+  const { files, getLegacyFiles } = await downloadGithubSkillFiles({
+    files: allFiles.map((entry) => ({
+      entry,
+      relativePath: entry.path.substring(skillDir.path.length + 1),
+    })),
+    parsed,
+    ref,
+    client,
+    semaphore,
+    getSpecialFilePaths,
+    logger,
   });
 
-  // Fetch all file contents
-  const fetchedFiles: Array<{ remotePath: string; file: RemoteSkillFile }> = [];
-  for (const file of files) {
-    const relativeToSkill = file.path.substring(skillDir.path.length + 1);
-    const content = await withSemaphore(semaphore, () =>
-      client.getFileBuffer({ owner: parsed.owner, repo: parsed.repo, file, ref }),
-    );
-    fetchedFiles.push({ remotePath: file.path, file: { relativePath: relativeToSkill, content } });
-  }
-
-  return writeSkillAndComputeIntegrity({
+  // Checked against the lock even without a file, so that a locked skill does
+  // not drop out of a frozen install unnoticed.
+  const lockedSkill = await writeSkillAndComputeIntegrity({
     skillName: skillDir.name,
-    files: await markExecutableRemoteFiles({ files: fetchedFiles, getExecutablePaths }),
+    files,
+    getLegacyFiles,
     curatedDir,
     locked,
     resolvedSha,
@@ -1108,6 +1172,7 @@ async function fetchGithubSkillDir(params: {
     frozen,
     logger,
   });
+  return files.length === 0 ? undefined : lockedSkill;
 }
 
 /**
@@ -1130,7 +1195,7 @@ async function discoverGithubSkillDirs(params: {
   alreadyFetchedSkillNames: Set<string>;
   client: GitHubClient;
   semaphore: Semaphore;
-  getExecutablePaths: ExecutablePathsLoader;
+  getSpecialFilePaths: SpecialFilePathsLoader;
   fetchedSkills: Record<string, LockedSkill>;
   frozen: boolean;
   logger: Logger;
@@ -1157,7 +1222,7 @@ async function discoverGithubSkillDirs(params: {
     alreadyFetchedSkillNames,
     client,
     semaphore,
-    getExecutablePaths,
+    getSpecialFilePaths,
     fetchedSkills,
     frozen,
     logger,
@@ -1203,7 +1268,7 @@ async function discoverGithubSkillDirs(params: {
         alreadyFetchedSkillNames,
         client,
         semaphore,
-        getExecutablePaths,
+        getSpecialFilePaths,
         fetchedSkills,
         frozen,
         logger,
@@ -1327,7 +1392,7 @@ export async function fetchSource(params: {
   const skillFilter = sourceEntry.skills ?? ["*"];
   const isWildcard = isWildcardSelection(skillFilter);
   const semaphore = new Semaphore(FETCH_CONCURRENCY_LIMIT);
-  const getExecutablePaths = createExecutablePathsLoader({
+  const getSpecialFilePaths = createSpecialFilePathsLoader({
     client,
     owner: parsed.owner,
     repo: parsed.repo,
@@ -1353,7 +1418,7 @@ export async function fetchSource(params: {
     alreadyFetchedSkillNames,
     client,
     semaphore,
-    getExecutablePaths,
+    getSpecialFilePaths,
     fetchedSkills,
     frozen,
     logger,
@@ -1367,8 +1432,8 @@ export async function fetchSource(params: {
   const filteredDirs = isWildcard
     ? remoteSkillDirs
     : remoteSkillDirs.filter((d) => skillFilter.includes(d.name));
-  const remoteSkillNames = fallbackHandled ? fallbackSkillNames : filteredDirs.map((d) => d.name);
-  assertMatchingSkillsFound({ skillNames: remoteSkillNames, source: sourceKey });
+  const listedSkillNames = fallbackHandled ? fallbackSkillNames : filteredDirs.map((d) => d.name);
+  assertMatchingSkillsFound({ skillNames: listedSkillNames, source: sourceKey });
 
   if (locked && !fallbackHandled) {
     await cleanPreviousCuratedSkills({
@@ -1379,6 +1444,7 @@ export async function fetchSource(params: {
     });
   }
 
+  const emptySkillNames = new Set<string>();
   for (const skillDir of filteredDirs) {
     if (
       shouldSkipSkill({
@@ -1392,7 +1458,7 @@ export async function fetchSource(params: {
       continue;
     }
 
-    fetchedSkills[skillDir.name] = await fetchGithubSkillDir({
+    const fetchedSkill = await fetchGithubSkillDir({
       skillDir,
       parsed,
       ref,
@@ -1402,12 +1468,23 @@ export async function fetchSource(params: {
       sourceKey,
       client,
       semaphore,
-      getExecutablePaths,
+      getSpecialFilePaths,
       frozen,
       logger,
     });
+    if (fetchedSkill === undefined) {
+      logger.warn(
+        `Skipping skill ${quoteForLog(skillDir.name)} from ${sourceKey}: it has no file to install.`,
+      );
+      emptySkillNames.add(skillDir.name);
+      continue;
+    }
+    fetchedSkills[skillDir.name] = fetchedSkill;
     logger.debug(`Fetched skill ${quoteForLog(skillDir.name)} from ${sourceKey}`);
   }
+
+  const remoteSkillNames = listedSkillNames.filter((name) => !emptySkillNames.has(name));
+  assertMatchingSkillsFound({ skillNames: remoteSkillNames, source: sourceKey });
 
   const result = buildLockUpdate({
     lock,

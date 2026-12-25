@@ -84,6 +84,16 @@ vi.mock("./github-client.js", () => ({
     listDirectory(...args: any[]) {
       return mockClientInstance.listDirectory(...args);
     }
+    async getFileBuffer(params: any) {
+      if (mockClientInstance.getFileBuffer) {
+        return mockClientInstance.getFileBuffer(params);
+      }
+      const { owner, repo, file, ref } = params;
+      return Buffer.from(await mockClientInstance.getFileContent(owner, repo, file.path, ref));
+    }
+    getFileInfo(...args: any[]) {
+      return mockClientInstance.getFileInfo(...args);
+    }
     getFileContent(...args: any[]) {
       return mockClientInstance.getFileContent(...args);
     }
@@ -98,6 +108,7 @@ vi.mock("./github-client.js", () => ({
       this.statusCode = statusCode;
     }
   },
+  GitHubFileSizeError: class GitHubFileSizeError extends Error {},
 }));
 
 function mockMixedFeatureRepository(): { rulePath: string; skillPath: string } {
@@ -409,7 +420,9 @@ describe("fetchFiles", () => {
       getDefaultBranch: vi.fn().mockResolvedValue("main"),
       listDirectory: vi.fn(),
       getFileContent: vi.fn(),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
     };
   });
 
@@ -1488,6 +1501,7 @@ describe("fetchFiles executable bit", () => {
       const { scriptPath, notesPath } = mockSkillWithScript();
       mockClientInstance.listExecutablePaths.mockResolvedValue({
         paths: new Set([scriptPath]),
+        symlinkPaths: new Set(),
         truncated: false,
       });
 
@@ -1555,6 +1569,7 @@ describe("fetchFiles executable bit", () => {
     mockSkillWithScript();
     mockClientInstance.listExecutablePaths.mockResolvedValue({
       paths: new Set(),
+      symlinkPaths: new Set(),
       truncated: true,
     });
 
@@ -1679,7 +1694,9 @@ describe("fetchFiles with skill selection", () => {
       getDefaultBranch: vi.fn().mockResolvedValue("main"),
       listDirectory: vi.fn(),
       getFileContent: vi.fn(),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
     };
   });
 
@@ -2805,7 +2822,9 @@ describe("fetchFiles with target option", () => {
       getDefaultBranch: vi.fn().mockResolvedValue("main"),
       listDirectory: vi.fn(),
       getFileContent: vi.fn(),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
     };
   });
 
@@ -3754,7 +3773,9 @@ describe("fetchFiles skill pruning", () => {
       getDefaultBranch: vi.fn().mockResolvedValue("main"),
       listDirectory: vi.fn(),
       getFileContent: vi.fn(),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
     };
   });
 

@@ -19,21 +19,27 @@ import {
   isFileNotFoundError,
   isNotDirectoryError,
   PathOutsideRootError,
-  readFileContent,
+  readFileBuffer,
   removeFileWithoutFollowingSymlinks,
   SymlinkRefusedError,
   toPosixPath,
+  writeFileBuffer,
   writeFileContent,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
 import {
+  getListedFileBuffer,
   getListedFileContent,
   isGitHubNotFoundError,
   listDirectoryRecursive,
   withSemaphore,
 } from "../github-utils.js";
-import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
+import {
+  assertLockedContentHashMatches,
+  computeInstallContentHash,
+  RULESYNC_CONTENT_HASH_REGEX,
+} from "../install-content-hash.js";
 import {
   redactSourceForLog,
   sourceHasCredentials,
@@ -88,7 +94,8 @@ type DeployedFile = {
   relativeToScopeRoot: string;
   /** Absolute on-disk path where the bytes are written. */
   absolutePath: string;
-  content: string;
+  /** Text for a `SKILL.md`, which gets provenance injected; bytes for any other file. */
+  content: string | Buffer;
   /**
    * Project root the write must not pass a symbolic link under. Unset for
    * user scope, where linking `~/.claude` into a dotfiles checkout is the
@@ -562,7 +569,15 @@ async function writeDeferredFrozenFiles(results: SourceResult[]): Promise<void> 
     // Re-check right before the write: an earlier write of this run may have
     // created directories, and the tree may have changed since the pass above.
     await assertDeployTargetIsSafe(d);
+    await writeDeployedFile(d);
+  }
+}
+
+async function writeDeployedFile(d: DeployedFile): Promise<void> {
+  if (typeof d.content === "string") {
     await writeFileContent(d.absolutePath, d.content);
+  } else {
+    await writeFileBuffer(d.absolutePath, d.content);
   }
 }
 
@@ -1211,10 +1226,12 @@ async function userScopeDeploymentProblem(params: {
     return `${quoteForLog(skillFile)} ${skillRead.problem}`;
   }
   const repository = `${rs.owner}/${rs.repo}`;
-  if (!carriesInjectedProvenance({ content: skillRead.content, repository, installation })) {
+  if (
+    !carriesInjectedProvenance({ content: skillRead.content.toString(), repository, installation })
+  ) {
     return `${quoteForLog(skillFile)} does not carry the provenance rulesync injects for ${repository} at the locked ref`;
   }
-  const files: Array<{ path: string; content: string }> = [];
+  const files: Array<{ path: string; content: Buffer }> = [];
   for (const relativePath of deployedFiles) {
     const fileRead = relativePath === skillFile ? skillRead : await read(relativePath);
     if ("problem" in fileRead) {
@@ -1239,7 +1256,7 @@ async function userScopeDeploymentProblem(params: {
 async function readUserScopeDeployedFile(params: {
   installDir: string;
   filePath: string;
-}): Promise<{ content: string } | { problem: string }> {
+}): Promise<{ content: Buffer } | { problem: string }> {
   const { installDir, filePath } = params;
   try {
     await assertNoSymlinkBelowRoot({ rootPath: installDir, targetPath: filePath });
@@ -1250,7 +1267,7 @@ async function readUserScopeDeployedFile(params: {
     if (stats.size > MAX_FILE_SIZE) {
       return { problem: `is larger than the ${MAX_FILE_SIZE_MB}MB rulesync deploys at most` };
     }
-    return { content: await readFileContent(filePath) };
+    return { content: await readFileBuffer(filePath) };
   } catch (error) {
     if (error instanceof SymlinkRefusedError) {
       return { problem: "is reached through a symbolic link below the install directory" };
@@ -1407,13 +1424,16 @@ async function installSource(params: {
           : 0,
     );
     const deployedFiles = deployed.map((d) => d.relativeToScopeRoot);
-    const contentHash = computeInstallContentHash(
-      deployed.map((d) => ({ path: d.relativeToScopeRoot, content: d.content })),
-    );
+    const hashedFiles = deployed.map((d) => ({
+      path: d.relativeToScopeRoot,
+      content: d.content,
+    }));
+    const contentHash = computeInstallContentHash(hashedFiles);
 
     assertFrozenSkillIntegrity({
       frozen,
       locked,
+      files: hashedFiles,
       contentHash,
       sourceKey,
       skillName: sk.name,
@@ -1806,10 +1826,13 @@ async function buildSkillDeployment(params: {
     const withinInstallDir = toPosixPath(join(sk.name, relativeToSkill));
     checkPathTraversal({ relativePath: withinInstallDir, intendedRootDir: installAbs });
 
-    let content = await withSemaphore(semaphore, () =>
-      getListedFileContent({ client, owner, repo, file, ref: resolvedSha }),
+    const isSkillFile = basename(file.path) === SKILL_FILE_NAME;
+    const fetched = await withSemaphore<string | Buffer>(semaphore, () =>
+      isSkillFile
+        ? getListedFileContent({ client, owner, repo, file, ref: resolvedSha })
+        : getListedFileBuffer({ client, owner, repo, file, ref: resolvedSha }),
     );
-    const byteLength = Buffer.byteLength(content, "utf8");
+    const byteLength = Buffer.byteLength(fetched);
     if (byteLength > MAX_FILE_SIZE) {
       logger.warn(
         `Skipping "${file.path}" from ${redactSourceForLog(sourceKey)}: fetched ${formatMegabytes(byteLength)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
@@ -1819,7 +1842,8 @@ async function buildSkillDeployment(params: {
 
     // Inject provenance frontmatter into SKILL.md files. Other files
     // (e.g. supporting markdown, scripts) pass through unchanged.
-    if (basename(file.path) === SKILL_FILE_NAME) {
+    let content = fetched;
+    if (typeof content === "string") {
       try {
         content = injectSourceMetadata({
           content,
@@ -1860,7 +1884,7 @@ async function buildSkillDeployment(params: {
     deployed.push(deployedFile);
 
     if (!frozen) {
-      await writeFileContent(absolutePath, content);
+      await writeDeployedFile(deployedFile);
     }
   }
   return deployed;
@@ -1874,6 +1898,7 @@ async function buildSkillDeployment(params: {
 function assertFrozenSkillIntegrity(params: {
   frozen: boolean;
   locked: GhLockInstallation | undefined;
+  files: ReadonlyArray<{ path: string; content: string | Buffer }>;
   contentHash: string;
   sourceKey: string;
   skillName: string;
@@ -1881,14 +1906,16 @@ function assertFrozenSkillIntegrity(params: {
   scope: GhScope;
   logger: Logger;
 }): void {
-  const { frozen, locked, contentHash, sourceKey, skillName, agent, scope, logger } = params;
+  const { frozen, locked, files, contentHash, sourceKey, skillName, agent, scope, logger } = params;
   if (frozen && locked?.content_hash) {
     if (RULESYNC_CONTENT_HASH_REGEX.test(locked.content_hash)) {
-      if (locked.content_hash !== contentHash) {
-        throw new Error(
-          `content_hash mismatch for ${redactSourceForLog(sourceKey)} skill "${skillName}" (agent=${agent}, scope=${scope}): lock=${locked.content_hash} computed=${contentHash}. Refuse to trust the deployment under --frozen.`,
-        );
-      }
+      assertLockedContentHashMatches({
+        files,
+        contentHash,
+        lockedContentHash: locked.content_hash,
+        subject: `${redactSourceForLog(sourceKey)} skill "${skillName}" (agent=${agent}, scope=${scope})`,
+        updateCommand: "rulesync install --mode gh --update",
+      });
     } else {
       logger.debug(
         `Skipping content_hash integrity check for ${redactSourceForLog(sourceKey)} skill "${skillName}": recorded hash "${locked.content_hash}" was not written by rulesync.`,

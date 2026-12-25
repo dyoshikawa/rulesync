@@ -553,6 +553,7 @@ async function canReuseLockedNpmArtifacts(params: {
         curatedDir: curatedSkillsDir,
         skills: locked.skills,
         presenceOnlySkillNames: alreadyFetchedSkillNames,
+        refuseDamagedFiles: !frozen,
       })));
   if (!skillsExist) {
     return false;

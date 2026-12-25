@@ -74,6 +74,9 @@ vi.mock("./github-client.js", () => ({
     listExecutablePaths(...args: any[]) {
       return mockClientInstance.listExecutablePaths(...args);
     }
+    getFileInfo(...args: any[]) {
+      return mockClientInstance.getFileInfo(...args);
+    }
     compareCommits(...args: any[]) {
       return mockClientInstance.compareCommits(...args);
     }
@@ -85,6 +88,7 @@ vi.mock("./github-client.js", () => ({
       this.statusCode = statusCode;
     }
   },
+  GitHubFileSizeError: class GitHubFileSizeError extends Error {},
   logGitHubAuthHints: vi.fn(),
 }));
 
@@ -238,7 +242,9 @@ describe("resolveAndFetchSources", () => {
       resolveRefToSha: vi.fn().mockResolvedValue("abc123def456"),
       listDirectory: vi.fn().mockResolvedValue([]),
       getFileContent: vi.fn().mockResolvedValue("file content"),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
       compareCommits: vi.fn().mockResolvedValue("identical"),
     };
 
@@ -1352,6 +1358,7 @@ describe("resolveAndFetchSources", () => {
     );
     mockClientInstance.listExecutablePaths.mockResolvedValue({
       paths: new Set(["skills/my-skill/run.sh"]),
+      symlinkPaths: new Set(),
       truncated: false,
     });
 
@@ -1443,6 +1450,7 @@ describe("resolveAndFetchSources", () => {
     );
     mockClientInstance.listExecutablePaths.mockResolvedValue({
       paths: new Set(["skills/skill-a/run.sh", "skills/skill-b/run.sh"]),
+      symlinkPaths: new Set(),
       truncated: false,
     });
 
@@ -1473,6 +1481,7 @@ describe("resolveAndFetchSources", () => {
     );
     mockClientInstance.listExecutablePaths.mockResolvedValue({
       paths: new Set(["skills/run.sh"]),
+      symlinkPaths: new Set(),
       truncated: false,
     });
 
@@ -1507,6 +1516,7 @@ describe("resolveAndFetchSources", () => {
     );
     mockClientInstance.listExecutablePaths.mockResolvedValue({
       paths: new Set(["skills/my-skill/run.sh"]),
+      symlinkPaths: new Set(),
       truncated: true,
     });
 
@@ -7101,7 +7111,9 @@ describe("resolveAndFetchSources commands and subagents", () => {
       resolveRefToSha: vi.fn().mockResolvedValue("a".repeat(40)),
       listDirectory: vi.fn().mockResolvedValue([]),
       getFileContent: vi.fn().mockResolvedValue("file content"),
-      listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      listExecutablePaths: vi
+        .fn()
+        .mockResolvedValue({ paths: new Set(), symlinkPaths: new Set(), truncated: false }),
       compareCommits: vi.fn().mockResolvedValue("identical"),
     };
     vi.mocked(directoryExists).mockResolvedValue(false);

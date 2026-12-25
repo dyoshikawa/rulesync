@@ -58,6 +58,21 @@ export class GitHubClientError extends Error {
   }
 }
 
+/**
+ * A file that did not arrive with the size its directory listing gives. For a
+ * symlink that is expected: the listing has the length of the link's text, and
+ * the download is the file it points to.
+ */
+export class GitHubFileSizeError extends GitHubClientError {
+  constructor(params: { path: string; expected: number; received: number }) {
+    const { path, expected, received } = params;
+    super(
+      `Unexpected file size of ${quoteForLog(path)}: expected ${expected} bytes, received ${received}`,
+    );
+    this.name = "GitHubFileSizeError";
+  }
+}
+
 /** Check the shape of a response; `name` says in the error which one it was. */
 function parseResponse<T extends v.GenericSchema>(params: {
   schema: T;
@@ -183,10 +198,11 @@ export class GitHubClient {
   }
 
   /**
-   * The paths a tree records as executable (git mode `100755`). The contents
-   * API says nothing about a file's mode, so a script fetched through it
-   * lands without its executable bit; one tree listing per fetch supplies
-   * the bit for every file at once. `truncated` is the API's own flag: a
+   * The paths a tree records as executable (git mode `100755`), and those it
+   * records as symlinks (`120000`). The contents API says nothing about a
+   * file's mode, so a script fetched through it lands without its executable
+   * bit, and a symlink to a file of the repository looks like a regular file;
+   * one tree listing per fetch tells them for every file at once. `truncated` is the API's own flag: a
    * tree past its size limit is returned in part, and a path it left out
    * is indistinguishable from a plain file.
    */
@@ -194,7 +210,7 @@ export class GitHubClient {
     owner: string,
     repo: string,
     ref: string,
-  ): Promise<{ paths: Set<string>; truncated: boolean }> {
+  ): Promise<{ paths: Set<string>; symlinkPaths: Set<string>; truncated: boolean }> {
     try {
       const data = parseResponse({
         schema: GitHubTreeSchema,
@@ -207,23 +223,27 @@ export class GitHubClient {
         name: "tree",
       });
       const paths = new Set<string>();
+      const symlinkPaths = new Set<string>();
       for (const entry of data.tree) {
-        if (
-          isRecord(entry) &&
-          entry["type"] === "blob" &&
-          entry["mode"] === "100755" &&
-          typeof entry["path"] === "string"
-        ) {
+        if (!isRecord(entry) || entry["type"] !== "blob" || typeof entry["path"] !== "string") {
+          continue;
+        }
+        if (entry["mode"] === "100755") {
           paths.add(entry["path"]);
+        } else if (entry["mode"] === "120000") {
+          symlinkPaths.add(entry["path"]);
         }
       }
-      return { paths, truncated: data.truncated === true };
+      return { paths, symlinkPaths, truncated: data.truncated === true };
     } catch (error) {
       throw this.handleError(error);
     }
   }
 
-  /** Keep arbitrary skill assets in their original encoding. */
+  /**
+   * A file as its bytes, refused with a {@link GitHubFileSizeError} when it does
+   * not have the size its directory listing gives.
+   */
   async getFileBuffer(params: {
     owner: string;
     repo: string;
@@ -243,9 +263,11 @@ export class GitHubClient {
         throw new GitHubClientError("Unexpected response format for file content");
       }
       if (data.length !== file.size) {
-        throw new GitHubClientError(
-          `Unexpected file size: expected ${file.size} bytes, received ${data.length}`,
-        );
+        throw new GitHubFileSizeError({
+          path: file.path,
+          expected: file.size,
+          received: data.length,
+        });
       }
       return data;
     } catch (error) {

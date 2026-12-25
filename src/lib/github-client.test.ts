@@ -248,6 +248,7 @@ describe("GitHubClient", () => {
       const result = await client.listExecutablePaths("owner", "repo", "main");
 
       expect([...result.paths]).toEqual(["skills/demo/scripts/run.sh"]);
+      expect([...result.symlinkPaths]).toEqual(["skills/demo/link"]);
       expect(result.truncated).toBe(false);
       // Without `recursive` the API lists the root only, and a script under
       // `scripts/` would never be found while every assertion above still held.

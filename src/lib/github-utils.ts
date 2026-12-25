@@ -3,7 +3,7 @@ import { Semaphore } from "../utils/concurrency.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
-import { type GitHubClient, GitHubClientError } from "./github-client.js";
+import { type GitHubClient, GitHubClientError, GitHubFileSizeError } from "./github-client.js";
 
 /**
  * How many directory levels below the requested path the walk descends.
@@ -53,6 +53,53 @@ export async function getListedFileContent(params: {
     );
   }
   return content;
+}
+
+/**
+ * The size of the file a symlink listed as a regular file points to, or
+ * `undefined` when `file` is a file of its own. GitHub resolves a symlink to a
+ * file of the same repository, and only such a one: asked for directly, it is
+ * described with the size of its target, while the listing of its directory
+ * gives the length of the link's text. One whose target has just that length
+ * cannot be told apart this way.
+ */
+export async function getSymlinkTargetSize(params: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  file: Pick<GitHubFileEntry, "path" | "size">;
+  ref?: string;
+}): Promise<number | undefined> {
+  const { client, owner, repo, file, ref } = params;
+  const info = await client.getFileInfo(owner, repo, file.path, ref);
+  return info === null || info.size === file.size ? undefined : info.size;
+}
+
+/**
+ * The bytes of a file whose size is known from a directory listing. A symlink
+ * to a file of the repository gives the bytes of that file, checked against its
+ * own size, which `getFileInfo` holds to the limit for a file.
+ */
+export async function getListedFileBuffer(params: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  file: Pick<GitHubFileEntry, "path" | "size">;
+  ref?: string;
+}): Promise<Buffer> {
+  const { client, owner, repo, file, ref } = params;
+  try {
+    return await client.getFileBuffer({ owner, repo, file, ref });
+  } catch (error) {
+    if (!(error instanceof GitHubFileSizeError)) {
+      throw error;
+    }
+    const size = await getSymlinkTargetSize(params);
+    if (size === undefined) {
+      throw error;
+    }
+    return client.getFileBuffer({ owner, repo, file: { path: file.path, size }, ref });
+  }
 }
 
 /**
@@ -161,13 +208,16 @@ export async function listDirectoryRecursive(params: {
   return [...files, ...subResults.flat()];
 }
 
+/** The repository paths whose git mode matters to a fetch or an install. */
+export type SpecialFilePaths = { executablePaths: Set<string>; symlinkPaths: Set<string> };
+
 /**
  * The repository paths git records as executable, so a skill's script keeps
- * its bit through a fetch or an install. The contents API carries no mode,
- * and a run that cannot read the tree still completes -- the file is written
- * and the bit is what it lacks.
+ * its bit through a fetch or an install, and those it records as symlinks. The
+ * contents API carries no mode, and a run that cannot read the tree still
+ * completes -- the file is written and the bit is what it lacks.
  */
-export async function resolveExecutablePaths({
+export async function resolveSpecialFilePaths({
   client,
   owner,
   repo,
@@ -179,19 +229,19 @@ export async function resolveExecutablePaths({
   repo: string;
   ref: string;
   logger: Logger;
-}): Promise<Set<string>> {
+}): Promise<SpecialFilePaths> {
   try {
-    const { paths, truncated } = await client.listExecutablePaths(owner, repo, ref);
+    const { paths, symlinkPaths, truncated } = await client.listExecutablePaths(owner, repo, ref);
     if (truncated) {
       logger.warn(
         "The repository's tree listing was cut short by the API, so a script it left out is written without its executable bit. Run `chmod +x` on it by hand.",
       );
     }
-    return paths;
+    return { executablePaths: paths, symlinkPaths };
   } catch (error) {
     logger.warn(
       `Could not read file modes from ${owner}/${repo}: ${stripControlCharacters(formatError(error))}. Scripts are written without their executable bit.`,
     );
-    return new Set();
+    return { executablePaths: new Set(), symlinkPaths: new Set() };
   }
 }
