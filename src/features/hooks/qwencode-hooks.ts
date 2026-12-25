@@ -827,6 +827,8 @@ function splitExistingQwencodeConfigFields(existingContent: string): {
   disabledList: { readonly value: unknown } | undefined;
   otherFields: Record<string, unknown>;
   eventsContent: string;
+  /** The file's top-level switch, set beside the fields. */
+  disableAllHooks?: unknown;
 } {
   const none = { disabledList: undefined, otherFields: {}, eventsContent: existingContent };
   let parsed: unknown;
@@ -843,6 +845,7 @@ function splitExistingQwencodeConfigFields(existingContent: string): {
   return {
     disabledList: Object.hasOwn(parsed.hooks, QWENCODE_DISABLED_LIST_KEY) ? { value } : undefined,
     otherFields,
+    disableAllHooks: parsed.disableAllHooks,
     eventsContent: JSON.stringify({
       ...parsed,
       hooks: Object.fromEntries(entries.filter(([key]) => !QWENCODE_HOOKS_CONFIG_FIELDS.has(key))),
@@ -1099,6 +1102,7 @@ export class QwencodeHooks extends ToolHooks {
       disabledList: existingDisabledList,
       otherFields,
       eventsContent,
+      disableAllHooks: existingDisableAllHooks,
     } = splitExistingQwencodeConfigFields(existingContent);
     const config = rulesyncHooks.getJson();
     const previouslyOwned = preserveUnowned
@@ -1127,9 +1131,15 @@ export class QwencodeHooks extends ToolHooks {
       global,
       logger,
     });
-    if (otherFields.enabled === false && Object.keys(generatedHooks).length > 0) {
+    // With every hook switched off on purpose, the field changes nothing.
+    const disableAllHooks = config.qwencode?.disableAllHooks;
+    if (
+      otherFields.enabled === false &&
+      Object.keys(generatedHooks).length > 0 &&
+      (disableAllHooks ?? existingDisableAllHooks) !== true
+    ) {
       logger?.warn(
-        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it, or set "qwencode.disableAllHooks" to say whether hooks run.`,
+        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it from settings.json.`,
       );
     }
     // `generate` rewrites the whole `hooks` object, so the reserved settings
@@ -1143,7 +1153,6 @@ export class QwencodeHooks extends ToolHooks {
       },
     };
     // Round-trip Qwen Code's top-level switch that disables every hook.
-    const disableAllHooks = config.qwencode?.disableAllHooks;
     if (typeof disableAllHooks === "boolean") {
       patch.disableAllHooks = disableAllHooks;
     }

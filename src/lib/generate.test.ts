@@ -447,6 +447,21 @@ describe("generate", () => {
       ]);
     });
 
+    it("should stay quiet about a switched-off target without an output root", async () => {
+      mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
+      mockConfig.getFeatures.mockImplementation((target?: string) =>
+        target === "agentsmd" ? [] : ["rules"],
+      );
+      mockConfig.getOutputRoots.mockImplementation((target?: string) =>
+        target === "agentsmd" ? [] : ["."],
+      );
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.skippedTargets).toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should stay quiet about a wildcard's target without an output root", async () => {
       mockConfig.getTargets.mockReturnValue(["claudecode", "agentsmd"]);
       mockConfig.getFeatures.mockReturnValue(["rules"]);

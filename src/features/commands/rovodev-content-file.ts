@@ -11,11 +11,11 @@ import { isRecord } from "../../utils/type-guards.js";
 /**
  * `entry` with a `content_file` that names a file under `prompts/` in another
  * way (an absolute path, a `../` detour, `Prompts/` on a case-insensitive file
- * system) spelled
- * relative to `prompts.yml`, as Rulesync writes it, so it is not taken for an
- * external file. Only the folder is resolved: a link outside `prompts/` to a
- * file inside it stays the external entry it is, and so does one whose file is
- * there and is not one of `generatedContentFiles`: it still works.
+ * system) spelled relative to `prompts.yml`, as Rulesync writes it, so it is
+ * not taken for an external file. Only the folder is resolved: a link outside
+ * `prompts/` to a file inside it stays the external entry it is, and so does an
+ * entry whose file is there and is not one of `generatedContentFiles`: it still
+ * works.
  */
 export async function relativizeContentFile({
   entry,

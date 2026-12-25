@@ -14,7 +14,7 @@ import {
   listDirectoryEntryNames,
   normalizePosixDirPath,
   posixRelativePathEscapesRoot,
-  readFileContent,
+  readFileBuffer,
   removeTempDirectory,
   resolvedRelativePath,
   toPosixPath,
@@ -305,7 +305,7 @@ export async function resolveGitExcludePath({
  */
 export type GitSkillFile = {
   relativePath: string;
-  content: string;
+  content: string | Buffer;
   size: number;
   executable?: boolean;
 };
@@ -697,7 +697,7 @@ async function walkDirectory(
           `Repository exceeds max total size of ${MAX_TOTAL_SIZE / 1024 / 1024}MB. Aborting to prevent resource exhaustion.`,
         );
       }
-      const content = await readFileContent(fullPath);
+      const content = await readFileBuffer(fullPath);
       results.push({ relativePath: relative(outputRoot, fullPath), content, size, executable });
     }
   }

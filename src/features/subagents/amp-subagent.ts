@@ -220,7 +220,7 @@ export class AmpSubagent extends ToolSubagent {
     global?: boolean;
     logger?: Logger;
   }): AmpSubagent[] {
-    const byTool = new Map<string, AmpPluginSubagent>();
+    const byTool = new Map<string, { subagent: AmpPluginSubagent; source: string }>();
     const withoutModel: string[] = [];
     for (const rulesyncSubagent of rulesyncSubagents) {
       const result = toAmpPluginSubagent({
@@ -235,13 +235,15 @@ export class AmpSubagent extends ToolSubagent {
         }
         continue;
       }
-      if (byTool.has(subagent.tool)) {
+      const source = rulesyncSubagent.getRelativeFilePath();
+      const claimed = byTool.get(subagent.tool);
+      if (claimed !== undefined) {
         logger?.warn(
-          `Skipping subagent ${quote(rulesyncSubagent.getRelativeFilePath())} for amp: another subagent already uses the tool name ${quote(subagent.tool)}; set a distinct \`amp.toolName\`.`,
+          `Skipping subagent ${quote(source)} for amp: subagent ${quote(claimed.source)} already uses the tool name ${quote(subagent.tool)}; set a distinct \`amp.toolName\`.`,
         );
         continue;
       }
-      byTool.set(subagent.tool, subagent);
+      byTool.set(subagent.tool, { subagent, source });
     }
     if (withoutModel.length > 0) {
       logger?.warn(
@@ -256,7 +258,9 @@ export class AmpSubagent extends ToolSubagent {
         outputRoot,
         relativeDirPath: paths.relativeDirPath,
         relativeFilePath: AMP_SUBAGENTS_FILE_NAME,
-        fileContent: generateAmpSubagentsPluginCode([...byTool.values()]),
+        fileContent: generateAmpSubagentsPluginCode(
+          [...byTool.values()].map(({ subagent }) => subagent),
+        ),
         validate,
         global,
       }),

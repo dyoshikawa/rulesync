@@ -10,6 +10,7 @@ import {
   addTrailingNewline,
   applyFileMode,
   assertWritablePathInsideRoot,
+  displayPath,
   ensureDir,
   listFilePathsRecursively,
   pathEscapesRoot,
@@ -24,7 +25,7 @@ import {
 } from "../utils/file.js";
 import { stringifyFrontmatter } from "../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
-import { recordPreviewChange } from "../utils/preview-write-overlay.js";
+import { isRemovedInPreview, recordPreviewChange } from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { hasIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
@@ -78,6 +79,25 @@ function locateInOwnRoot(params: { aiDir: AiDir; dirPath: string; outputRoot: st
     return { verdict: "equal", root };
   }
   return { verdict: pathEscapesRoot(relativeToRoot) ? "outside" : "inside", root };
+}
+
+/** The directory a write of `aiDir` lands in, and every file it writes there. */
+function listWrittenPaths(aiDir: AiDir): string[] {
+  const dirPath = aiDir.getDirPath();
+  const mainFile = aiDir.getMainFile();
+  return [
+    dirPath,
+    ...(mainFile ? [join(dirPath, mainFile.name)] : []),
+    ...aiDir.getOtherFiles().map((file) => join(dirPath, file.relativeFilePathToDirPath)),
+  ];
+}
+
+/** A directory held back whole, named for `WriteResult.refusedPaths` by its main file. */
+function displayRefusedDir(aiDir: AiDir): string {
+  const mainFile = aiDir.getMainFile();
+  return displayPath({
+    filePath: mainFile ? join(aiDir.getDirPath(), mainFile.name) : aiDir.getDirPath(),
+  });
 }
 
 export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
@@ -199,10 +219,13 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
    * Note: This method uses directory-level change detection. If any file within
    * a directory has changed, ALL files in that directory are rewritten. This is
    * an intentional design decision to ensure consistency within directory units.
+   *
+   * A directory held back whole is listed in `refusedPaths` by its main file.
    */
   async writeAiDirs(aiDirs: AiDir[]): Promise<WriteResult> {
     let changedCount = 0;
     const changedPaths: string[] = [];
+    const refusedPaths: string[] = [];
     for (const aiDir of aiDirs) {
       const dirPath = aiDir.getDirPath();
       const mainFile = aiDir.getMainFile();
@@ -213,12 +236,9 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       // directory is written as a unit, so one such file holds back the whole
       // directory; the check happens before anything is read or written. A
       // directory linked onto the root itself is held back the same way.
-      const writtenPaths = [
-        dirPath,
-        ...(mainFile ? [join(dirPath, mainFile.name)] : []),
-        ...otherFiles.map((file) => join(dirPath, file.relativeFilePathToDirPath)),
-      ];
+      const writtenPaths = listWrittenPaths(aiDir);
       if (await this.refusesDirWrite({ aiDir, writtenPaths })) {
+        refusedPaths.push(displayRefusedDir(aiDir));
         continue;
       }
       let dirHasChanges = false;
@@ -329,7 +349,11 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       changedCount++;
     }
 
-    return { count: changedCount, paths: changedPaths };
+    return {
+      count: changedCount,
+      paths: changedPaths,
+      ...(refusedPaths.length > 0 && { refusedPaths }),
+    };
   }
 
   /**
@@ -650,6 +674,8 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
   }): Promise<number> {
     let count = 0;
     for (const targetPath of paths) {
+      // Still on disk in a preview, though an earlier sweep would have removed it.
+      if (isRemovedInPreview(targetPath)) continue;
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);

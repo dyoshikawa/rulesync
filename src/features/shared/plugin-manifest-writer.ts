@@ -74,21 +74,33 @@ export async function writePluginManifest({
 }
 
 /**
- * The generate result of the plugin manifests written in a run. A manifest is
+ * The generate result of the plugin manifests written, and refused, in a run. A
+ * refused one is not up to date, so it counts as a difference. A manifest is
  * derived from the output root, not from a `.rulesync/` source, so it has no
  * source that could fail to load.
  */
-export function toPluginManifestResult(paths: string[]): FeatureGenerateResult {
-  return { count: paths.length, paths, hasDiff: paths.length > 0, sourceLoadFailed: false };
+export function toPluginManifestResult(
+  paths: string[],
+  refusedPaths: string[] = [],
+): FeatureGenerateResult {
+  return {
+    count: paths.length,
+    paths,
+    ...(refusedPaths.length > 0 && { refusedPaths }),
+    hasDiff: paths.length + refusedPaths.length > 0,
+    sourceLoadFailed: false,
+  };
 }
 
 /** The plugin manifest results of several targets, summed into one. */
 export function mergePluginManifestResults(
   results: readonly FeatureGenerateResult[],
 ): FeatureGenerateResult {
+  const refusedPaths = results.flatMap((result) => result.refusedPaths ?? []);
   return {
     count: results.reduce((sum, result) => sum + result.count, 0),
     paths: results.flatMap((result) => result.paths),
+    ...(refusedPaths.length > 0 && { refusedPaths }),
     hasDiff: results.some((result) => result.hasDiff),
     sourceLoadFailed: results.some((result) => result.sourceLoadFailed),
   };

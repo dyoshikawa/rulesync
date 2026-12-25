@@ -1,7 +1,7 @@
 import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
-import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
+import type { DeletedPath, KeyOperation, SweepWrites } from "../lib/orphan-sweep.js";
 import {
   type AdvisoryLockHandle,
   AdvisoryLockUnavailableError,
@@ -22,6 +22,7 @@ import {
   applyFileMode,
   createFileContent,
   displayPath,
+  fileExists,
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
@@ -42,8 +43,8 @@ import {
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
 import {
-  getPreviewChanges,
   getPreviewWrite,
+  isRemovedInPreview,
   recordPreviewChange,
   recordPreviewWrite,
 } from "../utils/preview-write-overlay.js";
@@ -77,16 +78,24 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Files the `--delete` sweep rewrote rather than deleted (or would rewrite
    * under `--dry-run`/`--check`) — shared config that has to follow the
    * removed files — relative to the output root like the paths
-   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so the run's mutation plan lists every write.
+   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so
+   * the run's mutation plan lists every write. `refusedPaths` names the ones it
+   * had to leave as they are (see {@link WriteResult.refusedPaths}).
    */
-  protected readonly sweepWrites: { paths: string[]; keyOperations: KeyOperation[] } = {
+  protected readonly sweepWrites: {
+    paths: string[];
+    keyOperations: KeyOperation[];
+    refusedPaths: string[];
+  } = {
     paths: [],
     keyOperations: [],
+    refusedPaths: [],
   };
 
   /** See {@link FeatureProcessor.sweepWrites}. */
-  getSweepWrites(): { paths: readonly string[]; keyOperations: readonly KeyOperation[] } {
-    return this.sweepWrites;
+  getSweepWrites(): SweepWrites {
+    const { paths, keyOperations, refusedPaths } = this.sweepWrites;
+    return { paths, keyOperations, ...(refusedPaths.length > 0 && { refusedPaths }) };
   }
 
   /**
@@ -339,6 +348,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
       const advisoryLockPath = await this.resolveAdvisoryLockPath({ aiFile, lockHandle });
       if (advisoryLockPath === null) {
+        refusedPaths.push(displayPath({ filePath }));
         continue;
       }
 
@@ -460,8 +470,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
    * The two contents a write of `aiFile` is composed from, or `undefined` when
    * the write is refused: its path leads out of the output root through a
-   * link, or the file declines it (see `AiFile.describeWriteRefusal`; such a
-   * path is warned about and added to `refusedPaths`).
+   * link, or the file declines it (see `AiFile.describeWriteRefusal`). Such a
+   * path is warned about and added to `refusedPaths`, unless it is only about
+   * a new file that would not be created anyway.
    */
   private async prepareWrite({
     aiFile,
@@ -481,6 +492,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         targetPath: filePath,
       })
     ) {
+      if (!(await leavesMissingFileUncreated(aiFile))) {
+        refusedPaths.push(displayPath({ filePath }));
+      }
       return undefined;
     }
 
@@ -713,7 +727,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       }
       // A feature with one fixed output path (a hooks plugin, `.mcp.json`)
       // lists it without looking, so it may never have been generated.
-      if (await isPathAbsent(filePath)) {
+      // Or an earlier sweep removed it: in a preview it is still on disk then.
+      if (isRemovedInPreview(filePath) || (await isPathAbsent(filePath))) {
         continue;
       }
       // The path is an on-disk name rulesync did not choose, so it is stripped
@@ -721,8 +736,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
-        // Deleted by an earlier sweep of this preview, though still on disk.
-        if (getPreviewChanges().get(resolve(filePath)) === null) continue;
         // Unlike `rm`, the rewrite below reads and writes through a link at
         // the file itself, so the file is judged the way a write is: not
         // through a link out of the root or into version-control metadata.
@@ -797,6 +810,19 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
  * {@link resetRootShadowingWarnings} clears the set at the start of each one.
  */
 const warnedRootShadowingByLogger = new WeakMap<Logger, Set<string>>();
+
+/**
+ * Whether there is nothing to write for `aiFile`: its payload is empty, and the
+ * file, which is never created just to hold an empty payload, does not exist.
+ */
+async function leavesMissingFileUncreated(aiFile: AiFile): Promise<boolean> {
+  const filePath = aiFile.getFilePath();
+  return (
+    (aiFile.shouldSkipCreationWhenPayloadEmpty() || aiFile.shouldRemoveWhenPayloadEmpty()) &&
+    fileContentIsEmptyPayload({ filePath, content: aiFile.getFileContent() }) &&
+    !(await fileExists(filePath))
+  );
+}
 
 /**
  * Add the paths of `result` to the lists a batch reports, returning its count.
@@ -936,8 +962,8 @@ export function mergeByIdentity<T>({
 }
 
 /**
- * Why a write to `targetPath` has to be refused, or `null` when it may go
- * ahead: a link on the way there leads out of `rootPath`, or into
+ * Why a write to `targetPath` has to be refused, and what to do about it, or
+ * `null` when it may go ahead: a link on the way there leads out of `rootPath`, or into
  * version-control metadata that the path as spelled does not name.
  *
  * A checked-out repository can carry a symbolic link at an output path
@@ -953,10 +979,13 @@ export async function writeRefusalReason({
 }): Promise<string | null> {
   const relativeLanding = await relativeWriteLanding({ rootPath, targetPath });
   if (relativeLanding === null || pathEscapesRoot(relativeLanding)) {
-    return `it resolves outside ${quoteForLog(rootPath)} through a symbolic link`;
+    return (
+      `it resolves outside ${quoteForLog(rootPath)} through a symbolic link` +
+      "; replace the link, or point it inside that directory"
+    );
   }
   if (landingEntersVcsMetadata({ rootPath, targetPath, relativeLanding })) {
-    return "it resolves into version-control metadata through a symbolic link";
+    return "it resolves into version-control metadata through a symbolic link; replace the link";
   }
   return null;
 }
@@ -1157,7 +1186,8 @@ export async function refusesDirWriteOntoRoot({
   }
   logger.warn(
     `Refusing to write ${quoteForLog(dirPath)}: it resolves to ` +
-      `${quoteForLog(rootPath)} itself through a symbolic link`,
+      `${quoteForLog(rootPath)} itself through a symbolic link` +
+      "; replace the link, or point it at a directory of its own",
   );
   return true;
 }

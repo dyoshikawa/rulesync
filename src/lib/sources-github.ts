@@ -16,8 +16,9 @@ import { Semaphore, mapWithConcurrency } from "../utils/concurrency.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
-import { GitHubClient, GitHubClientError } from "./github-client.js";
+import { GitHubClient, GitHubClientError, GitHubFileTooLargeError } from "./github-client.js";
 import {
+  getListedFileBuffer,
   getListedFileContent,
   listDirectoryRecursive,
   resolveExecutablePaths,
@@ -483,7 +484,7 @@ async function prefetchSkillFileContents(params: {
   context: GithubPrefetchContext;
 }): Promise<void> {
   const { files, target, context } = params;
-  await prefetchFileContents({ files, target, context });
+  await prefetchFileContents({ files, target, context, skill: true });
   if (files.some((file) => posix.basename(file.path) !== SKILL_FILE_NAME)) {
     await withSemaphore(context.semaphore, () =>
       context.client.listExecutablePaths(target.parsed.owner, target.parsed.repo, target.ref),
@@ -582,6 +583,7 @@ async function prefetchGithubFiles(params: {
 }
 
 async function prefetchFileContents(params: {
+  skill?: boolean;
   files: GitHubFileEntry[];
   target: GithubPrefetchTarget;
   context: GithubPrefetchContext;
@@ -593,13 +595,20 @@ async function prefetchFileContents(params: {
     files
       .filter((file) => file.size <= MAX_FILE_SIZE)
       .map((file) =>
-        withSemaphore(context.semaphore, () =>
-          context.client.getFileContent(
-            target.parsed.owner,
-            target.parsed.repo,
-            file.path,
-            target.ref,
-          ),
+        withSemaphore<string | Buffer>(context.semaphore, () =>
+          params.skill
+            ? context.client.getFileBuffer({
+                owner: target.parsed.owner,
+                repo: target.parsed.repo,
+                file,
+                ref: target.ref,
+              })
+            : context.client.getFileContent(
+                target.parsed.owner,
+                target.parsed.repo,
+                file.path,
+                target.ref,
+              ),
         ),
       ),
   );
@@ -928,6 +937,42 @@ async function markExecutableRemoteFiles(params: {
 }
 
 /**
+ * Download one file of a skill, or warn and return `undefined` when it, or the
+ * file it is a symlink to, is over the size limit. A skill is nothing without
+ * its `SKILL.md`, so that one fails the source instead.
+ */
+async function downloadGithubSkillFile(params: {
+  file: GitHubFileEntry;
+  relativePath: string;
+  parsed: ParsedSource;
+  ref: string;
+  client: GitHubClient;
+  semaphore: Semaphore;
+  logger: Logger;
+}): Promise<Buffer | undefined> {
+  const { file, relativePath, parsed, ref, client, semaphore, logger } = params;
+  let { size } = file;
+  if (size <= MAX_FILE_SIZE) {
+    try {
+      return await withSemaphore(semaphore, () =>
+        getListedFileBuffer({ client, owner: parsed.owner, repo: parsed.repo, file, ref }),
+      );
+    } catch (error) {
+      if (!(error instanceof GitHubFileTooLargeError)) {
+        throw error;
+      }
+      ({ size } = error);
+    }
+  }
+  const reason = `${formatMegabytes(size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit`;
+  if (relativePath === SKILL_FILE_NAME) {
+    throw new Error(`Cannot install the skill of ${quoteForLog(file.path)}: ${reason}.`);
+  }
+  logger.warn(`Skipping file ${quoteForLog(file.path)} (${reason}).`);
+  return undefined;
+}
+
+/**
  * Fallback path used when an explicit single-skill source points at a flat skill
  * with root-level files. Fetches and writes that skill into `fetchedSkills`.
  * Returns whether the fallback fired and the resulting remote skill names.
@@ -975,15 +1020,18 @@ async function fetchRootLevelFallbackSkill(params: {
   const fetchedRootFiles: Array<{ remotePath: string; file: RemoteSkillFile }> = [];
 
   for (const file of rootFiles) {
-    if (file.size > MAX_FILE_SIZE) {
-      logger.warn(
-        `Skipping file ${quoteForLog(file.path)} (${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
-      );
+    const content = await downloadGithubSkillFile({
+      file,
+      relativePath: file.name,
+      parsed,
+      ref,
+      client,
+      semaphore,
+      logger,
+    });
+    if (content === undefined) {
       continue;
     }
-    const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(parsed.owner, parsed.repo, file.path, ref),
-    );
     fetchedRootFiles.push({ remotePath: file.path, file: { relativePath: file.name, content } });
   }
   const rootSkillFiles = await markExecutableRemoteFiles({
@@ -1060,7 +1108,7 @@ async function fetchGithubSkillDir(params: {
   } = params;
 
   // Recursively fetch all files in this skill directory
-  const allFiles = await listDirectoryRecursive({
+  const files = await listDirectoryRecursive({
     client,
     owner: parsed.owner,
     repo: parsed.repo,
@@ -1069,24 +1117,22 @@ async function fetchGithubSkillDir(params: {
     semaphore,
   });
 
-  // Filter out files exceeding MAX_FILE_SIZE
-  const files = allFiles.filter((file) => {
-    if (file.size > MAX_FILE_SIZE) {
-      logger.warn(
-        `Skipping file ${quoteForLog(file.path)} (${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
-      );
-      return false;
-    }
-    return true;
-  });
-
   // Fetch all file contents
   const fetchedFiles: Array<{ remotePath: string; file: RemoteSkillFile }> = [];
   for (const file of files) {
     const relativeToSkill = file.path.substring(skillDir.path.length + 1);
-    const content = await withSemaphore(semaphore, () =>
-      client.getFileContent(parsed.owner, parsed.repo, file.path, ref),
-    );
+    const content = await downloadGithubSkillFile({
+      file,
+      relativePath: relativeToSkill,
+      parsed,
+      ref,
+      client,
+      semaphore,
+      logger,
+    });
+    if (content === undefined) {
+      continue;
+    }
     fetchedFiles.push({ remotePath: file.path, file: { relativePath: relativeToSkill, content } });
   }
 
