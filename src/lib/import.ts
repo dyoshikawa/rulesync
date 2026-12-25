@@ -1,4 +1,7 @@
+import { join, resolve } from "node:path";
+
 import { Config, getRulesFeatureOptions } from "../config/config.js";
+import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
@@ -26,8 +29,9 @@ import type { PermissionAction } from "../types/permissions.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
 import type { ToolFile } from "../types/tool-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
-import { fileExists, readFileContent } from "../utils/file.js";
+import { fileExists, isSameOrAncestorIncludingLinks, readFileContent } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import {
   assertPluginRootSafe,
@@ -41,7 +45,7 @@ import {
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
-import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
+import { claimWarnOnce, recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
 async function applyRulesyncSourcePath<T extends RulesyncFile>({
@@ -89,6 +93,64 @@ function getToolOutputRoot({ config, tool }: { config: Config; tool: ToolTarget 
   });
 }
 
+/** The directory whose `.rulesync/` receives the sources of this import. */
+function getImportDestinationRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
+  return config.getGlobal() ? getConfiguredOutputRoot({ config, tool }) : process.cwd();
+}
+
+/**
+ * The source tree an import writes to: `~/.rulesync` in global mode, else
+ * `.rulesync` in the current working directory.
+ */
+export function getImportDestination(params: { config: Config; tool: ToolTarget }): string {
+  return join(getImportDestinationRoot(params), RULESYNC_RELATIVE_DIR_PATH);
+}
+
+/**
+ * Warn, once per run, when a global import writes to a source tree that
+ * `generate` would not read in the current directory. Generating there would
+ * not see the imported sources, and with `delete` it would remove the tool
+ * files they came from.
+ */
+function warnIfGenerateReadsElsewhere({
+  config,
+  tool,
+  logger,
+}: {
+  config: Config;
+  tool: ToolTarget;
+  logger: Logger;
+}): void {
+  if (!config.getGlobal()) {
+    return;
+  }
+  const destination = getImportDestination({ config, tool });
+  const inputRoots = config.getInputRoots();
+  const isRead = inputRoots.some(
+    (root) =>
+      isSameOrAncestorIncludingLinks({ ancestor: root, descendant: destination }) &&
+      isSameOrAncestorIncludingLinks({ ancestor: destination, descendant: root }),
+  );
+  if (isRead) {
+    return;
+  }
+  const home = getImportDestinationRoot({ config, tool });
+  // From the home directory only configured input roots lead here, so running
+  // generate there again would not help.
+  const fromHome =
+    resolve(home) === resolve(process.cwd())
+      ? ""
+      : `run 'rulesync generate --global' from ${home}, or `;
+  const readRoots = inputRoots.map((root) => stripControlCharacters(root)).join(", ");
+  const message =
+    `The imported sources go to ${destination}, but 'rulesync generate' reads ${readRoots} when run from the current directory, so it does not see them. ` +
+    `To use them, ${fromHome}run 'rulesync generate --global --input-roots "${destination}"' here. ` +
+    `With 'delete' enabled, generate removes tool files that have no source in the directories it reads.`;
+  if (claimWarnOnce(message)) {
+    logger.warn(message);
+  }
+}
+
 /**
  * Send the converted rulesync sources to `.rulesync/` in the current working
  * directory. `--output-root` names where the tool files are read; the sources
@@ -104,14 +166,19 @@ function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }
   items,
   config,
   tool,
+  logger,
 }: {
   items: T[];
   config: Config;
   tool: ToolTarget;
+  logger: Logger;
 }): T[] {
-  const destination = config.getGlobal()
-    ? getConfiguredOutputRoot({ config, tool })
-    : process.cwd();
+  // Here rather than from the counts, which are 0 when an earlier import
+  // already wrote the same sources.
+  if (items.length > 0) {
+    warnIfGenerateReadsElsewhere({ config, tool, logger });
+  }
+  const destination = getImportDestinationRoot({ config, tool });
   return items.map((item) => item.withOutputRoot(destination));
 }
 
@@ -255,13 +322,15 @@ async function importRulesCore(params: {
 
   // The duplication checks predict where generate writes the existing
   // rulesync rules, so they need generate's configuration; the import itself
-  // keeps the plain processor above. A failure (e.g. a malformed rule in
-  // another input root) must not abort the import.
+  // keeps the plain processor above. In global mode the existing rules are
+  // the ones in the import destination, whatever the current directory is. A
+  // failure (e.g. a malformed rule in another input root) must not abort the
+  // import.
   let duplicationCheckProcessor: RulesProcessor | undefined;
   try {
     duplicationCheckProcessor = new RulesProcessor({
       ...baseParams,
-      inputRoots: config.getInputRoots(),
+      inputRoots: global ? [getImportDestination({ config, tool })] : config.getInputRoots(),
       deriveSubprojectPathFromGlobs: config.getDeriveSubprojectPathFromGlobs(),
       featureOptions: getRulesFeatureOptions(config, tool),
     });
@@ -287,6 +356,7 @@ async function importRulesCore(params: {
     items: await rulesProcessor.convertToolFilesToRulesyncFiles(toolFiles),
     config,
     tool,
+    logger,
   });
   const { count: writtenCount } = await rulesProcessor.writeAiFiles(rulesyncFiles);
 
@@ -340,6 +410,7 @@ async function importSkillsCore(params: {
     items: await skillsProcessor.convertToolDirsToRulesyncDirs(toolDirs),
     config,
     tool,
+    logger,
   });
   const { count: writtenCount } = await skillsProcessor.writeAiDirs(rulesyncDirs);
 
@@ -644,6 +715,7 @@ async function runFeatureImport({
     items: await processor.convertToolFilesToRulesyncFiles(toolFiles),
     config,
     tool,
+    logger,
   });
   const rulesyncFiles = strategy.postConvert
     ? await strategy.postConvert({ files: convertedFiles, toolFiles, processor, tool, logger })

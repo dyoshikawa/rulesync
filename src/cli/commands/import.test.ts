@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ConfigResolver } from "../../config/config-resolver.js";
@@ -8,6 +10,7 @@ import { RulesyncMcp } from "../../features/mcp/rulesync-mcp.js";
 import { RulesProcessor } from "../../features/rules/rules-processor.js";
 import { SubagentsProcessor } from "../../features/subagents/subagents-processor.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import type { ImportOptions } from "./import.js";
 import { importCommand } from "./import.js";
 
@@ -494,6 +497,35 @@ describe("importCommand", () => {
     beforeEach(() => {
       mockConfig.getGlobal.mockReturnValue(true);
     });
+
+    it.each([{ global: true }, { global: false }])(
+      "names the destination when global is $global",
+      async ({ global }) => {
+        const { testDir, cleanup } = await setupTestDirectory({ home: true });
+        const destination = join(global ? testDir : process.cwd(), ".rulesync");
+        mockConfig.getGlobal.mockReturnValue(global);
+        mockConfig.getOutputRoots.mockReturnValue([testDir]);
+        mockConfig.getFeatures.mockReturnValue(["mcp"]);
+        vi.mocked(McpProcessor).mockImplementation(function () {
+          return {
+            loadToolFiles: vi.fn().mockResolvedValue([{ file: "mcp1" }]),
+            convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([createConvertedMcp()]),
+            writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
+          } as any;
+        });
+
+        await importCommand(mockLogger, { targets: ["claudecode"] });
+        const jsonLogger = createMockLogger();
+        Object.assign(jsonLogger, { jsonMode: true });
+        await importCommand(jsonLogger, { targets: ["claudecode"] });
+
+        expect(mockLogger.success).toHaveBeenCalledWith(
+          `Imported 1 file(s) total (1 MCP files)${global ? ` to ${destination}` : ""}`,
+        );
+        expect(jsonLogger.captureData).toHaveBeenCalledWith("destination", destination);
+        await cleanup();
+      },
+    );
 
     it("should pass global flag to SubagentsProcessor when importing in global mode", async () => {
       const mockSubagentsProcessor = {

@@ -470,6 +470,8 @@ This is a global rule file.
 
       expect(result.success).toBe(true);
       expect(result.config?.global).toBe(true);
+      expect(result.destination).toBe(join(homeDir, ".rulesync"));
+      expect(result.warnings?.join("\n")).toContain("so it does not see them");
     });
 
     it("should return global: true in config when global option is set", async () => {
