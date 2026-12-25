@@ -10,6 +10,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import * as v from "../../utils/valibot.js";
 import { loadYaml } from "../../utils/yaml.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -61,14 +62,20 @@ export type RooSubagentParams = {
 /**
  * Sanitize a string into a valid Roo mode slug (`^[a-zA-Z0-9-]+$`): lowercase,
  * non-alphanumeric runs collapsed to a single hyphen, leading/trailing hyphens
- * trimmed. Falls back to `"mode"` if nothing usable remains.
+ * trimmed. Falls back to `"mode"` if nothing usable remains. A name with
+ * non-ASCII characters also gets a short hash, see {@link toAsciiSubagentId}.
  */
 export function sanitizeRooSlug(raw: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug.length > 0 ? slug : "mode";
+  return toAsciiSubagentId({
+    name: raw,
+    sanitize: (name) => {
+      const slug = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      return slug.length > 0 ? slug : "mode";
+    },
+  });
 }
 
 function stringifyRooModes(modes: RooMode[]): string {
