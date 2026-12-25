@@ -459,6 +459,39 @@ globs: ["src/**/*"]
     expect(await fileExists(join(testDir, ".agents", "memories", "detail.md"))).toBe(false);
   });
 
+  it.each([false, true])(
+    "should write and import omp per-model instruction files and never sweep them (global: %s)",
+    async (global) => {
+      const testDir = getTestDir();
+      const env = global ? { HOME_DIR: testDir } : undefined;
+      const ompDir = global ? join(testDir, ".omp", "agent") : join(testDir, ".omp");
+      const instructionsDir = join(ompDir, "model-instructions");
+      const sourceDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+      const handWritten = "---\nmodels: deepseek/*\n---\nBy hand.\n";
+      const invalid = "---\nfoo: 1\n---\nInvalid.\n";
+      await writeFileContent(
+        join(sourceDir, "qwen.md"),
+        '---\ntargets: ["omp"]\nomp:\n  modelInstructions:\n    models: qwen/*\n---\nShort.\n',
+      );
+      await writeFileContent(join(instructionsDir, "hand.md"), handWritten);
+      await writeFileContent(join(instructionsDir, "invalid.md"), invalid);
+
+      await runGenerate({ target: "omp", features: "rules", deleteFiles: true, global, env });
+      expect(await readFileContent(join(instructionsDir, "qwen.md"))).toBe(
+        "---\nmodels: qwen/*\n---\nShort.\n",
+      );
+      expect(await fileExists(join(ompDir, "rules", "qwen.md"))).toBe(false);
+      // The directory also holds hand-written files, which are never swept.
+      expect(await readFileContent(join(instructionsDir, "hand.md"))).toBe(handWritten);
+      expect(await readFileContent(join(instructionsDir, "invalid.md"))).toBe(invalid);
+
+      // The invalid file does not keep the others from being imported.
+      await runImport({ target: "omp", features: "rules", global, env });
+      expect(await readFileContent(join(sourceDir, "hand.md"))).toContain("modelInstructions:");
+      expect(await fileExists(join(sourceDir, "invalid.md"))).toBe(false);
+    },
+  );
+
   it("should route pi.systemPrompt:append rules to .pi/APPEND_SYSTEM.md and round-trip", async () => {
     const testDir = getTestDir();
 

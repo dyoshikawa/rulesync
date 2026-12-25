@@ -1,4 +1,4 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
 import { CODEXCLI_OPENAI_YAML_RELATIVE_PATH } from "../../constants/codexcli-paths.js";
@@ -658,7 +658,7 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // own `hermes skills trust` decision, and user skills from the profile's
       // `skills/`. rulesync writes the Hermes-native root in both scopes so it
       // never contends with the `agentsskills` target for `.agents/skills/`.
-      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/skills.md#project-local-skills
+      // https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/skills.md#project-local-skills
       class: HermesagentSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
@@ -1202,6 +1202,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private readonly getFactory: GetFactory;
   private settablePathsPromise: Promise<ToolSkillSettablePaths> | undefined;
   private skippedDirCount = 0;
+  private readonly loadRetiredCommandDirPaths: (() => Promise<ReadonlySet<string>>) | undefined;
+  private readonly sweptCommandDirPaths = new Set<string>();
 
   constructor({
     outputRoot = process.cwd(),
@@ -1210,6 +1212,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     global = false,
     getFactory = defaultGetFactory,
     dryRun = false,
+    loadRetiredCommandDirPaths,
     logger,
   }: {
     outputRoot?: string;
@@ -1218,6 +1221,14 @@ export class SkillsProcessor extends DirFeatureProcessor {
     global?: boolean;
     getFactory?: GetFactory;
     dryRun?: boolean;
+    /**
+     * Set when the commands feature of the same tool is retired in this run:
+     * lists the absolute paths of the skill directories its commands are
+     * written as. The commands feature sweeps none of them, so the skills
+     * sweep takes them although {@link isOwnedSkillDir} leaves them to it.
+     * Asked at most once, and only when there is a directory to sweep.
+     */
+    loadRetiredCommandDirPaths?: () => Promise<ReadonlySet<string>>;
     logger: Logger;
   }) {
     super({
@@ -1238,6 +1249,15 @@ export class SkillsProcessor extends DirFeatureProcessor {
     this.toolTarget = result.data;
     this.global = global;
     this.getFactory = getFactory;
+    this.loadRetiredCommandDirPaths = loadRetiredCommandDirPaths;
+  }
+
+  /**
+   * Whether {@link loadToolDirsToDelete} listed `dirPath` as the directory of a
+   * retired command (see `loadRetiredCommandDirPaths`).
+   */
+  isRetiredCommandDir(dirPath: string): boolean {
+    return this.sweptCommandDirPaths.has(resolve(dirPath));
   }
 
   /**
@@ -2048,6 +2068,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     const roots = toolSkillSearchRoots(paths);
 
     const toolSkills: AiDir[] = [];
+    let retiredCommandDirPaths: ReadonlySet<string> | undefined;
     for (const { root, skillsDirPath } of await this.loadExistingSkillsRoots(paths)) {
       const dirNames = this.keepAddressableNames({
         names: await listSubdirectoryNames(skillsDirPath, { followSymbolicLinks: false }),
@@ -2059,7 +2080,11 @@ export class SkillsProcessor extends DirFeatureProcessor {
           rootPath: skillsDirPath,
           targetPath: join(skillsDirPath, dirName),
         });
-        if (
+        retiredCommandDirPaths ??= (await this.loadRetiredCommandDirPaths?.()) ?? new Set();
+        const dirPath = resolve(skillsDirPath, dirName);
+        if (retiredCommandDirPaths.has(dirPath)) {
+          this.sweptCommandDirPaths.add(dirPath);
+        } else if (
           !(await this.isOwnedSkillDir({
             factory,
             outputRoot: this.outputRoot,

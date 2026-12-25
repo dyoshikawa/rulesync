@@ -58,9 +58,13 @@ const UNMATCHABLE_ALTERNATIVE_PATTERN = /,|^\s|\s$/;
  * Every matcher the tool can already match is returned byte for byte, because
  * some tools tie the user's approval of a hook to its text (Codex, Reasonix).
  * That includes an empty alternative (`Edit|`), which matches every tool.
- * When only some alternatives matched (`Edit, Write|mcp__srv`), the result is
- * wrapped in a group: tools such as Codex read a bare `a|b` as exact names, so
- * without it the guard would stop matching `mcp__srv__tool`.
+ * When only some alternatives matched (`Edit, Write|mcp__srv`), the joined ones
+ * go in a group (`(?:Edit|Write)|mcp__srv`): tools such as Codex read a bare
+ * `a|b` as exact names, so without it the guard would stop matching
+ * `mcp__srv__tool`. The others stay outside, because fx looks for the names an
+ * older fx gave MCP tools only among the plain alternatives at the top level.
+ *
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.21/src/hooks/match.zig
  */
 export function joinUnmatchableNameList({
   matcher,
@@ -75,10 +79,17 @@ export function joinUnmatchableNameList({
   if (names === undefined || alternatives.includes("")) return matcher;
   // A single name with spaces around it is not a list; some tools trim it.
   if (alternatives.length === 1 && !matcher.includes(",")) return matcher;
-  const unmatchable = alternatives.filter((name) => UNMATCHABLE_ALTERNATIVE_PATTERN.test(name));
-  if (unmatchable.length === 0) return matcher;
-  const joined = names.join("|");
-  return unmatchable.length === alternatives.length ? joined : `(?:${joined})`;
+  const isUnmatchable = (name: string) => UNMATCHABLE_ALTERNATIVE_PATTERN.test(name);
+  if (!alternatives.some(isUnmatchable)) return matcher;
+  if (alternatives.every(isUnmatchable)) return names.join("|");
+  const parts = alternatives.flatMap((alternative) => {
+    if (!isUnmatchable(alternative)) return [alternative];
+    const group = exactMatcherNames(alternative);
+    // A lone `,` names nothing, and an empty group would match every tool.
+    return group === undefined ? [] : [`(?:${group.join("|")})`];
+  });
+  const joined = parts.join("|");
+  return joined.includes("(") ? joined : `(?:${joined})`;
 }
 
 // Splits a matcher regex into escapes (`\S`, `\b`), character classes

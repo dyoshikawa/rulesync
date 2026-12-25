@@ -1,4 +1,4 @@
-import { chmod, symlink } from "node:fs/promises";
+import { chmod, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -443,6 +443,174 @@ describe("generate with retireTargets", () => {
 
     expect(await fileExists(skillFile)).toBe(false);
     expect(await fileExists(unmanagedSkillFile)).toBe(true);
+  });
+
+  describe("commands written as skills", () => {
+    const COMMAND = '---\ndescription: Do it\ntargets: ["*"]\n---\nDo it.\n';
+
+    beforeEach(async () => {
+      await writeFileContent(join(testDir, ".rulesync", "commands", "deploy.md"), COMMAND);
+    });
+
+    const generateWith = (params: Partial<ConfigParams>) =>
+      generate({
+        config: createConfig({ features: ["commands", "subagents", "skills"], ...params }),
+        logger: createMockLogger(),
+      });
+
+    const TOOLS = [
+      ["warp", ".warp"],
+      ["devin", ".devin"],
+      ["kimi-code", ".kimi-code"],
+      ["copilot", ".github"],
+      ["zed", ".agents"],
+      ["antigravity-ide", ".agents"],
+      ["antigravity-cli", ".agents"],
+    ] as const;
+
+    it.each(TOOLS)("removes the command directories of a retired %s", async (tool, dir) => {
+      await generateWith({ targets: [tool] });
+      const commandFile = join(testDir, dir, "skills", "deploy", "SKILL.md");
+      expect(await fileExists(commandFile)).toBe(true);
+      const retire = {
+        targets: ["claudecode"],
+        retireTargets: [tool],
+      } satisfies Partial<ConfigParams>;
+
+      const preview = await generateWith({ ...retire, dryRun: true });
+      expect(await fileExists(commandFile)).toBe(true);
+      const result = await generateWith(retire);
+
+      expect(result.deletedPathsByFeature).toEqual(preview.deletedPathsByFeature);
+      expect(result.deletedPathsByFeature.skills).toEqual([
+        { path: `${dir}/skills/deploy`, kind: "directory" },
+      ]);
+      expect(await isPathAbsent(join(testDir, dir, "skills", "deploy"))).toBe(true);
+      expect((await generateWith(retire)).hasDiff).toBe(false);
+    });
+
+    it("keeps a command directory another configured target still writes", async () => {
+      await generateWith({ targets: ["zed", "antigravity-cli"] });
+      const commandFile = join(testDir, ".agents", "skills", "deploy", "SKILL.md");
+
+      const result = await generateWith({ targets: ["antigravity-cli"], retireTargets: ["zed"] });
+
+      expect(result.deletedPathsByFeature.skills).toBeUndefined();
+      expect(await fileExists(commandFile)).toBe(true);
+    });
+
+    it("keeps the command directories when commands are not retired", async () => {
+      await generateWith({ targets: ["warp"] });
+
+      const result = await generateWith({
+        targets: ["claudecode"],
+        features: ["skills"],
+        retireTargets: ["warp"],
+      });
+
+      expect(result.deletedPathsByFeature.skills).toBeUndefined();
+      expect(await fileExists(join(testDir, ".warp", "skills", "deploy", "SKILL.md"))).toBe(true);
+    });
+
+    it("keeps a directory named after a command the retired tool does not get", async () => {
+      await writeFileContent(
+        join(testDir, ".rulesync", "commands", "other.md"),
+        COMMAND.replace('"*"', '"claudecode"'),
+      );
+      const otherSkill = join(testDir, ".warp", "skills", "other", "SKILL.md");
+      await writeFileContent(otherSkill, SKILL);
+
+      await generateWith({ targets: ["claudecode"], retireTargets: ["warp"] });
+
+      expect(await fileExists(otherSkill)).toBe(true);
+    });
+
+    it.each([[true], [["manual", "deploy", "release"]]])(
+      "removes only what the commands generate with preserveUnownedSkills %j",
+      async (preserveUnownedSkills) => {
+        const curated = join(testDir, ".rulesync", "commands", ".curated", "release.md");
+        await writeFileContent(curated, COMMAND);
+        await generateWith({ targets: ["warp"] });
+        const manualSkill = join(testDir, ".warp", "skills", "manual", "SKILL.md");
+        await writeFileContent(manualSkill, "mine");
+
+        await generateWith({
+          targets: ["claudecode"],
+          retireTargets: ["warp"],
+          preserveUnownedSkills,
+        });
+
+        expect(await isPathAbsent(join(testDir, ".warp", "skills", "deploy"))).toBe(true);
+        expect(await isPathAbsent(join(testDir, ".warp", "skills", "release"))).toBe(true);
+        expect(await fileExists(manualSkill)).toBe(true);
+      },
+    );
+
+    const HAND_WRITTEN = "---\nname: deploy\ndescription: Mine\n---\nMy own steps.\n";
+    // Has the frontmatter a Zed command writes, so only the content tells them apart.
+    const ZED_LIKE = HAND_WRITTEN.replace("\n---\nMy", "\ndisable-model-invocation: true\n---\nMy");
+
+    it.each(
+      TOOLS.flatMap(([tool, dir]) =>
+        [true, ["deploy"]].map((preserve) => [tool, dir, preserve] as const),
+      ),
+    )(
+      "keeps a hand-written skill named like a command of a retired %s (%s, preserve %j)",
+      async (tool, dir, preserveUnownedSkills) => {
+        const skillDir = join(testDir, dir, "skills", "deploy");
+        await writeFileContent(join(skillDir, "SKILL.md"), ZED_LIKE);
+
+        await generateWith({
+          targets: ["claudecode"],
+          retireTargets: [tool],
+          preserveUnownedSkills,
+        });
+
+        expect(await readFileContent(join(skillDir, "SKILL.md"))).toBe(ZED_LIKE);
+      },
+    );
+
+    it("keeps a different SKILL.md with other files beside it without the option", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "deploy");
+      await writeFileContent(join(skillDir, "SKILL.md"), HAND_WRITTEN);
+      await writeFileContent(join(skillDir, "notes.md"), "mine");
+      const retire = {
+        targets: ["claudecode"],
+        retireTargets: ["warp"],
+      } satisfies Partial<ConfigParams>;
+
+      await generateWith(retire);
+      expect(await fileExists(join(skillDir, "notes.md"))).toBe(true);
+
+      // An out-of-date command on its own is still removed.
+      await rm(join(skillDir, "notes.md"));
+      await generateWith(retire);
+      expect(await isPathAbsent(skillDir)).toBe(true);
+    });
+
+    it("warns and keeps the directories when a command cannot be read", async () => {
+      await generateWith({ targets: ["warp"] });
+      await writeFileContent(
+        join(testDir, ".rulesync", "commands", "broken.md"),
+        "---\ntargets: 5\n---\nBody\n",
+      );
+      const logger = createMockLogger();
+
+      await generate({
+        config: createConfig({
+          targets: { claudecode: ["rules"] },
+          features: undefined,
+          retireTargets: ["warp"],
+          retireFeatures: ["commands", "skills"],
+        }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^Skipping the skill directories .* retiring warp: .*broken\.md/s),
+      );
+      expect(await fileExists(join(testDir, ".warp", "skills", "deploy", "SKILL.md"))).toBe(true);
+    });
   });
 
   it("retires every skill except the named ones with a preserveUnownedSkills list", async () => {

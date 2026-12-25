@@ -26,6 +26,7 @@ import { fallbackLogger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
+import { CodebuddySkill } from "./codebuddy-skill.js";
 import { JunieSkill } from "./junie-skill.js";
 import { QwencodeSkill } from "./qwencode-skill.js";
 import { RovodevSkill } from "./rovodev-skill.js";
@@ -1540,6 +1541,39 @@ Skill body`,
       expect(byName.get("dup-skill")).toEqual([join(".qwen", "skills"), "from-qwen"]);
       expect(byName.get("shared-only")).toEqual([join(".agents", "skills"), "from-agents"]);
     });
+
+    it.each([{ global: false }, { global: true }])(
+      "should prefer .codebuddy/skills over the import-only .agents/skills (global: $global)",
+      async ({ global }) => {
+        const processor = new SkillsProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "codebuddy",
+          global,
+        });
+        for (const [base, dirName, body] of [
+          [join(".codebuddy", "skills"), "dup-skill", "from-codebuddy"],
+          [join(".agents", "skills"), "dup-skill", "from-agents"],
+          [join(".agents", "skills"), "shared-only", "from-agents"],
+        ] as const) {
+          await writeSkill({ testDir, base, dirName, body });
+        }
+
+        const bodies = new Map(
+          (await processor.loadToolDirs()).map((toolDir) => [
+            toolDir.getDirName(),
+            (toolDir as CodebuddySkill).getBody(),
+          ]),
+        );
+
+        expect(bodies).toEqual(
+          new Map([
+            ["dup-skill", "from-codebuddy"],
+            ["shared-only", "from-agents"],
+          ]),
+        );
+      },
+    );
 
     it("should prefer .warp/skills over the import-only .agents/skills for the same skill name", async () => {
       // warp declares `.agents/skills` under `importOnlySkillRoots` (Warp's
@@ -3691,6 +3725,26 @@ Content that would fail parsing`;
       expect(dirsToDelete.map((d) => d.getRelativeDirPath())).toEqual([join(".qwen", "skills")]);
       expect(dirsToDelete.map((d) => d.getDirName())).toEqual(["own-skill"]);
     });
+
+    it.each([{ global: false }, { global: true }])(
+      "should never list the import-only .agents/skills root for codebuddy deletion (global: $global)",
+      async ({ global }) => {
+        const processor = new SkillsProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "codebuddy",
+          global,
+        });
+        await writeFileContent(join(testDir, ".codebuddy", "skills", "own-skill", "SKILL.md"), "x");
+        await writeFileContent(join(testDir, ".agents", "skills", "foreign", "SKILL.md"), "y");
+
+        const dirsToDelete = await processor.loadToolDirsToDelete();
+
+        expect(dirsToDelete.map((d) => join(d.getRelativeDirPath(), d.getDirName()))).toEqual([
+          join(".codebuddy", "skills", "own-skill"),
+        ]);
+      },
+    );
   });
 
   describe("listSweepRootEntryNames", () => {
