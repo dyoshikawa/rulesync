@@ -80,13 +80,13 @@ function isVibeApprovalPolicyFileName(relativeFilePath: string): boolean {
  * policy, not to the agent. A key outside this list is kept, as Vibe keeps it:
  * an agent key passes, and an unknown key (a typo such as `disabled_tool`)
  * stays so Vibe can report it — or refuse it under `strict_config`.
- * Generated from the `VibeConfigSchema` fields of v3.2.7 minus `_AGENT_KEYS`
+ * Generated from the `VibeConfigSchema` fields of v3.2.9 minus `_AGENT_KEYS`
  * (unchanged since v3.1.5). Two former fields are kept so a file written for
  * the versions that had them does not carry them either: `installed_agents`
  * (up to v3.1.5) and `enable_auto_update` (up to v3.2.3; since v3.2.4 Vibe
  * reads it as an unknown key, which `strict_config` refuses).
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/agents/models.py
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/config/vibe_schema.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.9/vibe/core/agents/models.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.9/vibe/core/config/vibe_schema.py
  */
 const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "safety",
@@ -215,6 +215,9 @@ const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "experimental_enable_sandbox",
   "sandbox",
   "max_resident_sessions",
+  // Added in v3.2.8 and v3.2.9.
+  "headless_keep_processes",
+  "experimental_minimal_harness_prompt",
 ]);
 
 /**
@@ -609,8 +612,7 @@ export class VibeSubagent extends ToolSubagent {
       }
 
       const slug = promptSlug(sourcePath);
-      // macOS and Windows give prompt files that differ only in case one file.
-      prompts.push({ id: caseFoldIdentity(slug), path: sourcePath });
+      prompts.push({ id: slug, path: sourcePath });
       return [
         agentFile,
         new VibeSubagent({
@@ -625,10 +627,23 @@ export class VibeSubagent extends ToolSubagent {
         }),
       ];
     });
+    const promptPath = (id: string) => toPosixPath(join(VIBE_PROMPTS_DIR_PATH, `${id}.md`));
     warnAboutSharedSubagentIds({
       subagents: prompts,
       describe: ({ id, names, last }) =>
-        `Subagents ${names} share the Vibe prompt file ${toPosixPath(join(VIBE_PROMPTS_DIR_PATH, `${id}.md`))} (compared case-insensitively), which keeps only the prompt of ${last}; rename them so that each runs with its own prompt.`,
+        `Subagents ${names} share the Vibe prompt file ${promptPath(id)}, which keeps only the prompt of ${last}; rename them so that each runs with its own prompt.`,
+      logger,
+    });
+    // macOS and Windows give prompt files that differ only in case one file.
+    const caseVariants = prompts.filter((prompt) =>
+      prompts.some(
+        ({ id }) => id !== prompt.id && caseFoldIdentity(id) === caseFoldIdentity(prompt.id),
+      ),
+    );
+    warnAboutSharedSubagentIds({
+      subagents: caseVariants.map(({ id, path }) => ({ id: caseFoldIdentity(id), path })),
+      describe: ({ id, names, last }) =>
+        `The Vibe prompt files of subagents ${names} have names that differ only in case. On macOS and Windows they are one file (${promptPath(id)}), which keeps only the prompt of ${last}, while on Linux each has its own; rename them so that each runs with its own prompt everywhere.`,
       logger,
     });
     return files;

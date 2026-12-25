@@ -111,7 +111,23 @@ describe("subagents that get one id", () => {
     expect(files.map((file) => file.getRelativeFilePath())).toEqual(
       expect.arrayContaining(["A_b.md", "a_b.md"]),
     );
-    expect(warnings).toEqual([expect.stringContaining('"A b.md" and "a_b.md"')]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/"A b\.md" and "a_b\.md" .*only in case\. On macOS and Windows/),
+    ]);
+  });
+
+  it("should not limit the Vibe warning to macOS and Windows for one and the same name", async () => {
+    const { warnings } = await convert({ toolTarget: "vibe", names: ["a b", "a_b"] });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain("macOS");
+  });
+
+  it("should warn about Vibe prompt files that are equal and ones that differ in case", async () => {
+    const { warnings } = await convert({ toolTarget: "vibe", names: ["a b", "a_b", "A_b"] });
+    expect(warnings).toEqual([
+      expect.stringContaining('Subagents "a b.md" and "a_b.md" share'),
+      expect.stringContaining('"a b.md", "a_b.md" and "A_b.md" have names that differ only'),
+    ]);
   });
 
   it("should warn about two Hermes Agent spec files with one command", async () => {

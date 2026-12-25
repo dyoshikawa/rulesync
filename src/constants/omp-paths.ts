@@ -16,6 +16,8 @@ export const OMP_DIR = ".omp";
 export const OMP_GLOBAL_DIR = join(OMP_DIR, "agent");
 export const OMP_RULE_FILE_NAME = "AGENTS.md";
 export const OMP_RULES_DIR_NAME = "rules";
+/** Per-model instruction files, read since oh-my-pi v19.8.7. */
+export const OMP_MODEL_INSTRUCTIONS_DIR_NAME = "model-instructions";
 export const OMP_AGENTS_DIR_NAME = "agents";
 export const OMP_MCP_FILE_NAME = "mcp.json";
 export const OMP_CONFIG_FILE_NAME = "config.yml";

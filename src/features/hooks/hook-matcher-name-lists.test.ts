@@ -83,7 +83,7 @@ describe("hook matchers listing names, in tools that read them as a regex", () =
 
     it("should keep a list the tool matched in part a regex", async () => {
       expect(await generate({ toolTarget, matcher: "Edit, Write|mcp__srv" })).toContain(
-        "(?:Edit|Write|mcp__srv)",
+        "(?:Edit|Write)|mcp__srv",
       );
     });
 

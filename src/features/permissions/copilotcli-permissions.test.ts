@@ -665,7 +665,7 @@ describe("CopilotcliPermissions", () => {
     });
 
     it.each([
-      ["a new top-level key", { computerUseBypass: true }, "copilotcli.sandbox.computerUseBypass"],
+      ["a new top-level key", { allowTempStorage: false }, "copilotcli.sandbox.allowTempStorage"],
       [
         "a misspelled restriction",
         { userPolicy: { filesystem: { deniedPath: ["~/.ssh"] } } },
@@ -675,6 +675,11 @@ describe("CopilotcliPermissions", () => {
         "a new section",
         { userPolicy: { other: { on: 1 } } },
         "copilotcli.sandbox.userPolicy.other",
+      ],
+      [
+        "an OS branch Copilot CLI does not have",
+        { userPolicy: { filesystem: { platforms: { darwin: { deniedPaths: ["~/.ssh"] } } } } },
+        "copilotcli.sandbox.userPolicy.filesystem.platforms.darwin",
       ],
     ])("names %s as something it cannot generate", (_label, sandbox, path) => {
       const problem = CopilotcliPermissions.describeSourceError({
@@ -735,6 +740,8 @@ describe("CopilotcliPermissions", () => {
     it.each([
       ["sandboxMcpServers", false],
       ["sandboxLspServers", false],
+      ["sandboxExtensions", false],
+      ["computerUseBypass", true],
       ["allowDevToolAccess", true],
       ["addCurrentWorkingDirectory", true],
     ])("writes sandbox.%s, warns only when it is %s, and imports it", async (key, widening) => {
@@ -751,6 +758,110 @@ describe("CopilotcliPermissions", () => {
           { sandbox: { [key]: value } },
         );
       }
+    });
+
+    it("writes per-OS filesystem lists beside the file's other lists, and names the ones that loosen", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: {
+            userPolicy: {
+              filesystem: {
+                deniedPaths: ["/common"],
+                platforms: {
+                  linux: { deniedPaths: ["/a", "/b"], readonlyPaths: ["/opt"] },
+                  windows: { deniedPaths: ["C:\\\\secrets"] },
+                },
+              },
+            },
+          },
+        },
+      });
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        logger,
+        copilotcli: {
+          sandbox: {
+            userPolicy: {
+              filesystem: {
+                platforms: {
+                  linux: { deniedPaths: ["/a"], enumeratePaths: [] },
+                  macos: { readwritePaths: ["/Volumes/x"], deniedPaths: ["/Users/me/.ssh"] },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const { sandbox } = JSON.parse(permissions.getFileContent());
+      expect(sandbox.userPolicy.filesystem).toEqual({
+        deniedPaths: ["/common"],
+        platforms: {
+          linux: { deniedPaths: ["/a"], readonlyPaths: ["/opt"], enumeratePaths: [] },
+          windows: { deniedPaths: ["C:\\\\secrets"] },
+          macos: { readwritePaths: ["/Volumes/x"], deniedPaths: ["/Users/me/.ssh"] },
+        },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain("writing 2 trust-affecting");
+      expect(message).toContain("platforms.linux.deniedPaths' — drops paths");
+      expect(message).toContain("platforms.macos.readwritePaths' — adds paths");
+      expect(
+        JSON.parse(permissions.toRulesyncPermissions().getFileContent()).copilotcli.sandbox,
+      ).toEqual(sandbox);
+    });
+
+    it.each([
+      ["extraMachRegisters", { seatbelt: { extraMachRegisters: ["com.example.*"] } }],
+      ["capabilities", { capabilities: ["packageQuery"] }],
+    ])("warns about a non-empty %s, and about an empty one not", async (key, userPolicy) => {
+      const loose = createMockLogger();
+      await generate({ logger: loose, copilotcli: { sandbox: { userPolicy } } });
+      expect(loose.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${key}' —`)));
+
+      const empty = createMockLogger();
+      const emptied = key === "capabilities" ? { [key]: [] } : { seatbelt: { [key]: [] } };
+      await generate({ logger: empty, copilotcli: { sandbox: { userPolicy: emptied } } });
+      expect(empty.warn).not.toHaveBeenCalled();
+    });
+
+    it("names the sandbox settings an import leaves out", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: {
+            enabled: true,
+            allowTempStorage: false,
+            failIfUnavailable: true,
+            userPolicy: {
+              network: { proxy: { url: "http://proxy.example", password: "LITERAL" } },
+              filesystem: { deniedPaths: "/one", platforms: { linux: "x" } },
+            },
+          },
+        },
+      });
+      const logger = createMockLogger();
+
+      const file = await CopilotcliPermissions.fromFile({
+        outputRoot: testDir,
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain(
+        'not importing "sandbox.allowTempStorage", "sandbox.userPolicy.filesystem.deniedPaths", "sandbox.userPolicy.filesystem.platforms.linux" from',
+      );
+      expect(message).not.toContain("LITERAL");
+      expect(
+        JSON.parse(file.toRulesyncPermissions().getFileContent()).copilotcli.sandbox.enabled,
+      ).toBe(true);
     });
 
     it("writes disabledSkills at project scope and leaves a hand-written list alone when not authored", async () => {
@@ -856,9 +967,7 @@ describe("CopilotcliPermissions", () => {
           .toRulesyncPermissions()
           .getFileContent(),
       );
-      // A password given as an environment variable reference is imported;
-      // unmodeled keys (`userPolicy.capabilities`) stay in the file but are
-      // not imported.
+      // A password given as an environment variable reference is imported.
       expect(imported.copilotcli).toEqual({
         sandbox: {
           enabled: true,
@@ -872,6 +981,7 @@ describe("CopilotcliPermissions", () => {
               },
             },
             filesystem: { deniedPaths: [".env"] },
+            capabilities: [],
           },
         },
         disabledSkills: ["legacy-skill"],

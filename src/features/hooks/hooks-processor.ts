@@ -187,6 +187,7 @@ type ToolHooksFactory = {
     getDeletableAuxiliaryFiles: (params: {
       outputRoot?: string;
       global?: boolean;
+      logger?: Logger;
     }) => ToolFile[] | Promise<ToolFile[]>;
   };
   meta: {
@@ -1257,7 +1258,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Hermes validates hooks against a fixed `VALID_HOOKS` event set and only
       // runs shell commands (shlex.split, shell=False) — `prompt`/`http` hooks
       // and unmapped canonical events have no native equivalent.
-      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+      // https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
       supportedEvents: HERMESAGENT_HOOK_EVENTS,
       supportedHookTypes: ["command"],
       // `matcher` is only valid on pre_tool_call/on_tool_start/post_tool_call; the adapter
@@ -1923,6 +1924,8 @@ export class HooksProcessor extends FeatureProcessor {
   }
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly refuseNonBooleanFailClosed: boolean;
+  /** Whether this run generated hooks, so the sweep has nothing of its own to report. */
+  private hasGenerated = false;
 
   /**
    * `refuseNonBooleanFailClosed` is for `rulesync import` and `rulesync
@@ -2022,6 +2025,7 @@ export class HooksProcessor extends FeatureProcessor {
         const auxiliaryFiles = await factory.class.getDeletableAuxiliaryFiles({
           outputRoot: this.outputRoot,
           global: this.global,
+          ...(!this.hasGenerated && { logger: this.logger }),
         });
         const list = [
           ...(toolHooks.isDeletable() ? [toolHooks] : []),
@@ -2062,6 +2066,7 @@ export class HooksProcessor extends FeatureProcessor {
     if (!rulesyncHooks) {
       throw new Error(`No ${RULESYNC_HOOKS_RELATIVE_FILE_PATH} found.`);
     }
+    this.hasGenerated = true;
 
     const factory = toolHooksFactories.get(this.toolTarget);
     if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);

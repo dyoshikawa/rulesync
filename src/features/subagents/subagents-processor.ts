@@ -242,6 +242,13 @@ type ToolSubagentFactory = {
      */
     maxNestingDepth?: number;
     /**
+     * For a tool without {@link supportsNestedPaths} that still gives one
+     * nested shape a meaning of its own (Warp Factories' `@<alias>/<name>.md`
+     * overrides): whether a nested source path has exactly that shape. Every
+     * other nested source is skipped with a warning that names `shape`.
+     */
+    nestedPathException?: { shape: string; matches: (relativeFilePath: string) => boolean };
+    /**
      * Top-level subdirectories the tool does not read as agents (Junie skips
      * `skills/`, which is the shared Agent Skills tree in `.agents/`). Sources
      * under them are skipped on generation with a warning, and files under
@@ -1263,11 +1270,19 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
-        filePattern: "*/worker.md",
+        // Overrides of imported workers sit one level deeper, at
+        // `@<alias>/<name>/`.
+        // https://docs.warp.dev/factories/shared-components/hosting-your-own/
+        filePattern: ["*/worker.md", "@*/*/worker.md"],
+        nestedPathException: {
+          shape: "@<alias>/<name>.md",
+          matches: (relativeFilePath) =>
+            WarpfactorySubagent.isSupportedNestedPath(relativeFilePath),
+        },
         // The v1alpha1 schema also accepts `workers/<name>/agent.md`, so
         // import reads both (`worker.md` wins in a directory holding both);
         // generation always writes `worker.md`.
-        importFilePatterns: ["*/worker.md", "*/agent.md"],
+        importFilePatterns: ["*/worker.md", "*/agent.md", "@*/*/worker.md", "@*/*/agent.md"],
         committedOutput: true,
       },
     },
@@ -2256,7 +2271,9 @@ block of operations.`;
   }): string | undefined {
     const path = relativeFilePath;
     if (meta.supportsNestedPaths !== true && /[/\\]/u.test(path)) {
-      return `Skipping nested subagent "${path}" for ${toolTarget}, which only supports flat subagent paths.`;
+      if (meta.nestedPathException?.matches(path)) return undefined;
+      const shape = meta.nestedPathException?.shape;
+      return `Skipping nested subagent "${path}" for ${toolTarget}, which only supports flat subagent paths${shape === undefined ? "" : ` and "${shape}" overrides`}.`;
     }
     const { maxNestingDepth, excludedSubdirectories } = meta;
     if (maxNestingDepth !== undefined && subdirectoryDepthOf(path) > maxNestingDepth) {

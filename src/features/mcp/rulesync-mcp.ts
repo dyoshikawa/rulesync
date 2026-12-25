@@ -738,7 +738,9 @@ export class RulesyncMcp extends RulesyncFile {
           // `zcodeOauth` is ZCode's OAuth block, re-merged by the zcode
           // generators the same way; it may carry a client secret. `zeroOauth`
           // is the same arrangement for Zero, `factorydroidOauth` for Factory
-          // Droid, and `dshOauth` for DeepSeek Harness. The `copilotcliOauth*`
+          // Droid, and `dshOauth` for DeepSeek Harness. `devinOauthClientSecret`
+          // and the raw `oauthClientSecret` hold Devin's client secret, which
+          // the devin generators read back themselves. The `copilotcliOauth*`
           // keys — and the raw `oauthPublicClient` / `oauthGrantType` an earlier
           // Copilot CLI import left or a copied Copilot CLI entry holds — are
           // re-merged by the copilotcli generator; only Copilot CLI's OAuth flow
@@ -773,6 +775,8 @@ export class RulesyncMcp extends RulesyncFile {
               "zeroOauth",
               "factorydroidOauth",
               "dshOauth",
+              "devinOauthClientSecret",
+              "oauthClientSecret",
               "copilotcliOauthPublicClient",
               "copilotcliOauthGrantType",
               "copilotcliOauthRedirectPath",

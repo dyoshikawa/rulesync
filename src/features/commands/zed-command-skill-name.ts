@@ -2,6 +2,7 @@ import { basename, join, relative } from "node:path";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { COMMANDS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
+import { isTargetedByTargets, type ToolTarget } from "../../types/tool-targets.js";
 import { findFilesByGlobs, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { collectSkillNameViolations } from "../skills/skills-utils.js";
@@ -28,6 +29,31 @@ export function collectZedCommandSkillNameViolations(name: string): string[] {
     return ["`name` must not be empty"];
   }
   return collectSkillNameViolations({ name, authority: "Zed" });
+}
+
+/**
+ * Whether `zed` is among `runToolTargets` and emits the command under the skill
+ * name `skillName`, for a target that emits commands into the same
+ * `.agents/skills/` tree (Codex CLI).
+ */
+export function isCommandEmittedByZed({
+  rulesyncCommand,
+  skillName,
+  runToolTargets,
+}: {
+  rulesyncCommand: RulesyncCommand;
+  skillName: string;
+  runToolTargets: readonly ToolTarget[];
+}): boolean {
+  return (
+    runToolTargets.includes("zed") &&
+    isTargetedByTargets({
+      targets: rulesyncCommand.getFrontmatter().targets,
+      toolTarget: "zed",
+    }) &&
+    resolveZedCommandSkillName(rulesyncCommand) === skillName &&
+    collectZedCommandSkillNameViolations(skillName).length === 0
+  );
 }
 
 /**

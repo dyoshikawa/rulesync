@@ -171,6 +171,36 @@ type ToolCommandFactory = {
     afterOrphanSweep?(
       params: ToolCommandAfterOrphanSweepParams,
     ): Promise<ToolCommandAfterOrphanSweepResult>;
+    /**
+     * Optional filter over the files the `--delete` sweep would consider, for a
+     * tool whose legacy commands directory may hold files the user wrote and
+     * the sweep must not take (Codex CLI's `~/.codex/prompts/`).
+     * `rulesyncCommands` are the commands this run emits, as converted (after
+     * flattening). Absent means every file found is a candidate.
+     */
+    selectDeletableFiles?(params: {
+      toolCommands: ToolCommand[];
+      rulesyncCommands: readonly RulesyncCommand[];
+      outputRoot: string;
+      logger?: Logger;
+    }): Promise<ToolCommand[]>;
+    /**
+     * Optional hook for a tool whose commands live in a tree another feature
+     * owns but can be recognized there (Codex CLI's marked `.agents/skills/`
+     * directories): the files removed commands left behind, for the `--delete`
+     * sweep. Asked in either scope, whether or not the tree is scanned.
+     */
+    loadOrphanSkillFiles?(params: {
+      outputRoot: string;
+      inputRoots: readonly string[];
+      global: boolean;
+    }): Promise<ToolCommand[]>;
+    /**
+     * Optional filter over what the sweep is about to remove, after the files
+     * other targets claim were dropped, for a tool whose commands are several
+     * files that must go together.
+     */
+    rejectPartlyClaimedDirs?(files: AiFile[]): AiFile[];
     canDeleteAuxiliaryFiles?(params: {
       outputRoot: string;
       global?: boolean;
@@ -243,6 +273,13 @@ type ToolCommandFactory = {
      * (Copilot's `~/.copilot/skills/`).
      */
     skipGlobalToolFileScan?: boolean;
+    /**
+     * The opposite of {@link skipGlobalToolFileScan}: only the global scope has
+     * a legacy tree to scan (Codex CLI's `~/.codex/prompts/`), while the project
+     * commands surface lives only in a tree another feature owns
+     * (`.agents/skills/`).
+     */
+    skipProjectToolFileScan?: boolean;
     /**
      * Whether the upstream tool reads the project commands from the
      * **committed** repository through a root too generic to ignore (Letta
@@ -499,11 +536,20 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     {
       class: CodexcliCommand,
       meta: {
+        // Codex CLI removed custom prompts in rust-v0.118.0, so commands are
+        // emitted as user-invoked skills: `.agents/skills/<slug>/` (project)
+        // and `~/.agents/skills/<slug>/` (global). The skills feature owns that
+        // tree, so it is never scanned here. Only the legacy
+        // `~/.codex/prompts/` is, for `import --global` and for the `--delete`
+        // sweep, which `selectDeletableFiles` narrows.
+        // https://github.com/openai/codex/pull/16115
         extension: "md",
-        supportsProject: false,
+        supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,
+        skipOutputPathCollision: true,
+        skipProjectToolFileScan: true,
       },
     },
   ],
@@ -1306,6 +1352,8 @@ export class CommandsProcessor extends FeatureProcessor {
   private readonly getFactory: GetFactory;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly runToolTargets: readonly ToolTarget[];
+  /** The commands this run emitted, as converted; see `selectDeletableFiles`. */
+  private emittedRulesyncCommands: readonly RulesyncCommand[] = [];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1359,6 +1407,7 @@ export class CommandsProcessor extends FeatureProcessor {
     const outputPathOrigins = new Map<string, OutputPathOrigin>();
 
     const toolCommands: ToolCommand[] = [];
+    const emittedRulesyncCommands: RulesyncCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
       if (!factory.class.isTargetedByRulesyncCommand(rulesyncCommand)) {
         continue;
@@ -1417,7 +1466,9 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         logger: this.logger,
+        runToolTargets: this.runToolTargets,
       });
+      emittedRulesyncCommands.push(commandToConvert);
       this.addToolCommand({
         enabled: factory.meta.skipOutputPathCollision === true,
         toolCommands,
@@ -1428,6 +1479,8 @@ export class CommandsProcessor extends FeatureProcessor {
         curated: isCuratedRulesyncCommand(rulesyncCommand),
       });
     }
+
+    this.emittedRulesyncCommands = emittedRulesyncCommands;
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
       toolCommands,
@@ -1670,7 +1723,8 @@ export class CommandsProcessor extends FeatureProcessor {
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
    * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
-   * not in global scope; a `committedOutput` target is not swept (see
+   * not in global scope and `skipProjectToolFileScan` targets not in project
+   * scope; a `committedOutput` target is not swept (see
    * `skipsCommittedOutputSweep`).
    */
   private skipsToolFileScan({
@@ -1682,7 +1736,35 @@ export class CommandsProcessor extends FeatureProcessor {
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
     if (factory.meta.skipGlobalToolFileScan && this.global) return true;
+    if (factory.meta.skipProjectToolFileScan && !this.global) return true;
     return skipsCommittedOutputSweep({ meta: factory.meta, global: this.global, forDeletion });
+  }
+
+  /** See the factory's `loadOrphanSkillFiles`. */
+  private async loadOrphanSkillFiles(factory: ToolCommandFactory): Promise<ToolCommand[]> {
+    const files = await factory.class.loadOrphanSkillFiles?.({
+      outputRoot: this.outputRoot,
+      inputRoots: this.inputRoots,
+      global: this.global,
+    });
+    return files ?? [];
+  }
+
+  /** See the factory's `selectDeletableFiles`. */
+  private async selectDeletableFiles({
+    factory,
+    candidates,
+  }: {
+    factory: ToolCommandFactory;
+    candidates: ToolCommand[];
+  }): Promise<ToolCommand[]> {
+    const selected = await factory.class.selectDeletableFiles?.({
+      toolCommands: candidates,
+      rulesyncCommands: this.emittedRulesyncCommands,
+      outputRoot: this.outputRoot,
+      logger: this.logger,
+    });
+    return selected ?? candidates;
   }
 
   /**
@@ -1695,8 +1777,9 @@ export class CommandsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
+    const orphanSkillFiles = forDeletion ? await this.loadOrphanSkillFiles(factory) : [];
     if (this.skipsToolFileScan({ factory, forDeletion })) {
-      return [];
+      return orphanSkillFiles;
     }
     const paths = factory.class.getSettablePaths({ global: this.global });
 
@@ -1711,7 +1794,7 @@ export class CommandsProcessor extends FeatureProcessor {
     });
 
     if (forDeletion) {
-      const toolCommands = commandFilePaths
+      const candidates = commandFilePaths
         .map((path) =>
           factory.class.forDeletion({
             outputRoot: this.outputRoot,
@@ -1721,6 +1804,7 @@ export class CommandsProcessor extends FeatureProcessor {
           }),
         )
         .filter((cmd) => cmd.isDeletable());
+      const toolCommands = await this.selectDeletableFiles({ factory, candidates });
 
       const hasOwnershipGuard = factory.class.canDeleteAuxiliaryFiles !== undefined;
       const canDelete =
@@ -1741,7 +1825,9 @@ export class CommandsProcessor extends FeatureProcessor {
       this.logger.debug(
         `Successfully loaded ${toolCommands.length} ${paths.relativeDirPath} commands`,
       );
-      return [...toolCommands, ...(auxiliaryFiles ?? [])].filter((file) => file.isDeletable());
+      return [...toolCommands, ...orphanSkillFiles, ...(auxiliaryFiles ?? [])].filter((file) =>
+        file.isDeletable(),
+      );
     }
 
     const toolCommands = (
@@ -1844,10 +1930,11 @@ export class CommandsProcessor extends FeatureProcessor {
   }
 
   override async removeOrphanAiFiles(
-    existingFiles: AiFile[],
+    candidateFiles: AiFile[],
     generatedFiles: AiFile[],
   ): Promise<number> {
     const factory = this.getFactory(this.toolTarget);
+    const existingFiles = factory.class.rejectPartlyClaimedDirs?.(candidateFiles) ?? candidateFiles;
     const blockingIndexPath = await factory.class.findIndexBlockingOrphanSweep?.({
       outputRoot: this.outputRoot,
       global: this.global,

@@ -6390,6 +6390,38 @@ describe("E2E: permissions (global mode)", () => {
     expect(parsed.terminal).toBe("tmux");
   });
 
+  it("should manage its own approvals.tools rows of hermesagent and keep the user's", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const sourcePath = join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const configPath = join(homeDir, getHermesagentGlobalDir(), "config.yaml");
+    const generateWith = async (permission: Record<string, unknown>) => {
+      await writeFileContent(sourcePath, JSON.stringify({ permission }));
+      await runGenerate({
+        target: "hermesagent",
+        features: "permissions",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+      return toTable(toTable(load(await readFileContent(configPath))).approvals).tools;
+    };
+    await writeFileContent(
+      configPath,
+      ["approvals:", "  tools:", "    send_message: ask", "    web_search: ask"].join("\n"),
+    );
+
+    expect(await generateWith({ read: { "*": "ask" }, websearch: { "*": "deny" } })).toEqual({
+      send_message: "ask",
+      web_search: "deny",
+      read_file: "ask",
+    });
+
+    expect(await generateWith({ bash: { "git *": "allow" } })).toEqual({
+      send_message: "ask",
+      web_search: "ask",
+    });
+  });
+
   it("should import native Hermes permission settings without private provenance", async () => {
     const homeDir = getHomeDir();
     await writeFileContent(
