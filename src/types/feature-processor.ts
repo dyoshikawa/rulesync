@@ -708,6 +708,14 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     let removedCount = 0;
     for (const aiFile of orphanFiles) {
       const filePath = aiFile.getFilePath();
+      // A feature with one fixed output path (a hooks plugin, `.mcp.json`)
+      // lists it without looking, so it may never have been generated.
+      // Or an earlier sweep removed it: in a preview it is still on disk then.
+      // Checked before `refusesDeleteOutsideRoot` so a linked directory that
+      // holds none of rulesync's outputs does not warn about absent paths.
+      if (isRemovedInPreview(filePath) || (await isPathAbsent(filePath))) {
+        continue;
+      }
       const rootPath = aiFile.getOutputRoot();
       const dirPath = dirname(filePath);
       const cacheKey = JSON.stringify([rootPath, dirPath]);
@@ -723,12 +731,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         refusedDirs.set(cacheKey, refused);
       }
       if (refused) {
-        continue;
-      }
-      // A feature with one fixed output path (a hooks plugin, `.mcp.json`)
-      // lists it without looking, so it may never have been generated.
-      // Or an earlier sweep removed it: in a preview it is still on disk then.
-      if (isRemovedInPreview(filePath) || (await isPathAbsent(filePath))) {
         continue;
       }
       // The path is an on-disk name rulesync did not choose, so it is stripped
