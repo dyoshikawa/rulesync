@@ -35,6 +35,14 @@ export const AUTO_SUBPROJECT_PATH = "auto";
 export const formatRulePaths = (rules: RulesyncRule[]): string =>
   rules.map((r) => join(r.getRelativeDirPath(), r.getRelativeFilePath())).join(", ");
 
+// oh-my-pi skips the whole file over a glob that is empty or has surrounding
+// spaces, and over an empty list.
+const OmpModelGlobSchema = v.pipe(v.string(), v.trim(), v.minLength(1));
+const OmpModelGlobsSchema = v.union([
+  OmpModelGlobSchema,
+  v.pipe(v.array(OmpModelGlobSchema), v.minLength(1)),
+]);
+
 export const RulesyncRuleFrontmatterSchema = v.object({
   root: v.optional(v.boolean()),
   localRoot: v.optional(v.boolean()),
@@ -250,6 +258,25 @@ export const RulesyncRuleFrontmatterSchema = v.object({
       // rule alone is ignored with a warning (folded bodies must land in the
       // file Pi actually reads).
       contextFile: v.optional(v.picklist(["override"])),
+    }),
+  ),
+  omp: v.optional(
+    v.looseObject({
+      // Write this non-root rule as a per-model instruction file,
+      // `.omp/model-instructions/<rule file name>.md` (global
+      // `~/.omp/agent/model-instructions/`), instead of `.omp/rules/`, so it
+      // reaches only the models the globs select.
+      // @see https://github.com/can1357/oh-my-pi/blob/v19.8.14/docs/system-prompt-customization.md#per-model-instructions
+      modelInstructions: v.optional(
+        v.looseObject({
+          // Matched against `provider/model-id` and the bare model id.
+          models: OmpModelGlobsSchema,
+          exclude: v.optional(OmpModelGlobsSchema),
+          // The prompt section the body is added to; oh-my-pi defaults to
+          // `append`. A string, so sections added upstream need no release.
+          at: v.optional(OmpModelGlobSchema),
+        }),
+      ),
     }),
   ),
   roo: v.optional(

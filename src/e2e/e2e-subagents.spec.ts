@@ -2041,4 +2041,24 @@ describe("E2E: subagents (warpfactory)", () => {
     expect(imported).toContain("name: reviewer");
     expect(imported).toContain("workerRole: REVIEW");
   });
+
+  it("should write and import back an override of an imported worker", async () => {
+    const testDir = getTestDir();
+    const source = join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "@platform", "reviewer.md");
+    const worker = join(testDir, "factory", "workers", "@platform", "reviewer", "worker.md");
+    await writeFileContent(
+      source,
+      '---\ntargets: ["warpfactory"]\nname: reviewer\nwarpfactory:\n  model: auto\n---\n',
+    );
+
+    await runGenerate({ target: "warpfactory", features: "subagents", deleteFiles: true });
+    expect(loadYaml((await readFileContent(worker)).split("---")[1] ?? "")).toEqual({
+      model: "auto",
+      extends: "platform/reviewer",
+    });
+
+    await removeFile(source);
+    await runImport({ target: "warpfactory", features: "subagents" });
+    expect(await readFileContent(source)).toContain("extends: platform/reviewer");
+  });
 });
