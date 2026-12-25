@@ -941,6 +941,32 @@ function addCodexFilesystemRules({
       logger,
     });
   }
+  respellRootGrants(filesystem);
+}
+
+// Codex strips the trailing `/**` of a read or write rule and rejects the whole
+// config when no absolute path is left, so `/**` is written as `:root` and
+// `C:/**` as `C:/`. `:root` names the same path as `/`, but Codex on Linux runs
+// no command beside `"/" = "write"`: it tries to protect a `/.git` it cannot
+// create. Codex lets a write rule win over a read rule for the same path, so
+// all spellings of the root become one entry with the most restrictive access.
+//
+// A deny stays a glob, which wins over every allow. Import does not turn
+// `:root`, `/` or `C:/` into `/**`: that would hand a Codex-only path to every
+// other tool, and could replace a deny on the glob beside it.
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/config/permissions.rs
+// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/permissions.rs
+function respellRootGrants(filesystem: CodexFilesystem): void {
+  for (const [pattern, access] of Object.entries(filesystem)) {
+    if (access !== "read" && access !== "write") continue;
+    if (!/^(?:[A-Za-z]:)?\/\*\*$/.test(pattern)) continue;
+    const path = pattern.slice(0, -"**".length);
+    const key = path === "/" ? ":root" : path;
+    const others = [filesystem[path], filesystem[key]].filter(isCodexFilesystemAccess);
+    delete filesystem[pattern];
+    delete filesystem[path];
+    filesystem[key] = others.reduce((a, b) => moreRestrictiveCodexAccess({ a, b }), access);
+  }
 }
 
 // Fill in the default `.git` carve-out after the user's rules so a
@@ -1612,16 +1638,6 @@ function mergeWithExistingProfile({
   };
 }
 
-// Whether a pattern is `/**` or a whole drive (`C:/**`). Codex strips the
-// trailing `/**` of a read or write rule and rejects the config when no
-// absolute path is left, so such a grant is written as `/` or `C:/` and
-// imported as the pattern again. A deny stays a glob: Codex lets it win over
-// every narrower allow, which a denied path does not.
-// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/config/permissions.rs
-function isRootSubtree(pattern: string): boolean {
-  return /^(?:[A-Za-z]:)?\/\*\*$/.test(pattern);
-}
-
 function addFilesystemRule({
   filesystem,
   workspaceRootFilesystem,
@@ -1641,14 +1657,7 @@ function addFilesystemRule({
   }
 
   if (canBeCodexFilesystemRoot(pattern)) {
-    const key =
-      access !== "deny" && isRootSubtree(pattern) ? pattern.slice(0, -"**".length) : pattern;
-    const existing = filesystem[key];
-    // `/` and `/**` can both be listed: the more restrictive access wins.
-    filesystem[key] =
-      isRootSubtree(`${key}**`) && isCodexFilesystemAccess(existing)
-        ? moreRestrictiveCodexAccess({ a: existing, b: access })
-        : access;
+    filesystem[pattern] = access;
     return;
   }
 
@@ -1821,11 +1830,6 @@ function canBeCodexFilesystemRoot(pattern: string): boolean {
   );
 }
 
-// `/` and `C:/` grants are read back as `/**` and `C:/**` (see isRootSubtree).
-function toGrantPattern(pattern: string): string {
-  return isRootSubtree(`${pattern}**`) ? `${pattern}**` : pattern;
-}
-
 function addRulesyncFilesystemRule(
   permission: PermissionsConfig["permission"],
   pattern: string,
@@ -1838,7 +1842,7 @@ function addRulesyncFilesystemRule(
     permission.edit[pattern] = "deny";
   } else if (access === "read") {
     permission.read ??= {};
-    permission.read[toGrantPattern(pattern)] = "allow";
+    permission.read[pattern] = "allow";
   } else {
     // Codex's `write` level includes read access, so it imports as both a
     // read and an edit allow. Importing the edit side alone would leave the
@@ -1846,8 +1850,8 @@ function addRulesyncFilesystemRule(
     // would then turn the path into `deny` on regenerate.
     permission.read ??= {};
     permission.edit ??= {};
-    permission.read[toGrantPattern(pattern)] = "allow";
-    permission.edit[toGrantPattern(pattern)] = "allow";
+    permission.read[pattern] = "allow";
+    permission.edit[pattern] = "allow";
   }
 }
 
