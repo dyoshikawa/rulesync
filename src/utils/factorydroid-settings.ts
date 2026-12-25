@@ -3,6 +3,7 @@ import { FACTORYDROID_OVERRIDE_KEYS } from "../constants/factorydroid-settings-k
 import type { Logger } from "./logger.js";
 import { isPrototypePollutionKey } from "./prototype-pollution.js";
 import { readSettingsWithLocalOverlay } from "./settings-local-overlay.js";
+import { isPlainObject } from "./type-guards.js";
 
 /**
  * Combine base settings with the local overrides file the way Droid documents
@@ -10,6 +11,11 @@ import { readSettingsWithLocalOverlay } from "./settings-local-overlay.js";
  * being merged into it. Droid describes the file as an override and does not
  * describe combining values across tiers, so a local `commandAllowlist` is the
  * effective list rather than an addition to the committed one.
+ *
+ * `hooks` is a map of events and switches, and Droid combines it per key, so a
+ * local file that only sets `hooks.hooksDisabled` (the documented example)
+ * does not hide the events of the committed one.
+ * @see https://docs.factory.com/harness/hooks
  */
 function overrideFactorydroidSettings(
   base: Record<string, unknown>,
@@ -18,7 +24,11 @@ function overrideFactorydroidSettings(
   const result: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(local)) {
     if (isPrototypePollutionKey(key)) continue;
-    result[key] = value;
+    const baseValue = base[key];
+    result[key] =
+      key === "hooks" && isPlainObject(baseValue) && isPlainObject(value)
+        ? { ...baseValue, ...value }
+        : value;
   }
   return result;
 }

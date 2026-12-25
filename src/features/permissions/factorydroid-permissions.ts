@@ -7,11 +7,13 @@ import {
 import { FACTORYDROID_OVERRIDE_KEYS } from "../../constants/factorydroid-settings-keys.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
-import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
+import { readFactorydroidHooksFileSwitches } from "../../utils/factorydroid-hook-switches.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
+import { applyFactorydroidPermissions } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   collectShellCommandRules,
@@ -142,25 +144,14 @@ export class FactorydroidPermissions extends ToolPermissions {
     // The `factorydroid` override authors Factory-specific security keys
     // (commandBlocklist, networkPolicy, sandbox, ...); overlay them here (the
     // override wins), before setting the managed allow/deny lists below.
-    const override = config.factorydroid;
-    const merged: FactorydroidSettingsJson = {
-      ...settings,
-      ...(override !== undefined && typeof override === "object" ? override : {}),
-    };
-
-    const mergedAllow = uniq(allow.toSorted());
-    const mergedDeny = uniq(deny.toSorted());
-
-    if (mergedAllow.length > 0) {
-      merged.commandAllowlist = mergedAllow;
-    } else {
-      delete merged.commandAllowlist;
-    }
-    if (mergedDeny.length > 0) {
-      merged.commandDenylist = mergedDeny;
-    } else {
-      delete merged.commandDenylist;
-    }
+    const override: Record<string, unknown> = config.factorydroid ?? {};
+    const merged = applyFactorydroidPermissions({ settings, override, allow, deny });
+    await warnOnConflictingHooksFile({
+      outputRoot,
+      hooksDisabled: override.hooksDisabled,
+      relativeFilePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
 
     return new FactorydroidPermissions({
       outputRoot,
@@ -192,7 +183,8 @@ export class FactorydroidPermissions extends ToolPermissions {
     // rather than collapsing onto an approvable canonical `deny`.
     const factorydroidOverride: Record<string, unknown> = {};
     for (const key of FACTORYDROID_OVERRIDE_KEYS) {
-      if (settings[key] !== undefined) factorydroidOverride[key] = settings[key];
+      const value = key === "hooksDisabled" ? readHooksDisabled(settings) : settings[key];
+      if (value !== undefined) factorydroidOverride[key] = value;
     }
 
     const result: Record<string, unknown> = { ...config };
@@ -204,6 +196,40 @@ export class FactorydroidPermissions extends ToolPermissions {
       fileContent: JSON.stringify(result, null, 2),
     });
   }
+}
+
+/**
+ * `hooksDisabled` inside the `hooks` key or, when that does not set it, at the
+ * top level, where Droid read it before and an earlier Rulesync wrote it.
+ */
+function readHooksDisabled(settings: FactorydroidSettingsJson): unknown {
+  const nested = isPlainObject(settings.hooks) ? settings.hooks.hooksDisabled : undefined;
+  return nested ?? settings.hooksDisabled;
+}
+
+/**
+ * Warn when the scope's hooks file sets `hooksDisabled` to the opposite of the
+ * authored value: Droid reads `hooks.json` before `settings.json`.
+ * @see https://docs.factory.com/harness/hooks
+ */
+async function warnOnConflictingHooksFile({
+  outputRoot,
+  hooksDisabled,
+  relativeFilePath,
+  logger,
+}: {
+  outputRoot: string;
+  hooksDisabled: unknown;
+  relativeFilePath: string;
+  logger?: Logger;
+}): Promise<void> {
+  if (typeof hooksDisabled !== "boolean") return;
+  const hooksFile = await readFactorydroidHooksFileSwitches({ outputRoot });
+  const inHooksFile = hooksFile?.switches.hooksDisabled;
+  if (hooksFile === undefined || inHooksFile === undefined || inHooksFile === hooksDisabled) return;
+  logger?.warn(
+    `Factory Droid permissions: "hooksDisabled" is ${hooksDisabled} in ${relativeFilePath}, but ${hooksFile.relativePath} sets it to ${inHooksFile}, and Droid reads that file first, so its hooks ${inHooksFile ? "stay off" : "still run"}. Set the same value in both files (\`factorydroid.hooksDisabled\` in .rulesync/hooks.jsonc writes the one in ${hooksFile.relativePath}).`,
+  );
 }
 
 /**

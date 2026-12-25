@@ -571,6 +571,7 @@ export const checksProcessorToolTargetTuple = [
 ] as const;
 
 export const modelsProcessorToolTargetTuple = [
+  "factorydroid",
   "goose",
   "hermesagent",
   "junie",

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, removeDirectory, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import { FactorydroidHooks } from "./factorydroid-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -25,6 +25,10 @@ describe("FactorydroidHooks", () => {
     await cleanup();
     vi.restoreAllMocks();
   });
+
+  const stopHooks = (command: string) => [{ hooks: [{ type: "command", command }] }];
+  const writeFactoryFile = (name: string, body: unknown) =>
+    writeFileContent(join(testDir, ".factory", name), JSON.stringify(body));
 
   describe("getSettablePaths", () => {
     it("should return .factory and hooks.json for project mode", () => {
@@ -1495,9 +1499,118 @@ describe("FactorydroidHooks", () => {
       });
 
       const parsed = JSON.parse(factorydroidHooks.getFileContent());
-      // Droid layers the pair, and the local file overrides the `hooks` key.
+      // Droid combines the `hooks` maps of the pair, so the committed events stay.
       expect(parsed.hooks.SessionStart[0].hooks[0].command).toBe("local.sh");
-      expect(parsed.hooks.Stop).toBeUndefined();
+      expect(parsed.hooks.Stop).toEqual([]);
+    });
+
+    it("should read a local hooksDisabled without losing the committed hooks", async () => {
+      await writeFactoryFile("settings.json", { hooks: { Stop: stopHooks("stop.sh") } });
+      await writeFactoryFile("settings.local.json", { hooks: { hooksDisabled: true } });
+
+      const imported = (
+        await FactorydroidHooks.fromFile({ outputRoot: testDir })
+      ).toRulesyncHooks();
+
+      expect(imported.getJson().hooks.stop?.[0]?.command).toBe("stop.sh");
+      expect(imported.getJson().factorydroid).toEqual({ hooksDisabled: true });
+    });
+
+    it("should not let a settings hooks key that only holds a switch hide the pre-1.0 hooks", async () => {
+      await writeFactoryFile("settings.json", { hooks: { hooksDisabled: true } });
+      await writeFactoryFile(join("hooks", "hooks.json"), { Stop: stopHooks("old.sh") });
+      const logger = createMockLogger();
+
+      const hooks = await FactorydroidHooks.fromFile({ outputRoot: testDir, logger });
+
+      expect(hooks.toRulesyncHooks().getJson().hooks.stop?.[0]?.command).toBe("old.sh");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("so Droid does not run the hooks being imported"),
+      );
+    });
+
+    it.each([
+      ["hooks.json", { hooksDisabled: true, showHookOutput: false }],
+      ["settings.json", { hooks: { hooksDisabled: true, showHookOutput: false } }],
+    ])(
+      "should import the switches of %s into the override and write them back",
+      async (name, body) => {
+        const events = { Stop: stopHooks("stop.sh") };
+        await writeFactoryFile(
+          name,
+          "hooks" in body ? { hooks: { ...body.hooks, ...events } } : { ...body, ...events },
+        );
+
+        const rulesyncHooks = (
+          await FactorydroidHooks.fromFile({ outputRoot: testDir })
+        ).toRulesyncHooks();
+        expect(rulesyncHooks.getJson().factorydroid).toEqual({
+          hooksDisabled: true,
+          showHookOutput: false,
+        });
+        expect(Object.keys(rulesyncHooks.getJson().hooks)).toEqual(["stop"]);
+
+        await removeDirectory(join(testDir, ".factory"));
+        const generated = await FactorydroidHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks,
+        });
+        expect(JSON.parse(generated.getFileContent())).toMatchObject({
+          hooksDisabled: true,
+          showHookOutput: false,
+          Stop: [{ hooks: [{ command: "stop.sh" }] }],
+        });
+      },
+    );
+
+    it.each([
+      ["hooks.json", { hooksDisabled: true, showHookOutput: false, Stop: [] }],
+      // Droid stops reading the pre-1.0 file once `hooks.json` exists.
+      [join("hooks", "hooks.json"), { hooksDisabled: true, showHookOutput: false }],
+    ])("should keep the switches of an existing %s on generate", async (name, body) => {
+      await writeFactoryFile(name, body);
+      const logger = createMockLogger();
+      const generate = (override: Record<string, unknown>) =>
+        FactorydroidHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          logger,
+          rulesyncHooks: new RulesyncHooks({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({
+              hooks: { stop: [{ command: "stop.sh" }] },
+              factorydroid: override,
+            }),
+          }),
+        });
+
+      const kept = JSON.parse((await generate({})).getFileContent());
+      expect(kept).toMatchObject({ hooksDisabled: true, showHookOutput: false });
+      expect(kept.Stop[0].hooks[0].command).toBe("stop.sh");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("so Droid does not run the generated hooks"),
+      );
+
+      const on = JSON.parse((await generate({ hooksDisabled: false })).getFileContent());
+      expect(on).toMatchObject({ hooksDisabled: false, showHookOutput: false });
+    });
+
+    it("should delete the hooks file only when it does not turn hooks off", async () => {
+      const deletable = async () => {
+        const main = FactorydroidHooks.forDeletion({
+          outputRoot: testDir,
+          relativeDirPath: ".factory",
+          relativeFilePath: "hooks.json",
+        });
+        const others = await FactorydroidHooks.getDeletableAuxiliaryFiles({ outputRoot: testDir });
+        return [main, ...others]
+          .filter((file) => file.isDeletable())
+          .map((file) => file.getRelativePathFromCwd());
+      };
+      await writeFactoryFile("hooks.json", { Stop: [] });
+      expect(await deletable()).toEqual([join(".factory", "hooks.json")]);
+      await writeFactoryFile("hooks.json", { hooksDisabled: true });
+      expect(await deletable()).toEqual([]);
     });
 
     it("should fall back to the pre-1.0 .factory/hooks/hooks.json last", async () => {

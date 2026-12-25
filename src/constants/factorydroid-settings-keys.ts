@@ -49,7 +49,9 @@ export const FACTORYDROID_OVERRIDE_KEYS = [
   // https://docs.factory.com/enterprise/hierarchical-settings-and-org-control
   "strictEnabledPlugins",
   "strictKnownMarketplaces",
-  // Global hooks kill-switch. https://docs.factory.com/droid-cli/settings
+  // Hooks kill-switch. It is written "inside the `hooks` key of
+  // `settings.json`", where Droid now reads it, not at the top level.
+  // https://docs.factory.com/droid-cli/settings
   "hooksDisabled",
   // Restricts hook loading to org-managed hooks and hooks from org-enabled
   // plugins — the narrower sibling of `hooksDisabled`.
