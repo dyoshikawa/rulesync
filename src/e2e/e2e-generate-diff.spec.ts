@@ -122,6 +122,20 @@ describe("E2E: generate --diff", () => {
     },
   );
 
+  it("should show the prompts.yml entry removed with the last Rovo Dev command", async () => {
+    const commandPath = join(getTestDir(), RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md");
+    await writeFileContent(commandPath, "---\ndescription: d\ntargets: ['*']\n---\n\nReview.\n");
+    const args = ["--targets", "rovodev", "--features", "commands"];
+    expect((await run(args)).code).toBe(0);
+    await removeFile(commandPath);
+
+    const { stdout } = await run([...args, "--delete", "--check", "--diff"]);
+
+    expect(stdout).toContain("--- a/.rovodev/prompts/review.md\n+++ /dev/null\n");
+    expect(stdout).toContain("--- a/.rovodev/prompts.yml\n+++ b/.rovodev/prompts.yml\n");
+    expect(stdout).toContain("-  - name: review\n");
+  });
+
   it("should preview a file and a directory several targets sweep once, as the real run does", async () => {
     await writeFileContent(
       join(getTestDir(), ".rulesync", "mcp.json"),
