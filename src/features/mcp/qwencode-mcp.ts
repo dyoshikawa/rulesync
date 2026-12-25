@@ -9,12 +9,19 @@ import { McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
+import {
+  type McpServerConfig,
+  resolveHttpOrSseRemoteType,
+  resolveRemoteMcpUrl,
+  warnAndSkipMcpServer,
+} from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -25,16 +32,86 @@ import {
   ToolMcpSettablePaths,
 } from "./tool-mcp.js";
 
+const REMOTE_TYPES: ReadonlySet<unknown> = new Set(["http", "streamable-http", "sse", "ws"]);
+
 /**
- * Map rulesync's canonical per-server tool filters to Qwen Code's field names.
- * Qwen uses `includeTools` (allowlist) / `excludeTools` (denylist) while
- * rulesync uses `enabledTools` / `disabledTools`.
+ * Write a remote server the way Qwen Code reads its transport: from the field
+ * that holds the URL (`httpUrl` is Streamable HTTP, `url` is SSE), never from
+ * `type`, so the canonical `type` / `transport` select the field and are left
+ * out. A stdio server is returned as it is, and a server Qwen Code cannot reach
+ * is skipped with a warning (`null`).
+ *
+ * A bare `url` stays a `url`: Qwen Code has always read it as SSE, so moving it
+ * to `httpUrl` would break a working SSE server. The other choice is as likely
+ * to be meant, hence the warning.
+ * https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/core/src/tools/mcp-client.ts#L3491
+ */
+function toQwencodeTransport({
+  serverName,
+  serverConfig,
+  logger,
+}: {
+  serverName: string;
+  serverConfig: McpServerConfig;
+  logger?: Logger;
+}): Record<string, unknown> | null {
+  const { type, transport, url, httpUrl, ...rest } = serverConfig;
+  const stated = type ?? transport;
+  if (stated === undefined ? !url && !httpUrl : !REMOTE_TYPES.has(stated)) {
+    return { ...serverConfig };
+  }
+
+  const resolvedUrl = resolveRemoteMcpUrl(serverConfig);
+  if (!resolvedUrl) {
+    return warnAndSkipMcpServer({
+      toolName: "Qwen Code",
+      serverName,
+      reason: "a remote transport without a url",
+      logger,
+    });
+  }
+  const remoteType = resolveHttpOrSseRemoteType({ stated, url: resolvedUrl });
+  if (remoteType === undefined) {
+    return warnAndSkipMcpServer({
+      toolName: "Qwen Code",
+      serverName,
+      reason: "a WebSocket transport, which Qwen Code does not support",
+      logger,
+    });
+  }
+  if (remoteType === "sse") {
+    return { ...rest, url: resolvedUrl };
+  }
+  // Qwen Code prefers `httpUrl` when a server holds both fields.
+  if (stated !== undefined || httpUrl) {
+    return { ...rest, httpUrl: httpUrl || resolvedUrl };
+  }
+  logger?.warn(
+    `Qwen Code MCP: ${quoteValueForWarning(serverName)} has a "url" but no "type", so Qwen Code connects to it over SSE. Set "type" to "http" for a Streamable HTTP server, or to "sse" to keep SSE.`,
+  );
+  return { ...rest, url: resolvedUrl };
+}
+
+/**
+ * Map rulesync's canonical servers to Qwen Code's shape: the transport (see
+ * {@link toQwencodeTransport}) and the per-server tool filters. Qwen uses
+ * `includeTools` (allowlist) / `excludeTools` (denylist) while rulesync uses
+ * `enabledTools` / `disabledTools`.
  * https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md
  */
-function convertToQwencodeFormat(mcpServers: McpServers): Record<string, unknown> {
+function convertToQwencodeFormat({
+  mcpServers,
+  logger,
+}: {
+  mcpServers: McpServers;
+  logger?: Logger;
+}): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(mcpServers).map(([serverName, serverConfig]) => {
-      const newServer: Record<string, unknown> = { ...serverConfig };
+    Object.entries(mcpServers).flatMap(([serverName, serverConfig]) => {
+      const newServer = toQwencodeTransport({ serverName, serverConfig, logger });
+      if (newServer === null) {
+        return [];
+      }
       if ("enabledTools" in newServer) {
         newServer.includeTools = newServer.enabledTools;
         delete newServer.enabledTools;
@@ -43,20 +120,40 @@ function convertToQwencodeFormat(mcpServers: McpServers): Record<string, unknown
         newServer.excludeTools = newServer.disabledTools;
         delete newServer.disabledTools;
       }
-      return [serverName, newServer];
+      return [[serverName, newServer]];
     }),
   );
 }
 
 /**
- * Map Qwen Code's per-server tool filters back to rulesync's canonical names.
+ * State the transport Qwen Code derives from the URL field, so other targets
+ * get a usable server: `httpUrl` becomes `type: "http"` plus `url`, and a `url`
+ * that states no remote type becomes `type: "sse"`. A stated remote type is
+ * kept. It is Claude's shape when the entry comes from `.mcp.json`, and in
+ * `settings.json`, where Qwen Code ignores it, it still tells what the author
+ * meant (rulesync up to v55.0.0 wrote `type: "http"` plus `url` there).
+ */
+function fromQwencodeTransport(server: Record<string, unknown>): Record<string, unknown> {
+  const { type, transport, httpUrl, ...rest } = server;
+  if (typeof httpUrl === "string" && httpUrl !== "") {
+    return { ...rest, type: "http", url: httpUrl };
+  }
+  if (typeof rest.url !== "string" || rest.url === "" || REMOTE_TYPES.has(type ?? transport)) {
+    return server;
+  }
+  return { ...rest, type: "sse" };
+}
+
+/**
+ * Map Qwen Code's servers back to rulesync's canonical transport fields and
+ * tool filter names.
  */
 function convertFromQwencodeFormat(mcpServers: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(mcpServers).map(([serverName, serverConfig]) => {
-      const newServer: Record<string, unknown> = {
+      const newServer = fromQwencodeTransport({
         ...(serverConfig as Record<string, unknown>),
-      };
+      });
       if ("includeTools" in newServer) {
         newServer.enabledTools = newServer.includeTools;
         delete newServer.includeTools;
@@ -122,7 +219,8 @@ function buildMcpSettingsPatch({
 /**
  * Read the `mcpServers` of the project-root `.mcp.json`, or `{}` when the file
  * is absent or declares no server map. Entries keep Claude's `type`-based
- * transport shape, which is already rulesync's canonical shape. Like Qwen Code,
+ * transport shape, which is already rulesync's canonical shape; one without a
+ * `type` is SSE to Qwen Code here too (see {@link fromQwencodeTransport}). Like Qwen Code,
  * a malformed file is reported and skipped so it cannot hide the servers of
  * `.qwen/settings.json`.
  */
@@ -211,6 +309,7 @@ export class QwencodeMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<QwencodeMcp> {
     const paths = this.getSettablePaths({ global });
 
@@ -225,8 +324,8 @@ export class QwencodeMcp extends ToolMcp {
       relativeFilePath: paths.relativeFilePath,
       // Use getMcpServers() (not getJson()) so rulesync-only fields and
       // codex-only fields (`envVars`) are stripped before writing the
-      // qwen settings file. Then map enabledTools/disabledTools to Qwen's
-      // includeTools/excludeTools.
+      // qwen settings file. Then map the transport and the tool filters to
+      // Qwen's own fields.
       fileContent: applySharedConfigPatch({
         fileKey: sharedConfigFileKey(paths),
         feature: "mcp",
@@ -234,7 +333,9 @@ export class QwencodeMcp extends ToolMcp {
         patch: {
           // With no server left the key is retracted rather than left as an
           // empty object, so the file states nothing Rulesync no longer generates.
-          mcpServers: undefinedWhenEmpty(convertToQwencodeFormat(rulesyncMcp.getMcpServers())),
+          mcpServers: undefinedWhenEmpty(
+            convertToQwencodeFormat({ mcpServers: rulesyncMcp.getMcpServers(), logger }),
+          ),
           ...(mcpPatch !== undefined && { mcp: mcpPatch }),
         },
         filePath,

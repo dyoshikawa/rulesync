@@ -280,6 +280,37 @@ describe("E2E: mcp", () => {
     expect(imported.qwencode).toEqual({ allowed: ["local"], excluded: ["legacy-*"] });
   });
 
+  it("should carry a remote server's transport through Qwen Code to another target", async () => {
+    const testDir = getTestDir();
+    const url = "https://example.com/mcp";
+
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        mcpServers: {
+          tracker: { type: "http", url, versionNegotiation: "auto" },
+          events: { type: "sse", url },
+        },
+      }),
+    );
+
+    await runGenerate({ target: "qwencode", features: "mcp" });
+
+    const generated = JSON.parse(await readFileContent(join(testDir, ".qwen", "settings.json")));
+    expect(generated.mcpServers).toEqual({
+      tracker: { httpUrl: url, versionNegotiation: "auto" },
+      events: { url },
+    });
+
+    await runImport({ target: "qwencode", features: "mcp" });
+    await runGenerate({ target: "cursor", features: "mcp" });
+
+    const cursor = JSON.parse(await readFileContent(join(testDir, ".cursor", "mcp.json")));
+    expect(cursor.mcpServers.tracker).toMatchObject({ url });
+    expect(cursor.mcpServers.tracker).not.toHaveProperty("httpUrl");
+    expect(cursor.mcpServers.events).toMatchObject({ url });
+  });
+
   it("should translate copilotcli enabledTools into the tools allowlist in both directions", async () => {
     const testDir = getTestDir();
 
