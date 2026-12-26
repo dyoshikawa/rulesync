@@ -478,14 +478,21 @@ describe("update", () => {
     let testDir: string;
     let cleanup: () => Promise<void>;
     let originalFetch: typeof globalThis.fetch;
+    let originalExecPath: string;
 
     beforeEach(async () => {
       ({ testDir, cleanup } = await setupTestDirectory());
       originalFetch = globalThis.fetch;
+      originalExecPath = process.execPath;
     });
 
     afterEach(async () => {
       globalThis.fetch = originalFetch;
+      Object.defineProperty(process, "execPath", {
+        value: originalExecPath,
+        configurable: true,
+        writable: true,
+      });
       await cleanup();
     });
 
