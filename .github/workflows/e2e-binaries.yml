@@ -20,6 +20,13 @@ on:
 permissions:
   contents: read # Required for checking out code
 
+# A new push to a pull request makes the run of the previous commit useless.
+# Cancelling it frees the few macOS runners, for which jobs otherwise wait until
+# they time out. Runs on main always finish.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   e2e:
     name: E2E Test (${{ matrix.target }})
