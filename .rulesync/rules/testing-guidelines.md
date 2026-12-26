@@ -85,3 +85,7 @@ globs: ["**/*.test.ts", "src/e2e/**/*.spec.ts"]
     - When you want to log in test, use `console.log` and run `pnpm exec vp test run --silent=false` to see the logs.
   - `getHomeDirectory()` in `src/utils/file.ts` throws an error if `HOME_DIR` is not set, to enforce explicit mocking.
   - `isEnvTest()` in `src/utils/vitest.ts` is a function that dynamically checks `process.env.NODE_ENV === "test"` at call time. Note: bun compiled binaries may not respect runtime `NODE_ENV` changes, so prefer `HOME_DIR` for E2E tests.
+- Unit test files run in two Vitest projects (`vitest.config.ts`). A file that calls `vi.mock()` (or `vi.doMock()`, `vi.unmock()`, `vi.resetModules()`) is put into the `isolated` project by itself. All others are in the `shared` project: they share one module graph per worker, which halves the time of the suite.
+  - In a `shared` file, module-level state of `src/` survives into the next file. Reset it in the test, or in `src/test-utils/vitest-setup-shared.ts` when any file could change it. That file already restores spies, stubs, `process.env`, `process.argv`, `process.execPath`, the fallback logger and more after each file.
+  - When a test fails only together with others, repeat the order with `pnpm test --sequence.shuffle.files --sequence.seed=<n>`, with `VITEST_MAX_WORKERS=1` to run every file in one process.
+- E2E spec files run in parallel, one process per file, but the tests of one file run one after another, because the helpers call `process.chdir()`. Without `RULESYNC_CMD`, the CLI is bundled from `src/` once per run.

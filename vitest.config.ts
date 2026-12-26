@@ -1,12 +1,42 @@
+import { globSync, readFileSync } from "node:fs";
+
 import { defineConfig } from "vite-plus";
+
+const include = ["src/**/*.test.ts", "scripts/**/*.test.ts"];
+
+// A test file that replaces modules needs a module graph of its own. All others
+// share one per worker: loading the graph again for each of ~800 files took more
+// time than the tests themselves. The list is read from the files, so a file that
+// starts to use `vi.mock()` moves to the isolated project by itself.
+const mocksModules = /\bvi\s*\.\s*(?:mock|doMock|unmock|doUnmock|resetModules)\s*\(/;
+const isolatedFiles = globSync(include, { cwd: import.meta.dirname })
+  .filter((file) => mocksModules.test(readFileSync(new URL(file, import.meta.url), "utf8")))
+  .map((file) => file.replaceAll("\\", "/"));
 
 export default defineConfig({
   test: {
     globals: true,
     environment: "node",
-    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
-    exclude: ["src/**/*.spec.ts"], // Exclude E2E tests
-    setupFiles: ["src/test-utils/vitest-setup.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "shared",
+          include,
+          exclude: isolatedFiles,
+          isolate: false,
+          setupFiles: ["src/test-utils/vitest-setup.ts", "src/test-utils/vitest-setup-shared.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "isolated",
+          include: isolatedFiles,
+          setupFiles: ["src/test-utils/vitest-setup.ts"],
+        },
+      },
+    ],
     // Neutralize the tool home overrides before any test module loads. They
     // change the paths `getSettablePaths` returns (and therefore the shared-file
     // keys derived at module load), so a developer who exports them — which the

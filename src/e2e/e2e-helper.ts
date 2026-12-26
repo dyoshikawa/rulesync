@@ -12,11 +12,6 @@ const originalCwd = process.cwd();
 
 export const execFileAsync = promisify(execFile);
 
-// Get the command to run from environment variable
-// Default to running the TypeScript CLI entry point via tsx
-const tsxPath = join(originalCwd, "node_modules", ".bin", "tsx");
-const cliPath = join(originalCwd, "src", "cli", "index.ts");
-
 // Validate process.env.RULESYNC_CMD
 if (process.env.RULESYNC_CMD) {
   const resolvedRulesyncCmd = resolve(process.env.RULESYNC_CMD);
@@ -31,12 +26,19 @@ if (process.env.RULESYNC_CMD) {
   }
 }
 
-// Convert relative path to absolute path if RULESYNC_CMD is set
+// The CLI under test: the binary `RULESYNC_CMD` names (relative to the
+// repository), or the bundle `e2e-global-setup.ts` made from the sources.
 // For execFile, we need to separate command and arguments
-export const rulesyncCmd = process.env.RULESYNC_CMD
-  ? join(originalCwd, process.env.RULESYNC_CMD)
-  : tsxPath;
-export const rulesyncArgs = process.env.RULESYNC_CMD ? [] : [cliPath];
+function resolveCli(): { cmd: string; args: string[] } {
+  if (process.env.RULESYNC_CMD) {
+    return { cmd: join(originalCwd, process.env.RULESYNC_CMD), args: [] };
+  }
+  if (!process.env.RULESYNC_E2E_CLI) {
+    throw new Error("RULESYNC_E2E_CLI is not set: run the E2E tests with `pnpm test:e2e`");
+  }
+  return { cmd: process.execPath, args: [process.env.RULESYNC_E2E_CLI] };
+}
+export const { cmd: rulesyncCmd, args: rulesyncArgs } = resolveCli();
 
 /**
  * Runs the `rulesync generate` command with the given target and feature.
@@ -170,9 +172,9 @@ async function runCleanups(cleanups: Array<() => Promise<void>>): Promise<void> 
  * ignores `NODE_ENV` and would read the runner's real home instead. A spec
  * that passes its own `HOME_DIR` in `env` still wins.
  *
- * NOTE: `process.chdir()` is a global operation that affects the entire Node.js process.
- * E2e tests must run serially (maxWorkers: 1, fileParallelism: false in vitest.e2e.config.ts)
- * to avoid race conditions between concurrent test files.
+ * NOTE: `process.chdir()` and `HOME_DIR` affect the entire Node.js process. Test files run in
+ * parallel, each in a process of its own (`pool: "forks"` in vitest.e2e.config.ts), but the
+ * tests of one file must run one after another: do not use `describe.concurrent` here.
  */
 export function useTestDirectory(): { getTestDir: () => string } {
   let testDir = "";
@@ -211,7 +213,7 @@ export function useTestDirectory(): { getTestDir: () => string } {
  * `HOME_DIR` points at homeDir for every CLI child, so a project-scope run in
  * such a spec reads the simulated home too (see {@link useTestDirectory}).
  *
- * NOTE: Same serial execution requirements as useTestDirectory apply.
+ * NOTE: As with useTestDirectory, the tests of one file must run one after another.
  */
 export function useGlobalTestDirectories(): {
   getProjectDir: () => string;
