@@ -7,6 +7,16 @@ describe("parseJsonc", () => {
     expect(parseJsonc('{"a": 1, "b": ["x"]}')).toEqual({ a: 1, b: ["x"] });
   });
 
+  it("should ignore a leading byte order mark", () => {
+    const content = '\uFEFF{"a": 1}';
+    expect(parseJsonc(content)).toEqual({ a: 1 });
+    expect(parseJsoncReportingDroppedKeys({ content }).value).toEqual({ a: 1 });
+  });
+
+  it("should not shift error offsets when there is a byte order mark", () => {
+    expect(() => parseJsonc("\uFEFF{,}")).toThrow("at offset 2");
+  });
+
   it("should parse JSONC with line comments", () => {
     const content = `{
       // comment

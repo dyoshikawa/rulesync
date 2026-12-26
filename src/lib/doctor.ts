@@ -34,6 +34,7 @@ import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
+import { blankBom } from "../utils/jsonc.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
 import * as v from "../utils/valibot.js";
@@ -610,7 +611,7 @@ export function collectConfigFileDiagnostics({
     ];
   }
   const parseErrors: ParseError[] = [];
-  const parsed: unknown = parseJsonc(content, parseErrors, {
+  const parsed: unknown = parseJsonc(blankBom(content), parseErrors, {
     allowTrailingComma: true,
   });
   if (parseErrors.length > 0) {
@@ -718,7 +719,7 @@ function parseConfigObjectForMerge(
 ): Record<string, unknown> | undefined {
   if (content === undefined) return undefined;
   const errors: ParseError[] = [];
-  const parsed: unknown = parseJsonc(content, errors, { allowTrailingComma: true });
+  const parsed: unknown = parseJsonc(blankBom(content), errors, { allowTrailingComma: true });
   if (errors.length > 0 || !isRecord(parsed)) return undefined;
   return parsed;
 }

@@ -105,6 +105,16 @@ describe("collectConfigFileDiagnostics", () => {
     expect(collectConfigFileDiagnostics({ file: FILE, content })).toEqual([]);
   });
 
+  it("accepts a byte order mark without moving error positions", () => {
+    const content = JSON.stringify({ $schema: RULESYNC_CONFIG_SCHEMA_URL });
+    expect(collectConfigFileDiagnostics({ file: FILE, content: `\uFEFF${content}` })).toEqual([]);
+
+    const broken = '{"targets": [}';
+    expect(collectConfigFileDiagnostics({ file: FILE, content: `\uFEFF${broken}` })).toEqual(
+      collectConfigFileDiagnostics({ file: FILE, content: ` ${broken}` }),
+    );
+  });
+
   it("warns on an empty file", () => {
     const diagnostics = collectConfigFileDiagnostics({ file: FILE, content: "" });
     expect(codesOf(diagnostics)).toEqual(["config/empty-file"]);
