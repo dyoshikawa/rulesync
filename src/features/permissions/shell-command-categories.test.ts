@@ -11,6 +11,7 @@ import {
   partitionCommandRules,
   resolveShellCommandLists,
   warnAboutUnwrittenCommandRules,
+  withLegacyPrefixRestrictions,
 } from "./shell-command-categories.js";
 
 const bashRule = (pattern: string, action: PermissionAction) => ({
@@ -622,5 +623,50 @@ describe("resolveShellCommandLists", () => {
     });
 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("read"));
+  });
+});
+
+describe("withLegacyPrefixRestrictions", () => {
+  it("should add the space spelling of a trailing :* deny or ask, and leave an allow alone", () => {
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions({
+          "*": "allow",
+          "rm:*": "deny",
+          "git push:*": "ask",
+          "ls:*": "allow",
+          "curl *": "deny",
+          ":*": "deny",
+        }),
+      ),
+    ).toEqual([
+      ["*", "allow"],
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+      ["ls:*", "allow"],
+      ["curl *", "deny"],
+      [":*", "deny"],
+    ]);
+  });
+
+  it("should keep the stricter rule for a pattern, whichever is written first", () => {
+    expect(
+      Object.entries(withLegacyPrefixRestrictions({ "rm *": "allow", "rm:*": "deny" })),
+    ).toEqual([
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+    ]);
+    expect(
+      Object.entries(withLegacyPrefixRestrictions({ "rm:*": "deny", "rm *": "allow" })),
+    ).toEqual([
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+    ]);
+    expect(withLegacyPrefixRestrictions({ "rm *": "deny", "rm:*": "ask" })).toEqual({
+      "rm *": "deny",
+      "rm:*": "ask",
+    });
   });
 });
