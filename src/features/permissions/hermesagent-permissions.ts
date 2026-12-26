@@ -51,6 +51,7 @@ import {
   partitionCommandRules,
   SHELL_PERMISSION_CATEGORY,
   warnAboutUnwrittenCommandRules,
+  withLegacyPrefixRestrictions,
 } from "./shell-command-categories.js";
 import {
   ToolPermissions,
@@ -71,6 +72,22 @@ function patternsByAction(
 }
 
 type CanonicalPermissionBlock = Record<string, Record<string, PermissionAction>>;
+
+/**
+ * The canonical rules that govern shell commands, as Hermes has to be given
+ * them: it compares a command with the pattern as a plain glob, so the colon of
+ * a legacy `git push:*` would only match a literal colon.
+ */
+function collectHermesCommandRules(
+  permission: CanonicalPermissionBlock,
+): ReturnType<typeof collectShellCommandRules> {
+  const bash = permission[SHELL_PERMISSION_CATEGORY];
+  return collectShellCommandRules(
+    bash === undefined
+      ? permission
+      : { ...permission, [SHELL_PERMISSION_CATEGORY]: withLegacyPrefixRestrictions(bash) },
+  );
+}
 
 /** The canonical category whose `deny` rules feed `security.website_blocklist`. */
 const WEBFETCH_PERMISSION_CATEGORY = "webfetch";
@@ -452,7 +469,7 @@ function reconcileCommandAllowlist({
   permission: CanonicalPermissionBlock;
   commandAllowlist: readonly string[];
 }): void {
-  const { rules: commandRules } = collectShellCommandRules(permission);
+  const { rules: commandRules } = collectHermesCommandRules(permission);
   const { shadowedAllowPatterns } = partitionCommandRules({
     rules: commandRules,
     writesAllToolsDeny: false,
@@ -812,7 +829,7 @@ export class HermesagentPermissions extends ToolPermissions {
     // allow rules they cover: Hermes has no ask list for commands, and its denylist is kept
     // for patterns that are commands by construction (see below).
     const { rules, foreignRestrictingCategories, ignoredAllToolsAllowPatterns } =
-      collectShellCommandRules(permissionBlock);
+      collectHermesCommandRules(permissionBlock);
     const {
       allow: commandAllowlist,
       deny: bashDeny,

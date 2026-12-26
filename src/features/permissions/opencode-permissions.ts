@@ -72,6 +72,8 @@ import {
   CATCH_ALL_PATTERN,
   honorAllToolsOnBash,
   MCP_CATEGORY_PREFIX,
+  SHELL_PERMISSION_CATEGORY,
+  withLegacyPrefixRestrictions,
 } from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
@@ -457,9 +459,13 @@ function toOpencodeSharedPermission({
 }): Record<string, Record<string, PermissionAction>> {
   const allToolsOverride = lookupOwn({ record: override, key: ALL_TOOLS_PERMISSION_CATEGORY });
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
-  for (const [category, value] of Object.entries(
+  for (const [category, rules] of Object.entries(
     honorAllToolsOnBash(permission, { allToolsOverride }),
   )) {
+    // OpenCode compares a command with the pattern as a plain wildcard, so the
+    // colon of a legacy `git push:*` would only match a literal colon.
+    const value =
+      category === SHELL_PERMISSION_CATEGORY ? withLegacyPrefixRestrictions(rules) : rules;
     if (OPENCODE_UNSUPPORTED_PERMISSION_CATEGORIES.has(category)) {
       logger?.warn(
         `OpenCode has no permission key for the "${category}" category; its rules were skipped.`,

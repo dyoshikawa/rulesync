@@ -28,6 +28,45 @@ export const MCP_CATEGORY_PREFIX = "mcp__";
 /** The canonical catch-all pattern: a rule about the whole tool or category. */
 export const CATCH_ALL_PATTERN = "*";
 
+/**
+ * `bash` rules with both readings of a trailing `:*` written for a `deny` or
+ * `ask`. `git push:*` is Claude Code's legacy spelling of `git push *`, but a
+ * tool that compares the pattern as a plain glob takes the colon literally, so
+ * the rule would restrict nothing there. An `allow` keeps only its literal
+ * reading, so that it never approves more than it says.
+ *
+ * The added pattern takes the position of the rule it comes from, for tools
+ * that apply the last matching rule. It never loosens a stricter rule already
+ * written for the same pattern.
+ *
+ * @see https://code.claude.com/docs/en/permissions
+ */
+export function withLegacyPrefixRestrictions(
+  rules: Record<string, PermissionAction>,
+): Record<string, PermissionAction> {
+  const expanded: Record<string, PermissionAction> = {};
+  for (const [pattern, action] of Object.entries(rules)) {
+    const patterns =
+      action !== "allow" && /\S:\*$/.test(pattern)
+        ? [pattern, `${pattern.slice(0, -2)} *`]
+        : [pattern];
+    for (const written of patterns) {
+      const existing = Object.hasOwn(expanded, written) ? expanded[written] : undefined;
+      if (
+        written !== pattern &&
+        existing !== undefined &&
+        !isStricterAction({ action, existing })
+      ) {
+        continue;
+      }
+      // Re-insert, so the pattern takes the position of the rule written last.
+      delete expanded[written];
+      expanded[written] = action;
+    }
+  }
+  return expanded;
+}
+
 /** One canonical rule that governs shell commands, and where it was written. */
 type ShellCommandRule = {
   pattern: string;
