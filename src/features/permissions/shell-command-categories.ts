@@ -36,8 +36,8 @@ export const CATCH_ALL_PATTERN = "*";
  * reading, so that it never approves more than it says.
  *
  * The added pattern takes the position of the rule it comes from, for tools
- * that apply the last matching rule. It never loosens a stricter rule already
- * written for the same pattern.
+ * that apply the last matching rule. Where a rule for the same pattern exists
+ * too, the stricter of the two is kept, whichever is written first.
  *
  * @see https://code.claude.com/docs/en/permissions
  */
@@ -52,14 +52,10 @@ export function withLegacyPrefixRestrictions(
         : [pattern];
     for (const written of patterns) {
       const existing = Object.hasOwn(expanded, written) ? expanded[written] : undefined;
-      if (
-        written !== pattern &&
-        existing !== undefined &&
-        !isStricterAction({ action, existing })
-      ) {
+      if (existing !== undefined && !isStricterAction({ action, existing })) {
         continue;
       }
-      // Re-insert, so the pattern takes the position of the rule written last.
+      // Re-insert, so the pattern takes the position of the stricter rule.
       delete expanded[written];
       expanded[written] = action;
     }

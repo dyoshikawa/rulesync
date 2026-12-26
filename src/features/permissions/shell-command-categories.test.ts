@@ -651,7 +651,7 @@ describe("withLegacyPrefixRestrictions", () => {
     ]);
   });
 
-  it("should keep the order of the rules and never loosen a stricter one", () => {
+  it("should keep the stricter rule for a pattern, whichever is written first", () => {
     expect(
       Object.entries(withLegacyPrefixRestrictions({ "rm *": "allow", "rm:*": "deny" })),
     ).toEqual([
@@ -662,7 +662,7 @@ describe("withLegacyPrefixRestrictions", () => {
       Object.entries(withLegacyPrefixRestrictions({ "rm:*": "deny", "rm *": "allow" })),
     ).toEqual([
       ["rm:*", "deny"],
-      ["rm *", "allow"],
+      ["rm *", "deny"],
     ]);
     expect(withLegacyPrefixRestrictions({ "rm *": "deny", "rm:*": "ask" })).toEqual({
       "rm *": "deny",
