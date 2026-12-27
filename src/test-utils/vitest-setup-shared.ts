@@ -1,11 +1,10 @@
 import { afterAll, vi } from "vite-plus/test";
 
-import { fallbackLogger } from "../utils/logger.js";
-
-// The files of the `shared` project (see `vitest.config.ts`) run one after
-// another in the same worker process. This file runs again for each of them and
-// undoes what a file can leave behind, so that no file depends on the ones that
-// happened to run before it.
+// Test files run one after another in the same worker process (see
+// `vitest.config.ts`). This file runs again for each of them and undoes what a
+// file can leave behind in the process, so that no file depends on the ones that
+// happened to run before it. It imports nothing from `src/`: a module loaded here
+// would be loaded before the `vi.mock()` calls of the test file apply.
 const envObject = process.env;
 const originalEnv = { ...envObject };
 const originalCwd = process.cwd();
@@ -31,6 +30,4 @@ afterAll(() => {
   }
   process.exitCode = undefined;
   globalThis.fetch = originalFetch;
-  // Resolving a configuration sets this process-wide logger, `silent` included.
-  fallbackLogger.configure({ verbose: false, silent: false });
 });

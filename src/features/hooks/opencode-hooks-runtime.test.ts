@@ -111,7 +111,6 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
   const LEFTOVER_DENY =
     "console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'kept' } })); require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit' }).unref()";
 
-  // First, because it waits the longest (a 10 s deadline).
   // POSIX only: the stand-in host is a script run through its shebang.
   it.runIf(process.platform !== "win32")<OwnDir>(
     "falls back when the Bun CLI probe never settles, and does not probe again for a while",
@@ -128,12 +127,19 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
       await chmod(hostPath, 0o755);
       const { out, records } = await runUnderBun({
         content: generate({ hooks: { postToolUse: [{ command: "node hook.cjs post 0" }] } }),
-        prelude: `process.execPath = ${JSON.stringify(hostPath)};\nawait mod.default.setup(ctx);`,
+        prelude: [
+          // The 10 s deadline comes after half a second. Only it ends the probe, so a command that
+          // asks for no such timer did not wait for one.
+          "const realSetTimeout = globalThis.setTimeout; let delays = [];",
+          "globalThis.setTimeout = (fn, ms, ...args) => (delays.push(ms), realSetTimeout(fn, ms === 10000 ? 500 : ms, ...args));",
+          `process.execPath = ${JSON.stringify(hostPath)};`,
+          "await mod.default.setup(ctx);",
+        ].join("\n"),
         body: [
           "for (const _ of [1, 2]) {",
-          "  const started = Date.now();",
+          "  delays = [];",
           "  await call(() => hooks['tool:execute.after']({ tool: 'write', input: {}, status: 'completed' }));",
-          "  out.push(Date.now() - started < 9000 ? 'at once' : 'after the deadline');",
+          "  out.push(delays.includes(10000) ? 'after the deadline' : 'at once');",
           "}",
           "out.push((await Bun.file(directory + '/probes.txt').text()).trim());",
         ].join("\n"),
@@ -359,26 +365,32 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
     }
   }, 60_000);
 
-  it<OwnDir>("passes a timed-out postToolUse command's stderr on to the host and keeps feedback for any output", async ({
-    testDir,
-    generate,
-    runUnderBun,
-  }) => {
-    await writeFileContent(
-      join(testDir, "slow.cjs"),
-      'process.stderr.write("before-timeout\\n"); setTimeout(() => process.exit(0), 2000);',
-    );
-    await writeFileContent(
-      join(testDir, "lint.cjs"),
-      'process.stderr.write("lint-error\\n"); process.exit(2);',
-    );
-    const content = generate({
-      hooks: {
-        postToolUse: [{ command: "node slow.cjs", timeout: 1 }, { command: "node lint.cjs" }],
-      },
-    });
-    const run = (setup: string) =>
-      runUnderBun({
+  for (const [shell, setup] of [
+    ["the Bun CLI", "await mod.default.setup(ctx);"],
+    [
+      "Bun Shell",
+      `process.execPath = ${JSON.stringify(process.execPath)};\nawait mod.default.setup(ctx);`,
+    ],
+  ] as const) {
+    it<OwnDir>(`passes a timed-out postToolUse command's stderr on to the host and keeps feedback for any output (${shell})`, async ({
+      testDir,
+      generate,
+      runUnderBun,
+    }) => {
+      await writeFileContent(
+        join(testDir, "slow.cjs"),
+        'process.stderr.write("before-timeout\\n"); setTimeout(() => process.exit(0), 2000);',
+      );
+      await writeFileContent(
+        join(testDir, "lint.cjs"),
+        'process.stderr.write("lint-error\\n"); process.exit(2);',
+      );
+      const content = generate({
+        hooks: {
+          postToolUse: [{ command: "node slow.cjs", timeout: 1 }, { command: "node lint.cjs" }],
+        },
+      });
+      const { out } = await runUnderBun({
         content,
         prelude: [
           "console.error = (message) => out.push('error: ' + message);",
@@ -395,25 +407,20 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
           "await call(() => hooks['tool:execute.after'](event));",
           "out.push(JSON.stringify(event.result.content));",
           // On Bun Shell the command is not killed: its output arrives when it ends.
-          "await Bun.sleep(1500);",
+          "for (let i = 0; i < 400 && !(written.join('').includes('before-timeout') && written.join('').includes('lint-error')); i++) await Bun.sleep(25);",
           // Order-free: on Bun Shell the timed-out command's stderr arrives after the next one's.
           "out.push('stderr: ' + JSON.stringify(written.join('').split('\\n').filter(Boolean).sort()));",
         ].join("\n"),
       });
-    const viaExec = await run("await mod.default.setup(ctx);");
-    const fallback = await run(
-      `process.execPath = ${JSON.stringify(process.execPath)};\nawait mod.default.setup(ctx);`,
-    );
 
-    for (const { out } of [viaExec, fallback]) {
       expect(out).toEqual([
         "error: [rulesync-hooks] postToolUse hook timed out after 1s",
         "ok",
         '[{"type":"text","text":"as-string"},{"type":"text","text":"PostToolUse hook feedback:\\nlint-error"}]',
         'stderr: ["before-timeout","lint-error"]',
       ]);
-    }
-  }, 60_000);
+    }, 60_000);
+  }
 
   it<OwnDir>("waits for the session's own background jobs but not its shells, and never fails the execution", async ({
     generate,
@@ -537,9 +544,11 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
       body: [
         // Reading the reply to test the permissionDenied gate throws.
         "push({ type: 'permission.replied', get data() { throw new Error('boom'); } });",
-        "await Bun.sleep(500);",
+        "for (let i = 0; i < 400 && out.length === 0; i++) await Bun.sleep(25);",
         "push({ type: 'session.execution.failed', data: { sessionID: 's1' } });",
-        "await Bun.sleep(3000);",
+        "for (let i = 0; i < 400 && Bun.file(directory + '/rec.jsonl').size === 0; i++) await Bun.sleep(25);",
+        // Time for a permissionDenied record that must not come.
+        "await Bun.sleep(300);",
       ].join("\n"),
     });
 
@@ -690,9 +699,9 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
           "await call(() => hooks['tool:execute.before']({ tool: 'write', input: {} }));",
           "await call(() => hooks['tool:execute.after']({ tool: 'write', input: {}, status: 'completed' }));",
           // Checked while the host still runs: its exit could end the processes itself.
-          "await Bun.sleep(2500);",
           "const alive = (pid) => { try { return process.kill(pid, 0); } catch { return false; } };",
           "const pids = (await Bun.file(directory + '/pids.txt').text()).trim().split('\\n').map((line) => line.split(' '));",
+          "for (let i = 0; i < 100 && pids.some(([name, pid]) => name !== 'bg' && alive(Number(pid))); i++) await Bun.sleep(25);",
           "out.push('alive: ' + pids.filter(([name, pid]) => name !== 'bg' && alive(Number(pid))).length);",
           // The leftover of the command that exited is not waited for, nor killed on POSIX,
           // where it has left the command's tree; the test ends it.
@@ -935,10 +944,15 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
     runUnderBun,
   }) => {
     await writeFileContent(join(testDir, "ctx.cjs"), CONTEXT_SCRIPT);
+    await writeFileContent(
+      join(testDir, "wait.cjs"),
+      'const timer = setInterval(() => require("node:fs").existsSync("release") && process.exit(0), 20); setTimeout(() => process.exit(1), 20000);',
+    );
     const content = generate({
       hooks: {
         afterError: [
-          { command: `node -e "setTimeout(() => {}, 3000)"` },
+          // Ends once the test has seen that the context did not wait for it.
+          { command: "node wait.cjs" },
           { command: "node hook.cjs error 0" },
         ],
         sessionStart: [{ command: "node ctx.cjs json" }],
@@ -952,13 +966,14 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
         "await Bun.sleep(50);",
         "push({ type: 'session.created', data: { sessionID: 's1' } });",
         "await Bun.sleep(50);",
-        "const started = Date.now();",
         "const request = { sessionID: 's1', system: [] };",
+        // Resolves only if it is not held back: the command it would wait for has not been released.
         "await call(() => hooks['session:context'](request));",
         "out.push(request.system.map((part) => part.text).join('|'));",
-        "out.push(Date.now() - started < 2000 ? 'not held back' : 'held back');",
+        "out.push(Bun.file(directory + '/rec.jsonl').size === 0 ? 'not held back' : 'held back');",
         // The slow afterError command still finishes, and the next one runs after it.
-        "await Bun.sleep(3500);",
+        "await Bun.write(directory + '/release', '');",
+        "for (let i = 0; i < 400 && Bun.file(directory + '/rec.jsonl').size === 0; i++) await Bun.sleep(25);",
       ].join("\n"),
     });
 
@@ -1198,7 +1213,7 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
       body: [
         "await hooks.event({ event: { type: 'session.created', properties: { info: { id: 's1' } } } });",
         "out.push('timed out');",
-        "await Bun.sleep(2500);",
+        "for (let i = 0; i < 400 && out.length < 2; i++) await Bun.sleep(25);",
       ].join("\n"),
     });
 

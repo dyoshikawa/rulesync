@@ -1,0 +1,81 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statfsSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+const NAME_PREFIX = "rulesync-tests-";
+/** Far more than a run ever holds at once. */
+const MIN_FREE_BYTES = 512 * 1024 ** 2;
+const TMPFS_MAGIC = 0x01021994;
+
+/**
+ * Puts the directories of `setupTestDirectory()` in memory where the system
+ * offers a place for it: the user's runtime directory on Linux. The suite
+ * creates and removes tens of thousands of small files, and on a disk that is a
+ * large part of its time. Everywhere else the tests keep using `tmp/tests` in the
+ * repository. (`/dev/shm` would not do: rulesync never carries files from `/dev`.)
+ */
+export default function setup(): (() => void) | undefined {
+  // Every Vitest project runs this; the first one decides.
+  if (process.env.RULESYNC_TEST_ROOT) return undefined;
+
+  const testRoot = createInMemoryRoot(process.env.XDG_RUNTIME_DIR);
+  if (testRoot === undefined) return undefined;
+
+  // The test workers inherit it.
+  process.env.RULESYNC_TEST_ROOT = testRoot;
+  return () => {
+    delete process.env.RULESYNC_TEST_ROOT;
+    rmSync(testRoot, { recursive: true, force: true });
+  };
+}
+
+function createInMemoryRoot(runtimeDir: string | undefined): string | undefined {
+  if (process.platform !== "linux" || !runtimeDir) return undefined;
+  let testRoot: string | undefined;
+  try {
+    const { type, bavail, bsize } = statfsSync(runtimeDir);
+    if (type !== TMPFS_MAGIC || bavail * bsize < MIN_FREE_BYTES) return undefined;
+    removeLeftovers(runtimeDir);
+    testRoot = mkdtempSync(join(runtimeDir, `${NAME_PREFIX}${process.pid}-`));
+    // Generated modules are loaded as they would be inside the repository.
+    copyFileSync("package.json", join(testRoot, "package.json"));
+    symlinkSync(join(process.cwd(), "node_modules"), join(testRoot, "node_modules"));
+    // Some tests run scripts they wrote, which a `noexec` mount refuses.
+    const script = join(testRoot, "probe.sh");
+    writeFileSync(script, "#!/bin/sh\n");
+    chmodSync(script, 0o755);
+    execFileSync(script);
+    rmSync(script);
+    return testRoot;
+  } catch {
+    if (testRoot !== undefined) rmSync(testRoot, { recursive: true, force: true });
+    return undefined;
+  }
+}
+
+/** Removes what runs that were killed left behind, which would stay in memory. */
+function removeLeftovers(runtimeDir: string): void {
+  for (const name of readdirSync(runtimeDir)) {
+    const pid = new RegExp(`^${NAME_PREFIX}(\\d+)-`).exec(name)?.[1];
+    if (pid !== undefined && !isRunning(Number(pid))) {
+      rmSync(join(runtimeDir, name), { recursive: true, force: true });
+    }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}

@@ -552,10 +552,12 @@ describe("DshHooks", () => {
         });
         const names = ["bash", "read", "read_image", "edit", "write", "web_fetch", "web_search"];
         const seen: string[] = [];
-        for (const name of [...names, "mcp__docs__search"]) {
-          const decision = (await plugin.preToolUse(toolCall(name, {}))) as { kind: string };
-          if (decision.kind === "deny") seen.push(name);
-        }
+        await Promise.all(
+          [...names, "mcp__docs__search"].map(async (name) => {
+            const decision = (await plugin.preToolUse(toolCall(name, {}))) as { kind: string };
+            if (decision.kind === "deny") seen.push(name);
+          }),
+        );
         expect(seen.toSorted()).toEqual([...denied].toSorted());
       },
     );
@@ -596,17 +598,25 @@ describe("DshHooks", () => {
       const permission = (permissionDecision: string) => ({
         hookSpecificOutput: { permissionDecision, permissionDecisionReason: "because" },
       });
-      expect(await decide(permission("deny"))).toEqual({ kind: "deny", reason: "because" });
-      expect(await decide({ decision: "block", reason: "old form" })).toEqual({
-        kind: "deny",
-        reason: "old form",
-      });
-      expect(await decide(permission("ask"))).toEqual({ kind: "ask", reason: "because" });
       // Neither "allow" nor "ask" loosens what a later listener decides.
       const denied = { kind: "deny", reason: "sandbox" };
-      expect(await decide(permission("allow"), denied)).toEqual(denied);
-      expect(await decide(permission("ask"), denied)).toEqual(denied);
-      expect(await decide(["not", "an", "object"])).toEqual({ kind: "allow" });
+      expect(
+        await Promise.all([
+          decide(permission("deny")),
+          decide({ decision: "block", reason: "old form" }),
+          decide(permission("ask")),
+          decide(permission("allow"), denied),
+          decide(permission("ask"), denied),
+          decide(["not", "an", "object"]),
+        ]),
+      ).toEqual([
+        { kind: "deny", reason: "because" },
+        { kind: "deny", reason: "old form" },
+        { kind: "ask", reason: "because" },
+        denied,
+        denied,
+        { kind: "allow" },
+      ]);
     });
 
     it("lets a deny win over an earlier ask", async () => {
