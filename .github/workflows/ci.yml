@@ -37,7 +37,8 @@ jobs:
 
       - name: Check dependency safeguards
         # Before the installation: `bun ci` takes whatever URL bun.lock names, and
-        # a version of any age.
+        # a version of any age. (On `main` itself there is no difference to the
+        # base, so the age is only looked up in pull requests.)
         run: |
           git fetch --depth=1 origin main
           bun scripts/check-dependency-safeguards.ts --base FETCH_HEAD

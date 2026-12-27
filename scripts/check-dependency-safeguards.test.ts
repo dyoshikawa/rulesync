@@ -28,7 +28,7 @@ describe("findSafeguardProblems", () => {
   it.each([
     ["missing", /minimumReleaseAge.*\n/, ""],
     ["in minutes", /minimumReleaseAge = \d+/, "minimumReleaseAge = 1440"],
-    ["in another table", "[install]", "[install.scopes]"],
+    ["in another table", "[install]", "[test]"],
   ])("reports a minimum release age that is %s", (_what, search, replacement) => {
     expect(problemsAfter("bunfig", search, replacement).join("\n")).toContain("minimumReleaseAge");
   });
@@ -39,12 +39,28 @@ describe("findSafeguardProblems", () => {
     ]);
   });
 
-  it("reports another registry", () => {
-    const problem = [expect.stringContaining("registry must be")];
-    expect(problemsAfter("npmrc", "npm.flatt.tech", "registry.example")).toEqual(problem);
-    expect(
-      problemsAfter("bunfig", "[install]", '[install]\nregistry = "https://registry.example/"'),
-    ).toEqual(problem);
+  it.each([
+    ["a registry", '[install]\nregistry = "https://registry.example/"'],
+    ["a quoted registry", '[install]\n"registry" = "https://registry.example/"'],
+    ["a registry in a table", '[install.registry]\nurl = "https://registry.example/"\n\n[install]'],
+    ["a registry in a dotted key", 'install.registry = "https://registry.example/"\n\n[install]'],
+    ["a registry for a scope", '[install.scopes]\na = "https://registry.example/"\n\n[install]'],
+    ["exceptions from the age", '[install]\nminimumReleaseAgeExcludes = ["commander"]'],
+  ])("reports %s in bunfig.toml", (_what, replacement) => {
+    expect(problemsAfter("bunfig", "[install]", replacement)).toEqual([
+      expect.stringMatching(/^bunfig\.toml: install must not set /),
+    ]);
+  });
+
+  it.each([
+    ["another registry", "npm.flatt.tech", "registry.example"],
+    ["a second registry", /$/, "\nregistry=https://registry.example/"],
+    ["a registry for a scope", /$/, "\n@a:registry=https://registry.example/"],
+    ["inexact versions", "save-exact=true", "save-exact=false"],
+  ])("reports %s in .npmrc", (_what, search, replacement) => {
+    expect(problemsAfter("npmrc", search, replacement)).toEqual([
+      expect.stringContaining(".npmrc must hold"),
+    ]);
   });
 
   it.each(["packageJson", "lockfile"] as const)("reports trusted dependencies in %s", (file) => {
@@ -73,6 +89,31 @@ describe("findSafeguardProblems", () => {
     ]);
   });
 
+  it("reports a package under the name of another one", () => {
+    expect(
+      problemsAfter(
+        "lockfile",
+        /"commander@([\d.]+)", "https:\/\/npm\.flatt\.tech\/commander\/-\/commander-/,
+        '"other@$1", "https://npm.flatt.tech/other/-/other-',
+      ),
+    ).toEqual([expect.stringContaining("commander stands for another package, other")]);
+  });
+
+  // Bun reads the first of two equal keys, `JSON.parse()` the last.
+  it.each([
+    ["the packages", "lockfile", /\}\s*$/, ', "packages": {} }'],
+    ["the packages, escaped", "lockfile", /\}\s*$/, ', "\\u0070ackages": {} }'],
+    ["trusted dependencies", "packageJson", /^\{/, '{ "trustedDependencies": ["esbuild"],'],
+  ] as const)("refuses a file that repeats %s", (_what, file, search, replacement) => {
+    expect(() => problemsAfter(file, search, replacement)).toThrow(/repeats a key/);
+  });
+
+  it("reports multi-line strings in bunfig.toml", () => {
+    expect(problemsAfter("bunfig", "[install]", 'a = """\n[install]').join()).toContain(
+      "multi-line",
+    );
+  });
+
   it("reports a package from outside a registry, and one without a hash", () => {
     expect(problemsAfter("lockfile", /"commander@[\d.]+", /, '"commander@github:a/b#c", ')).toEqual(
       [expect.stringContaining("does not come from the registry")],
@@ -86,7 +127,7 @@ describe("findSafeguardProblems", () => {
 describe("findYoungPackages", () => {
   const now = Date.parse("2026-01-10T12:00:00Z");
   const lock = (...specs: string[]) =>
-    `{ "packages": { ${specs.map((spec, index) => `"${index}": ["${spec}", "", {}, ""],`).join("\n")} }, }`;
+    `{ "packages": { ${specs.map((spec, index) => `"p${index}": ["${spec}", "", {}, ""],`).join("\n")} }, }`;
 
   it("reports packages new to the lockfile that are less than a day old, or of unknown age", async () => {
     const asked: string[] = [];

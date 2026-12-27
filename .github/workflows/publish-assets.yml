@@ -59,6 +59,9 @@ jobs:
         with:
           experimental: true
 
+      - name: Check dependency safeguards
+        run: bun scripts/check-dependency-safeguards.ts
+
       - name: Install dependencies
         # bun.lock names Takumi Guard as the source of every package.
         run: bun ci --ignore-scripts
@@ -111,6 +114,9 @@ jobs:
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           experimental: true
+
+      - name: Check dependency safeguards
+        run: bun scripts/check-dependency-safeguards.ts
 
       - name: Install dependencies
         # bun.lock names Takumi Guard as the source of every package.
