@@ -60,6 +60,8 @@ describe("AiDir.withOutputRoot", () => {
       dirName: "lint",
     });
 
+    // Asked before the copy is made, which must not take the answer along.
+    expect(dir.getDirPath()).toBe(join("/plugin", ".rulesync/skills", "lint"));
     const rebased = dir.withOutputRoot("/project");
 
     expect(rebased).toBeInstanceOf(TestAiDir);

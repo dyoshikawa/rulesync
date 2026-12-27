@@ -65,6 +65,7 @@ import {
   writeFileBuffer,
   writeFileContent,
   writeFileContentAtomic,
+  writeLandingPath,
 } from "./file.js";
 import { withWriteLandingCache } from "./write-landing-cache.js";
 
@@ -1897,6 +1898,97 @@ describe("file utilities", () => {
           expect(await writablePathEscapesRoot({ rootPath: root, targetPath })).toBe(true);
         },
       );
+
+      it.skipIf(process.platform === "win32")(
+        "should follow a link that replaced a missing entry in a known directory",
+        async () => {
+          const root = join(testDir, "root");
+          const outside = join(testDir, "outside");
+          await ensureDir(root);
+          await ensureDir(outside);
+          await writeFileContent(join(root, "known.md"), "known");
+
+          await withWriteLandingCache(async () => {
+            expect(await writeLandingPath(join(root, "known.md"))).toBe(join(root, "known.md"));
+            await symlink(join(outside, "file.md"), join(root, "file.md"));
+
+            // The walk starts at `root`, which is known, and still looks up `file.md`.
+            expect(await writeLandingPath(join(root, "file.md"))).toBe(join(outside, "file.md"));
+            expect(await writeLandingPath(join(root, "..", "outside"))).toBe(outside);
+          });
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "should let assertWritablePathInsideRoot refuse a link that replaced a known directory",
+        async () => {
+          const root = join(testDir, "root");
+          const outside = join(testDir, "outside");
+          const skillDir = join(root, "skill");
+          await ensureDir(skillDir);
+          await ensureDir(outside);
+
+          await withWriteLandingCache(async () => {
+            await writeLandingPath(skillDir);
+            await assertWritablePathInsideRoot({ rootPath: root, targetPath: skillDir });
+
+            await removeDirectory(skillDir);
+            await symlink(outside, skillDir);
+
+            await expect(
+              assertWritablePathInsideRoot({ rootPath: root, targetPath: skillDir }),
+            ).rejects.toThrow("symbolic link");
+          });
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "should let assertWritablePathInsideRoot see that a known parent became a link",
+        async () => {
+          const root = join(testDir, "root");
+          const outside = join(testDir, "outside");
+          const skillDir = join(root, "skills", "foo");
+          await ensureDir(skillDir);
+          await ensureDir(join(outside, "foo"));
+
+          await withWriteLandingCache(async () => {
+            await relativeWriteLanding({ rootPath: root, targetPath: skillDir });
+
+            await removeDirectory(join(root, "skills"));
+            await symlink(outside, join(root, "skills"));
+
+            await expect(
+              assertWritablePathInsideRoot({ rootPath: root, targetPath: skillDir }),
+            ).rejects.toThrow("must resolve inside the root");
+          });
+        },
+      );
+
+      it("should let assertWritablePathInsideRoot refuse a known path outside the root", async () => {
+        const root = join(testDir, "root");
+        const outside = join(testDir, "outside");
+        await ensureDir(root);
+        await ensureDir(outside);
+
+        await withWriteLandingCache(async () => {
+          await relativeWriteLanding({ rootPath: root, targetPath: outside });
+
+          await expect(
+            assertWritablePathInsideRoot({ rootPath: root, targetPath: outside }),
+          ).rejects.toThrow("must resolve inside the root");
+        });
+      });
+
+      it("should not take a sibling that shares the root's name as a prefix for a child", async () => {
+        const root = join(testDir, "root");
+        await ensureDir(root);
+        await ensureDir(join(testDir, "root-2"));
+
+        expect(
+          await relativeWriteLanding({ rootPath: root, targetPath: join(testDir, "root-2", "a") }),
+        ).toBe(join("..", "root-2", "a"));
+        expect(await relativeWriteLanding({ rootPath: root, targetPath: root })).toBe("");
+      });
 
       it("should give the same landing as an unscoped walk", async () => {
         const root = join(testDir, "root");

@@ -32,6 +32,14 @@ describe("fileContentsEquivalent", () => {
     ).toBe(true);
   });
 
+  it.each(["a.json", "a.yaml", "a.toml", "a.md", "a.txt"])(
+    "treats the same text as equivalent whether or not it parses (%s)",
+    (filePath) => {
+      const text = "---\n[ {: broken\n---\nbody";
+      expect(fileContentsEquivalent({ filePath, expected: text, existing: text })).toBe(true);
+    },
+  );
+
   it("detects real JSON value changes", () => {
     expect(
       fileContentsEquivalent({

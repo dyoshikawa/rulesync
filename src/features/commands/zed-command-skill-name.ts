@@ -1,13 +1,14 @@
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { COMMANDS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import { isTargetedByTargets, type ToolTarget } from "../../types/tool-targets.js";
-import { findFilesByGlobs, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { collectSkillNameViolations } from "../skills/skills-utils.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { RulesyncCommand } from "./rulesync-command.js";
+import { listCommandSources, loadCommandSource } from "./command-source-cache.js";
+import type { RulesyncCommand } from "./rulesync-command.js";
 
 /**
  * The skill directory name (and `/<name>` slash command) a Zed command is
@@ -87,8 +88,7 @@ export async function zedCommandSkillNameExists({
   const commandsByPath = new Map<string, { root: string; relativeFilePath: string }>();
   for (const root of inputRoots) {
     const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-    for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-      const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
+    for (const relativeFilePath of await listCommandSources(commandsDirPath)) {
       commandsByPath.set(relativeFilePath, { root, relativeFilePath });
     }
   }
@@ -100,7 +100,7 @@ export async function zedCommandSkillNameExists({
     }
     let rulesyncCommand: RulesyncCommand;
     try {
-      rulesyncCommand = await RulesyncCommand.fromFile({
+      rulesyncCommand = await loadCommandSource({
         outputRoot: root,
         relativeDirPath: COMMANDS_FEATURE_SUBDIR,
         relativeFilePath,

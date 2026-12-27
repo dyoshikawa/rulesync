@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 
-import { formatError } from "../utils/error.js";
-import { createProgram } from "./program.js";
+import { loadProgramWithCodeCache } from "./code-cache.js";
 
 async function main(): Promise<void> {
+  const { createProgram } =
+    loadProgramWithCodeCache({ entryPath: import.meta.filename }) ?? (await import("./program.js"));
   createProgram().parse();
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
+  const { formatError } = await import("../utils/error.js");
   console.error(formatError(error));
   process.exit(1);
 });

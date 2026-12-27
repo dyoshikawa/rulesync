@@ -163,7 +163,25 @@ export const deriveSharedFileWriters = ({
   // Derived with `CLAUDE_CONFIG_DIR` switched off, so the keys always take the
   // canonical `.claude/...` form the ownership declarations use, whatever the
   // environment of the process that loads this module.
-  withCanonicalClaudecodePaths(() => deriveSharedFileWritersFromRegistry({ minWriters }));
+  withCanonicalClaudecodePaths(() =>
+    withoutStackTraces(() => deriveSharedFileWritersFromRegistry({ minWriters })),
+  );
+
+/**
+ * Run `operation` with errors created without a stack trace. A tool without a
+ * global scope says so by throwing, `settablePathsForScope` drops that error,
+ * and collecting the traces took longer than the derivation itself, which every
+ * `generate` waits for.
+ */
+const withoutStackTraces = <T>(operation: () => T): T => {
+  const { stackTraceLimit } = Error;
+  Error.stackTraceLimit = 0;
+  try {
+    return operation();
+  } finally {
+    Error.stackTraceLimit = stackTraceLimit;
+  }
+};
 
 const deriveSharedFileWritersFromRegistry = ({
   minWriters,
@@ -217,7 +235,7 @@ const deriveSharedFileWritersFromRegistry = ({
     });
   }
 
-  return writers.toSorted((a, b) => a.key.localeCompare(b.key));
+  return writers.toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 };
 
 export type SharedWriteStep = {

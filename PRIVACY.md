@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 22, 2026
+Last updated: December 27, 2026
 
 This policy describes how the Rulesync command-line application and its Model
 Context Protocol (MCP) server handle information. It covers the standalone
@@ -148,6 +148,13 @@ basis. Self-update downloads and the previous executable's backup are normally
 removed after the operation. A backup may be retained if restoring the previous
 executable fails, so that you can recover it manually. Interrupted operations
 or cleanup errors can also leave temporary files.
+
+On Node.js, the npm distribution keeps its own compiled code in
+`node_modules/.cache/rulesync/` inside the installed package, so that commands
+start faster. It contains nothing of your projects or configuration, is removed
+together with the package, and can be deleted at any time. It is not written
+when the `CI` environment variable is set, and `NODE_DISABLE_COMPILE_CACHE=1`
+turns it off.
 
 Uninstalling the executable does not necessarily remove project files, generated
 configuration, lockfiles, or output saved by your shell or MCP client. You can

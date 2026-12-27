@@ -1,4 +1,4 @@
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 import {
   COMMANDS_FEATURE_SUBDIR,
@@ -6,8 +6,7 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { findFilesByGlobs, toPosixPath } from "../../utils/file.js";
-import { RulesyncCommand } from "./rulesync-command.js";
+import { listCommandSources, loadCommandSource } from "./command-source-cache.js";
 
 /**
  * Slug used for the per-command `<slug>/SKILL.md` directory when a tool's
@@ -59,24 +58,26 @@ export async function rulesyncCommandSlugExists({
   const perRoot = await Promise.all(
     inputRoots.map(async (root) => {
       const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-      const filePaths = await findFilesByGlobs("**/*.md", { cwd: commandsDirPath });
-      return filePaths.map((filePath) => ({ root, commandsDirPath, filePath }));
+      const relativeFilePaths = await listCommandSources(commandsDirPath);
+      return relativeFilePaths.map((relativeFilePath) => ({ root, relativeFilePath }));
     }),
   );
   const matching = perRoot
     .flat()
-    .filter(({ filePath }) => commandSlug(basename(filePath)) === normalizedDirName);
+    .filter(
+      ({ relativeFilePath }) => commandSlug(basename(relativeFilePath)) === normalizedDirName,
+    );
   if (toolTarget === undefined) {
     return matching.length > 0;
   }
 
-  for (const { root, commandsDirPath, filePath } of matching) {
+  for (const { root, relativeFilePath } of matching) {
     let targets: readonly string[];
     try {
-      const rulesyncCommand = await RulesyncCommand.fromFile({
+      const rulesyncCommand = await loadCommandSource({
         outputRoot: root,
         relativeDirPath: COMMANDS_FEATURE_SUBDIR,
-        relativeFilePath: relative(commandsDirPath, filePath),
+        relativeFilePath,
       });
       targets = rulesyncCommand.getFrontmatter().targets;
     } catch {
@@ -124,8 +125,7 @@ export async function commandSkillNameExists({
   for (const root of inputRoots) {
     for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
       const commandsDirPath = join(root, relativeDirPath);
-      for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-        const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
+      for (const relativeFilePath of await listCommandSources(commandsDirPath)) {
         commandsByPath.set(caseFoldIdentity(relativeFilePath), {
           root,
           relativeDirPath,
@@ -142,7 +142,7 @@ export async function commandSkillNameExists({
     }
     let targets: readonly string[];
     try {
-      const rulesyncCommand = await RulesyncCommand.fromFile({
+      const rulesyncCommand = await loadCommandSource({
         outputRoot: root,
         relativeDirPath,
         relativeFilePath,
