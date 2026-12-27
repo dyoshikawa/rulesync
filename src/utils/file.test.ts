@@ -592,6 +592,18 @@ describe("file utilities", () => {
     });
   });
 
+  it("should let timers run while one lookup after another is awaited", async () => {
+    let ticks = 0;
+    const timer = setInterval(() => (ticks += 1), 1);
+    const until = performance.now() + 100;
+    try {
+      while (performance.now() < until) await fileExists(testDir);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(ticks).toBeGreaterThanOrEqual(3);
+  });
+
   describe("file operations", () => {
     describe("readFileContent and writeFileContent", () => {
       let testFilePath: string;
@@ -623,6 +635,20 @@ describe("file utilities", () => {
         await writeFileContent(testFilePath, testContent);
         expect(await readFileContent(testFilePath)).toBe(testContent);
       });
+
+      it("should read an empty file, and write over it", async () => {
+        await writeFileContent(testFilePath, "");
+        expect(await readFileContent(testFilePath)).toBe("");
+        await writeFileContent(testFilePath, testContent);
+        expect(await readFileContent(testFilePath)).toBe(testContent);
+      });
+
+      it.runIf(process.platform === "linux")(
+        "should read a file of /proc, which reports no size",
+        async () => {
+          expect(await readFileContent("/proc/self/stat")).toContain(`${process.pid} (`);
+        },
+      );
 
       // A read or write that blocks the process would still finish here, once the
       // other end of the FIFO opens, but with no timer run by then.

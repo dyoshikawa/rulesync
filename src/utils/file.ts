@@ -667,15 +667,19 @@ const MAX_SYNC_TEXT_BYTES = 1024 * 1024;
 /**
  * Whether reading or writing what is at the path could hold up the process: a
  * large file, or something else than a file. A FIFO blocks until its other end
- * is opened, which may never happen.
+ * is opened, which may never happen. A file without a size may be one of
+ * `/proc`, and some of those have no end that is ever reached; the asynchronous
+ * read gives up at 2 GiB, `readFileSync()` when the memory is used up.
  */
 function mayTakeLong(filepath: string): boolean {
   try {
     const stats = statSync(filepath, { throwIfNoEntry: false });
-    return stats !== undefined && (!stats.isFile() || stats.size > MAX_SYNC_TEXT_BYTES);
+    return (
+      stats !== undefined &&
+      (!stats.isFile() || stats.size === 0 || stats.size > MAX_SYNC_TEXT_BYTES)
+    );
   } catch {
-    // The call itself reports what is wrong with the path.
-    return false;
+    return true;
   }
 }
 
@@ -693,8 +697,9 @@ export async function readFileContent(filepath: string): Promise<string> {
     );
   }
   if (previewed !== undefined) return previewed;
-  await assertReadNotRefused(filepath);
+  // Before the check, so that nothing else runs between it and the read.
   await eventLoopTurnIfDue();
+  await assertReadNotRefused(filepath);
   return mayTakeLong(filepath) ? readFile(filepath, "utf-8") : readFileSync(filepath, "utf-8");
 }
 
@@ -1925,12 +1930,12 @@ async function listEntryNames(params: {
   const { dirPath, kind, followSymbolicLinks, includeHidden, nameFilter } = params;
   const matches = (stats: { isDirectory: () => boolean; isFile: () => boolean }): boolean =>
     kind === "dir" ? stats.isDirectory() : stats.isFile();
+  await eventLoopTurnIfDue();
   // A directory a read confinement refuses lists as an empty one; below a
   // directory it accepts, only a link can lead out, so only links are judged.
   if (await isReadRefused(dirPath)) {
     return [];
   }
-  await eventLoopTurnIfDue();
   const entries = readdirSync(dirPath, { withFileTypes: true });
   // Hidden entries are left out by default, matching the `dot: false` the glob
   // this replaced ran with. It is not cosmetic: the deletion sweep takes every

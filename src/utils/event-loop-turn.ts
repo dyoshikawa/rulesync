@@ -1,8 +1,10 @@
+// Not the global, which may be a fake one while this module loads.
+import { setImmediate } from "node:timers";
+
 /** The longest a run keeps timers, signals and requests waiting while it only makes synchronous calls. */
 const MAX_HOLD_MS = 10;
 
-// Taken when the module loads, so that a test with fake timers cannot stop them.
-const schedule = setImmediate;
+// Taken when the module loads, so that fake timers cannot stop the clock later.
 const now = performance.now.bind(performance);
 
 let lastTurn = now();
@@ -20,7 +22,7 @@ let pendingTurn: Promise<void> | undefined;
 export function eventLoopTurnIfDue(): Promise<void> | undefined {
   if (pendingTurn === undefined && now() - lastTurn >= MAX_HOLD_MS) {
     pendingTurn = new Promise((resolve) => {
-      schedule(() => {
+      setImmediate(() => {
         lastTurn = now();
         pendingTurn = undefined;
         resolve();

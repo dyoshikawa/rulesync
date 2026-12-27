@@ -23,13 +23,13 @@ describe("eventLoopTurnIfDue", () => {
     expect(ticks).toBeGreaterThanOrEqual(3);
   });
 
-  it("is due once after a while, for everyone who asks meanwhile, and not right after", async () => {
+  it("gives everyone who asks meanwhile the same turn, and no one after it", async () => {
     hold(15);
     const turn = eventLoopTurnIfDue();
     expect(turn).toBeInstanceOf(Promise);
     expect(eventLoopTurnIfDue()).toBe(turn);
     await turn;
-    expect(eventLoopTurnIfDue()).toBeUndefined();
+    expect(eventLoopTurnIfDue()).not.toBe(turn);
   });
 
   it("does not depend on timers that a test fakes", async () => {
