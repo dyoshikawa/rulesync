@@ -7,6 +7,7 @@ import {
   readdirSync,
   rmSync,
   statfsSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -15,6 +16,7 @@ import { join } from "node:path";
 const NAME_PREFIX = "rulesync-tests-";
 /** Far more than a run ever holds at once. */
 const MIN_FREE_BYTES = 512 * 1024 ** 2;
+const LEFTOVER_AGE_MS = 60 * 60 * 1000;
 /** What `statfs()` reports for a file system in memory (tmpfs). */
 const IN_MEMORY_TYPE = 0x01021994;
 
@@ -64,11 +66,14 @@ function createInMemoryRoot(runtimeDir: string | undefined): string | undefined 
   }
 }
 
-/** Removes what runs that were killed left behind, which would stay in memory. */
+/**
+ * Removes what runs that were killed left behind, which would stay in memory. Only
+ * after a while, as a run in a container may share the directory but not the PIDs.
+ */
 function removeLeftovers(runtimeDir: string): void {
   for (const name of readdirSync(runtimeDir)) {
     const pid = new RegExp(`^${NAME_PREFIX}(\\d+)-`).exec(name)?.[1];
-    if (pid !== undefined && !isRunning(Number(pid))) {
+    if (pid !== undefined && !isRunning(Number(pid)) && isOld(join(runtimeDir, name))) {
       try {
         rmSync(join(runtimeDir, name), { recursive: true, force: true });
       } catch (error) {
@@ -78,6 +83,11 @@ function removeLeftovers(runtimeDir: string): void {
       }
     }
   }
+}
+
+function isOld(path: string): boolean {
+  const stats = statSync(path, { throwIfNoEntry: false });
+  return stats !== undefined && Date.now() - stats.mtimeMs > LEFTOVER_AGE_MS;
 }
 
 function isRunning(pid: number): boolean {
