@@ -89,13 +89,22 @@ export function parseJsonc(content: string): unknown {
 }
 
 /**
+ * Windows editors and PowerShell 5.1 write UTF-8 with a byte order mark, which
+ * `jsonc-parser` reports as an invalid symbol. A space keeps the offsets of
+ * everything after it unchanged.
+ */
+export function blankBom(content: string): string {
+  return content.replace(/^\uFEFF/, " ");
+}
+
+/**
  * The strict parse shared by both entry points. Kept separate from the syntax
  * tree walk so the many callers that never look at `droppedKeys` do not pay
  * for building a second representation of the document.
  */
 function parseStrict(content: string): unknown {
   const errors: ParseError[] = [];
-  const result: unknown = parse(content, errors, {
+  const result: unknown = parse(blankBom(content), errors, {
     allowTrailingComma: true,
     disallowComments: false,
   });
@@ -151,7 +160,10 @@ export function parseJsoncReportingDroppedKeys({ content }: { content: string })
 } {
   const result = parseStrict(content);
   const found: string[] = [];
-  const tree = parseTree(content, [], { allowTrailingComma: true, disallowComments: false });
+  const tree = parseTree(blankBom(content), [], {
+    allowTrailingComma: true,
+    disallowComments: false,
+  });
   if (tree !== undefined) {
     collectPollutionKeyPaths({ node: tree, path: "", found });
   }
