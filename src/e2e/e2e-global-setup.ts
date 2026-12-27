@@ -19,7 +19,7 @@ const execFileAsync = promisify(execFile);
 export default async function setup(): Promise<(() => Promise<void>) | undefined> {
   // The executable falls back to the real home directory, which the bundle refuses
   // under `NODE_ENV=test`. A spec that sets no home of its own gets this one, where
-  // nothing can be read or written, and fails.
+  // nothing can be written, so the real one is never touched.
   process.env.HOME_DIR ||= join(process.cwd(), "package.json", "no-home-for-this-spec");
 
   if (process.env.RULESYNC_CMD) return undefined;
