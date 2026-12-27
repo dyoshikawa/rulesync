@@ -934,7 +934,9 @@ const CRUSH_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  * before being applied, so the whole key is owned here either way.
  */
 const ZED_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
-  format: "json",
+  format: "jsonc",
+  invalidRootPolicy: "error",
+  jsoncParseErrors: "error",
   features: {
     ignore: { kind: "replace-owned-keys", ownedKeys: ["private_files"] },
     mcp: { kind: "replace-owned-keys", ownedKeys: ["context_servers"] },

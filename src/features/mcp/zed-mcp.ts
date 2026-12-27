@@ -10,7 +10,11 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { isMcpServers, McpServers, McpServerSchema } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import {
   declaresNoTransport,
   isRemoteMcpServer,
@@ -172,7 +176,10 @@ export class ZedMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = parseSharedConfigFile({
+      fileKey: sharedConfigFileKey(ZedMcp.getSettablePaths()),
+      fileContent: this.fileContent || "{}",
+    });
   }
 
   getJson(): Record<string, unknown> {
@@ -213,11 +220,13 @@ export class ZedMcp extends ToolMcp {
     global = false,
   }: ToolMcpFromFileParams): Promise<ZedMcp> {
     const paths = this.getSettablePaths({ global });
-    const fileContent =
-      (await readFileContentOrNull(
-        join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
-      )) ?? "{}";
-    const json = JSON.parse(fileContent);
+    const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+    const fileContent = (await readFileContentOrNull(filePath)) ?? "";
+    const json = parseSharedConfigFile({
+      fileKey: sharedConfigFileKey(paths),
+      fileContent,
+      filePath,
+    });
     const newJson = { ...json, context_servers: json.context_servers ?? {} };
 
     return new ZedMcp({
@@ -239,7 +248,7 @@ export class ZedMcp extends ToolMcp {
     const paths = this.getSettablePaths({ global });
 
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
-    const existingContent = (await readFileContentOrNull(filePath)) ?? "{}";
+    const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     const contextServers = convertServersToZedFormat(rulesyncMcp.getMcpServers(), logger);
 
     return new ZedMcp({
@@ -259,6 +268,7 @@ export class ZedMcp extends ToolMcp {
           context_servers: Object.keys(contextServers).length > 0 ? contextServers : undefined,
         },
         filePath,
+        logger,
       }),
       validate,
     });

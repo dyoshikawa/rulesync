@@ -1195,4 +1195,41 @@ describe("ZedPermissions", () => {
       });
     });
   });
+
+  describe("JSONC settings.json", () => {
+    it("should preserve comments and trailing commas on generate and read them on import", async () => {
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        [
+          "// Zed settings",
+          "{",
+          '  "theme": "One Dark", // editor theme',
+          '  "agent": {',
+          '    "tool_permissions": {',
+          '      "tools": {',
+          '        "terminal": { "default": "confirm", },',
+          "      },",
+          "    },",
+          "  },",
+          "}",
+        ].join("\n"),
+      );
+
+      const imported = await ZedPermissions.fromFile({ outputRoot: testDir });
+      expect(imported.toRulesyncPermissions().getJson().permission).toEqual({
+        bash: { "*": "ask" },
+      });
+
+      const generated = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "*": "deny" } }),
+      });
+
+      expect(generated.getFileContent()).toContain("// Zed settings");
+      expect(generated.getFileContent()).toContain("// editor theme");
+      expect(generated.toRulesyncPermissions().getJson().permission).toEqual({
+        bash: { "*": "deny" },
+      });
+    });
+  });
 });
