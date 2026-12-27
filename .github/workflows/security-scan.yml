@@ -33,10 +33,11 @@ jobs:
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts
+        run: bun ci --ignore-scripts
 
       - name: Generate repomix XML files
-        run: pnpm exec tsx scripts/generate-repomix-xml.ts
+        # Node.js and not Bun: see scripts/generate-repomix-xml.ts.
+        run: node scripts/generate-repomix-xml.ts
 
       - name: Run security scan
         env:
@@ -46,4 +47,4 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           SECURITY_SCAN_RECIPIENT: ${{ secrets.SECURITY_SCAN_RECIPIENT }}
-        run: pnpm exec tsx scripts/security-scan-xml.ts
+        run: bun scripts/security-scan-xml.ts

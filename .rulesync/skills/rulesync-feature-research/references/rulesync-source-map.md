@@ -19,10 +19,10 @@ output paths.
 ## Dry-Run
 
 ```bash
-pnpm run dev generate --targets <client> --features <feature> --dry-run
-pnpm run dev generate --targets "*" --features "*" --dry-run
-pnpm run dev generate --targets <client> --features <feature> --global --dry-run
-pnpm run dev generate --targets <client> --features commands,subagents,skills --simulate-commands --simulate-subagents --simulate-skills --dry-run
+bun run dev generate --targets <client> --features <feature> --dry-run
+bun run dev generate --targets "*" --features "*" --dry-run
+bun run dev generate --targets <client> --features <feature> --global --dry-run
+bun run dev generate --targets <client> --features commands,subagents,skills --simulate-commands --simulate-subagents --simulate-skills --dry-run
 ```
 
 Interpretation:

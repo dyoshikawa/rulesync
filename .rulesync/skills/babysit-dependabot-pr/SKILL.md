@@ -100,7 +100,7 @@ git fetch origin <head_branch> && git checkout -b babysit-<target_pr> FETCH_HEAD
 # ...make the fix (e.g. pin the dependency, regenerate the lockfile)...
 ```
 
-Then, **before committing**, run `pnpm cicheck` to verify the fix locally (follow
+Then, **before committing**, run `bun run cicheck` to verify the fix locally (follow
 the project rules: no here-documents, never `--no-verify`). Commit with a
 descriptive English message explaining what was excluded/fixed and why, and push
 back to the Dependabot branch:

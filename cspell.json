@@ -13,9 +13,8 @@
   "ignorePaths": [
     "coverage/**",
     "dist/**",
-    "pnpm-lock.yaml",
+    "bun.lock",
     "node_modules/**",
-    ".pnpm-store/**",
     ".git/**",
     ".gitignore",
     "docs/**",
@@ -35,6 +34,7 @@
     "includeif",
     "magiksoft",
     "aisdk",
+    "bunfig",
     "bunx",
     "mkfifo",
     "ollama",

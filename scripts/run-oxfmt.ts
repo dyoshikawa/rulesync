@@ -10,7 +10,7 @@ export const repoRoot = join(import.meta.dirname, "..");
  * since oxfmt 0.62.0, gitignored paths are skipped even when passed
  * explicitly, and the command fails with "Expected at least one target file".
  *
- * npx is npx.cmd on Windows; a shell resolves it. `--no-install` keeps npx from
+ * A shell resolves bunx on Windows. `--no-install` keeps bunx from
  * silently fetching a different oxfmt version when the pinned devDependency is
  * missing, which would surface as an unexplained drift-check failure. stderr is
  * inherited so a formatter failure stays diagnosable.
@@ -19,9 +19,13 @@ export const runOxfmt = (paths: string[]): void => {
   if (paths.length === 0) {
     return;
   }
-  execFileSync("npx", ["--no-install", "oxfmt", ...paths.map((path) => relative(repoRoot, path))], {
-    cwd: repoRoot,
-    stdio: ["ignore", "ignore", "inherit"],
-    shell: process.platform === "win32",
-  });
+  execFileSync(
+    "bunx",
+    ["--no-install", "oxfmt", ...paths.map((path) => relative(repoRoot, path))],
+    {
+      cwd: repoRoot,
+      stdio: ["ignore", "ignore", "inherit"],
+      shell: process.platform === "win32",
+    },
+  );
 };

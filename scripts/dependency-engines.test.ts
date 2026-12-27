@@ -30,9 +30,9 @@ const ownRange = rootPackage.engines?.node ?? "";
 /**
  * The directory `name` resolves to from `fromDir`, the way Node.js looks a
  * package up: in `node_modules` of `fromDir` and of each of its ancestors.
- * The real path is returned, so a package pnpm links into several parents is
- * one package, and its own dependencies are looked up beside it in pnpm's
- * store.
+ * The real path is returned, so a package linked into several parents is
+ * one package, and its own dependencies are looked up beside it in
+ * Bun's store.
  */
 function resolvePackageDir(fromDir: string, name: string): string | undefined {
   for (let dir = fromDir; ; dir = dirname(dir)) {

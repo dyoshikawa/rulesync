@@ -57,7 +57,7 @@ export default defineConfig({
     // change the paths `getSettablePaths` returns (and therefore the shared-file
     // keys derived at module load), so a developer who exports them — which the
     // Hermes, Kimi, deepagents, DeepSeek Harness, Freehand, oh-my-pi, Kiro CLI and Claude Code users this code targets are the most likely
-    // to do — would otherwise see unrelated specs fail on `pnpm cicheck`. Specs
+    // to do — would otherwise see unrelated specs fail on `bun run cicheck`. Specs
     // that exercise the overrides set them explicitly at runtime.
     env: {
       HERMES_HOME: "",

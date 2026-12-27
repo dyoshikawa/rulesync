@@ -34,7 +34,7 @@
     "source=${localWorkspaceFolderBasename}-claude-code-bashhistory,target=/commandhistory,type=volume,consistency=delegated",
     "source=${localWorkspaceFolderBasename}-claude-code-config,target=/home/node/.claude,type=volume,consistency=delegated",
     "source=${localWorkspaceFolderBasename}-node_modules,target=${containerWorkspaceFolder}/node_modules,type=volume,consistency=delegated",
-    "source=${localWorkspaceFolderBasename}-pnpm-store,target=/home/node/.pnpm-store,type=volume,consistency=delegated",
+    "source=${localWorkspaceFolderBasename}-bun-cache,target=/home/node/.bun/install/cache,type=volume,consistency=delegated",
     "source=${localWorkspaceFolderBasename}-workspace-worktrees,target=/workspace-worktrees,type=volume,consistency=delegated",
     "source=${localWorkspaceFolderBasename}-local-share-opencode,target=/home/node/.local/share/opencode,type=volume,consistency=delegated"
   ],

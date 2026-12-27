@@ -157,11 +157,11 @@ at the commit step.
 ## Step 2: Gate on the High-Risk Paths — Before Running Anything
 
 Resolving locally means running the fork's code on your own machine: Step 4's
-`pnpm cicheck` executes the PR's tests, the generators execute the PR's `src/`
+`bun run cicheck` executes the PR's tests, the generators execute the PR's `src/`
 and `scripts/`, the pre-commit hook executes whatever the `staged` block of
-`vite.config.ts` names, and the `pnpm install` that Step 3 calls for when `main`
+`vite.config.ts` names, and the `bun install` that Step 3 calls for when `main`
 brings a dependency change runs the merged tree's `prepare` script — here
-`vp config --no-agent && pnpm generate`. Your machine holds `gh`, npm and SSH credentials, so this gate comes **before**
+`vp config --no-agent && bun run generate`. Your machine holds `gh`, npm and SSH credentials, so this gate comes **before**
 any command executes content from the branch — the read-only `git fetch` and
 `gh pr view` of Step 1 are fine, everything after this point is not — and not
 merely before the merge:
@@ -175,7 +175,7 @@ checks out the ref Step 1 fetched, so that ref is what this has to describe.
 `gh pr diff <pr_number>` asks GitHub for whatever the branch points at at the
 moment of the call, and Step 1 already says a second call can return a different
 head: an author who pushes a clean head after the fetch gets a gate that reads
-the clean tree while `pnpm cicheck` and the pre-commit hook run the fetched one.
+the clean tree while `bun run cicheck` and the pre-commit hook run the fetched one.
 Step 6 pins the merge with `--match-head-commit` for the same reason; here the
 pin matters more, because this is the last stop before code executes.
 
@@ -188,7 +188,7 @@ git ls-tree -r origin/pr-<pr_number> | awk '$1 == "120000"'
 ```
 
 Either command naming a symlink — mode `120000`, or a `T` type change into one —
-is a stop by itself, whatever the path is. `pnpm cicheck` does not merely compare
+is a stop by itself, whatever the path is. `bun run cicheck` does not merely compare
 the generated files, it _regenerates_ them first, and Node's `writeFileSync`
 follows a symlink to whatever it points at: `check:docs-content` writes
 `src/generated/docs-content.ts` and `docs/reference/file-formats.md`,
@@ -197,7 +197,7 @@ follows a symlink to whatever it points at: `check:docs-content` writes
 `docs/reference/supported-tools.md`. So a PR touching nothing but `docs/**` —
 the shape this step reads as the benign case — that also replaces one of those
 six with a symlink to `~/.bashrc` or `.git/hooks/pre-commit` has Step 4's
-`pnpm cicheck` write attacker-chosen content to an attacker-chosen path, and
+`bun run cicheck` write attacker-chosen content to an attacker-chosen path, and
 Step 3 tells you to run those generators on purpose. The path list cannot catch
 it, because those are the very paths an ordinary docs change is expected to
 touch.
@@ -205,7 +205,7 @@ touch.
 Nor is the input the `files` array of the saved payload: `gh pr view --json files` asks
 for the first 100 and says nothing when there are more. The list comes back
 sorted by path, so what falls off the end is the tail of the alphabet —
-`package.json`, `patches/**`, `pnpm-workspace.yaml`, `scripts/**`,
+`package.json`, `patches/**`, `scripts/**`,
 `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`. A PR with a hundred files under `docs/`
 would hide every one of them behind a gate that printed nothing at all. The
 local diff has no such cap.
@@ -217,11 +217,11 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
 - `.github/**`, `package.json` or a lockfile;
 - `scripts/**`, or anything else the build and release flow runs;
 - **`.rulesync/**`**, because the `staged` block of `vite.config.ts` maps it to
-  `pnpm dev generate`:
+  `bun run dev generate`:
   committing a change there in Step 4 runs the fork's own CLI through the
   pre-commit hook, and rewrites tracked generated files while it is at it;
-- **`rulesync.jsonc` and `rulesync.local.jsonc`**, which are what `pnpm generate`
-  reads — and `prepare` runs `pnpm generate` on every `pnpm install`. Their
+- **`rulesync.jsonc` and `rulesync.local.jsonc`**, which are what `bun run generate`
+  reads — and `prepare` runs `bun run generate` on every `bun install`. Their
   `outputRoots` is a bare list of strings: unlike the `path` and `rulesPath`
   fields beside it, nothing there rejects `..` or an absolute path, and this
   repository's config sets `"delete": true`. A fork that leaves `.rulesync/**`
@@ -235,11 +235,12 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
   clone at every later commit. `vp staged` is lint-staged underneath, so treat
   any `.lintstagedrc*`, `lint-staged.config.*` or nested `package.json`
   `lint-staged` key the PR adds, anywhere in the tree, the same way;
-- **`.npmrc`, `pnpm-workspace.yaml` and `patches/**`**, which are how a fork
-  turns any `pnpm` command into arbitrary code. `.npmrc` sets the registry, so
+- **`.npmrc`, `bunfig.toml` and `patches/**`**, which are how a fork
+  turns any `bun` command into arbitrary code. `.npmrc` sets the registry, so
   editing it redirects every install to a registry of the contributor's
-  choosing; `pnpm-workspace.yaml` carries `patchedDependencies`, `allowBuilds`
-  and `ignoreScripts: false`; and `patches/**` is applied to dependency source
+  choosing; `bunfig.toml` can name a `preload` script that every `bun` command
+  runs first, and holds `minimumReleaseAge`; and `patches/**` (applied through
+  `patchedDependencies` in `package.json`) is applied to dependency source
   before it is ever imported. None of these is `package.json` or a lockfile, so
   none of them is caught by looking only at the obvious two;
 - **anything under a path `.gitignore` ignores**, `node_modules/**` first among
@@ -247,7 +248,7 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
   and Step 4's `git switch` overwrites an ignored file without a word — the same
   silent overwrite that is why this run keeps its state under `.git/`. A
   committed `node_modules/.bin/vp`, or one replaced file inside a package
-  the test run imports, is executed by the next `pnpm cicheck` while
+  the test run imports, is executed by the next `bun run cicheck` while
   `git status` stays clean. `git check-ignore --stdin --no-index`, fed the
   paths above, answers this for a diff too long to eyeball;
 - **any configuration file a local command loads**: `vite.config.ts` (loaded by
@@ -262,7 +263,7 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
   list — the question is not whether it looks like build configuration, but
   whether some command executed here would read it.
 
-That list bounds the damage; it does not eliminate it. `pnpm cicheck` runs
+That list bounds the damage; it does not eliminate it. `bun run cicheck` runs
 `vp test`, which executes every `src/**/*.test.ts` in the fork's tree, so a PR
 touching only `src/**` still runs the contributor's code with your credentials
 in reach. Before running anything, read the whole diff — `git diff
@@ -291,7 +292,7 @@ it listed are the conflicts.
 Judge what the conflict is made of:
 
 - **Fully generated files** — here `src/generated/docs-content.ts`, `.gitignore`
-  and `.gitattributes` (`pnpm dev gitignore` writes both) — are never resolved
+  and `.gitattributes` (`bun run dev gitignore` writes both) — are never resolved
   by hand. Take either side, then re-run the
   generator and let it produce the merged output. Resolve their _sources_ first:
   `src/generated/docs-content.ts` embeds `docs/**/*.md`, so running the
@@ -303,15 +304,15 @@ Judge what the conflict is made of:
   `docs/reference/file-formats.md` is one of these too — despite living under
   `docs/**`, its hook-event matrix is rewritten by
   `scripts/generate-docs-content.ts`, and `check:docs-content` diffs the file
-  itself, so a hand-resolved matrix fails `pnpm cicheck`. A conflict inside such
+  itself, so a hand-resolved matrix fails `bun run cicheck`. A conflict inside such
   a block is regenerated; a conflict in the prose around it is an ordinary prose
   conflict, where taking one side silently drops the other side's edit.
-- **`pnpm-lock.yaml`** is a Step 2 stop, not something to resolve. A PR that
-  changes dependencies is handed back to its author — never run `pnpm install`
+- **`bun.lock`** is a Step 2 stop, not something to resolve. A PR that
+  changes dependencies is handed back to its author — never run `bun install`
   against a fork's `package.json`, which is what executes the new dependency's
   install scripts here. The lockfile is only in play when it is `main`'s own
   dependency change being merged in: then take `main`'s copy, never edit it by
-  hand, and run `pnpm install` before `pnpm cicheck` so the checks do not run
+  hand, and run `bun install` before `bun run cicheck` so the checks do not run
   against stale `node_modules`.
 - **Source and prose conflicts** that only interleave two independent additions
   are safe to resolve mechanically — keep both.
@@ -371,7 +372,7 @@ every surviving hunk:
   waiting to happen.
 - **Code nothing on `main` reads** (a frontmatter schema block for a key the
   adapter that actually landed never looks at) — dead on arrival.
-- **`pnpm-lock.yaml` churn** — Step 2's stop applies unchanged; a lockfile diff
+- **`bun.lock` churn** — Step 2's stop applies unchanged; a lockfile diff
   that only exists because the fork installed from an older `main` is not a
   contribution.
 - **A genuine improvement the landed implementation lacks** — a case the other
@@ -441,8 +442,8 @@ git diff --name-only --diff-filter=U
 ```
 
 Resolve each of those per Step 3 — for a generated file, run its generator
-(`pnpm run generate:docs-content`, `pnpm run generate:tables`,
-`pnpm dev gitignore`) and stage the result rather than editing conflict markers
+(`bun run generate:docs-content`, `bun run generate:tables`,
+`bun run dev gitignore`) and stage the result rather than editing conflict markers
 out by hand. Then verify the staged tree, which is what the commit will contain:
 
 ```bash
@@ -477,7 +478,7 @@ about to be pushed to someone else's repository.
 Then run the full check before committing:
 
 ```bash
-pnpm cicheck
+bun run cicheck
 ```
 
 Then commit the merge:

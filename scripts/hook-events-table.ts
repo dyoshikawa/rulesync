@@ -13,7 +13,7 @@ const MARKER = "HOOK_EVENTS_MATRIX";
  *
  * Freshness is enforced indirectly: `scripts/generate-docs-content.ts` calls
  * this before embedding the docs, so a stale committed table makes
- * `pnpm run check:docs-content` fail on the regenerated embed.
+ * `bun run check:docs-content` fail on the regenerated embed.
  */
 export const renderHookEventsMatrix = (content: string): string => {
   const factories: ReadonlyMap<string, { supportedEvents: readonly HookEvent[] }> =

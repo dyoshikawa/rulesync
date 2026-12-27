@@ -48,7 +48,7 @@ export default defineConfig({
     ],
   },
 
-  // `vp lint` (Oxlint). Type checking stays with `tsgo` (`pnpm typecheck`):
+  // `vp lint` (Oxlint). Type checking stays with `tsgo` (`bun run typecheck`):
   // Oxlint's type-aware mode would add rules this repository does not use.
   lint: {
     plugins: ["typescript", "import", "unicorn"],
@@ -105,13 +105,13 @@ export default defineConfig({
 
   // `vp staged`, run by the pre-commit hook (`.vite-hooks/pre-commit`).
   staged: {
-    "*": ["npx secretlint"],
-    "package.json": ["npx sort-package-json"],
+    "*": ["bunx --no-install secretlint"],
+    "package.json": ["bunx --no-install sort-package-json"],
     "docs/**/*.md": [
-      "tsx scripts/generate-docs-content.ts",
+      "bun scripts/generate-docs-content.ts",
       "git add src/generated/docs-content.ts",
     ],
     // Regenerate tool configurations when rulesync source files change
-    ".rulesync/**/*": [() => "pnpm dev generate"],
+    ".rulesync/**/*": [() => "bun run dev generate"],
   },
 });

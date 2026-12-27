@@ -7,9 +7,9 @@
     },
     "rulesync": {
       "type": "stdio",
-      "command": "pnpm",
+      "command": "bun",
       "args": [
-        "dev",
+        "src/cli/index.ts",
         "mcp"
       ],
       "env": {}

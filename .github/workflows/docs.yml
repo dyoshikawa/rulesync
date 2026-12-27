@@ -36,10 +36,10 @@ jobs:
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts
+        run: bun ci --ignore-scripts
 
       - name: Build docs
-        run: pnpm docs:build
+        run: bun run docs:build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

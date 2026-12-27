@@ -71,14 +71,16 @@ jobs:
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts
+        run: bun ci --ignore-scripts
 
       - name: Publish to npm
         # Keep the environment override and CLI flag together so publishing
         # cannot fall back to the installation proxy if either is refactored.
         env:
-          PNPM_CONFIG_REGISTRY: https://registry.npmjs.org/
-        run: pnpm publish --registry="$PNPM_CONFIG_REGISTRY"
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        # npm and not Bun: `bun publish` has no trusted publishing and cannot
+        # generate the provenance statement.
+        run: npm publish --provenance --registry="$NPM_CONFIG_REGISTRY"
 
       - name: Publish target draft release
         env:

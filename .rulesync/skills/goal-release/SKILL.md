@@ -67,7 +67,7 @@ retry — checks can take a few seconds to appear right after the PR is opened.
 
 - If every check passes, proceed to Step 4.
 - If a check fails, investigate and fix the failure on the release branch
-  (run `pnpm cicheck` locally, commit, and push), then wait for the re-run.
+  (run `bun run cicheck` locally, commit, and push), then wait for the re-run.
   Never proceed to the merge while any check is `fail` or `pending`.
 - Fixes must legitimately resolve the failure. Never make a check green by
   skipping or deleting tests, weakening lint or type-check configuration, or
@@ -138,7 +138,7 @@ old `homebrew` job that `.github/workflows/publish.yml` used to run.
    ```bash
    git checkout main && git pull
    gh release download v<version> --pattern SHA256SUMS --dir ./tmp --clobber
-   pnpm exec tsx scripts/generate-homebrew-formula.ts <version> ./tmp/SHA256SUMS Formula/rulesync.rb
+   bun scripts/generate-homebrew-formula.ts <version> ./tmp/SHA256SUMS Formula/rulesync.rb
    rm -f ./tmp/SHA256SUMS
    ```
 

@@ -118,11 +118,9 @@ ENV PATH=$PATH:/home/node/go/bin
 RUN curl -fsSL https://github.com/AikidoSec/safe-chain/releases/latest/download/install-safe-chain.sh | sh
 
 # Install global packages
-ENV PNPM_HOME=/home/node/.pnpm
 ENV npm_config_registry=https://npm.flatt.tech/
-ENV PATH=$PNPM_HOME/bin:$PATH
-RUN mkdir -p "$PNPM_HOME" && \
-    mise exec -- pnpm add -g \
+ENV PATH=/home/node/.bun/bin:$PATH
+RUN mise exec -- bun add -g \
     @google/gemini-cli
 
 # Install Claude Code

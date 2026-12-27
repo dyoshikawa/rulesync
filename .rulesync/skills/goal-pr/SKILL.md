@@ -87,7 +87,7 @@ on the local branch directly:
 
 1. Edit the relevant files to address each `mid`-or-above finding. If you
    intentionally reject a finding, record the reason and treat it as resolved.
-2. Run `pnpm cicheck` (or the narrower `pnpm cicheck:code` / `cicheck:content`
+2. Run `bun run cicheck` (or the narrower `bun run cicheck:code` / `cicheck:content`
    when appropriate) and fix any failures before continuing.
 3. Stage only the files you changed for the fix (review `git status` first so
    unrelated or generated files are not swept in), commit with a descriptive

@@ -10,7 +10,7 @@ const config: KnipConfig = {
     // The test files are kept explicit because they are not covered by an
     // enabled plugin's defaults.
     "src/**/*.test.ts",
-    // Standalone task runners under scripts/ (executed via tsx) and their colocated
+    // Standalone task runners under scripts/ (executed via Bun) and their colocated
     // tests. Treating them as entries means script-only dependencies (e.g. `resend`,
     // used in scripts/security-scan-lib.ts) are seen as used instead of being reported
     // as false-positive unused dependencies.

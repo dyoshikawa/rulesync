@@ -6,5 +6,5 @@ if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
   exit 0
 fi
 
-# Install dependencies using pnpm
-pnpm install
+# Install dependencies
+bun install

@@ -151,8 +151,8 @@ Do not close an issue without leaving this reasoning comment.
    where applicable (`tool-rule-factories.ts` conventions, frontmatter precedence,
    `gitignore.ts`, scope support, README/`docs/**` sync, and preserving the
    Tool × Feature happy-path tests). Regenerate config files when needed
-   (e.g. `pnpm dev gitignore`).
-3. Run `pnpm cicheck` and fix anything it surfaces.
+   (e.g. `bun run dev gitignore`).
+3. Run `bun run cicheck` and fix anything it surfaces.
 4. Commit, push, and open the pull request yourself, with a body that contains a
    `Closes #<issue_number>` line so the issue auto-closes on merge. For an
    umbrella issue (e.g. "Follow up <tool> upstream updates"), implement every
