@@ -97,7 +97,7 @@
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.358",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@openrouter/sdk": "1.5.286",
+    "@openrouter/sdk": "1.5.290",
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "@toon-format/toon": "4.4.0",
     "@tsconfig/node24": "24.0.6",
@@ -114,7 +114,7 @@
     "oxlint": "1.99.0",
     "repomix": "1.19.0",
     "resend": "6.51.2",
-    "secretlint": "15.1.0",
+    "secretlint": "15.2.0",
     "semver": "7.8.6",
     "simple-git": "4.3.0",
     "sort-package-json": "4.2.1",
