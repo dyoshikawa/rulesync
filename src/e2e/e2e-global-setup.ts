@@ -17,6 +17,11 @@ const execFileAsync = promisify(execFile);
  * binary, as in CI.
  */
 export default async function setup(): Promise<(() => Promise<void>) | undefined> {
+  // The executable falls back to the real home directory, which the bundle refuses
+  // under `NODE_ENV=test`. A spec that sets no home of its own gets this one, where
+  // nothing can be read or written, and fails.
+  process.env.HOME_DIR ||= join(process.cwd(), "package.json", "no-home-for-this-spec");
+
   if (process.env.RULESYNC_CMD) return undefined;
 
   // Inside the repository, so that the bundle finds `node_modules`.
@@ -30,14 +35,6 @@ export default async function setup(): Promise<(() => Promise<void>) | undefined
       process.env.RULESYNC_E2E_RUNTIME === "node"
         ? await bundle(outDir)
         : ((await compile(outDir)) ?? (await bundle(outDir)));
-
-    // The executable does not refuse to fall back to the real home directory, as
-    // the bundle does under `NODE_ENV=test`: a spec that sets no home of its own
-    // gets an empty one.
-    if (!process.env.HOME_DIR) {
-      process.env.HOME_DIR = join(outDir, "home");
-      await mkdir(process.env.HOME_DIR);
-    }
   } catch (error) {
     await remove();
     throw error;
@@ -59,9 +56,10 @@ async function compile(outDir: string): Promise<string | undefined> {
     await execFileAsync(outFile, ["--version"]);
     return outFile;
   } catch (error) {
-    const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
     // oxlint-disable-next-line no-console -- tells why the run is slower
-    console.warn(`Running the E2E tests on Node.js, as Bun cannot compile the CLI: ${reason}`);
+    console.warn(
+      `Running the E2E tests on Node.js, as Bun could not compile or start the CLI: ${String(error)}`,
+    );
     return undefined;
   }
 }

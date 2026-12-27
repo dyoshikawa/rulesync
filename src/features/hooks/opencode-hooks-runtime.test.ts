@@ -128,10 +128,16 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
       const { out, records } = await runUnderBun({
         content: generate({ hooks: { postToolUse: [{ command: "node hook.cjs post 0" }] } }),
         prelude: [
-          // The 10 s deadline comes after half a second. Only it ends the probe, so a command that
-          // asks for no such timer did not wait for one.
+          // The 10 s deadline comes as soon as the probe hangs. Only it ends the probe, so a command
+          // that asks for no such timer did not wait for one.
           "const realSetTimeout = globalThis.setTimeout; let delays = [];",
-          "globalThis.setTimeout = (fn, ms, ...args) => (delays.push(ms), realSetTimeout(fn, ms === 10000 ? 500 : ms, ...args));",
+          "const probed = () => require('node:fs').existsSync(directory + '/probes.txt');",
+          "globalThis.setTimeout = (fn, ms, ...args) => {",
+          "  delays.push(ms);",
+          "  if (ms !== 10000) return realSetTimeout(fn, ms, ...args);",
+          "  const timer = setInterval(() => probed() && (clearInterval(timer), fn(...args)), 20);",
+          "  return timer;",
+          "};",
           `process.execPath = ${JSON.stringify(hostPath)};`,
           "await mod.default.setup(ctx);",
         ].join("\n"),

@@ -26,7 +26,7 @@ const IN_MEMORY_TYPE = 0x01021994;
  * repository. (`/dev/shm` would not do: rulesync never carries files from `/dev`.)
  */
 export default function setup(): (() => void) | undefined {
-  // Every Vitest project runs this; the first one decides.
+  // Set by the caller: nothing to make, nor to remove.
   if (process.env.RULESYNC_TEST_ROOT) return undefined;
 
   const testRoot = createInMemoryRoot(process.env.XDG_RUNTIME_DIR);
@@ -69,7 +69,13 @@ function removeLeftovers(runtimeDir: string): void {
   for (const name of readdirSync(runtimeDir)) {
     const pid = new RegExp(`^${NAME_PREFIX}(\\d+)-`).exec(name)?.[1];
     if (pid !== undefined && !isRunning(Number(pid))) {
-      rmSync(join(runtimeDir, name), { recursive: true, force: true });
+      try {
+        rmSync(join(runtimeDir, name), { recursive: true, force: true });
+      } catch (error) {
+        // A test may have been killed while a directory of its was unreadable.
+        // oxlint-disable-next-line no-console -- it takes memory until it is removed
+        console.warn(`Could not remove what a killed test run left: ${String(error)}`);
+      }
     }
   }
 }

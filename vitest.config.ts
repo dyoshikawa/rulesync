@@ -6,7 +6,7 @@ const include = ["src/**/*.test.ts", "scripts/**/*.test.ts"];
 
 // Loading the module graph again for each of ~800 files takes more time than the
 // tests themselves, so files share one graph per worker. A test file that
-// replaces modules cannot: the `mocking` project drops all modules after each of
+// replaces modules cannot: the `mocking` project drops all modules before each of
 // its files. It still reuses the worker process, with what does not change in it
 // (Node.js, Vitest, the packages in `node_modules`). The list is read from the
 // files, so a file that starts to use `vi.mock()` moves there by itself.
@@ -46,9 +46,9 @@ export default defineConfig({
           name: "mocking",
           include: mockingFiles,
           setupFiles: [
+            "src/test-utils/vitest-setup-mocking.ts",
             "src/test-utils/vitest-setup.ts",
             "src/test-utils/vitest-setup-shared.ts",
-            "src/test-utils/vitest-setup-mocking.ts",
           ],
         },
       },
