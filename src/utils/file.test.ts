@@ -1,4 +1,5 @@
-import { chmod, chown, link, lstat, realpath, stat, symlink } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { chmod, chown, link, lstat, mkdir, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -165,6 +166,20 @@ describe("file utilities", () => {
       await expect(ensureDir(dirPath)).resolves.toBeUndefined();
       expect(await directoryExists(dirPath)).toBe(true);
     });
+
+    it.skipIf(process.platform === "win32")(
+      "should fail with the error of mkdir() below a dangling link",
+      async () => {
+        await symlink("missing", join(testDir, "dangling"));
+        const dirPath = join(testDir, "dangling", "child");
+        const expected: unknown = await mkdir(dirPath, { recursive: true }).catch(
+          (error: unknown) => error,
+        );
+
+        expect(expected).toBeInstanceOf(Error);
+        await expect(ensureDir(dirPath)).rejects.toThrow(expected as Error);
+      },
+    );
   });
 
   describe.skipIf(process.platform === "win32")("safe writable paths", () => {
@@ -598,6 +613,52 @@ describe("file utilities", () => {
 
         expect(await directoryExists(join(testDir, "nested"))).toBe(true);
         expect(await fileExists(testFilePath)).toBe(true);
+      });
+
+      it("should write and read a file too large for a synchronous call", async () => {
+        const content = "é".repeat(1024 * 1024 + 1);
+        await writeFileContent(testFilePath, content);
+        expect((await readFileContent(testFilePath)) === content).toBe(true);
+
+        await writeFileContent(testFilePath, testContent);
+        expect(await readFileContent(testFilePath)).toBe(testContent);
+      });
+
+      // A read or write that blocks the process would still finish here, once the
+      // other end of the FIFO opens, but with no timer run by then.
+      describe.skipIf(process.platform === "win32")("on a FIFO", () => {
+        const runWithTimer = async <T>(operation: () => Promise<T>) => {
+          let timerRan = false;
+          const timer = setTimeout(() => (timerRan = true), 10);
+          const result = await operation();
+          clearTimeout(timer);
+          return { result, timerRan };
+        };
+        const openOtherEndLater = (script: string) =>
+          spawn("sh", ["-c", `sleep 0.3; ${script}`], { cwd: testDir, stdio: "ignore" });
+
+        beforeEach(() => {
+          execFileSync("mkfifo", [join(testDir, "fifo")]);
+        });
+
+        it("should keep the process running while it waits for a writer", async () => {
+          openOtherEndLater("printf late > fifo");
+          const { result, timerRan } = await runWithTimer(() =>
+            readFileContent(join(testDir, "fifo")),
+          );
+          expect({ result, timerRan }).toEqual({ result: "late", timerRan: true });
+        });
+
+        it("should keep the process running while it waits for a reader", async () => {
+          const reader = openOtherEndLater("cat fifo > received");
+          const closed = new Promise((onClosed) => reader.on("close", onClosed));
+          const { timerRan } = await runWithTimer(() =>
+            writeFileContent(join(testDir, "fifo"), "text"),
+          );
+          await closed;
+          expect(timerRan).toBe(true);
+          expect(await readFileContent(join(testDir, "received"))).toBe("text");
+        });
       });
     });
 

@@ -18,6 +18,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   cp,
   lstat,
+  mkdir,
   mkdtemp,
   open,
   readFile,
@@ -44,6 +45,7 @@ import {
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { eventLoopTurnIfDue } from "./event-loop-turn.js";
 import { readGitignoreFiles, searchFiles } from "./file-search.js";
 import { kebabCase } from "./kebab-case.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
@@ -52,13 +54,14 @@ import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-con
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
-// Looking up a path, and reading or writing one text file, is done with the
-// synchronous calls of `node:fs`. A run makes tens of thousands of them, nearly all
-// one after another, and a call through the thread pool takes many times as long as
-// the lookup itself. What can take long stays asynchronous: binary files, which are
-// read in parallel, and copying or removing whole trees. The functions stay `async`,
-// so callers need not know. `realpathSync.native` is the counterpart of the
-// `realpath()` of `node:fs/promises`; plain `realpathSync` is not.
+// Most functions here that look up a path, or read or write one text file, do so
+// with the synchronous calls of `node:fs`. A run makes tens of thousands of them,
+// nearly all one after another, and a call through the thread pool takes many times
+// as long as the lookup itself. They await `eventLoopTurnIfDue()`, so that the
+// process still reacts meanwhile. What can take long stays asynchronous: copying or
+// removing trees, buffers, and anything but a text file of ordinary size (see
+// `mayTakeLong`). `realpathSync.native` is the counterpart of the `realpath()` of
+// `node:fs/promises`; plain `realpathSync` is not.
 
 /**
  * Whether a relative path leads out of the root it is relative to. Matching
@@ -385,10 +388,18 @@ export async function runWithDirectoryRollback<T>(params: {
 }
 
 export async function ensureDir(dirPath: string): Promise<void> {
+  await eventLoopTurnIfDue();
   try {
     statSync(dirPath);
+    return;
   } catch {
+    // Made below.
+  }
+  try {
     mkdirSync(dirPath, { recursive: true });
+  } catch {
+    // Its error names the last directory; that of `mkdir()` the one that failed.
+    await mkdir(dirPath, { recursive: true });
   }
 }
 
@@ -638,6 +649,7 @@ export function resolvePath(relativePath: string, outputRoot?: string): string {
  * Checks if a directory exists and is actually a directory
  */
 export async function directoryExists(dirPath: string): Promise<boolean> {
+  await eventLoopTurnIfDue();
   if (await isReadRefused(dirPath)) {
     return false;
   }
@@ -645,6 +657,24 @@ export async function directoryExists(dirPath: string): Promise<boolean> {
     const stats = statSync(dirPath);
     return stats.isDirectory();
   } catch {
+    return false;
+  }
+}
+
+/** The size up to which a text file is read or written in one synchronous call. */
+const MAX_SYNC_TEXT_BYTES = 1024 * 1024;
+
+/**
+ * Whether reading or writing what is at the path could hold up the process: a
+ * large file, or something else than a file. A FIFO blocks until its other end
+ * is opened, which may never happen.
+ */
+function mayTakeLong(filepath: string): boolean {
+  try {
+    const stats = statSync(filepath, { throwIfNoEntry: false });
+    return stats !== undefined && (!stats.isFile() || stats.size > MAX_SYNC_TEXT_BYTES);
+  } catch {
+    // The call itself reports what is wrong with the path.
     return false;
   }
 }
@@ -664,7 +694,8 @@ export async function readFileContent(filepath: string): Promise<string> {
   }
   if (previewed !== undefined) return previewed;
   await assertReadNotRefused(filepath);
-  return readFileSync(filepath, "utf-8");
+  await eventLoopTurnIfDue();
+  return mayTakeLong(filepath) ? readFile(filepath, "utf-8") : readFileSync(filepath, "utf-8");
 }
 
 /**
@@ -742,7 +773,11 @@ export function addTrailingNewline(content: string): string {
 
 export async function writeFileContent(filepath: string, content: string): Promise<void> {
   await ensureDir(dirname(filepath));
-  writeFileSync(filepath, content, "utf-8");
+  if (content.length > MAX_SYNC_TEXT_BYTES || mayTakeLong(filepath)) {
+    await writeFile(filepath, content, "utf-8");
+  } else {
+    writeFileSync(filepath, content, "utf-8");
+  }
 }
 
 /**
@@ -1096,6 +1131,7 @@ export function isFileSystemError(error: unknown): boolean {
  * drops the rules it was supposed to contain.
  */
 async function statStrict(path: string): Promise<Stats | undefined> {
+  await eventLoopTurnIfDue();
   if (await isReadRefused(path)) {
     return undefined;
   }
@@ -1199,6 +1235,7 @@ export async function directoryExistsStrict(dirPath: string): Promise<boolean> {
 export async function fileExists(filepath: string): Promise<boolean> {
   const previewed = getPreviewWrite(filepath);
   if (previewed !== undefined) return previewed !== null;
+  await eventLoopTurnIfDue();
   if (await isReadRefused(filepath)) {
     return false;
   }
@@ -1338,6 +1375,7 @@ function nativePathToPosix(filePath: string): string {
  * ancestor and yields the same file forty levels down.
  */
 async function realFileIdentity(filePath: string): Promise<string> {
+  await eventLoopTurnIfDue();
   try {
     return nativePathToPosix(realpathSync.native(filePath));
   } catch {
@@ -1439,6 +1477,7 @@ function isNotADirectoryError(error: unknown): boolean {
  * outside the root.
  */
 export async function writeLandingPath(targetPath: string): Promise<string | null> {
+  await eventLoopTurnIfDue();
   const start = splitAbsolutePath(isAbsolute(targetPath) ? targetPath : resolve(targetPath));
   let current = start.root;
   let pending = start.segments;
@@ -1891,6 +1930,7 @@ async function listEntryNames(params: {
   if (await isReadRefused(dirPath)) {
     return [];
   }
+  await eventLoopTurnIfDue();
   const entries = readdirSync(dirPath, { withFileTypes: true });
   // Hidden entries are left out by default, matching the `dot: false` the glob
   // this replaced ran with. It is not cosmetic: the deletion sweep takes every
