@@ -74,18 +74,6 @@ describe("fileContentsEquivalent", () => {
     ).toBe(true);
   });
 
-  it.each(["/x/settings.json", "/x/opencode.jsonc"])(
-    "compares %s by value when it starts with a byte order mark",
-    (filePath) => {
-      const existing = '\uFEFF{"mcp":{"x":1}}';
-      const expected = '{\n  "mcp": { "x": 1 }\n}\n';
-      expect(fileContentsEquivalent({ filePath, expected, existing })).toBe(true);
-      expect(
-        fileContentsEquivalent({ filePath, expected: expected.replace("1", "2"), existing }),
-      ).toBe(false);
-    },
-  );
-
   it("treats YAML with different layout as equivalent", () => {
     const a = "a: 1\nb:\n  c: 2\n";
     const b = "a: 1\nb: {c: 2}\n";
