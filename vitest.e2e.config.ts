@@ -5,6 +5,13 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/e2e/**/*.spec.ts"],
+    globalSetup: ["src/e2e/e2e-global-setup.ts"],
+    // The specs call `process.chdir()`, which needs a process per test file:
+    // it is not available in worker threads.
+    pool: "forks",
+    // A worker mostly waits for its CLI child, so none is held back for the main
+    // process. `VITEST_MAX_WORKERS` still wins.
+    maxWorkers: "100%",
     // E2E helpers spread `process.env` into the CLI child, so an exported
     // HERMES_HOME/KIMI_CODE_HOME/DEEPAGENTS_HOME/DSH_HOME/FREEHAND_HOME/KIRO_HOME/CLAUDE_CONFIG_DIR (or an oh-my-pi
     // OMP_PROFILE/PI_CODING_AGENT_DIR/PI_CONFIG_DIR) would redirect global output
@@ -32,7 +39,5 @@ export default defineConfig({
     testTimeout: 60000, // E2E tests may take longer
     hookTimeout: 60000,
     watch: false,
-    maxWorkers: 1,
-    fileParallelism: false,
   },
 });
