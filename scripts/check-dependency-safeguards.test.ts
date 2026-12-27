@@ -81,7 +81,7 @@ describe("findSafeguardProblems", () => {
     const problemsWith = (list: string) =>
       findSafeguardProblems({
         ...files,
-        lockfile: without.replace("{", `{ "trustedDependencies": ${list},`),
+        lockfile: without.replace(/^\{/, `{ "trustedDependencies": ${list},`),
       });
 
     expect(findSafeguardProblems({ ...files, lockfile: without })).toEqual([]);
