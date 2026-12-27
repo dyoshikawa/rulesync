@@ -46,7 +46,7 @@
   ],
   "scripts": {
     "build": "vp pack && bun run check:dist-types",
-    "check": "bun run fmt:check && bun run oxlint && bun run typecheck",
+    "check": "bun run --parallel fmt:check oxlint typecheck",
     "check:dist-types": "tsgo --noEmit --ignoreConfig --strict --module nodenext --target es2023 --types node dist/index.d.ts dist/index.d.cts",
     "check:docs-content": "bun run generate:docs-content && git diff --exit-code src/generated/docs-content.ts docs/reference/file-formats.md",
     "check:gitignore": "bun run dev gitignore && git diff --exit-code .gitignore .gitattributes",
@@ -55,7 +55,7 @@
     "check:sync-skill-docs": "bun scripts/check-skill-docs-sync.ts",
     "cicheck": "bun run cicheck:code && bun run cicheck:content",
     "cicheck:code": "bun run check && bun run test",
-    "cicheck:content": "bun run check:sync-skill-docs && bun run check:docs-content && bun run check:mcp-tool-schema && bun run check:gitignore && bun run check:supported-tools && bun run cspell && bun run secretlint",
+    "cicheck:content": "bun run check:sync-skill-docs && bun run check:docs-content && bun run check:mcp-tool-schema && bun run check:gitignore && bun run check:supported-tools && bun run --parallel cspell secretlint",
     "cspell": "cspell --no-progress --gitignore .",
     "dev": "bun src/cli/index.ts",
     "docs:build": "vitepress build docs",
