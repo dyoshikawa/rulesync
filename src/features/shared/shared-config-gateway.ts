@@ -708,6 +708,25 @@ const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   },
 };
 
+/** Kimchi's `mcp.json`, in both scopes. Kimchi reads `mcp-servers` when `mcpServers` is absent. */
+const KIMCHI_MCP_DECLARATION: SharedConfigFileDeclaration = {
+  format: "jsonc",
+  invalidRootPolicy: "error",
+  jsoncParseErrors: "error",
+  features: {
+    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers", "mcp-servers"] },
+  },
+};
+
+/** Kimchi's `permissions.json`, in both scopes: strict JSON, no comments. */
+const KIMCHI_PERMISSIONS_DECLARATION: SharedConfigFileDeclaration = {
+  format: "json",
+  invalidRootPolicy: "error",
+  features: {
+    permissions: { kind: "replace-owned-keys", ownedKeys: ["allow", "deny"] },
+  },
+};
+
 /**
  * Freehand's user `config.json`. `FREEHAND_HOME` names the home itself, so the
  * file has two spellings that share one declaration.
@@ -1414,6 +1433,21 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       mcp: { kind: "replace-owned-keys", ownedKeys: ["servers"] },
     },
   },
+  // Factory Droid settings (`.factory/settings.json` in a project and
+  // `~/.factory/settings.json` for the user), which `/settings` and `/model`
+  // also write. Models owns `customModels`, recomputed from the existing array
+  // so only the entries whose ID is Rulesync's change, and `model`, only when
+  // the source declares a default. Permissions owns the two command lists and
+  // merges the loose `factorydroid` override, whose `hooksDisabled` belongs
+  // inside the `hooks` object, so it has a function of its own.
+  ".factory/settings.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      models: { kind: "replace-owned-keys", ownedKeys: ["customModels", "model"] },
+      permissions: { kind: "custom", policyFunction: "applyFactorydroidPermissions" },
+    },
+  },
   // Qwen Code settings: `permissions` is recomputed from the existing file
   // (unmanaged-tool entries preserved, managed ones replaced) before being
   // applied, and so are the `tools`/`security`/`skills`/`general` override groups and the MCP
@@ -1606,6 +1640,22 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     invalidRootPolicy: "error",
     features: {
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    },
+  },
+  // Kimchi keeps one file per feature, and each holds something of the user's
+  // too: `settings` and `imports` in `mcp.json` (JSONC), `defaultMode` and the
+  // rules Kimchi saves itself in `permissions.json`, `disableAllHooks` in
+  // `hooks.json` (project only). A file that does not parse is refused.
+  // https://github.com/getkimchi/kimchi/blob/v1.70.1/docs/project-trust.md
+  ".kimchi/mcp.json": KIMCHI_MCP_DECLARATION,
+  ".config/kimchi/harness/mcp.json": KIMCHI_MCP_DECLARATION,
+  ".kimchi/permissions.json": KIMCHI_PERMISSIONS_DECLARATION,
+  ".config/kimchi/harness/permissions.json": KIMCHI_PERMISSIONS_DECLARATION,
+  ".kimchi/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
     },
   },
   // fx hooks: the project file (`.fx/hooks.json`) and the user file
@@ -2446,6 +2496,42 @@ export const applyIgnoreReadDenies = (params: {
     ask: current.ask,
     deny: uniq([...preservedDeny, ...readDenies].toSorted()),
   });
+};
+
+/**
+ * Factory Droid's settings with the permissions feature's output merged in:
+ * the two command lists are replaced (or removed when empty) and the
+ * `factorydroid` override is laid over the other keys. `hooksDisabled` goes
+ * inside the `hooks` object, beside whatever the file has there; a top-level
+ * one, where Droid read it before and an earlier Rulesync wrote it, follows
+ * the authored value so an older Droid does not turn the hooks back on.
+ * @see https://docs.factory.com/droid-cli/settings
+ */
+export const applyFactorydroidPermissions = ({
+  settings,
+  override,
+  allow,
+  deny,
+}: {
+  settings: Record<string, unknown>;
+  override: Record<string, unknown>;
+  allow: readonly string[];
+  deny: readonly string[];
+}): Record<string, unknown> => {
+  const { hooksDisabled, ...rest } = override;
+  const merged: Record<string, unknown> = { ...settings, ...rest };
+  if (hooksDisabled !== undefined) {
+    merged.hooks = { ...(isPlainObject(merged.hooks) ? merged.hooks : {}), hooksDisabled };
+    if (Object.hasOwn(settings, "hooksDisabled")) merged.hooksDisabled = hooksDisabled;
+  }
+  for (const [key, commands] of [
+    ["commandAllowlist", allow],
+    ["commandDenylist", deny],
+  ] as const) {
+    if (commands.length > 0) merged[key] = uniq(commands.toSorted());
+    else delete merged[key];
+  }
+  return merged;
 };
 
 // Entries for managed tools are replaced; entries for unmanaged tools are kept.

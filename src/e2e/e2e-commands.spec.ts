@@ -1,4 +1,4 @@
-import { symlink } from "node:fs/promises";
+import { readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -97,6 +97,8 @@ const commandsGenerateTargets = [
   { target: "zcode", outputPath: join(".zcode", "commands", "review-pr.md") },
   // Zed exposes every skill as a slash command; commands go to `.agents/skills/`.
   { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
+  // Codex CLI removed custom prompts; commands are user-invoked skills.
+  { target: "codexcli", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
 ] as const;
 
 const commandsGlobalTargets = [
@@ -118,7 +120,7 @@ const commandsGlobalTargets = [
   { target: "gajaecode", outputPath: join(".gjc", "agent", "commands", "review-pr.md") },
   { target: "opencode", outputPath: join(".config", "opencode", "commands", "review-pr.md") },
   { target: "opencodev1", outputPath: join(".config", "opencode", "commands", "review-pr.md") },
-  { target: "codexcli", outputPath: join(".codex", "prompts", "review-pr.md") },
+  { target: "codexcli", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
   { target: "cline", outputPath: join("Documents", "Cline", "Workflows", "review-pr.md") },
   { target: "codebuddy", outputPath: join(".codebuddy", "commands", "review-pr.md") },
   { target: "codewhale", outputPath: join(".codewhale", "commands", "review-pr.md") },
@@ -563,6 +565,115 @@ Skill body.
   });
 });
 
+describe("E2E: codexcli commands on the skills surface", () => {
+  const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+  it("should replace generated prompts with skills and leave hand-written files alone", async () => {
+    const commandsDir = join(getProjectDir(), RULESYNC_COMMANDS_RELATIVE_DIR_PATH);
+    const homeDir = getHomeDir();
+    const promptsDir = join(homeDir, ".codex", "prompts");
+    const skillsDir = join(homeDir, ".agents", "skills");
+    const content = "---\ndescription: Deploy\n---\nDeploy it.\n";
+    await writeFileContent(join(commandsDir, "deploy.md"), content);
+    await writeFileContent(join(commandsDir, "mine.md"), content);
+    // What rulesync v55 wrote for the command, and a prompt the user wrote.
+    await writeFileContent(join(promptsDir, "deploy.md"), content);
+    await writeFileContent(join(promptsDir, "own.md"), "Own prompt.\n");
+    const handWritten = "---\nname: mine\ndescription: Hand-written\n---\nMine.\n";
+    await writeFileContent(join(skillsDir, "mine", "SKILL.md"), handWritten);
+
+    const run = {
+      target: "codexcli",
+      features: "commands",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    };
+    await runGenerate(run);
+
+    expect(await readFileContent(join(skillsDir, "deploy", "SKILL.md"))).toContain("Deploy it.");
+    expect(await readFileContent(join(skillsDir, "deploy", "agents", "openai.yaml"))).toContain(
+      "allow_implicit_invocation: false",
+    );
+    expect(await fileExists(join(promptsDir, "deploy.md"))).toBe(false);
+    expect(await readFileContent(join(promptsDir, "own.md"))).toBe("Own prompt.\n");
+    expect(await readFileContent(join(skillsDir, "mine", "SKILL.md"))).toBe(handWritten);
+    await expect(runGenerate({ ...run, check: true })).resolves.toMatchObject({
+      stdout: expect.stringContaining("All files are up to date"),
+    });
+  });
+
+  it("should keep command skills when a skills-only run of another target deletes orphans", async () => {
+    const projectDir = getProjectDir();
+    const commandPath = join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md");
+    const skillPath = join(projectDir, ".agents", "skills", "deploy", "SKILL.md");
+    await writeFileContent(commandPath, "---\ntargets: [codexcli]\n---\nDeploy it.\n");
+    await writeFileContent(
+      join(projectDir, ".rulesync", "skills", "real", "SKILL.md"),
+      "---\nname: real\ndescription: d\n---\nReal.\n",
+    );
+    await runGenerate({ target: "codexcli", features: "commands" });
+
+    const sweep = { target: "agentsskills", features: "skills", deleteFiles: true };
+    await runGenerate({ ...sweep, env: { NODE_ENV: "e2e" } });
+    expect(await fileExists(skillPath)).toBe(true);
+
+    await removeFile(commandPath);
+    await runGenerate({ ...sweep, env: { NODE_ENV: "e2e" } });
+    expect(await fileExists(skillPath)).toBe(false);
+  });
+
+  it("should import legacy global prompts once, not also as skills", async () => {
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(homeDir, ".codex", "prompts", "deploy.md"),
+      "---\ndescription: Deploy\nargument-hint: '[env]'\n---\nDeploy it.\n",
+    );
+    const env = { HOME_DIR: homeDir };
+    await runImport({ target: "codexcli", features: "commands", global: true, env });
+    const imported = join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md");
+    expect(await readFileContent(imported)).toContain("Deploy it.");
+    expect(await readFileContent(imported)).toContain("argument-hint");
+
+    await runGenerate({
+      target: "codexcli",
+      features: "commands",
+      global: true,
+      inputRoots: [join(homeDir, ".rulesync")],
+      env,
+    });
+    expect(await fileExists(join(homeDir, ".agents", "skills", "deploy", "SKILL.md"))).toBe(true);
+    const again = await runImport({
+      target: "codexcli",
+      features: "commands,skills",
+      global: true,
+      env: { ...env, NODE_ENV: "e2e" },
+    });
+    expect(await fileExists(join(homeDir, ".rulesync", "skills", "deploy"))).toBe(false);
+    expect(again.stderr).toContain("every skill directory found (1) was generated from a command");
+  });
+
+  it("should import the skill of a missing command only once its marker is removed", async () => {
+    const projectDir = getProjectDir();
+    const commandPath = join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md");
+    await writeFileContent(commandPath, "---\ntargets: [codexcli]\n---\nDeploy it.\n");
+    await runGenerate({ target: "codexcli", features: "commands" });
+    await removeFile(commandPath);
+    const importSkills = () =>
+      runImport({ target: "agentsskills", features: "skills", env: { NODE_ENV: "e2e" } });
+    const importedPath = join(projectDir, ".rulesync", "skills", "deploy", "SKILL.md");
+
+    expect((await importSkills()).stderr).toContain("whose source is missing here");
+    expect(await fileExists(importedPath)).toBe(false);
+
+    const sidecarPath = join(projectDir, ".agents", "skills", "deploy", "agents", "openai.yaml");
+    const sidecar = await readFileContent(sidecarPath);
+    await writeFileContent(sidecarPath, sidecar.slice(sidecar.indexOf("\n") + 1));
+    await importSkills();
+    expect(await readFileContent(importedPath)).toContain("disable-model-invocation: true");
+  });
+});
+
 describe("E2E: copilot commands on the skills surface", () => {
   const { getTestDir } = useTestDirectory();
 
@@ -953,6 +1064,43 @@ Check the PR diff and provide feedback.
     },
   );
 
+  // Targets that write commands as skills have no command files to import.
+  it.each(commandsGlobalTargets.filter(({ outputPath }) => !outputPath.endsWith("SKILL.md")))(
+    "should import $target commands into ~/.rulesync and keep them on generate --delete",
+    async ({ target, outputPath }) => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      const projectCommandPath = join(
+        projectDir,
+        RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        "review-pr.md",
+      );
+      await writeFileContent(
+        projectCommandPath,
+        '---\ndescription: "Review a pull request"\ntargets: ["*"]\n---\nCheck the PR diff and provide feedback.\n',
+      );
+      await runGenerate({ target, features: "commands", global: true, env: { HOME_DIR: homeDir } });
+      await removeFile(projectCommandPath);
+
+      await runImport({ target, features: "commands", global: true, env: { HOME_DIR: homeDir } });
+
+      // The test removed its own source above, so anything here came from the import.
+      expect(await readdir(join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH))).toEqual([]);
+
+      // Generate reads `.rulesync/` from the current directory, here the home directory.
+      process.chdir(homeDir);
+      await runGenerate({
+        target,
+        features: "commands",
+        global: true,
+        deleteFiles: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+      expect(await fileExists(join(homeDir, outputPath))).toBe(true);
+    },
+  );
+
   it("should index rovo prompts in ~/.rovo/prompts.yml", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -1194,7 +1342,6 @@ Check the PR diff and provide feedback.
   });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {
-    const projectDir = getProjectDir();
     const homeDir = getHomeDir();
     await writeFileContent(
       join(homeDir, ".gemini", "config", "workflows", "review-pr.md"),
@@ -1217,12 +1364,12 @@ Check the PR diff and provide feedback.
     });
 
     const reviewPr = await readFileContent(
-      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
     );
     expect(reviewPr).toContain("Current global workflow body");
     expect(reviewPr).not.toContain("Shadowed workflow body");
     const deploy = await readFileContent(
-      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
     );
     expect(deploy).toContain("Pre-2.0 global workflow body");
   });

@@ -7,6 +7,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
+  displayPath,
   isPathAbsent,
   readFileContentOrNull,
   removeFileWithoutFollowingSymlinks,
@@ -240,6 +241,22 @@ describe("FeatureProcessor", () => {
         expect(tryRemoveFile).not.toHaveBeenCalledWith(missing);
       },
     );
+
+    it("should preview a path two processors sweep once", async () => {
+      const logger = createMockLogger();
+      const sweep = () =>
+        new TestProcessor({ logger, outputRoot: testDir, dryRun: true }).removeOrphanAiFiles(
+          [createMockFile("/path/to/shared.json")],
+          [],
+        );
+
+      const counts = await withPreviewWriteOverlay(async () => [await sweep(), await sweep()]);
+
+      expect(counts).toEqual([1, 0]);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+        "[DRY RUN] Would delete: /path/to/shared.json",
+      );
+    });
 
     it("should strip control characters from the deletion log", async () => {
       const logger = createMockLogger();
@@ -478,6 +495,71 @@ describe("FeatureProcessor", () => {
       },
     );
 
+    it.skipIf(process.platform === "win32").each([{ dryRun: true }, { dryRun: false }])(
+      "should not warn about a linked directory when the listed orphan path does not exist (dryRun: $dryRun)",
+      async ({ dryRun }) => {
+        const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
+        const logger = createMockLogger();
+        const root = join(testDir, "root");
+        const outside = join(testDir, "outside");
+        await mkdir(root, { recursive: true });
+        await mkdir(outside, { recursive: true });
+        await writeFile(join(outside, "user-notes.txt"), "keep me");
+        await symlink(outside, join(root, ".tool"));
+        vi.mocked(isPathAbsent).mockImplementation(actual.isPathAbsent);
+        try {
+          const processor = new TestProcessor({ logger, outputRoot: root, dryRun });
+
+          const count = await processor.removeOrphanAiFiles(
+            [createMockFile(join(root, ".tool", "mcp.json"), { outputRoot: root })],
+            [],
+          );
+
+          expect(count).toBe(0);
+          expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.warn).not.toHaveBeenCalled();
+          expect(logger.info).not.toHaveBeenCalled();
+        } finally {
+          vi.mocked(isPathAbsent).mockResolvedValue(false);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should still refuse when at least one listed orphan exists in the linked directory",
+      async () => {
+        const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
+        const logger = createMockLogger();
+        const root = join(testDir, "root");
+        const outside = join(testDir, "outside");
+        await mkdir(root, { recursive: true });
+        await mkdir(outside, { recursive: true });
+        await writeFile(join(outside, "existing.json"), "{}");
+        await symlink(outside, join(root, ".tool"));
+        vi.mocked(isPathAbsent).mockImplementation(actual.isPathAbsent);
+        try {
+          const processor = new TestProcessor({ logger, outputRoot: root });
+
+          const count = await processor.removeOrphanAiFiles(
+            [
+              createMockFile(join(root, ".tool", "absent.json"), { outputRoot: root }),
+              createMockFile(join(root, ".tool", "existing.json"), { outputRoot: root }),
+            ],
+            [],
+          );
+
+          expect(count).toBe(0);
+          expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            `Refusing to delete files in ${JSON.stringify(join(root, ".tool"))}: it resolves ` +
+              `outside ${JSON.stringify(root)} through a symbolic link`,
+          );
+        } finally {
+          vi.mocked(isPathAbsent).mockResolvedValue(false);
+        }
+      },
+    );
+
     it.skipIf(process.platform === "win32")(
       "should still delete an orphan that is itself a link out of the output root",
       async () => {
@@ -614,7 +696,8 @@ describe("FeatureProcessor", () => {
           expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Would rewrite"));
           expect(logger.warn).toHaveBeenCalledWith(
             `Refusing to write ${JSON.stringify(linkPath)}: it resolves outside ` +
-              `${JSON.stringify(root)} through a symbolic link`,
+              `${JSON.stringify(root)} through a symbolic link` +
+              "; replace the link, or point it inside that directory",
           );
         },
       );
@@ -880,13 +963,18 @@ describe("FeatureProcessor", () => {
           createMockFile(join(root, "kept.md"), { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(root, "kept.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(root, "kept.md")],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).toHaveBeenCalledTimes(1);
         expect(writeFileContent).not.toHaveBeenCalledWith(linkedPath, expect.anything());
         expect(readFileContentOrNull).not.toHaveBeenCalledWith(linkedPath);
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1120,11 +1208,16 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves into ` +
-            `version-control metadata through a symbolic link`,
+            `version-control metadata through a symbolic link` +
+            "; replace the link",
         );
       },
     );
@@ -1145,7 +1238,11 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
       },
     );
@@ -1167,12 +1264,39 @@ describe("FeatureProcessor", () => {
           createMockFile(linkedPath, { outputRoot: root }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedPath)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should not report a refused file that would not have been created anyway",
+      async () => {
+        const root = join(testDir, "root");
+        await mkdir(root, { recursive: true });
+        await symlink(join(testDir, "not-yet"), join(root, "hooks.json"));
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: root });
+        const linkedPath = join(root, "hooks.json");
+        const file = createMockFile(linkedPath, {
+          outputRoot: root,
+          fileContent: "{}",
+          removeWhenEmpty: true,
+        });
+
+        expect(await processor.writeAiFiles([file])).toEqual({ count: 0, paths: [] });
+
+        // With a file at the link's target, what it holds would have to change.
+        await writeFile(join(testDir, "not-yet"), "{}");
+        expect((await processor.writeAiFiles([file])).refusedPaths).toHaveLength(1);
       },
     );
 
@@ -1194,7 +1318,11 @@ describe("FeatureProcessor", () => {
         ]);
 
         // A dry run reports what a real run would do, and a real run skips it.
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: linkedPath })],
+        });
         expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("[DRY RUN]"));
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining("through a symbolic link"),

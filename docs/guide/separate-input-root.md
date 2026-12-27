@@ -6,7 +6,7 @@ Each entry in `--input-roots` is a **rulesync source tree** — the directory th
 
 When you pass more than one entry, Rulesync reads all of them and merges the result. The typical reason to do this is to layer a personal or per-machine override tree on top of a shared team tree — see [Combining multiple source trees](#combining-multiple-source-trees) below.
 
-> **Currently supported on `generate` only.** At present, `--input-roots`/`--input-root` are wired into the `rulesync generate` command only. Other commands (`import`, `convert`, `gitignore`, `install`, `fetch`, `init`) still read `.rulesync/` from the current working directory. To use the same source directory with those commands, `cd` into the source-tree's parent directory first.
+> **Currently supported on `generate` only.** At present, `--input-roots`/`--input-root` are wired into the `rulesync generate` command only. Other commands (`import`, `convert`, `gitignore`, `install`, `fetch`, `init`) still read `.rulesync/` from the current working directory. To use the same source directory with those commands, `cd` into the source-tree's parent directory first. A global import is the exception: it always writes to `~/.rulesync/` (see [Global Mode](./global-mode.md#importing-your-user-scope-files)).
 
 ## Primary use case: centralized rules across all repos
 

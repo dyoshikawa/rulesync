@@ -56,6 +56,19 @@ describe("readFactorydroidSettingsWithLocalOverlay", () => {
     });
   });
 
+  it("should merge customModels by id and leave a local hooksDisabled out", async () => {
+    await writeBase({ customModels: [{ id: "custom:a", model: "a" }, { model: "b" }] });
+    await writeLocal({
+      hooksDisabled: true,
+      hooks: { hooksDisabled: true },
+      customModels: [{ model: "c" }, { id: "custom:a", model: "a2" }],
+    });
+
+    expect(JSON.parse((await read())!)).toEqual({
+      customModels: [{ id: "custom:a", model: "a2" }, { model: "b" }, { model: "c" }],
+    });
+  });
+
   it("should read a local file that has no base beside it", async () => {
     await writeLocal({ commandDenylist: ["curl *"] });
 

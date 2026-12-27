@@ -115,7 +115,7 @@ type AntigravityCliSettingsJson = {
  * Deliberate mapping from rulesync canonical permission categories to the
  * Antigravity CLI Fine-Grained Permissions Engine action vocabulary
  * (`read_file`, `write_file`, `read_url`, `command`, `mcp`, plus `execute_url` /
- * `unsandboxed` which have no canonical equivalent and keep their names; their
+ * `download_url` / `unsandboxed` which have no canonical equivalent and keep their names; their
  * targets are translated like `read_url` / `command` ones). `edit` and
  * `write` both map to `write_file`, and `webfetch` / `websearch` both map to
  * `read_url`; on import those collapse to the canonical `write` / `webfetch`

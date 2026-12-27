@@ -224,6 +224,10 @@ describe("shared-file write derivation", () => {
           "hooks",
           "mcp",
         ],
+        ".factory/settings.json": [
+          "models",
+          "permissions",
+        ],
         ".freehand/config.json": [
           "hooks",
           "mcp",

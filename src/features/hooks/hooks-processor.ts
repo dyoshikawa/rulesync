@@ -29,6 +29,7 @@ import {
   JCODE_HOOK_EVENTS,
   JCODE_NATIVE_ONLY_HOOK_EVENTS,
   KILO_HOOK_EVENTS,
+  KIMCHI_MATCHER_HOOK_EVENTS,
   KIMI_CODE_HOOK_EVENTS,
   KIRO_HOOK_EVENTS,
   KIRO_IDE_HOOK_EVENTS,
@@ -111,6 +112,7 @@ import { HermesagentHooks } from "./hermesagent-hooks.js";
 import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
 import { KiloHooks } from "./kilo-hooks.js";
+import { KimchiHooks } from "./kimchi-hooks.js";
 import { KimiCodeHooks } from "./kimi-code-hooks.js";
 import { KimiCodePluginHooks } from "./kimi-code-plugin-hooks.js";
 import { KiroCliHooks } from "./kiro-cli-hooks.js";
@@ -185,6 +187,7 @@ type ToolHooksFactory = {
     getDeletableAuxiliaryFiles: (params: {
       outputRoot?: string;
       global?: boolean;
+      logger?: Logger;
     }) => ToolFile[] | Promise<ToolFile[]>;
   };
   meta: {
@@ -1255,7 +1258,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Hermes validates hooks against a fixed `VALID_HOOKS` event set and only
       // runs shell commands (shlex.split, shell=False) — `prompt`/`http` hooks
       // and unmapped canonical events have no native equivalent.
-      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
+      // https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/docs/content/en/user-guide/features/hooks.md
       supportedEvents: HERMESAGENT_HOOK_EVENTS,
       supportedHookTypes: ["command"],
       // `matcher` is only valid on pre_tool_call/on_tool_start/post_tool_call; the adapter
@@ -1282,6 +1285,19 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       dropsUnknownOverrideEvents: true,
       overrideOnlyEvents: JCODE_NATIVE_ONLY_HOOK_EVENTS,
+    },
+  ],
+  [
+    "kimchi",
+    {
+      class: KimchiHooks,
+      // Kimchi reads the Claude-Code-shaped `hooks` of `.kimchi/hooks.json` in
+      // a trusted folder, command hooks only. It has no user hooks file.
+      // https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/kimchi-hooks/definition.ts
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+      ...converterCapabilities(KimchiHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: KIMCHI_MATCHER_HOOK_EVENTS,
     },
   ],
   [
@@ -1908,6 +1924,8 @@ export class HooksProcessor extends FeatureProcessor {
   }
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly refuseNonBooleanFailClosed: boolean;
+  /** Whether this run generated hooks, so the sweep has nothing of its own to report. */
+  private hasGenerated = false;
 
   /**
    * `refuseNonBooleanFailClosed` is for `rulesync import` and `rulesync
@@ -2007,6 +2025,7 @@ export class HooksProcessor extends FeatureProcessor {
         const auxiliaryFiles = await factory.class.getDeletableAuxiliaryFiles({
           outputRoot: this.outputRoot,
           global: this.global,
+          ...(!this.hasGenerated && { logger: this.logger }),
         });
         const list = [
           ...(toolHooks.isDeletable() ? [toolHooks] : []),
@@ -2047,6 +2066,7 @@ export class HooksProcessor extends FeatureProcessor {
     if (!rulesyncHooks) {
       throw new Error(`No ${RULESYNC_HOOKS_RELATIVE_FILE_PATH} found.`);
     }
+    this.hasGenerated = true;
 
     const factory = toolHooksFactories.get(this.toolTarget);
     if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);

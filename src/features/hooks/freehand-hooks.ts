@@ -30,6 +30,7 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfigFile } from "../shared/shared-config-gateway.js";
+import { exactMatcherNames } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -64,6 +65,8 @@ const FREEHAND_MAX_TIMEOUT_S = 120;
 
 /** Whether a canonical tool matcher selects the shell tool. */
 function matcherSelectsShell(matcher: string): boolean {
+  const names = exactMatcherNames(matcher)?.map((name) => name.toLowerCase());
+  if (names && SHELL_TOOL_NAMES.some((name) => names.includes(name.toLowerCase()))) return true;
   const trimmed = matcher.trim();
   if (MATCH_ALL_MATCHERS.has(trimmed)) return true;
   try {

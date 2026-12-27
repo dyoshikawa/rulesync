@@ -184,6 +184,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".kilo", "agents", "planner.md"),
   },
   {
+    target: "kimchi",
+    outputPath: join(".kimchi", "agents", "planner.md"),
+  },
+  {
     target: "kimi-code",
     outputPath: join(".kimi-code", "agents", "planner.md"),
   },
@@ -303,6 +307,7 @@ const subagentsGlobalTargets = [
   { target: "kiro-ide", outputPath: join(".kiro", "agents", "planner.md") },
   { target: "lettacode", outputPath: join(".letta", "agents", "planner.md") },
   { target: "kilo", outputPath: join(".config", "kilo", "agents", "planner.md") },
+  { target: "kimchi", outputPath: join(".config", "kimchi", "harness", "agents", "planner.md") },
   { target: "kimi-code", outputPath: join(".kimi-code", "agents", "planner.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "agents", "planner.md") },
   { target: "musecode", outputPath: join(".config", "muse", "agents", "planner.md") },
@@ -602,6 +607,7 @@ You are a subagent-only helper.
     { target: "factorydroid", orphanPath: join(".factory", "droids", "orphan.md") },
     { target: "cline", orphanPath: join(".cline", "agents", "orphan.yaml") },
     { target: "codebuddy", orphanPath: join(".codebuddy", "agents", "orphan.md") },
+    { target: "kimchi", orphanPath: join(".kimchi", "agents", "orphan.md") },
     { target: "fx", orphanPath: join(".fx", "agents", "orphan", "profile.json") },
     { target: "vibe", orphanPath: join(".vibe", "agents", "orphan.toml") },
     { target: "goose", orphanPath: join(".goose", "agents", "orphan.md") },
@@ -833,6 +839,7 @@ describe("E2E: subagents (import)", () => {
     { target: "openhands", sourcePath: join(".openhands", "agents", "planner.md") },
     { target: "lettacode", sourcePath: join(".letta", "agents", "planner.md") },
     { target: "copilot", sourcePath: join(".github", "agents", "planner.md") },
+    { target: "kimchi", sourcePath: join(".kimchi", "agents", "planner.md") },
     { target: "kimi-code", sourcePath: join(".kimi-code", "agents", "planner.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "agents", "planner.md") },
     { target: "gitlabduo", sourcePath: join(".agents", "agents", "planner.md") },
@@ -1945,7 +1952,6 @@ describe("E2E: subagents (openhands)", () => {
     const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
 
     it("imports a name-less agent and skips README.md", async () => {
-      const projectDir = getProjectDir();
       const homeDir = getHomeDir();
       await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
       await writeFileContent(join(homeDir, agentsDir, "reviewer.md"), namelessAgent);
@@ -1958,11 +1964,11 @@ describe("E2E: subagents (openhands)", () => {
       });
 
       const imported = await readFileContent(
-        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+        join(homeDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
       );
       expect(imported).toContain("name: reviewer");
       expect(
-        await fileExists(join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+        await fileExists(join(homeDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
       ).toBe(false);
     });
 
@@ -2041,5 +2047,25 @@ describe("E2E: subagents (warpfactory)", () => {
     );
     expect(imported).toContain("name: reviewer");
     expect(imported).toContain("workerRole: REVIEW");
+  });
+
+  it("should write and import back an override of an imported worker", async () => {
+    const testDir = getTestDir();
+    const source = join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "@platform", "reviewer.md");
+    const worker = join(testDir, "factory", "workers", "@platform", "reviewer", "worker.md");
+    await writeFileContent(
+      source,
+      '---\ntargets: ["warpfactory"]\nname: reviewer\nwarpfactory:\n  model: auto\n---\n',
+    );
+
+    await runGenerate({ target: "warpfactory", features: "subagents", deleteFiles: true });
+    expect(loadYaml((await readFileContent(worker)).split("---")[1] ?? "")).toEqual({
+      model: "auto",
+      extends: "platform/reviewer",
+    });
+
+    await removeFile(source);
+    await runImport({ target: "warpfactory", features: "subagents" });
+    expect(await readFileContent(source)).toContain("extends: platform/reviewer");
   });
 });

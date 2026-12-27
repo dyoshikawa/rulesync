@@ -34,6 +34,19 @@ export const WARPFACTORY_WORKER_FILE_NAME = "worker.md";
 export const WARPFACTORY_LEGACY_WORKER_FILE_NAME = "agent.md";
 
 /**
+ * `@<alias>/<name>`: the place of an override of a component imported from the
+ * shared source `<alias>`. The character rules are those of the v1alpha1
+ * `extends` reference (no path or glob delimiters and no `@`; interior spaces
+ * in the name only), and a part made only of dots is refused as well, since it
+ * would leave the override's own directory.
+ *
+ * @see https://docs.warp.dev/factories/shared-components/hosting-your-own/
+ * @see https://github.com/warpdotdev/open-factory-spec/blob/131a6e04ef01c287967a0470a55a9cf48b05b907/SPEC.md
+ */
+export const WARPFACTORY_OVERRIDE_PATH_PATTERN =
+  /^@(?<alias>(?!\.+\/)[^/\\:*?[\]\s@\p{Cc}]+)\/(?<name>(?!\.+$)[^/\\:*?[\]@\p{Cc}\s](?:[^/\\:*?[\]@\p{Cc}]*[^/\\:*?[\]@\p{Cc}\s])?)$/u;
+
+/**
  * Factory-wide skills: `skills/<name>/SKILL.md`, available to every worker.
  *
  * @see https://docs.warp.dev/factories/factory-skills/

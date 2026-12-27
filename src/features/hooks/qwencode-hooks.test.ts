@@ -1997,6 +1997,7 @@ describe("QwencodeHooks", () => {
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining('Kept "hooks.enabled": false'),
         );
+        expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("disableAllHooks"));
       },
     );
 
@@ -2007,6 +2008,13 @@ describe("QwencodeHooks", () => {
       expect((await generate({ source })).logger.warn).not.toHaveBeenCalled();
       await writeSettings({ hooks: { enabled: false } });
       expect((await generate({ source: { hooks: {} } })).logger.warn).not.toHaveBeenCalled();
+      // Every hook is switched off on purpose, by the source or in the file.
+      const off = { ...source, qwencode: { disableAllHooks: true } };
+      expect((await generate({ source: off })).logger.warn).not.toHaveBeenCalled();
+      await writeSettings({ hooks: { enabled: false }, disableAllHooks: true });
+      expect((await generate({ source })).logger.warn).not.toHaveBeenCalled();
+      const on = { ...source, qwencode: { disableAllHooks: false } };
+      expect((await generate({ source: on })).logger.warn).toHaveBeenCalledTimes(1);
     });
 
     it("should keep a malformed existing hooks.disabled value as found", async () => {

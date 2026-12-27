@@ -2186,9 +2186,11 @@ below, in addition to the built-in functions.`;
       }
     }
 
+    // A global import checks `~/.rulesync/`, not the current directory.
+    const inHome = this.global ? " in your home directory" : "";
     if (foldedRules.length > 0) {
       this.logger.warn(
-        `Importing ${this.toolTarget}'s root file will re-add content already folded from ${formatRulePaths(foldedRules)}: ${this.toolTarget} concatenates every non-root rule into its single root output file, so the imported copy duplicates them the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Review the imported rule and remove the duplicated content, or remove the original non-root rule files, before generating again.`,
+        `Importing ${this.toolTarget}'s root file will re-add content already folded from ${formatRulePaths(foldedRules)}${inHome}: ${this.toolTarget} concatenates every non-root rule into its single root output file, so the imported copy duplicates them the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Review the imported rule and remove the duplicated content, or remove the original non-root rule files, before generating again.`,
       );
     }
 
@@ -2208,7 +2210,7 @@ below, in addition to the built-in functions.`;
         ...new Set(duplicated.map(({ toolRule }) => toolRule.getRelativeFilePath())),
       ].join(", ");
       this.logger.warn(
-        `Importing ${this.toolTarget}'s ${fileNames} files outside the root file will re-add content already written from ${formatRulePaths(duplicated.map(({ rulesyncRule }) => rulesyncRule))}: each such file is imported as its own rule under a name derived from its path, so the imported copy and the original rule resolve to the same file and are concatenated the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Remove one of the two copies before generating again.`,
+        `Importing ${this.toolTarget}'s ${fileNames} files outside the root file will re-add content already written from ${formatRulePaths(duplicated.map(({ rulesyncRule }) => rulesyncRule))}${inHome}: each such file is imported as its own rule under a name derived from its path, so the imported copy and the original rule resolve to the same file and are concatenated the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Remove one of the two copies before generating again.`,
       );
     }
   }
@@ -2246,7 +2248,7 @@ below, in addition to the built-in functions.`;
         return true;
       }
       this.logger.warn(
-        `Skipping ${stripControlCharacters(toPosixPath(join(toolFile.getRelativeDirPath(), toolFile.getRelativeFilePath())))} on import: ${reason}`,
+        `Skipping ${stripControlCharacters(toPosixPath(join(toolFile.getRelativeDirPath(), toolFile.getRelativeFilePath())))} on import: ${reason}${this.global ? " These rules are in your home directory." : ""}`,
       );
       return false;
     });

@@ -55,6 +55,7 @@ describe("tool targets", () => {
         "jcode",
         "junie",
         "kilo",
+        "kimchi",
         "kimi-code",
         "kimi-code-plugin",
         "kiro",

@@ -114,6 +114,7 @@ const GooseModelsToolOverrideSchema = toolOverrideSchema({
 
 /** Tool targets that read a tool-scoped override block from the models file. */
 export const MODELS_OVERRIDE_TOOL_TARGETS = [
+  "factorydroid",
   "goose",
   "hermesagent",
   "junie",
@@ -154,6 +155,7 @@ export const RulesyncModelsFileSchema = v.looseObject({
   $schema: v.optional(v.string()),
   providers: v.record(v.string(), RulesyncModelProviderSchema),
   default: v.optional(ModelsDefaultSchema),
+  factorydroid: v.optional(ModelsToolOverrideSchema),
   goose: v.optional(GooseModelsToolOverrideSchema),
   hermesagent: v.optional(ModelsToolOverrideSchema),
   junie: v.optional(ModelsToolOverrideSchema),

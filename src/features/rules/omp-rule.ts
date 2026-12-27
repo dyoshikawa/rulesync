@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import {
   OMP_LAYOUT,
+  OMP_MODEL_INSTRUCTIONS_DIR_NAME,
   OMP_RULE_FILE_NAME,
   OMP_RULES_DIR_NAME,
   type OmpLayout,
@@ -11,6 +12,7 @@ import {
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
@@ -20,9 +22,15 @@ import {
 } from "../../utils/frontmatter.js";
 import { getOmpRulesyncOutputRoot, getPiLayoutDir } from "../../utils/omp.js";
 import * as v from "../../utils/valibot.js";
-import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
+import { isDirectMarkdownChild } from "./output-style-paths.js";
+import {
+  RulesyncRule,
+  RulesyncRuleFrontmatter,
+  RulesyncRuleFrontmatterSchema,
+} from "./rulesync-rule.js";
 import {
   ToolRule,
+  ToolRuleExtraFixedFile,
   ToolRuleForDeletionParams,
   ToolRuleFromFileParams,
   ToolRuleFromRulesyncRuleParams,
@@ -50,7 +58,39 @@ export type OmpRuleFrontmatter = v.InferOutput<typeof OmpRuleFrontmatterSchema>;
 export type OmpRuleParams = Omit<ToolRuleParams, "fileContent"> & {
   frontmatter: OmpRuleFrontmatter;
   body: string;
+  /** Marks a per-model instruction file (`model-instructions/<name>.md`). */
+  modelInstructions?: boolean;
+  /** Why import must skip the file; see {@link OmpRule.getImportSkipReason}. */
+  importSkipReason?: string;
 };
+
+type OmpModelInstructions = NonNullable<
+  NonNullable<RulesyncRuleFrontmatter["omp"]>["modelInstructions"]
+>;
+
+/** The only frontmatter keys oh-my-pi accepts in a per-model instruction file. */
+const MODEL_INSTRUCTION_KEYS: ReadonlySet<string> = new Set(["models", "exclude", "at"]);
+
+/**
+ * The prompt sections `at` can name in oh-my-pi v19.8.14. oh-my-pi skips a
+ * file with any other value, so an unlisted one is written with a warning.
+ */
+const MODEL_INSTRUCTION_SECTIONS: ReadonlySet<string> = new Set([
+  "engineering",
+  "skills_rules",
+  "tools",
+  "general",
+  "tool_io",
+  "specialized_tools",
+  "exploration",
+  "delegation",
+  "before_editing",
+  "verify",
+  "cleanup",
+  "delivery",
+  "critical",
+  "append",
+]);
 
 export type OmpRuleSettablePaths = Omit<ToolRuleSettablePaths, "root" | "nonRoot"> & {
   root: {
@@ -61,6 +101,35 @@ export type OmpRuleSettablePaths = Omit<ToolRuleSettablePaths, "root" | "nonRoot
     relativeDirPath: string;
   };
 };
+
+/**
+ * Why oh-my-pi would skip a per-model instruction file (see
+ * `parseModelInstructionFile` in `src/session/model-instructions.ts`), or
+ * `undefined`. An unknown `at` is let through: sections are added upstream.
+ */
+function findModelInstructionsProblem({
+  frontmatter,
+  body,
+}: {
+  frontmatter: Record<string, unknown>;
+  body: string;
+}): string | undefined {
+  const unknownKeys = Object.keys(frontmatter).filter((key) => !MODEL_INSTRUCTION_KEYS.has(key));
+  if (unknownKeys.length > 0) {
+    return `it has unknown frontmatter key(s) ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}`;
+  }
+  // The source schema trims, but oh-my-pi skips a file over such a glob, and
+  // import must not turn a file without effect into one that has it.
+  const strings = [frontmatter.models, frontmatter.exclude, frontmatter.at].flat();
+  if (strings.some((value) => typeof value === "string" && value !== value.trim())) {
+    return "its `models`, `exclude` or `at` has surrounding spaces";
+  }
+  const parsed = v.safeParse(RulesyncRuleFrontmatterSchema, {
+    omp: { modelInstructions: frontmatter },
+  });
+  if (!parsed.success) return "its `models`, `exclude` or `at` is missing or malformed";
+  return body.trim() === "" ? "it has no body" : undefined;
+}
 
 /** Globs that match every file: equivalent to an always-apply rule. */
 const UNIVERSAL_GLOBS = new Set(["**/*", "**", "*"]);
@@ -92,6 +161,12 @@ function normalizeGlobs(globs: string | string[] | undefined): string[] {
  * files oh-my-pi does; an imported `.mdc` rule becomes a `.md` rulesync rule,
  * and generation always writes `.md`.
  *
+ * A non-root rule with an `omp.modelInstructions` block is written to
+ * `.omp/model-instructions/*.md` (project) / `~/.omp/agent/model-instructions/`
+ * (global) instead, with only the `models` / `exclude` / `at` frontmatter of
+ * that block: oh-my-pi adds it to the prompt while a matching model is active
+ * and skips a file with any other key. oh-my-pi only, not its descendants.
+ *
  * `.omp/RULES.md` (sticky rule) and `.omp/SYSTEM.md` (system prompt
  * replacement) are never emitted.
  *
@@ -107,6 +182,107 @@ export class OmpRule extends ToolRule {
 
   private readonly frontmatter: OmpRuleFrontmatter;
   private readonly body: string;
+  private readonly modelInstructions: boolean;
+  private readonly importSkipReason: string | undefined;
+
+  /** The per-model instructions directory, or `undefined` for a descendant without one. */
+  private static modelInstructionsDir(global: boolean): string | undefined {
+    if (this.layout.toolTarget !== "omp") return undefined;
+    return join(getPiLayoutDir({ layout: this.layout, global }), OMP_MODEL_INSTRUCTIONS_DIR_NAME);
+  }
+
+  private static isModelInstructionsPath({
+    relativeDirPath,
+    relativeFilePath,
+    global,
+  }: {
+    relativeDirPath: string | undefined;
+    relativeFilePath: string;
+    global: boolean;
+  }): boolean {
+    const dirPath = this.modelInstructionsDir(global);
+    return (
+      dirPath !== undefined &&
+      isDirectMarkdownChild({ outputStylesDirPath: dirPath, relativeDirPath, relativeFilePath })
+    );
+  }
+
+  /** The block that opts a non-root rule into a per-model instruction file. */
+  private static getModelInstructions(
+    rulesyncRule: RulesyncRule,
+  ): OmpModelInstructions | undefined {
+    const { root, omp } = rulesyncRule.getFrontmatter();
+    return this.layout.toolTarget === "omp" && !root ? omp?.modelInstructions : undefined;
+  }
+
+  /**
+   * The per-model instructions directory, enumerated for import only: it also
+   * holds files users write by hand that rulesync cannot tell from its own, so
+   * `--delete` leaves it alone and it is not a gitignore entry.
+   */
+  static getExtraFixedFiles({
+    global = false,
+  }: { global?: boolean } = {}): ToolRuleExtraFixedFile[] {
+    const relativeDirPath = this.modelInstructionsDir(global);
+    return relativeDirPath === undefined
+      ? []
+      : [{ relativeDirPath, relativeFilePath: "*.md", importOnly: true }];
+  }
+
+  /** Warnings about `omp.modelInstructions` blocks that do not do what they look like. */
+  static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
+    if (this.layout.toolTarget !== "omp") return [];
+    const warnings: string[] = [];
+    for (const rule of rules) {
+      const { root, targets, globs, omp } = rule.getFrontmatter();
+      const block = omp?.modelInstructions;
+      if (block === undefined || !this.isTargetedByRulesyncRule(rule)) continue;
+      const fileName = stripControlCharacters(rule.getRelativeFilePath());
+      if (root) {
+        warnings.push(
+          `${fileName} sets omp.modelInstructions, which is read on non-root rules only; ignoring it.`,
+        );
+        continue;
+      }
+      if ((targets ?? ["*"]).some((target) => target !== "omp")) {
+        warnings.push(
+          `${fileName} sets omp.modelInstructions but also targets other tools, which receive it as an ordinary rule for every model. Set \`targets: ["omp"]\` to keep it to the selected models.`,
+        );
+      }
+      if (normalizeGlobs(globs).some((glob) => !UNIVERSAL_GLOBS.has(glob.trim()))) {
+        warnings.push(
+          `${fileName} sets both omp.modelInstructions and globs; oh-my-pi selects per-model instructions by model only, so its globs are not written for omp.`,
+        );
+      }
+      const unknownKeys = Object.keys(block).filter((key) => !MODEL_INSTRUCTION_KEYS.has(key));
+      if (unknownKeys.length > 0) {
+        warnings.push(
+          `${fileName} sets unknown omp.modelInstructions key(s) ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}; they are not written, because oh-my-pi skips a file that has them.`,
+        );
+      }
+      if (block.at !== undefined && !MODEL_INSTRUCTION_SECTIONS.has(block.at)) {
+        warnings.push(
+          `${fileName} sets omp.modelInstructions.at to ${JSON.stringify(block.at)}, which is not a prompt section of oh-my-pi v19.8.14; oh-my-pi skips the file unless it knows the section.`,
+        );
+      }
+      if (rule.getBody().trim() === "") {
+        warnings.push(
+          `${fileName} sets omp.modelInstructions but has no body; oh-my-pi skips an empty file.`,
+        );
+      }
+    }
+    return warnings;
+  }
+
+  /** oh-my-pi places per-model instructions itself; they are not rules to reference. */
+  override isExcludedFromRootReferences(): boolean {
+    return this.modelInstructions;
+  }
+
+  /** A file oh-my-pi itself skips must not become a rule that takes effect. */
+  override getImportSkipReason(): string | undefined {
+    return this.importSkipReason;
+  }
 
   static getSettablePaths({
     global,
@@ -127,7 +303,13 @@ export class OmpRule extends ToolRule {
     };
   }
 
-  constructor({ frontmatter, body, ...rest }: OmpRuleParams) {
+  constructor({
+    frontmatter,
+    body,
+    modelInstructions = false,
+    importSkipReason,
+    ...rest
+  }: OmpRuleParams) {
     if (rest.validate) {
       const result = v.safeParse(OmpRuleFrontmatterSchema, frontmatter);
       if (!result.success) {
@@ -148,6 +330,48 @@ export class OmpRule extends ToolRule {
 
     this.frontmatter = frontmatter;
     this.body = body;
+    this.modelInstructions = modelInstructions;
+    this.importSkipReason = importSkipReason;
+  }
+
+  /**
+   * Read a per-model instruction file. One oh-my-pi would skip carries the
+   * reason instead of throwing, so a hand-written file cannot fail the import.
+   */
+  private static async fromModelInstructionsFile({
+    outputRoot,
+    relativeDirPath,
+    relativeFilePath,
+    global,
+  }: {
+    outputRoot: string;
+    relativeDirPath: string;
+    relativeFilePath: string;
+    global: boolean;
+  }): Promise<OmpRule> {
+    const filePath = join(outputRoot, relativeDirPath, relativeFilePath);
+    const fileContent = await readFileContent(filePath);
+    let frontmatter: Record<string, unknown> = {};
+    let body = "";
+    let problem: string | undefined;
+    try {
+      ({ frontmatter, body } = parseFrontmatter(fileContent, filePath));
+      problem = findModelInstructionsProblem({ frontmatter, body });
+    } catch {
+      problem = "its frontmatter is not valid YAML";
+    }
+    return new this({
+      outputRoot,
+      relativeDirPath,
+      relativeFilePath,
+      frontmatter,
+      body: body.trim(),
+      validate: false,
+      root: false,
+      global,
+      modelInstructions: true,
+      ...(problem !== undefined && { importSkipReason: `${problem}, so oh-my-pi skips it.` }),
+    });
   }
 
   static async fromFile({
@@ -158,6 +382,18 @@ export class OmpRule extends ToolRule {
     global = false,
   }: ToolRuleFromFileParams): Promise<OmpRule> {
     const paths = this.getSettablePaths({ global });
+    if (
+      relativeDirPath !== undefined &&
+      this.isModelInstructionsPath({ relativeDirPath, relativeFilePath, global })
+    ) {
+      return this.fromModelInstructionsFile({
+        outputRoot,
+        relativeDirPath,
+        relativeFilePath,
+        global,
+      });
+    }
+
     // A `.omp/rules/AGENTS.md` is an ordinary rule file, so the file name
     // alone does not identify the root; the directory must match too.
     const isRoot =
@@ -242,6 +478,29 @@ export class OmpRule extends ToolRule {
       });
     }
 
+    // oh-my-pi reads only the top level of either directory.
+    const relativeFilePath = rulesyncRule.getRelativeFilePath().split(/[\\/]/).join("-");
+    const modelInstructions = this.getModelInstructions(rulesyncRule);
+    const modelInstructionsDirPath = this.modelInstructionsDir(global);
+    if (modelInstructions !== undefined && modelInstructionsDirPath !== undefined) {
+      const { models, exclude, at } = modelInstructions;
+      return new this({
+        outputRoot,
+        relativeDirPath: modelInstructionsDirPath,
+        relativeFilePath,
+        // No other key: oh-my-pi skips a file that has one.
+        frontmatter: {
+          models,
+          ...(exclude !== undefined && { exclude }),
+          ...(at !== undefined && { at }),
+        },
+        body,
+        validate,
+        root: false,
+        modelInstructions: true,
+      });
+    }
+
     const globs = normalizeGlobs(rulesyncFrontmatter.globs);
     const scopedGlobs = globs.every((glob) => UNIVERSAL_GLOBS.has(glob.trim())) ? [] : globs;
     const frontmatter: OmpRuleFrontmatter =
@@ -257,7 +516,7 @@ export class OmpRule extends ToolRule {
     return new this({
       outputRoot,
       relativeDirPath: paths.nonRoot.relativeDirPath,
-      relativeFilePath: rulesyncRule.getRelativeFilePath().split(/[\\/]/).join("-"),
+      relativeFilePath,
       frontmatter,
       body,
       validate,
@@ -280,6 +539,22 @@ export class OmpRule extends ToolRule {
   }
 
   toRulesyncRule(): RulesyncRule {
+    if (this.modelInstructions) {
+      return new RulesyncRule({
+        outputRoot: this.getRulesyncOutputRoot(),
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: this.getRelativeFilePath(),
+        // Scoped to omp: any other tool would apply it to every model.
+        frontmatter: {
+          root: false,
+          targets: ["omp"],
+          omp: { modelInstructions: this.frontmatter as OmpModelInstructions },
+        },
+        body: this.body,
+        validate: true,
+      });
+    }
+
     const scopedGlobs = normalizeGlobs(this.frontmatter.globs);
     const rulesyncFrontmatter: RulesyncRuleFrontmatter = this.isRoot()
       ? { targets: ["*"], root: true, description: this.description, globs: ["**/*"] }

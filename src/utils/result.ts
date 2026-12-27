@@ -20,7 +20,8 @@ export type WriteResult = {
    */
   deletedPaths?: DeletedPath[];
   /**
-   * Files whose write was refused (see `AiFile.describeWriteRefusal`): left as
+   * Files whose write was refused (see `AiFile.describeWriteRefusal`, and
+   * `writeRefusalReason` for a link that leads out of the output root): left as
    * they are, with a warning, although they are not what this run would make
    * them. Not counted in `count` or listed in `paths`; absent when no write was
    * refused. Each is named the way its warning names it, from the working

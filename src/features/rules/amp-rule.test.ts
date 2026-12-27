@@ -127,6 +127,26 @@ describe("AmpRule", () => {
       expect(rule.getFileContent()).toBe("---\nglobs:\n  - src/**/*.ts\n---\n# TS\n");
     });
 
+    it("adds no second gate to a body that opens with its own", () => {
+      const body = '---\nglobs: ["**/*.ts"]\n---\n# API';
+      const rulesyncRule = new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "api.md",
+        frontmatter: {
+          root: false,
+          targets: ["*"],
+          globs: ["api/**/*"],
+          agentsmd: { subprojectPath: "api" },
+        },
+        body,
+      });
+
+      const rule = AmpRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+
+      expect(rule.getFileContent()).toBe(body);
+    });
+
     it("emits no frontmatter for a non-root rule without globs", () => {
       const rulesyncRule = new RulesyncRule({
         outputRoot: testDir,

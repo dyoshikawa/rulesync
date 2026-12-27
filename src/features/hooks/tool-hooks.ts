@@ -247,6 +247,8 @@ export abstract class ToolHooks extends ToolFile {
   static async getDeletableAuxiliaryFiles(_params: {
     outputRoot?: string;
     global?: boolean;
+    /** Set when this run generates no hooks for the target, to report a file kept. */
+    logger?: Logger;
   }): Promise<ToolFile[]> {
     return [];
   }

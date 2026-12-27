@@ -8,6 +8,7 @@ import {
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { toAsciiSubagentId } from "./ascii-subagent-id.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -45,10 +46,19 @@ export type AmpPluginSubagent = {
 
 type AmpSubagentParams = Omit<AiFileParams, "fileContent"> & { fileContent?: string };
 
-/** The default tool name for a subagent: its name with unsafe characters replaced. */
+/**
+ * The default tool name for a subagent: its name with unsafe characters
+ * replaced, plus a short hash if it is not ASCII (see {@link toAsciiSubagentId}).
+ */
 export function toAmpSubagentToolName(name: string): string {
-  const base = name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
-  return `${base.length > 0 ? base : "agent"}_subagent`;
+  const id = toAsciiSubagentId({
+    name,
+    sanitize: (value) => {
+      const base = value.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+      return base.length > 0 ? base : "agent";
+    },
+  });
+  return `${id}_subagent`;
 }
 
 function quote(value: string): string {
@@ -210,7 +220,7 @@ export class AmpSubagent extends ToolSubagent {
     global?: boolean;
     logger?: Logger;
   }): AmpSubagent[] {
-    const byTool = new Map<string, AmpPluginSubagent>();
+    const byTool = new Map<string, { subagent: AmpPluginSubagent; source: string }>();
     const withoutModel: string[] = [];
     for (const rulesyncSubagent of rulesyncSubagents) {
       const result = toAmpPluginSubagent({
@@ -225,13 +235,15 @@ export class AmpSubagent extends ToolSubagent {
         }
         continue;
       }
-      if (byTool.has(subagent.tool)) {
+      const source = rulesyncSubagent.getRelativeFilePath();
+      const claimed = byTool.get(subagent.tool);
+      if (claimed !== undefined) {
         logger?.warn(
-          `Skipping subagent ${quote(rulesyncSubagent.getRelativeFilePath())} for amp: another subagent already uses the tool name ${quote(subagent.tool)}; set a distinct \`amp.toolName\`.`,
+          `Skipping subagent ${quote(source)} for amp: subagent ${quote(claimed.source)} already uses the tool name ${quote(subagent.tool)}; set a distinct \`amp.toolName\`.`,
         );
         continue;
       }
-      byTool.set(subagent.tool, subagent);
+      byTool.set(subagent.tool, { subagent, source });
     }
     if (withoutModel.length > 0) {
       logger?.warn(
@@ -246,7 +258,9 @@ export class AmpSubagent extends ToolSubagent {
         outputRoot,
         relativeDirPath: paths.relativeDirPath,
         relativeFilePath: AMP_SUBAGENTS_FILE_NAME,
-        fileContent: generateAmpSubagentsPluginCode([...byTool.values()]),
+        fileContent: generateAmpSubagentsPluginCode(
+          [...byTool.values()].map(({ subagent }) => subagent),
+        ),
         validate,
         global,
       }),

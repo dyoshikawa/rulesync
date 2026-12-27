@@ -131,12 +131,139 @@ describe("ZeroMcp", () => {
       });
     });
 
-    it("should skip sse servers and invalid names with a warning", async () => {
+    const generateServers = async (mcpServers: Record<string, unknown>) => {
+      const logger = createMockLogger();
+      const mcp = await ZeroMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: makeRulesyncMcp(mcpServers),
+        logger,
+      });
+      return {
+        servers: JSON.parse(mcp.getFileContent()).mcp.servers,
+        warnings: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+
+    it("should write sse servers, and keep their oauth block while the url is unchanged", async () => {
+      await writeFileContent(
+        join(testDir, ".zero", "config.json"),
+        JSON.stringify({
+          mcp: {
+            servers: { legacy: { type: "sse", url: "https://l/sse", oauth: { clientID: "id" } } },
+          },
+        }),
+      );
+
+      const { servers, warnings } = await generateServers({
+        events: {
+          type: "sse",
+          url: "https://example.com/sse",
+          headers: { A: "1" },
+          auth: "oauth",
+          zeroOauth: { clientID: "x" },
+        },
+        legacy: { type: "sse", url: "https://l/sse" },
+      });
+
+      expect(servers).toEqual({
+        events: {
+          type: "sse",
+          url: "https://example.com/sse",
+          headers: { A: "1" },
+          auth: "oauth",
+          oauth: { clientID: "x" },
+        },
+        legacy: { type: "sse", url: "https://l/sse", oauth: { clientID: "id" } },
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("should write timeout as whole toolTimeoutSeconds Zero accepts", async () => {
+      const { servers, warnings } = await generateServers({
+        exact: { command: "x", timeout: 900000 },
+        rounded: { type: "http", url: "https://x", timeout: 1 },
+        max: { command: "x", timeout: 86400000 },
+        capped: { command: "x", timeout: 86400001 },
+        zero: { command: "x", timeout: 0 },
+        negative: { command: "x", timeout: -5000 },
+      });
+
+      expect(servers).toEqual({
+        exact: { type: "stdio", command: "x", toolTimeoutSeconds: 900 },
+        rounded: { type: "http", url: "https://x", toolTimeoutSeconds: 1 },
+        max: { type: "stdio", command: "x", toolTimeoutSeconds: 86400 },
+        capped: { type: "stdio", command: "x", toolTimeoutSeconds: 86400 },
+        zero: { type: "stdio", command: "x" },
+        negative: { type: "stdio", command: "x" },
+      });
+      expect(warnings).toEqual([
+        expect.stringContaining('"capped": capping timeout at 86400 seconds'),
+        expect.stringContaining('"zero": leaving out timeout'),
+        expect.stringContaining('"negative": leaving out timeout'),
+      ]);
+    });
+
+    it("should carry over an existing toolTimeoutSeconds only when Zero accepts it", async () => {
+      await writeFileContent(
+        join(testDir, ".zero", "config.json"),
+        JSON.stringify({
+          mcp: {
+            servers: {
+              kept: { type: "stdio", command: "x", toolTimeoutSeconds: 600 },
+              replaced: { type: "stdio", command: "x", toolTimeoutSeconds: 600 },
+              tooLong: { type: "stdio", command: "x", toolTimeoutSeconds: 86401 },
+              negative: { type: "stdio", command: "x", toolTimeoutSeconds: -1 },
+              fraction: { type: "stdio", command: "x", toolTimeoutSeconds: 1.5 },
+              text: { type: "stdio", command: "x", toolTimeoutSeconds: "60" },
+            },
+          },
+        }),
+      );
+
+      const { servers, warnings } = await generateServers({
+        kept: { command: "x" },
+        replaced: { command: "x", timeout: 30000 },
+        tooLong: { command: "x" },
+        negative: { command: "x" },
+        fraction: { command: "x" },
+        text: { command: "x" },
+      });
+
+      const plain = { type: "stdio", command: "x" };
+      expect(servers).toEqual({
+        kept: { ...plain, toolTimeoutSeconds: 600 },
+        replaced: { ...plain, toolTimeoutSeconds: 30 },
+        tooLong: plain,
+        negative: plain,
+        fraction: plain,
+        text: plain,
+      });
+      expect(warnings).toHaveLength(4);
+    });
+
+    it("should skip a remote server whose url would make Zero refuse every server", async () => {
+      const { servers, warnings } = await generateServers({
+        fromEnv: { type: "http", url: "${MCP_URL}" },
+        hostFromEnv: { type: "sse", url: "https://${HOST}/sse" },
+        socket: { type: "sse", url: "wss://example.com/sse" },
+        ws: { type: "ws", url: "wss://example.com" },
+        backslash: { type: "http", url: "https://example.com\\mcp" },
+        badEscape: { type: "http", url: "https://example.com/%zz" },
+        hostEscape: { type: "http", url: "https://ex%61mple.com/mcp" },
+        off: { type: "http", url: "${MCP_URL}", disabled: true },
+        escaped: { type: "http", url: "https://example.com/a%20b?q=100%" },
+        ok: { type: "sse", url: "https://example.com:8443?a={b}" },
+      });
+
+      expect(Object.keys(servers)).toEqual(["off", "escaped", "ok"]);
+      expect(warnings.filter((warning) => warning.includes("skipping"))).toHaveLength(7);
+    });
+
+    it("should skip invalid names with a warning", async () => {
       const logger = createMockLogger();
       const mcp = await ZeroMcp.fromRulesyncMcp({
         outputRoot: testDir,
         rulesyncMcp: makeRulesyncMcp({
-          events: { type: "sse", url: "https://example.com/sse" },
           "bad name": { command: "x" },
           ok: { command: "ok" },
         }),
@@ -144,7 +271,7 @@ describe("ZeroMcp", () => {
       });
 
       expect(Object.keys(JSON.parse(mcp.getFileContent()).mcp.servers)).toEqual(["ok"]);
-      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
 
     it("should warn that environment variable references are written literally", async () => {
@@ -204,6 +331,42 @@ describe("ZeroMcp", () => {
           disabled: true,
         },
       });
+    });
+  });
+
+  it("should import toolTimeoutSeconds as timeout and generate the same servers again", async () => {
+    const native = {
+      legacy: { type: "sse", url: "https://l/sse", toolTimeoutSeconds: 900 },
+      docs: { type: "stdio", command: "x" },
+    };
+    const importServers = (servers: Record<string, unknown>) =>
+      new ZeroMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".zero",
+        relativeFilePath: "config.json",
+        fileContent: JSON.stringify({ mcp: { servers } }),
+      }).toRulesyncMcp();
+
+    const imported = importServers(native);
+    expect(imported.getMcpServers()).toEqual({
+      legacy: { type: "sse", url: "https://l/sse", timeout: 900000 },
+      docs: { type: "stdio", command: "x" },
+    });
+
+    const regenerated = await ZeroMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: imported,
+    });
+    expect(JSON.parse(regenerated.getFileContent()).mcp.servers).toEqual(native);
+
+    expect(
+      importServers({
+        zero: { command: "x", toolTimeoutSeconds: 0 },
+        tooLong: { command: "x", toolTimeoutSeconds: 86401 },
+      }).getMcpServers(),
+    ).toEqual({
+      zero: { type: "stdio", command: "x" },
+      tooLong: { type: "stdio", command: "x" },
     });
   });
 

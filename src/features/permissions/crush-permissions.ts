@@ -4,6 +4,7 @@ import {
   CRUSH_ALLOWED_TOOLS_KEY,
   CRUSH_BLOCKED_COMMANDS_KEY,
   CRUSH_DISABLED_TOOLS_KEY,
+  CRUSH_ENABLED_TOOLS_KEY,
   CRUSH_OPTIONS_KEY,
   CRUSH_PERMISSIONS_KEY,
   CRUSH_SAFE_COMMANDS_KEY,
@@ -53,7 +54,7 @@ function normalizeCatchAllPattern(pattern: string): string {
 }
 
 // rulesync canonical categories -> Crush's built-in tool names. Any other
-// category passes through verbatim, so a further built-in (`ls`, `multiedit`,
+// category passes through verbatim, so a further built-in (`ls`, `todos`,
 // `sourcegraph`, ...) can be named directly.
 // https://github.com/charmbracelet/crush/blob/main/internal/config/config.go
 const CANONICAL_TO_CRUSH_TOOL_NAMES: Record<string, string> = {
@@ -69,6 +70,53 @@ const CANONICAL_TO_CRUSH_TOOL_NAMES: Record<string, string> = {
 const CRUSH_TO_CANONICAL_TOOL_NAMES: Record<string, string> = invertRecord(
   CANONICAL_TO_CRUSH_TOOL_NAMES,
 );
+
+// Built-in tools Crush v1.2.0 folded into another one. It reads the old name in
+// `allowed_tools` and `disabled_tools` as the new one, so a rule for one name
+// is a rule for both there, while older versions still have two tools.
+// https://github.com/charmbracelet/crush/blob/v1.2.1/internal/config/retired_tools.go
+const CRUSH_RENAMED_TOOLS: Record<string, string> = {
+  multiedit: "edit",
+  job_list: "job_output",
+};
+
+// Built-in tools Crush v1.2.0 retired without rewriting their name in
+// `disabled_tools`, where they have no effect any more.
+const CRUSH_INERT_DISABLED_TOOLS: Record<
+  string,
+  { successor: string; category: string; remains: string }
+> = {
+  download: {
+    successor: "fetch",
+    category: "webfetch",
+    remains: 'the "fetch" tool can still save files (with a prompt)',
+  },
+  crush_logs: {
+    successor: "crush_info",
+    category: "crush_info",
+    remains: 'the "crush_info" tool can still read Crush\'s logs',
+  },
+};
+
+// Built-in tools Crush v1.2.0+ leaves out unless `options.enabled_tools` names them.
+// https://github.com/charmbracelet/crush/blob/v1.2.1/internal/config/config.go
+const CRUSH_OPT_IN_TOOLS: ReadonlySet<string> = new Set([
+  "lsp_call_hierarchy",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_rename",
+  "lsp_replace_symbol",
+  "lsp_restart",
+  "lsp_symbols",
+]);
+
+/** The other name of a tool Crush v1.2.0 renamed, in either direction. */
+function renamedToolCounterpart(toolName: string): string | undefined {
+  return (
+    lookupOwn({ record: CRUSH_RENAMED_TOOLS, key: toolName }) ??
+    Object.keys(CRUSH_RENAMED_TOOLS).find((retired) => CRUSH_RENAMED_TOOLS[retired] === toolName)
+  );
+}
 
 // The prefix every Crush MCP tool name starts with: the current
 // `mcp__<server>__<tool>` (Crush v0.105.0+) and the legacy
@@ -352,6 +400,12 @@ function listOrUndefined(values: string[]): string[] | undefined {
  * commands keep prompting), so it has no canonical counterpart and is left
  * untouched.
  *
+ * Crush v1.2.0 folded `multiedit` into `edit` and `job_list` into `job_output`,
+ * and reads the old name in both lists as the new one. An `allow` for one name
+ * is therefore not written (nor kept) while the other name has rules that
+ * resolve to neither `allow` nor `deny`: Crush would skip the prompt they ask
+ * for. A `deny` needs nothing more, since Crush applies it to the new name.
+ *
  * Any other pattern-specific rule cannot be expressed and is reported and
  * skipped. Because Crush cannot narrow an allowed tool, a category's catch-all `allow`
  * is not written while the same category carries a pattern-specific `deny` or
@@ -448,8 +502,19 @@ export class CrushPermissions extends ToolPermissions {
       : undefined;
 
     const config = rulesyncPermissions.getJson();
-    const generated = convertRulesyncToCrushLists({ config, logger });
     const managedToolNames = managedCrushToolNames(config);
+    // An empty category says nothing about its tool's other name.
+    const ruledToolNames = managedCrushToolNames({
+      ...config,
+      permission: Object.fromEntries(
+        Object.entries(config.permission).filter(([, rules]) => Object.keys(rules).length > 0),
+      ),
+    });
+    const generated = withholdRenamedToolAllows({
+      lists: convertRulesyncToCrushLists({ config, logger }),
+      ruledToolNames,
+      logger,
+    });
     const commands = rebuildCrushCommandLists({ config, existingPermissions, logger });
 
     // Keep the entries rulesync could not have derived — a `tool:action`
@@ -459,7 +524,19 @@ export class CrushPermissions extends ToolPermissions {
       isStringArray(existingPermissions?.[CRUSH_ALLOWED_TOOLS_KEY])
         ? existingPermissions[CRUSH_ALLOWED_TOOLS_KEY]
         : []
-    ).filter((entry) => entry.includes(":") || !managedToolNames.has(entry));
+    ).filter((entry) => {
+      if (entry.includes(":")) return true;
+      if (managedToolNames.has(entry)) return false;
+      if (!isAllowShadowedByRenamedTool({ toolName: entry, ruledToolNames, lists: generated })) {
+        return true;
+      }
+      logger?.warn(
+        `Crush permissions.allowed_tools entry ${quoteValueForWarning(entry)} was removed because ` +
+          `Crush v1.2.0+ reads it and ${quoteValueForWarning(renamedToolCounterpart(entry) ?? "")} ` +
+          `as one tool, whose rules do not allow it.`,
+      );
+      return false;
+    });
     const preservedDisabled = (
       isStringArray(existingOptions?.[CRUSH_DISABLED_TOOLS_KEY])
         ? existingOptions[CRUSH_DISABLED_TOOLS_KEY]
@@ -468,6 +545,13 @@ export class CrushPermissions extends ToolPermissions {
 
     const allowedList = uniq([...preservedAllowed, ...generated.allowed]);
     const disabledList = uniq([...preservedDisabled, ...generated.disabled]);
+    warnCrushRetiredAndOptInTools({
+      generated,
+      ruledToolNames,
+      disabled: disabledList,
+      enabled: stringList(existingOptions?.[CRUSH_ENABLED_TOOLS_KEY]),
+      logger,
+    });
     const permissionsHasContent =
       allowedList.length > 0 || commands.safe.length > 0 || commands.blocked.length > 0;
 
@@ -514,8 +598,11 @@ export class CrushPermissions extends ToolPermissions {
       : {};
     const options = toRecord(this.json[CRUSH_OPTIONS_KEY]);
     const rulesyncConfig = convertCrushListsToRulesync({
-      allowed: stringList(permissions[CRUSH_ALLOWED_TOOLS_KEY]),
-      disabled: stringList(options[CRUSH_DISABLED_TOOLS_KEY]),
+      ...resolveRenamedToolDenies({
+        allowed: stringList(permissions[CRUSH_ALLOWED_TOOLS_KEY]),
+        disabled: stringList(options[CRUSH_DISABLED_TOOLS_KEY]),
+        logger,
+      }),
       safe: stringList(permissions[CRUSH_SAFE_COMMANDS_KEY]),
       blocked: stringList(permissions[CRUSH_BLOCKED_COMMANDS_KEY]),
       logger,
@@ -640,6 +727,121 @@ function managedCrushToolNames(config: PermissionsConfig): Set<string> {
           : [toCrushToolName(category)],
       ),
   );
+}
+
+/**
+ * Whether an `allowed_tools` entry would, on Crush v1.2.0+, also approve the
+ * tool's other name (`multiedit` / `edit`) although the canonical config has
+ * rules for that name and they do not resolve to `allow`. A `deny` does not
+ * count: the `disabled_tools` entry already removes both names there.
+ */
+function isAllowShadowedByRenamedTool({
+  toolName,
+  ruledToolNames,
+  lists,
+}: {
+  toolName: string;
+  ruledToolNames: ReadonlySet<string>;
+  lists: CrushToolLists;
+}): boolean {
+  const other = renamedToolCounterpart(toolName);
+  return (
+    other !== undefined &&
+    ruledToolNames.has(other) &&
+    !lists.allowed.includes(other) &&
+    !lists.disabled.includes(other)
+  );
+}
+
+/** Leave out the generated allows {@link isAllowShadowedByRenamedTool} names. */
+function withholdRenamedToolAllows({
+  lists,
+  ruledToolNames,
+  logger,
+}: {
+  lists: CrushToolLists;
+  ruledToolNames: ReadonlySet<string>;
+  logger?: Logger;
+}): CrushToolLists {
+  const allowed = lists.allowed.filter((toolName) => {
+    if (!isAllowShadowedByRenamedTool({ toolName, ruledToolNames, lists })) return true;
+    logger?.warn(
+      `Crush v1.2.0+ reads ${quoteValueForWarning(toolName)} and ` +
+        `${quoteValueForWarning(renamedToolCounterpart(toolName) ?? "")} as one tool, so the ` +
+        `"allow" rule for ${quoteValueForWarning(toolName)} is not added to ` +
+        `permissions.allowed_tools while the other name is not allowed as well; Crush keeps ` +
+        `prompting for both.`,
+    );
+    return false;
+  });
+  return { allowed, disabled: lists.disabled };
+}
+
+/**
+ * Warn about the generated entries that mean something else since Crush
+ * v1.2.0: names it reads as another tool, names it ignores in
+ * `disabled_tools`, and tools that stay off until `options.enabled_tools`
+ * names them.
+ */
+function warnCrushRetiredAndOptInTools({
+  generated,
+  ruledToolNames,
+  disabled,
+  enabled,
+  logger,
+}: {
+  generated: CrushToolLists;
+  ruledToolNames: ReadonlySet<string>;
+  /** The whole `disabled_tools` list, kept entries included. */
+  disabled: string[];
+  /** The `enabled_tools` list already in the file. */
+  enabled: string[];
+  logger?: Logger;
+}): void {
+  for (const [retired, current] of Object.entries(CRUSH_RENAMED_TOOLS)) {
+    if (generated.disabled.includes(retired) && !disabled.includes(current)) {
+      logger?.warn(
+        `Crush v1.2.0 folded "${retired}" into "${current}", so the "deny" rule for "${retired}" ` +
+          `removes the whole "${current}" tool there.`,
+      );
+    }
+    if (
+      generated.allowed.includes(current) &&
+      disabled.includes(retired) &&
+      !generated.disabled.includes(retired)
+    ) {
+      logger?.warn(
+        `The existing options.disabled_tools entry "${retired}" is kept, and Crush v1.2.0+ reads ` +
+          `it as "${current}", so the "allow" rule for "${current}" has no effect there.`,
+      );
+    }
+    if (generated.allowed.includes(retired) && !ruledToolNames.has(current)) {
+      logger?.warn(
+        `Crush v1.2.0 folded "${retired}" into "${current}", so the "allow" rule for "${retired}" ` +
+          `approves every "${current}" call there.`,
+      );
+    }
+  }
+  for (const [retired, { successor, category, remains }] of Object.entries(
+    CRUSH_INERT_DISABLED_TOOLS,
+  )) {
+    if (generated.disabled.includes(retired) && !disabled.includes(successor)) {
+      logger?.warn(
+        `Crush v1.2.0 retired "${retired}", so the "deny" rule for it has no effect there: ` +
+          `${remains}. Deny "${category}" as well to stop that.`,
+      );
+    }
+  }
+  const optIn = generated.allowed.filter(
+    (toolName) => CRUSH_OPT_IN_TOOLS.has(toolName) && !enabled.includes(toolName),
+  );
+  if (optIn.length > 0) {
+    logger?.warn(
+      `Crush v1.2.0+ leaves out ${optIn.map(quoteValueForWarning).join(", ")} unless ` +
+        `options.enabled_tools in the Crush config names them, so the "allow" rule(s) alone do ` +
+        `not turn them on. Rulesync does not write that list, and keeps it when it exists.`,
+    );
+  }
 }
 
 /**
@@ -908,6 +1110,35 @@ function convertBashCommandRules({
     lists.blocked.push(name);
   }
   return { safe: uniq(lists.safe), blocked: uniq(lists.blocked) };
+}
+
+/**
+ * The two tool lists of an imported file with the denies Crush v1.2.0+ applies
+ * across a renamed tool: a disabled old name also disables the new one, and an
+ * allowed old name is dropped when the new one is disabled. Read name by name,
+ * the import would be looser than Crush.
+ */
+function resolveRenamedToolDenies({
+  allowed,
+  disabled,
+  logger,
+}: CrushToolLists & { logger?: Logger }): CrushToolLists {
+  const added: string[] = [];
+  for (const [retired, current] of Object.entries(CRUSH_RENAMED_TOOLS)) {
+    if (!disabled.includes(retired) || disabled.includes(current)) continue;
+    added.push(current);
+    logger?.warn(
+      `Crush options.disabled_tools entry "${retired}" was imported as a deny for "${current}" ` +
+        `too, because Crush v1.2.0+ reads it as that tool.`,
+    );
+  }
+  return {
+    allowed: allowed.filter((entry) => {
+      const current = lookupOwn({ record: CRUSH_RENAMED_TOOLS, key: entry });
+      return current === undefined || !disabled.includes(current);
+    }),
+    disabled: [...disabled, ...added],
+  };
 }
 
 /**

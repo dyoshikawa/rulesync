@@ -32,6 +32,9 @@ export const GITLABDUO_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   projectDirVar: "$DUO_PROJECT_DIR",
   prefixDotRelativeCommandsOnly: true,
   supportedHookTypes: new Set(["command"]),
+  // GitLab Duo CLI tests `matcher` as a regex.
+  // https://docs.gitlab.com/user/gitlab_duo_cli/customize/
+  joinsUnmatchableNameLists: true,
 };
 
 /**

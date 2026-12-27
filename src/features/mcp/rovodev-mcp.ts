@@ -334,7 +334,7 @@ async function resolveRovodevMcpImportPath({
   const mcp = config && isRecord(config.mcp) ? config.mcp : {};
   const configuredPath = mcp.mcpConfigPath;
 
-  if (configuredPath === undefined) {
+  if (configuredPath === undefined || configuredPath === null) {
     // Without a pointer Rovo CLI reads the global `mcp.json` anyway, so the
     // fallback is the right file and there is nothing to caution about.
     if (!pointerRestatesDefault({ global, layout })) {
@@ -388,26 +388,53 @@ async function resolveRovodevMcpImportPath({
   };
 }
 
+function isEmptyConfigValue(value: unknown): boolean {
+  return (
+    value === "" ||
+    (Array.isArray(value) && value.length === 0) ||
+    (isRecord(value) && Object.keys(value).length === 0)
+  );
+}
+
+/**
+ * The `mcp` block of `config.yml`, or `null` for a value that is not a mapping.
+ * An empty `[]` or `""` says nothing, so it reads as an empty mapping.
+ */
+function readMcpBlock(config: Record<string, unknown> | null): Record<string, unknown> | null {
+  const mcpBlock = config?.mcp ?? {};
+  if (isRecord(mcpBlock)) {
+    return mcpBlock;
+  }
+  return isEmptyConfigValue(mcpBlock) ? {} : null;
+}
+
 /**
  * `mcp.disabledMcpServers` split into what rulesync understands (`names`) and
  * what it has to leave as written: the non-string items of a list (`others`,
  * e.g. an unquoted `- stdio:npx:`, which YAML reads as a mapping), or a value
- * that is not a list at all (`unreadable`), which nothing can be merged into.
+ * nothing can be merged into (`unreadable` says why). An empty `{}` or `""`
+ * switches nothing off, so it reads as an empty list.
  */
 function readDisabledList(config: Record<string, unknown> | null): {
   names: string[];
   others: unknown[];
-  unreadable: boolean;
+  unreadable?: string;
 } {
-  const mcpBlock = config && isRecord(config.mcp) ? config.mcp : {};
-  const value = mcpBlock.disabledMcpServers;
+  const mcpBlock = readMcpBlock(config);
+  if (mcpBlock === null) {
+    return { names: [], others: [], unreadable: "the mcp block is not a mapping" };
+  }
+  const value = mcpBlock.disabledMcpServers ?? [];
   if (!Array.isArray(value)) {
-    return { names: [], others: [], unreadable: value !== undefined && value !== null };
+    return {
+      names: [],
+      others: [],
+      ...(!isEmptyConfigValue(value) && { unreadable: "mcp.disabledMcpServers is not a list" }),
+    };
   }
   return {
     names: value.filter((item): item is string => typeof item === "string"),
     others: value.filter((item) => typeof item !== "string"),
-    unreadable: false,
   };
 }
 
@@ -426,7 +453,7 @@ function writeDisabledList({
   mcpBlock: Record<string, unknown>;
   names: readonly string[];
   others: readonly unknown[];
-  unreadable: boolean;
+  unreadable?: string;
   productName: string;
   logger?: Logger;
 }): void {
@@ -455,10 +482,7 @@ function writeDisabledList({
 function stdioServerIdentifierParts(
   server: Record<string, unknown>,
 ): { full: string; bare?: string } | null {
-  // An empty `url` is no endpoint, and a transport rulesync does not know is
-  // not proof of a remote one: reading either as remote would switch a disabled
-  // stdio server back on.
-  if ([server.url, server.httpUrl].some((url) => url !== undefined && url !== "")) {
+  if (server.url !== undefined || server.httpUrl !== undefined) {
     return null;
   }
   const declared =
@@ -523,34 +547,30 @@ function formatQuotedWarningList(names: readonly string[]): string {
   return names.map((name) => quoteValueForWarning(name)).join(", ");
 }
 
-function overlayIdentifierDisabledServers({
+/** Reports what an import could not take over from `mcp.disabledMcpServers`. */
+function warnUnappliedDisabledEntries({
+  collidingNames,
   servers,
   disabledEntries,
+  matchedEntries,
   layout,
   logger,
 }: {
+  collidingNames: readonly string[];
   servers: Record<string, unknown>;
   disabledEntries: readonly string[];
+  matchedEntries: ReadonlySet<string>;
   layout: RovodevMcpLayout;
   logger?: Logger;
 }): void {
-  const disabledIdentifiers = new Set(disabledEntries);
-  const fullIdentifiers = collectFullStdioIdentifiers(Object.values(servers));
-  const matchedEntries = new Set<string>();
-  for (const [name, server] of Object.entries(servers)) {
-    if (!isPlainObject(server)) {
-      continue;
-    }
-    const matching = stdioServerIdentifiers(server, fullIdentifiers).filter((identifier) =>
-      disabledIdentifiers.has(identifier),
+  if (collidingNames.length > 0) {
+    const isSingle = collidingNames.length === 1;
+    logger?.warn(
+      `${layout.productName} MCP: importing ${formatQuotedWarningList(collidingNames)} as enabled — the ` +
+        `mcp.disabledMcpServers entry that may name ${isSingle ? "it" : "them"} is also the full identifier of ` +
+        `another server, which is imported as disabled instead. Set "disabled": true in .rulesync/mcp.jsonc ` +
+        `if ${isSingle ? "it" : "they"} should be off.`,
     );
-    if (matching.length === 0) {
-      continue;
-    }
-    servers[name] = { ...server, disabled: true };
-    for (const identifier of matching) {
-      matchedEntries.add(identifier);
-    }
   }
 
   const plainNameEntries: string[] = [];
@@ -580,6 +600,67 @@ function overlayIdentifierDisabledServers({
         `${unmatchedCount === 1 ? "was" : "were"} not imported as disabled.`,
     );
   }
+}
+
+function overlayIdentifierDisabledServers({
+  servers,
+  disabledEntries,
+  layout,
+  logger,
+}: {
+  servers: Record<string, unknown>;
+  disabledEntries: readonly string[];
+  layout: RovodevMcpLayout;
+  logger?: Logger;
+}): void {
+  const disabledIdentifiers = new Set(disabledEntries);
+  // An empty `url` is no endpoint, and generate would read it as a remote one.
+  const withoutEmptyUrls = (server: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(server).filter(
+        ([key, value]) => !["url", "httpUrl"].includes(key) || (value !== "" && value !== null),
+      ),
+    );
+  // Read as they will be imported, so that generate resolves a shared
+  // identifier the same way.
+  const fullIdentifiers = collectFullStdioIdentifiers(
+    Object.values(servers)
+      .filter(isPlainObject)
+      .map((server) => fromRovodevServer(withoutEmptyUrls(server))),
+  );
+  const matchedEntries = new Set<string>();
+  const collidingNames: string[] = [];
+  for (const [name, server] of Object.entries(servers)) {
+    if (!isPlainObject(server)) {
+      continue;
+    }
+    // An entry names a server by its command and args alone. Whatever else the
+    // server says, not matching it here would switch it back on.
+    const { command, args } = server;
+    const matching = stdioServerIdentifiers({ command, args }, fullIdentifiers).filter(
+      (identifier) => disabledIdentifiers.has(identifier),
+    );
+    if (matching.length === 0) {
+      const bare = stdioServerIdentifierParts({ command, args })?.bare;
+      if (bare !== undefined && disabledIdentifiers.has(bare)) {
+        collidingNames.push(name);
+      }
+      continue;
+    }
+    servers[name] = { ...withoutEmptyUrls(server), disabled: true };
+    for (const identifier of matching) {
+      matchedEntries.add(identifier);
+    }
+  }
+
+  warnUnappliedDisabledEntries({
+    collidingNames,
+    servers,
+    disabledEntries,
+    matchedEntries,
+    layout,
+    logger,
+  });
 }
 
 function warnReconciledIdentifierChanges({
@@ -619,24 +700,96 @@ function warnReconciledIdentifierChanges({
   }
 }
 
+/**
+ * Whether Rovo reads the `mcp.json` rulesync writes, going by the
+ * `mcp.mcpConfigPath` this run leaves in place. While it does not, an entry of
+ * `mcp.disabledMcpServers` is about a server in another file, so a managed
+ * server that is enabled is no reason to remove it.
+ */
+function readsGeneratedMcpFile({
+  mcpBlock,
+  global,
+  outputRoot,
+  layout,
+}: {
+  mcpBlock: Record<string, unknown>;
+  global: boolean;
+  outputRoot: string;
+  layout: RovodevMcpLayout;
+}): boolean {
+  const { kind } = classifyExistingPointer({
+    existing: mcpBlock.mcpConfigPath,
+    global,
+    outputRoot,
+    layout,
+  });
+  return (
+    kind === "already-generated" || (kind === "unset" && pointerRestatesDefault({ global, layout }))
+  );
+}
+
+function warnKeptDisabledEntries({
+  serverNames,
+  layout,
+  logger,
+}: {
+  serverNames: readonly string[];
+  layout: RovodevMcpLayout;
+  logger?: Logger;
+}): void {
+  if (serverNames.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `${layout.productName} MCP: keeping the mcp.disabledMcpServers entries that match ` +
+      `${formatQuotedWarningList(serverNames)}, although the canonical config does not mark ` +
+      `${serverNames.length === 1 ? "it" : "them"} disabled — mcp.mcpConfigPath does not name the generated ` +
+      `${ROVODEV_MCP_FILE_NAME}, so the entries may switch off servers in the file ${layout.productName} reads.`,
+  );
+}
+
+/**
+ * The servers that make the pointer worth writing: ones Rovo Dev can actually
+ * start. A disabled server does not count, nor does one with an unsupported
+ * transport or with no endpoint at all — the canonical schema does not require
+ * `command`/`url`, so an entry naming only its targets would otherwise be
+ * enough to take the project off the global MCP config in exchange for nothing.
+ */
+function hasLiveServer({
+  servers,
+  layout,
+}: {
+  servers: Record<string, unknown>;
+  layout: RovodevMcpLayout;
+}): boolean {
+  return Object.entries(servers).some(
+    ([name, server]) =>
+      isRecord(server) &&
+      server.disabled !== true &&
+      MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => server[endpointKey] !== undefined) &&
+      toRovodevServer({ name, server, productName: layout.productName }) !== null,
+  );
+}
+
 function reconcileIdentifierDisabledMcpServers({
   servers,
   existingDisabled,
+  isGeneratedFileRead,
   layout,
   logger,
 }: {
   servers: Record<string, unknown>;
   existingDisabled: readonly string[];
+  isGeneratedFileRead: boolean;
   layout: RovodevMcpLayout;
   logger?: Logger;
-}): { mergedDisabled: string[]; liveNames: string[] } {
+}): string[] {
   const existingDisabledSet = new Set(existingDisabled);
   const fullIdentifiers = collectFullStdioIdentifiers(Object.values(servers));
   const enabledManagedNameSet = new Set<string>();
   const keptDisabledIdentifiers = new Set<string>();
   const addedDisabledIdentifiers = new Set<string>();
   const enabledIdentifierToServerNames = new Map<string, string[]>();
-  const liveNames: string[] = [];
 
   for (const [name, rawServer] of Object.entries(servers)) {
     if (!isRecord(rawServer)) {
@@ -671,9 +824,6 @@ function reconcileIdentifierDisabledMcpServers({
         enabledIdentifierToServerNames.set(identifier, [name]);
       }
     }
-    if (MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => rawServer[endpointKey] !== undefined)) {
-      liveNames.push(name);
-    }
   }
 
   const blockedEnabledServerNames = [
@@ -701,21 +851,24 @@ function reconcileIdentifierDisabledMcpServers({
 
   warnReconciledIdentifierChanges({
     blockedEnabledServerNames,
-    reenabledServerNames,
-    removedIneffectiveNames,
+    reenabledServerNames: isGeneratedFileRead ? reenabledServerNames : [],
+    removedIneffectiveNames: isGeneratedFileRead ? removedIneffectiveNames : [],
     layout,
     logger,
   });
+  if (!isGeneratedFileRead) {
+    warnKeptDisabledEntries({ serverNames: reenabledServerNames, layout, logger });
+  }
 
-  const entriesToRemove = new Set([...removedIdentifierEntries, ...removedIneffectiveNames]);
-  const mergedDisabled = [
+  const entriesToRemove = new Set(
+    isGeneratedFileRead ? [...removedIdentifierEntries, ...removedIneffectiveNames] : [],
+  );
+  return [
     ...new Set([
       ...existingDisabled.filter((entry) => !entriesToRemove.has(entry)),
       ...addedDisabledIdentifiers,
     ]),
   ].toSorted();
-
-  return { mergedDisabled, liveNames };
 }
 
 /**
@@ -886,8 +1039,9 @@ function normalizeMcpConfigPathValue(value: string): string {
 }
 
 /**
- * Every way one of Rovo Dev's home-directory MCP files can be spelled and still
- * resolve to that file. In global scope `outputRoot` *is* the home directory,
+ * Every way one of Rovo Dev's MCP files can be spelled and still resolve to
+ * that file. In project scope that is the repo-relative path and the absolute
+ * one. In global scope `outputRoot` *is* the home directory,
  * so an already-expanded absolute path is recognized without asking the OS,
  * alongside the `~` form Atlassian's own documented default uses. Treating
  * either as "somewhere else" would report a file as unread while Rovo Dev is
@@ -911,7 +1065,7 @@ function mcpFileSpellings({
 }): string[] {
   const tail = posix.join(layout.dir, fileName);
   if (!global) {
-    return [tail];
+    return [tail, posix.join(toPosixPath(resolve(outputRoot)), tail)];
   }
   const home = toPosixPath(outputRoot).replace(/\/+$/, "");
   return [posix.join("~", tail), posix.join(home || "/", tail)];
@@ -961,7 +1115,8 @@ export function classifyExistingPointer({
   outputRoot: string;
   layout?: RovodevMcpLayout;
 }): ExistingPointerClassification {
-  if (existing === undefined) return { kind: "unset" };
+  // `mcpConfigPath:` with no value is a YAML null.
+  if (existing === undefined || existing === null) return { kind: "unset" };
 
   const normalized =
     typeof existing === "string" ? normalizeMcpConfigPathValue(existing) : undefined;
@@ -1319,14 +1474,19 @@ export class RovodevMcp extends ToolMcp {
     // there instead (for a stdio server, `stdio:<command>:<args>`). Overlay
     // `disabled: true` on the entries the list actually switches off so import
     // round-trips the toggle into the canonical config. A malformed config.yml
-    // throws here (fail-closed): importing past it would re-enable every
+    // or list throws here (fail-closed): importing past it would re-enable every
     // disabled server in the canonical config.
     const { names: disabledEntries, others, unreadable } = readDisabledList(rovodevConfig);
-    if (unreadable || others.length > 0) {
+    if (unreadable !== undefined) {
+      throw new Error(
+        `Failed to import ${layout.productName} MCP config: ${unreadable} in ` +
+          `${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)}, so the servers it switches off are unknown.`,
+      );
+    }
+    if (others.length > 0) {
       logger?.warn(
         `${layout.productName} MCP: mcp.disabledMcpServers in ${ROVODEV_CONFIG_FILE_NAME} ` +
-          `${unreadable ? "is not a list" : "has items that are not strings (quote each entry)"}, ` +
-          `so servers it was meant to disable may be imported as enabled.`,
+          `has items that are not strings (quote each entry), so servers it was meant to disable may be imported as enabled.`,
       );
     }
     if (disabledEntries.length > 0 && isMcpServers(newJson.mcpServers)) {
@@ -1392,8 +1552,8 @@ export class RovodevMcp extends ToolMcp {
       blockedReason = "config.yml cannot be parsed";
     }
     const disabledList = readDisabledList(existingConfig);
-    if (disabledList.unreadable) {
-      blockedReason = "mcp.disabledMcpServers in config.yml is not a list";
+    if (disabledList.unreadable !== undefined) {
+      blockedReason = `${disabledList.unreadable} in config.yml`;
     }
     const existingDisabledSet = new Set(disabledList.names);
 
@@ -1515,11 +1675,40 @@ export class RovodevMcp extends ToolMcp {
       return [];
     }
 
-    const existingMcp = isRecord(existingParsed.mcp) ? { ...existingParsed.mcp } : {};
+    const mcpBlock = readMcpBlock(existingParsed);
+    if (mcpBlock === null) {
+      logger?.warn(
+        `Skipping the ${layout.productName} mcp.disabledMcpServers update: the mcp block in ` +
+          `${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)} is not a mapping, so it is left as written, ` +
+          `and mcp.mcpConfigPath is not set in it` +
+          (pointerRestatesDefault({ global, layout })
+            ? "."
+            : `, so ${layout.productName} may not read the generated ${join(layout.dir, ROVODEV_MCP_FILE_NAME)}.`),
+      );
+      return [];
+    }
+
+    const existingMcp = { ...mcpBlock };
     const { names: existingDisabled, others, unreadable } = readDisabledList(existingParsed);
 
+    // Settled first: whether an entry may be removed below depends on which
+    // file Rovo reads after this run.
+    const wrotePointer = await applyMcpConfigPointer({
+      existingMcp,
+      global,
+      hasLiveServers: hasLiveServer({ servers, layout }),
+      outputRoot,
+      logger,
+      layout,
+    });
+    const isGeneratedFileRead = readsGeneratedMcpFile({
+      mcpBlock: existingMcp,
+      global,
+      outputRoot,
+      layout,
+    });
+
     let mergedDisabled: string[];
-    let liveNames: string[];
     if (layout.disablesServersByName) {
       // Only servers whose entry is actually emitted to `mcp.json` count as
       // managed here: one with an unsupported transport (`ws`) is skipped by
@@ -1545,7 +1734,9 @@ export class RovodevMcp extends ToolMcp {
           ),
         ),
       ];
-      if (droppedDisabledNames.length > 0) {
+      if (!isGeneratedFileRead) {
+        warnKeptDisabledEntries({ serverNames: droppedDisabledNames, layout, logger });
+      } else if (droppedDisabledNames.length > 0) {
         logger?.warn(
           `${layout.productName} MCP: re-enabling ${formatQuotedWarningList(droppedDisabledNames)} — the canonical config does not mark ` +
             `${droppedDisabledNames.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
@@ -1554,31 +1745,17 @@ export class RovodevMcp extends ToolMcp {
       }
       mergedDisabled = [
         ...existingDisabled.filter((name) => !managedNameSet.has(name)),
+        ...(isGeneratedFileRead ? [] : droppedDisabledNames),
         ...disabledNames,
       ].toSorted();
-      // What the pointer has to be worth: a server Rovo Dev can actually start.
-      // A name rulesync just switched off through `disabledMcpServers` does not
-      // count, and neither does an entry with no endpoint at all — the canonical
-      // schema does not require `command`/`url`, so an entry naming only its
-      // targets reaches this far and would otherwise be enough to take the
-      // project off the global MCP config in exchange for nothing.
-      liveNames = managedNames.filter((name) => {
-        if (disabledNames.includes(name)) {
-          return false;
-        }
-        const server = servers[name];
-        return (
-          isRecord(server) &&
-          MCP_SERVER_ENDPOINT_KEYS.some((endpointKey) => server[endpointKey] !== undefined)
-        );
-      });
     } else {
-      ({ mergedDisabled, liveNames } = reconcileIdentifierDisabledMcpServers({
+      mergedDisabled = reconcileIdentifierDisabledMcpServers({
         servers,
         existingDisabled,
+        isGeneratedFileRead,
         layout,
         logger,
-      }));
+      });
     }
 
     writeDisabledList({
@@ -1588,15 +1765,6 @@ export class RovodevMcp extends ToolMcp {
       unreadable,
       productName: layout.productName,
       logger,
-    });
-
-    const wrotePointer = await applyMcpConfigPointer({
-      existingMcp,
-      global,
-      hasLiveServers: liveNames.length > 0,
-      outputRoot,
-      logger,
-      layout,
     });
 
     // Nothing to write and nothing to clean up: do not create or touch the

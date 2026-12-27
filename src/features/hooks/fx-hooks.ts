@@ -50,6 +50,9 @@ const FX_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     },
   ],
   arrayPassthroughFields: [{ canonical: "args", tool: "args", commandOnly: true }],
+  // fx reads a matcher of `[A-Za-z0-9_|]` as exact names and any other as a regex.
+  // https://github.com/vercel-labs/fx/blob/v0.0.21/src/hooks/match.zig
+  joinsUnmatchableNameLists: true,
 };
 
 const FX_SPEC: SettingsJsonHooksSpec = {

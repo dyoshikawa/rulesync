@@ -1,4 +1,10 @@
 /**
+ * The ID prefix of the `customModels` entries the models feature writes, which
+ * tells them apart from the entries users add.
+ */
+export const FACTORYDROID_RULESYNC_MODEL_ID_PREFIX = "custom:rulesync/";
+
+/**
  * Keys of Factory Droid's `settings.json` that rulesync reads and writes without
  * a canonical equivalent. They live here rather than beside the permissions
  * adapter so the settings reader in `src/utils/` can name the same list without
@@ -49,7 +55,9 @@ export const FACTORYDROID_OVERRIDE_KEYS = [
   // https://docs.factory.com/enterprise/hierarchical-settings-and-org-control
   "strictEnabledPlugins",
   "strictKnownMarketplaces",
-  // Global hooks kill-switch. https://docs.factory.com/droid-cli/settings
+  // Hooks kill-switch. It is written "inside the `hooks` key of
+  // `settings.json`", where Droid now reads it, not at the top level.
+  // https://docs.factory.com/droid-cli/settings
   "hooksDisabled",
   // Restricts hook loading to org-managed hooks and hooks from org-enabled
   // plugins — the narrower sibling of `hooksDisabled`.

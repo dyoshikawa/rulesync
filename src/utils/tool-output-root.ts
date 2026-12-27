@@ -1,5 +1,6 @@
 import { DSH_HOME_ENV } from "../constants/dsh-paths.js";
 import { FREEHAND_HOME_ENV } from "../constants/freehand-paths.js";
+import { KIMCHI_AGENT_DIR_ENV } from "../constants/kimchi-paths.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { CLAUDE_CONFIG_DIR_ENV, getClaudecodeConfigDir } from "./claudecode-config-dir.js";
 import { getDeepagentsHome } from "./deepagents.js";
@@ -8,6 +9,7 @@ import { formatError } from "./error.js";
 import { validateOutputRoot } from "./file.js";
 import { getFreehandHome } from "./freehand.js";
 import { resolveHermesagentOutputRoot } from "./hermesagent.js";
+import { getKimchiAgentDir } from "./kimchi.js";
 import { getKimiCodeHome } from "./kimi-code.js";
 import { getKiroCliHome, KIRO_HOME_ENV } from "./kiro.js";
 import { getOmpAgentDir, OMP_AGENT_DIR_ENV_VARS } from "./omp.js";
@@ -20,6 +22,7 @@ const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
   dsh: DSH_HOME_ENV,
   freehand: FREEHAND_HOME_ENV,
   hermesagent: "HERMES_HOME",
+  kimchi: KIMCHI_AGENT_DIR_ENV,
   "kimi-code": "KIMI_CODE_HOME",
   "kiro-cli": KIRO_HOME_ENV,
   omp: OMP_AGENT_DIR_ENV_VARS.join(" / "),
@@ -32,6 +35,7 @@ const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>>
   deepagents: getDeepagentsHome,
   dsh: getDshHome,
   freehand: getFreehandHome,
+  kimchi: getKimchiAgentDir,
   "kimi-code": getKimiCodeHome,
   "kiro-cli": getKiroCliHome,
   omp: getOmpAgentDir,
@@ -39,7 +43,7 @@ const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>>
 
 /**
  * Substitute a tool's home override (`DEEPAGENTS_HOME`, `DSH_HOME`, `FREEHAND_HOME`, `HERMES_HOME`,
- * `KIMI_CODE_HOME`, oh-my-pi's agent directory from `OMP_PROFILE` /
+ * `KIMI_CODE_HOME`, Kimchi's `KIMCHI_CODING_AGENT_DIR`, oh-my-pi's agent directory from `OMP_PROFILE` /
  * `PI_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`, the Kiro CLI's
  * `KIRO_HOME`, Claude Code's `CLAUDE_CONFIG_DIR`) for the output root in
  * global scope.

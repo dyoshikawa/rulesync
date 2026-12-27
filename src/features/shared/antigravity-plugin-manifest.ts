@@ -6,7 +6,7 @@ import {
 } from "../../constants/plugin-paths.js";
 import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
 import { quoteForLog } from "../../utils/control-characters.js";
-import { addTrailingNewline, fileExists, readFileContent } from "../../utils/file.js";
+import { addTrailingNewline, displayPath, fileExists, readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
@@ -53,6 +53,7 @@ export async function ensureAntigravityPluginManifests({
   logger: Logger;
 }): Promise<FeatureGenerateResult> {
   const paths: string[] = [];
+  const refusedPaths: string[] = [];
   const noteName = createPluginNameCollisionTracker({ logger, toolName: "Antigravity" });
 
   for (const outputRoot of outputRoots) {
@@ -66,6 +67,7 @@ export async function ensureAntigravityPluginManifests({
       continue;
     }
     if (await refusesWriteOutsideRoot({ logger, rootPath: outputRoot, targetPath: filePath })) {
+      refusedPaths.push(displayPath({ filePath }));
       continue;
     }
 
@@ -100,7 +102,7 @@ export async function ensureAntigravityPluginManifests({
     paths.push(ANTIGRAVITY_PLUGIN_MANIFEST_FILE_NAME);
   }
 
-  return toPluginManifestResult(paths);
+  return toPluginManifestResult(paths, refusedPaths);
 }
 
 async function findAntigravityPluginManifest(outputRoot: string): Promise<string | undefined> {

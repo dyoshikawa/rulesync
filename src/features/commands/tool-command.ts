@@ -14,6 +14,8 @@ export type ToolCommandFromRulesyncCommandParams = Omit<
   rulesyncCommand: RulesyncCommand;
   /** Used to report frontmatter a target drops or rewrites during generation. */
   logger?: Logger;
+  /** See `getWriteBlockReason`'s `runToolTargets` in the commands processor. */
+  runToolTargets?: readonly ToolTarget[];
 };
 
 export type ToolCommandFromFileParams = AiFileFromFileParams;
@@ -32,6 +34,11 @@ export type ToolCommandAfterOrphanSweepParams = {
   /** What this sweep removed, or would remove under `--check`. */
   removedPaths: readonly DeletedPath[];
 };
+
+export type ToolCommandIndexBlockingOrphanSweepParams = Omit<
+  ToolCommandAfterOrphanSweepParams,
+  "dryRun" | "removedPaths"
+>;
 
 /**
  * What a {@link ToolCommand.afterOrphanSweep} hook wrote (or would write under
@@ -145,12 +152,26 @@ export abstract class ToolCommand extends AiFile {
   }
 
   /**
+   * Optional hook asked before the processor sweeps this target's orphaned
+   * command files, for a tool with an index that has to follow the sweep (Rovo
+   * Dev's `prompts.yml`). Returns the path of the index when it cannot be
+   * updated, having warned why: the orphans then stay where they are, and the
+   * run reports the index as refused, so a later run still finds both. Most
+   * tools don't need this and inherit the default.
+   */
+  static async findIndexBlockingOrphanSweep(
+    _params: ToolCommandIndexBlockingOrphanSweepParams,
+  ): Promise<string | undefined> {
+    return undefined;
+  }
+
+  /**
    * Optional hook run once the processor has swept this target's orphaned
    * command files, for shared config outside them that must follow the sweep
    * (e.g. Goose's `slash_commands` registrations, Hermes Agent's commands
-   * plugin switch, Rovo Dev's `prompts.yml` entries). Returns what it wrote (or would write under `--dry-run`)
-   * so the mutation plan lists it. Most tools don't need this and inherit the
-   * no-op default.
+   * plugin switch, Rovo Dev's `prompts.yml` entries). Returns what it wrote (or
+   * would write under `--dry-run`) so the mutation plan lists it. Most tools
+   * don't need this and inherit the no-op default.
    */
   static async afterOrphanSweep(
     _params: ToolCommandAfterOrphanSweepParams,

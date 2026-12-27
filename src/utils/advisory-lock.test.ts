@@ -13,6 +13,7 @@ import {
   AdvisoryLockLostError,
   AdvisoryLockTimeoutError,
   AdvisoryLockUnavailableError,
+  isAdvisoryLockError,
   isUnlockedWritesAllowed,
   withAdvisoryLock,
 } from "./advisory-lock.js";
@@ -263,7 +264,7 @@ describe("withAdvisoryLock", () => {
       },
     );
 
-    it("falls back on ENOENT, fails closed or honours opt-out when helpers are missing, and propagates non-ENOENT errors", async () => {
+    it("falls back on ENOENT, fails closed or honours opt-out when helpers are missing, and reports a helper that fails", async () => {
       const target = lockPath();
       let ran = false;
       const run = (helpers: readonly AdvisoryLockHelperSpec[], allowUnlocked = false) =>
@@ -278,7 +279,15 @@ describe("withAdvisoryLock", () => {
       }
       ran = false;
       await expect(run([MISSING_HELPER])).rejects.toThrow(AdvisoryLockUnavailableError);
-      await expect(run([FAILING_HELPER])).rejects.toThrow(/exit code 2.*boom/);
+      const failure = await run([FAILING_HELPER]).catch((error: unknown) => error);
+      expect(isAdvisoryLockError(failure)).toBe(true);
+      expect((failure as Error).message).toMatch(/exit code 2.*boom/);
+      // A helper that cannot be started at all (a directory: EACCES).
+      expect(
+        isAdvisoryLockError(
+          await run([{ ...MISSING_HELPER, command: testDir }]).catch((error: unknown) => error),
+        ),
+      ).toBe(true);
       expect(ran).toBe(false);
 
       const logger = createMockLogger();

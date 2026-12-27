@@ -11,6 +11,7 @@ import {
   COPILOTCLI_DEFAULT_PERMISSION_MODES,
   COPILOTCLI_ENV_VAR_REFERENCE_PATTERN,
   COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS,
+  COPILOTCLI_SANDBOX_PLATFORMS,
   type CopilotcliDefaultPermissionMode,
   type CopilotcliSandbox,
   CopilotcliSandboxCredentialEnvVarsSchema,
@@ -21,6 +22,7 @@ import {
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import {
@@ -100,6 +102,27 @@ const DISABLED_SUBAGENTS_KEY = "disabledSubagents";
 
 const StringListSchema = v.array(v.string());
 
+const FILESYSTEM_LISTS = [
+  "readonlyPaths",
+  "readwritePaths",
+  "deniedPaths",
+  "enumeratePaths",
+] as const;
+
+/**
+ * The path under `sandbox` of one filesystem list in each per-OS branch, which
+ * the CLI appends to the common list of the same name on that OS.
+ */
+function platformPaths(list: (typeof FILESYSTEM_LISTS)[number]): string[][] {
+  return COPILOTCLI_SANDBOX_PLATFORMS.map((platform) => [
+    "userPolicy",
+    "filesystem",
+    "platforms",
+    platform,
+    list,
+  ]);
+}
+
 const PROXY_KEY = "proxy";
 const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
 
@@ -114,7 +137,9 @@ const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: v.GenericSchem
   { path: ["enabled"], schema: v.boolean() },
   { path: ["allowBypass"], schema: v.boolean() },
   { path: ["sandboxMcpServers"], schema: v.boolean() },
+  { path: ["computerUseBypass"], schema: v.boolean() },
   { path: ["sandboxLspServers"], schema: v.boolean() },
+  { path: ["sandboxExtensions"], schema: v.boolean() },
   { path: ["allowDevToolAccess"], schema: v.boolean() },
   { path: ["addCurrentWorkingDirectory"], schema: v.boolean() },
   { path: ["auth", "git"], schema: v.boolean() },
@@ -126,12 +151,17 @@ const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: v.GenericSchem
   { path: ["userPolicy", "network", "allowedHosts"], schema: StringListSchema },
   { path: ["userPolicy", "network", "blockedHosts"], schema: StringListSchema },
   { path: ["userPolicy", "network", "extraCaCertificates"], schema: StringListSchema },
-  { path: ["userPolicy", "filesystem", "readonlyPaths"], schema: StringListSchema },
-  { path: ["userPolicy", "filesystem", "readwritePaths"], schema: StringListSchema },
-  { path: ["userPolicy", "filesystem", "deniedPaths"], schema: StringListSchema },
-  { path: ["userPolicy", "filesystem", "enumeratePaths"], schema: StringListSchema },
+  ...FILESYSTEM_LISTS.map((list) => ({
+    path: ["userPolicy", "filesystem", list],
+    schema: StringListSchema,
+  })),
+  ...FILESYSTEM_LISTS.flatMap((list) =>
+    platformPaths(list).map((path) => ({ path, schema: StringListSchema })),
+  ),
   { path: ["userPolicy", "seatbelt", "keychainAccess"], schema: v.boolean() },
   { path: ["userPolicy", "seatbelt", "extraMachLookups"], schema: StringListSchema },
+  { path: ["userPolicy", "seatbelt", "extraMachRegisters"], schema: StringListSchema },
+  { path: ["userPolicy", "capabilities"], schema: StringListSchema },
 ];
 
 /**
@@ -155,8 +185,18 @@ const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
     widens: isNotTrue,
   },
   {
+    path: ["computerUseBypass"],
+    reason: "runs the built-in Computer Use server outside the sandbox",
+    widens: isNotFalse,
+  },
+  {
     path: ["sandboxLspServers"],
     reason: "runs language servers outside the sandbox",
+    widens: isNotTrue,
+  },
+  {
+    path: ["sandboxExtensions"],
+    reason: "runs extension processes outside the sandbox",
     widens: isNotTrue,
   },
   {
@@ -220,6 +260,21 @@ const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
     reason: "adds directories sandboxed commands may list",
     widens: isNonEmptyList,
   },
+  ...platformPaths("readwritePaths").map((path) => ({
+    path,
+    reason: "adds paths sandboxed commands may read and modify on that OS",
+    widens: isNonEmptyList,
+  })),
+  ...platformPaths("readonlyPaths").map((path) => ({
+    path,
+    reason: "adds paths sandboxed commands may read on that OS",
+    widens: isNonEmptyList,
+  })),
+  ...platformPaths("enumeratePaths").map((path) => ({
+    path,
+    reason: "adds directories sandboxed commands may list on that OS",
+    widens: isNonEmptyList,
+  })),
   {
     path: ["userPolicy", "seatbelt", "keychainAccess"],
     reason: "grants sandboxed commands access to the macOS keychain",
@@ -228,6 +283,18 @@ const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
   {
     path: ["userPolicy", "seatbelt", "extraMachLookups"],
     reason: "lets sandboxed commands look up extra macOS Mach services",
+    widens: isNonEmptyList,
+  },
+  {
+    path: ["userPolicy", "seatbelt", "extraMachRegisters"],
+    reason: "lets sandboxed commands register macOS Mach services other processes can reach",
+    widens: isNonEmptyList,
+  },
+  // An absent list means `["packageQuery"]`, so only `[]` opts out.
+  {
+    path: ["userPolicy", "capabilities"],
+    reason:
+      "gives sandboxed commands these Windows capabilities, which only an empty list withholds",
     widens: isNonEmptyList,
   },
 ];
@@ -256,6 +323,11 @@ const COPILOTCLI_RESTRICTION_LOSING_SANDBOX_PATHS: readonly RestrictionLosingSan
     reason: "drops paths the deny list already in the file kept out of reach",
     loosens: ({ before, after }) => before.some((entry) => !after.includes(entry)),
   },
+  ...platformPaths("deniedPaths").map((path): RestrictionLosingSandboxPath => ({
+    path,
+    reason: "drops paths the deny list already in the file kept out of reach on that OS",
+    loosens: ({ before, after }) => before.some((entry) => !after.includes(entry)),
+  })),
 ];
 
 const ENV_VARS_LABEL = "sandbox.credentials.envVars";
@@ -330,7 +402,7 @@ function setAtPath(
  * The file's `sandbox` block with every authored leaf merged in. Leaves the
  * override does not state keep the file's value, so authoring only
  * `userPolicy.filesystem.deniedPaths` never disturbs an `enabled` the user set
- * through `/sandbox`, and unmodeled keys (`userPolicy.capabilities`, ...) stay.
+ * through `/sandbox`, and unmodeled keys (`allowTempStorage`, ...) stay.
  *
  * `proxy` merges field-wise while its `url` is unchanged, so the `username` /
  * `password` the file holds (a literal password is never imported) survive.
@@ -480,6 +552,62 @@ function withoutLiteralProxyPassword({
   }
   const { password: _password, ...rest } = leaf;
   return rest;
+}
+
+/** The first part of `path` whose value in `sandbox` is not an object, as a path. */
+function findBlockingContainer({
+  sandbox,
+  path,
+}: {
+  sandbox: Record<string, unknown>;
+  path: readonly string[];
+}): readonly string[] {
+  const length = path.findIndex((_segment, index) => {
+    const value = readSandboxPath({ sandbox, path: path.slice(0, index + 1) });
+    return value !== undefined && !isPlainObject(value);
+  });
+  return path.slice(0, length + 1);
+}
+
+/**
+ * Warn about the `sandbox` settings in the file an import leaves out: a key
+ * Rulesync does not know, or a known key whose value does not have the shape
+ * the CLI documents. Either may be a restriction. Values are not printed.
+ */
+function warnOnSandboxNotImported({
+  settings,
+  relativeFilePath,
+  logger,
+}: {
+  settings: Record<string, unknown>;
+  relativeFilePath: string;
+  logger?: Logger;
+}): void {
+  const sandbox = settings[SANDBOX_KEY];
+  if (sandbox === undefined) return;
+  const skipped = new Set<string>();
+  if (isPlainObject(sandbox)) {
+    for (const path of findUnknownSandboxPaths(sandbox)) {
+      const [key = ""] = path;
+      if (path.length === 1 && Object.hasOwn(ADMINISTRATOR_ONLY_SANDBOX_KEYS, key)) continue;
+      skipped.add([SANDBOX_KEY, ...path].join("."));
+    }
+    for (const { path, schema } of SANDBOX_LEAVES) {
+      const leaf = readSandboxPath({ sandbox, path });
+      if (leaf === undefined) continue;
+      if (leaf === UNREADABLE_SANDBOX_PATH) {
+        skipped.add([SANDBOX_KEY, ...findBlockingContainer({ sandbox, path })].join("."));
+      } else if (!v.safeParse(schema, withoutLiteralProxyPassword({ path, leaf })).success) {
+        skipped.add([SANDBOX_KEY, ...path].join("."));
+      }
+    }
+  } else {
+    skipped.add(SANDBOX_KEY);
+  }
+  if (skipped.size === 0) return;
+  logger?.warn(
+    `Copilot CLI permissions: not importing ${[...skipped].map((label) => quoteValueForWarning(label)).join(", ")} from ${relativeFilePath}: Rulesync does not know the key, or its value does not have the shape ${TOOL_LABEL} documents. It may be a restriction. Generating keeps an unknown key in that file, but the imported permissions do not hold it for another machine.`,
+  );
 }
 
 function readSandboxFromSettings(value: unknown): CopilotcliSandbox | undefined {
@@ -817,11 +945,12 @@ export class CopilotcliPermissions extends ToolPermissions {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolPermissionsFromFileParams): Promise<CopilotcliPermissions> {
     const paths = CopilotcliPermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "{}";
-    return new CopilotcliPermissions({
+    const permissions = new CopilotcliPermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -829,6 +958,15 @@ export class CopilotcliPermissions extends ToolPermissions {
       validate,
       global,
     });
+    // `sandbox` is a user setting, so a project-scope block is never read.
+    if (global) {
+      warnOnSandboxNotImported({
+        settings: permissions.parseSettings(),
+        relativeFilePath: join(paths.relativeDirPath, paths.relativeFilePath),
+        logger,
+      });
+    }
+    return permissions;
   }
 
   static async fromRulesyncPermissions({

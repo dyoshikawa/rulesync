@@ -401,4 +401,110 @@ describe("Pi models mapping", () => {
     });
     expect(logger.warn).not.toHaveBeenCalled();
   });
+
+  describe("image and classifier models", () => {
+    const CLASSIFIER = {
+      type: "classifier",
+      id: "gemma4",
+      api: "openai-decisions",
+      contextWindow: 32768,
+    };
+    const IMAGE = { type: "image", id: "img-1", api: "openrouter-images" };
+    const OVERRIDES = {
+      imageModelOverrides: { "img-2": { name: "Two" } },
+      classifierModelOverrides: { "jev-latest": { name: "Jev" } },
+    };
+    const writeModels = async (providers: Record<string, unknown>) =>
+      await writeFileContent(
+        join(testDir, ".pi", "agent", "models.json"),
+        JSON.stringify({ providers }),
+      );
+    const generate = async (json?: Parameters<typeof rulesyncModelsFixture>[1]) => {
+      const logger = createMockLogger();
+      const file = await PiModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, json),
+        global: true,
+        logger,
+      });
+      return { file, providers: JSON.parse(file.getFileContent()).providers, logger };
+    };
+
+    it("imports only the chat model of an id shared with a classifier, with a warning", async () => {
+      await writeModels({
+        home: {
+          baseUrl: "http://localhost:4000/v1",
+          models: [
+            { id: "gemma4", type: "chat", contextWindow: 128000, reasoning: true },
+            CLASSIFIER,
+            IMAGE,
+          ],
+        },
+      });
+      const logger = createMockLogger();
+      const json = (await PiModels.fromFile({ outputRoot: testDir, global: true, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(json.providers.home?.models).toEqual({
+        gemma4: { id: "gemma4", reasoning: true, limit: { context: 128000 } },
+      });
+      expect(warnedMessages(logger)).toEqual([
+        expect.stringContaining('"gemma4" ("classifier"), "img-1" ("image")'),
+      ]);
+    });
+
+    it("keeps them and their overrides on generate, and is stable on the second run", async () => {
+      await writeModels({
+        local: {
+          baseUrl: "http://127.0.0.1:5678/v1",
+          headers: { "X-Key": "v" },
+          models: [IMAGE, { id: "stale-chat" }, CLASSIFIER],
+          ...OVERRIDES,
+        },
+      });
+      const { file, providers } = await generate();
+
+      expect(providers.local.models).toEqual([
+        expect.objectContaining({ id: "ollama/qwen3-coder:30b" }),
+        IMAGE,
+        CLASSIFIER,
+      ]);
+      expect(providers.local).toMatchObject({ ...OVERRIDES, apiKey: "${LOCAL_MODELS_KEY}" });
+      expect(providers.local.headers).toBeUndefined();
+
+      await writeFileContent(file.getFilePath(), file.getFileContent());
+      const second = await generate();
+      expect(second.file.getFileContent()).toBe(file.getFileContent());
+      expect(second.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("keeps an undeclared provider that holds them, without its chat models", async () => {
+      await writeModels({
+        images: { baseUrl: "https://img.example.com", models: [IMAGE, { id: "chat" }] },
+        overrides: OVERRIDES,
+        gone: { baseUrl: "https://gone.example.com", models: [{ id: "chat" }] },
+      });
+      const { providers, logger } = await generate({ providers: {} });
+
+      expect(providers).toEqual({
+        images: { baseUrl: "https://img.example.com", models: [IMAGE] },
+        overrides: OVERRIDES,
+      });
+      expect(warnedMessages(logger)).toEqual([
+        expect.stringMatching(/removing provider\(s\) .*: gone\.$/),
+        expect.stringMatching(/removing the chat models of provider\(s\) .*: images\.$/),
+      ]);
+    });
+
+    it("does not write a source model of another type as a chat model", () => {
+      const logger = createMockLogger();
+      const out = toPiProviders({
+        providers: { p: { api: "https://x.example.com", models: { "img-1": IMAGE } } },
+        logger,
+      });
+      expect(out.p?.models).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('its type is "image"'));
+    });
+  });
 });

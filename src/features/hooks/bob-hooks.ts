@@ -41,6 +41,9 @@ const BOB_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedHookTypes: new Set(["command", "http"]),
   importedHookTypeAliases: { https: "http" },
   wildcardMatcherMeansAll: true,
+  // Bob tests `matcher` as a regex.
+  // https://bob.ibm.com/docs/shell/configuration/lifecycle-hooks
+  joinsUnmatchableNameLists: true,
 };
 
 const BOB_SPEC: SettingsJsonHooksSpec = {

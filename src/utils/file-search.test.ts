@@ -613,15 +613,16 @@ describe("file-search", () => {
         for (const path of isWindows
           ? paths
           : paths.filter((_, i) => !directories[i]?.includes("\\"))) {
+          const expectedIgnored = expected(path);
           expect({ tree, path, config, rules, ignored: actual(path) }).toEqual({
             tree,
             path,
             config,
             rules,
-            ignored: expected(path),
+            ignored: expectedIgnored,
           });
           compared += 1;
-          ignored += expected(path) ? 1 : 0;
+          ignored += expectedIgnored ? 1 : 0;
         }
       }
       expect(compared).toBeGreaterThan(1000);

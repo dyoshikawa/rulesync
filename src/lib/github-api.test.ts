@@ -4,7 +4,16 @@ import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import {
   GitHubRequestError,
@@ -46,9 +55,18 @@ describe("requestGitHubApi", () => {
   let other: Awaited<ReturnType<typeof startServer>>;
   let stderr: string[];
 
+  // One for all tests: starting a server takes longer than most of them.
+  beforeAll(async () => {
+    api = await startServer((req, res) => handler(req, res));
+  });
+
+  afterAll(async () => {
+    await api.close();
+  });
+
   beforeEach(async () => {
     handler = (_req, res) => sendJson(res, { ok: true });
-    api = await startServer((req, res) => handler(req, res));
+    api.requests.length = 0;
     other = await startServer((_req, res) => sendJson(res, { from: "other" }));
     stderr = [];
     vi.spyOn(console, "error").mockImplementation((line) => {
@@ -58,7 +76,6 @@ describe("requestGitHubApi", () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await api.close();
     await other.close();
   });
 

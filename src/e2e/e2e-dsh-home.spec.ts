@@ -59,10 +59,10 @@ describe("E2E: DSH_HOME", () => {
     await writeFileContent(join(dshHome, "AGENTS.md"), "Imported custom-home rule.\n");
     await runImport({ target: "dsh", features: "rules,mcp,skills", global: true, env });
 
-    // Like an import from ~/.dsh, the rule goes to the working directory.
+    // Like an import from ~/.dsh, the rule goes to the rulesync home.
     expect(
       await readFileContent(
-        join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+        join(homeDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
       ),
     ).toContain("Imported custom-home rule");
     expect(await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH))).toContain(

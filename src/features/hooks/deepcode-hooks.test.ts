@@ -119,6 +119,38 @@ describe("DeepcodeHooks", () => {
     expect(parsed.hooks.PreToolUse[0].matcher).toBe("bash|edit|apply_patch");
   });
 
+  it("should read a no-break space inside a list as names rather than a regex", async () => {
+    const { parsed, warnSpy } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Edit,\u00a0Write" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("edit|apply_patch|write");
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["Edit, my-server", "Edit|my-server"])(
+    "should write %s as the regex DeepCode reads a hyphenated name as",
+    async (matcher) => {
+      const { parsed, warnSpy } = await generate(testDir, {
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
+      });
+
+      expect(parsed.hooks.PreToolUse[0].matcher).toBe("(?:edit|apply_patch)|my-server");
+      expect(warnSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("should write a comma list on a lifecycle event with |", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { sessionStart: [{ command: "start.sh", matcher: "startup, resume" }] },
+    });
+
+    expect(parsed.hooks.SessionStart[0].matcher).toBe("startup|resume");
+  });
+
   it("should cover apply_patch for Edit, Write and MultiEdit, grouping it inside a regex", async () => {
     const { parsed } = await generate(testDir, {
       version: 1,
@@ -261,6 +293,7 @@ describe("DeepcodeHooks", () => {
   it.each([
     ["Write", "write|apply_patch", "Write"],
     ["Edit|Write", "edit|apply_patch|write", "Edit|Write"],
+    ["Edit|my-server", "(?:edit|apply_patch)|my-server", "Edit|my-server"],
     ["MultiEdit", "edit|apply_patch", "Edit"],
     ["^(Write|Read)$", "^((?:write|apply_patch)|read)$", "^(Write|Read)$"],
     ["^Edit$", "^(?:edit|apply_patch)$", "^Edit$"],
@@ -272,6 +305,17 @@ describe("DeepcodeHooks", () => {
 
     expect(parsed.hooks.PreToolUse[0].matcher).toBe(written);
     expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(imported);
+  });
+
+  it("should keep a comma list a regex when a part of it already matched as one", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash, Read|mcp__srv" }] },
+    });
+
+    const matcher = parsed.hooks.PreToolUse[0].matcher;
+    expect(matcher).toBe("(?:bash|read)|mcp__srv");
+    expect(new RegExp(matcher).test("mcp__srv__run")).toBe(true);
   });
 
   it("should import apply_patch alone as Edit", () => {

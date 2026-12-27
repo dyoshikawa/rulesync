@@ -45,6 +45,7 @@ const rulesRootTargets = [
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "hermesagent", outputPath: ".hermes.md" },
   { target: "copilot", outputPath: join(".github", "copilot-instructions.md") },
+  { target: "kimchi", outputPath: "AGENTS.md" },
   { target: "maki", outputPath: "AGENTS.md" },
   { target: "mimocode", outputPath: "AGENTS.md" },
   { target: "omp", outputPath: join(".omp", "AGENTS.md") },
@@ -458,6 +459,39 @@ globs: ["src/**/*"]
     expect(rootContent).toContain("Pi Detail Rule");
     expect(await fileExists(join(testDir, ".agents", "memories", "detail.md"))).toBe(false);
   });
+
+  it.each([false, true])(
+    "should write and import omp per-model instruction files and never sweep them (global: %s)",
+    async (global) => {
+      const testDir = getTestDir();
+      const env = global ? { HOME_DIR: testDir } : undefined;
+      const ompDir = global ? join(testDir, ".omp", "agent") : join(testDir, ".omp");
+      const instructionsDir = join(ompDir, "model-instructions");
+      const sourceDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+      const handWritten = "---\nmodels: deepseek/*\n---\nBy hand.\n";
+      const invalid = "---\nfoo: 1\n---\nInvalid.\n";
+      await writeFileContent(
+        join(sourceDir, "qwen.md"),
+        '---\ntargets: ["omp"]\nomp:\n  modelInstructions:\n    models: qwen/*\n---\nShort.\n',
+      );
+      await writeFileContent(join(instructionsDir, "hand.md"), handWritten);
+      await writeFileContent(join(instructionsDir, "invalid.md"), invalid);
+
+      await runGenerate({ target: "omp", features: "rules", deleteFiles: true, global, env });
+      expect(await readFileContent(join(instructionsDir, "qwen.md"))).toBe(
+        "---\nmodels: qwen/*\n---\nShort.\n",
+      );
+      expect(await fileExists(join(ompDir, "rules", "qwen.md"))).toBe(false);
+      // The directory also holds hand-written files, which are never swept.
+      expect(await readFileContent(join(instructionsDir, "hand.md"))).toBe(handWritten);
+      expect(await readFileContent(join(instructionsDir, "invalid.md"))).toBe(invalid);
+
+      // The invalid file does not keep the others from being imported.
+      await runImport({ target: "omp", features: "rules", global, env });
+      expect(await readFileContent(join(sourceDir, "hand.md"))).toContain("modelInstructions:");
+      expect(await fileExists(join(sourceDir, "invalid.md"))).toBe(false);
+    },
+  );
 
   it("should route pi.systemPrompt:append rules to .pi/APPEND_SYSTEM.md and round-trip", async () => {
     const testDir = getTestDir();
@@ -2605,6 +2639,7 @@ describe("E2E: rules (import)", () => {
       sourcePath: join(".github", "copilot-instructions.md"),
       importedFileName: "copilot-instructions.md",
     },
+    { target: "kimchi", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "maki", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "mimocode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "omp", sourcePath: join(".omp", "AGENTS.md"), importedFileName: "overview.md" },
@@ -2902,6 +2937,7 @@ const rulesGlobalTargets = [
   { target: "fx", outputPath: join(".fx", "AGENTS.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },
+  { target: "kimchi", outputPath: join(".config", "kimchi", "harness", "AGENTS.md") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "AGENTS.md") },
   { target: "omp", outputPath: join(".omp", "agent", "AGENTS.md") },
@@ -3045,13 +3081,14 @@ This is a global test rule for E2E testing.
     await removeFile(join(rulesDir, "style.md"));
     await runImport({ target: "aiderdesk", features: "rules", global: true, env });
 
-    const root = await readFileContent(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    const importedDir = join(homeDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const root = await readFileContent(join(importedDir, RULESYNC_OVERVIEW_FILE_NAME));
     expect(root).toContain("root: true");
     expect(root).toContain("# Global root");
-    const style = await readFileContent(join(rulesDir, "style.md"));
+    const style = await readFileContent(join(importedDir, "style.md"));
     expect(style).toContain("root: false");
     expect(style).toContain("Use tabs.");
-    expect(await fileExists(join(rulesDir, "AGENTS.md"))).toBe(false);
+    expect(await fileExists(join(importedDir, "AGENTS.md"))).toBe(false);
   });
 
   it.each([
@@ -3172,6 +3209,7 @@ globs: ["src/**/*"]
     { target: "pi", outputPath: join(".pi", "agent", "AGENTS.md") },
     { target: "xum", outputPath: join(".xum", "AGENTS.md") },
     { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
+    { target: "kimchi", outputPath: join(".config", "kimchi", "harness", "AGENTS.md") },
     { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
   ] as const)(
     "should fold $target non-root rules into its global root file",
@@ -3714,7 +3752,9 @@ describe("E2E: rules with preserveUnmanagedRuleContent (global)", () => {
 
     await removeFile(overviewPath);
     await runImport({ target: "codexcli", features: "rules", global: true, env });
-    const imported = await readFileContent(overviewPath);
+    const imported = await readFileContent(
+      join(homeDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+    );
     expect(imported).toContain("# Generated rules v2");
     expect(imported).not.toContain("keep me");
     expect(imported).not.toContain("Generated by Rulesync");

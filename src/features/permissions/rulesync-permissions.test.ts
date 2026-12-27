@@ -2157,6 +2157,23 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       );
     });
 
+    it("says nothing about a merge that fails", () => {
+      const logger = createMockLogger();
+
+      expect(() =>
+        RulesyncPermissions.mergeImportedJson({
+          existing: { permission: { bash: { "rm *": "deny" } }, copilotcli: { sandbox: {} } },
+          imported: { permission: { bash: { "*": "allow" } } },
+          toolTarget: "copilotcli",
+          keptBlock: () => {
+            throw new Error("Cannot merge");
+          },
+          logger,
+        }),
+      ).toThrow("Cannot merge");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     // OpenCode's import writes its tool-only `skill` key into the block; that
     // is no block the user shaped the tool with, so a new native allow is
     // shared, and reported, since every tool gets it.

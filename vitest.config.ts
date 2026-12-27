@@ -1,12 +1,58 @@
+import { globSync, readFileSync } from "node:fs";
+
 import { defineConfig } from "vite-plus";
+
+const include = ["src/**/*.test.ts", "scripts/**/*.test.ts"];
+
+// Loading the module graph again for each of ~800 files takes more time than the
+// tests themselves, so files share one graph per worker. A test file that
+// replaces modules cannot: the `mocking` project drops all modules before each of
+// its files. It still reuses the worker process, with what does not change in it
+// (Node.js, Vitest, the packages in `node_modules`). The list is read from the
+// files, so a file that starts to use `vi.mock()` moves there by itself.
+const mocksModules = /\bvi\s*\.\s*(?:mock|doMock|unmock|doUnmock|resetModules)\s*\(/;
+const mockingFiles = globSync(include, { cwd: import.meta.dirname })
+  .filter((file) => mocksModules.test(readFileSync(new URL(file, import.meta.url), "utf8")))
+  .map((file) => file.replaceAll("\\", "/"));
 
 export default defineConfig({
   test: {
     globals: true,
     environment: "node",
-    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
-    exclude: ["src/**/*.spec.ts"], // Exclude E2E tests
-    setupFiles: ["src/test-utils/vitest-setup.ts"],
+    isolate: false,
+    globalSetup: ["src/test-utils/test-root-global-setup.ts"],
+    // Workers wait for files and child processes much of the time, so none is held
+    // back for the main process. `VITEST_MAX_WORKERS` still wins.
+    maxWorkers: "100%",
+    // Only for `describe.concurrent`, whose tests wait for child processes.
+    maxConcurrency: 16,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "shared",
+          include,
+          exclude: mockingFiles,
+          setupFiles: [
+            "src/test-utils/vitest-setup.ts",
+            "src/test-utils/vitest-setup-shared.ts",
+            "src/test-utils/vitest-setup-logger.ts",
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "mocking",
+          include: mockingFiles,
+          setupFiles: [
+            "src/test-utils/vitest-setup-mocking.ts",
+            "src/test-utils/vitest-setup.ts",
+            "src/test-utils/vitest-setup-shared.ts",
+          ],
+        },
+      },
+    ],
     // Neutralize the tool home overrides before any test module loads. They
     // change the paths `getSettablePaths` returns (and therefore the shared-file
     // keys derived at module load), so a developer who exports them — which the
@@ -16,6 +62,7 @@ export default defineConfig({
     env: {
       HERMES_HOME: "",
       KIMI_CODE_HOME: "",
+      KIMCHI_CODING_AGENT_DIR: "",
       DEEPAGENTS_HOME: "",
       DSH_HOME: "",
       FREEHAND_HOME: "",

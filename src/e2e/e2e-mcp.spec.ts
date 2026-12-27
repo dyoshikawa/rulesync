@@ -86,6 +86,7 @@ const mcpGenerateTargets = [
   { target: "factorydroid", outputPath: join(".factory", "mcp.json") },
   { target: "goose", outputPath: join(".agents", "plugins", "rulesync", ".mcp.json") },
   { target: "kilo", outputPath: "kilo.jsonc" },
+  { target: "kimchi", outputPath: join(".kimchi", "mcp.json") },
   { target: "kimi-code", outputPath: join(".kimi-code", "mcp.json") },
   { target: "roo", outputPath: join(".roo", "mcp.json") },
   { target: "zoocode", outputPath: join(".roo", "mcp.json") },
@@ -278,6 +279,46 @@ describe("E2E: mcp", () => {
       await readFileContent(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH)),
     );
     expect(imported.qwencode).toEqual({ allowed: ["local"], excluded: ["legacy-*"] });
+  });
+
+  it("should carry a remote server's transport through Qwen Code to another target", async () => {
+    const testDir = getTestDir();
+    const url = "https://example.com/mcp";
+
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        mcpServers: {
+          tracker: { type: "http", url, versionNegotiation: "auto" },
+          events: { type: "sse", url },
+        },
+      }),
+    );
+
+    await runGenerate({ target: "qwencode", features: "mcp" });
+
+    const generated = JSON.parse(await readFileContent(join(testDir, ".qwen", "settings.json")));
+    expect(generated.mcpServers).toEqual({
+      tracker: { httpUrl: url, versionNegotiation: "auto" },
+      events: { url },
+    });
+
+    await runImport({ target: "qwencode", features: "mcp" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.mcpServers).toEqual({
+      tracker: { type: "http", url, versionNegotiation: "auto" },
+      events: { type: "sse", url },
+    });
+
+    await runGenerate({ target: "cursor", features: "mcp" });
+
+    const cursor = JSON.parse(await readFileContent(join(testDir, ".cursor", "mcp.json")));
+    expect(cursor.mcpServers.tracker).toMatchObject({ url });
+    expect(cursor.mcpServers.tracker).not.toHaveProperty("httpUrl");
+    expect(cursor.mcpServers.events).toMatchObject({ url });
   });
 
   it("should translate copilotcli enabledTools into the tools allowlist in both directions", async () => {
@@ -1179,6 +1220,7 @@ describe("E2E: mcp (import)", () => {
     { target: "deepagents", sourcePath: join(".deepagents", ".mcp.json") },
     { target: "gitlabduo", sourcePath: join(".gitlab", "duo", "mcp.json") },
     { target: "factorydroid", sourcePath: join(".factory", "mcp.json") },
+    { target: "kimchi", sourcePath: join(".kimchi", "mcp.json") },
     { target: "kimi-code", sourcePath: join(".kimi-code", "mcp.json") },
     { target: "roo", sourcePath: join(".roo", "mcp.json") },
     { target: "kiro", sourcePath: join(".kiro", "settings", "mcp.json") },
@@ -1438,6 +1480,7 @@ const mcpGlobalTargets = [
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "musecode", outputPath: join(".config", "muse", "settings.json") },
   { target: "kilo", outputPath: join(".config", "kilo", "kilo.jsonc") },
+  { target: "kimchi", outputPath: join(".config", "kimchi", "harness", "mcp.json") },
   { target: "kimi-code", outputPath: join(".kimi-code", "mcp.json") },
   { target: "junie", outputPath: join(".junie", "mcp", "mcp.json") },
   { target: "amp", outputPath: join(".config", "amp", "settings.json") },

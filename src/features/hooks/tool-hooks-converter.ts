@@ -17,6 +17,7 @@ import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { redactUrlForLog } from "../../utils/url-for-log.js";
 import * as v from "../../utils/valibot.js";
 import { anchorDotPaths, importProjectDirVariable } from "./hook-command-paths.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 
 type ToolMatcherEntry = {
   matcher?: string;
@@ -388,6 +389,13 @@ export type ToolHooksConverterConfig = {
    */
   wildcardMatcherMeansAll?: boolean;
   /**
+   * Set it for a tool that reads a list of names with a comma or a spaced `|`
+   * (`Edit, Write`) as a regular expression, so the hook would never run. Such
+   * a list is exported as `Edit|Write`, before `matcherTranslation`; every
+   * other matcher is left byte for byte. See {@link joinUnmatchableNameList}.
+   */
+  joinsUnmatchableNameLists?: boolean;
+  /**
    * Rewrites the tool names inside a `matcher` for a tool whose runtime tool
    * names differ from the canonical (Claude Code) spelling. `toTool` runs on
    * generate, after the `wildcardMatcherMeansAll` normalization and only on
@@ -730,8 +738,11 @@ function groupDefinitionsByMatcher({
     // Normalized here rather than at emission so a `"*"` group and an
     // already-matcher-less group collapse into one entry instead of producing
     // two indistinguishable entries for the same event.
+    const listedMatcher = converterConfig.joinsUnmatchableNameLists
+      ? joinUnmatchableNameList({ matcher: rawMatcher, eventName })
+      : rawMatcher;
     const normalizedMatcher =
-      converterConfig.wildcardMatcherMeansAll && rawMatcher === "*" ? "" : rawMatcher;
+      converterConfig.wildcardMatcherMeansAll && listedMatcher === "*" ? "" : listedMatcher;
     // Translated before keying, so `Bash` and an override's `bash` share a
     // group. A matcher-less event drops the matcher anyway (with its own
     // warning), so it is not translated there.

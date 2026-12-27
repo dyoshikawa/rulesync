@@ -231,7 +231,7 @@ describe("QoderHooks", () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it("should keep the destination-model matcher on model-switch hooks and warn that PreModelSwitch cannot block", async () => {
+    it("should keep the destination-model matcher on model-switch hooks and warn which CLI version PreModelSwitch needs to block", async () => {
       const rulesyncHooks = buildRulesyncHooks(testDir, {
         version: 1,
         hooks: {
@@ -258,7 +258,7 @@ describe("QoderHooks", () => {
       ]);
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("preModelSwitch hooks as notifications only"),
+        expect.stringContaining("needs CLI 1.2.5 or later for a preModelSwitch hook to block"),
       );
     });
 

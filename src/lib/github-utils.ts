@@ -3,7 +3,7 @@ import { Semaphore } from "../utils/concurrency.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
-import { type GitHubClient, GitHubClientError } from "./github-client.js";
+import { type GitHubClient, GitHubClientError, GitHubFileSizeError } from "./github-client.js";
 
 /**
  * How many directory levels below the requested path the walk descends.
@@ -53,6 +53,54 @@ export async function getListedFileContent(params: {
     );
   }
   return content;
+}
+
+/** Whether `content` is the Git LFS pointer that stands for a file of `size` bytes. */
+function isLfsPointerTo(params: { content: Buffer; size: number }): boolean {
+  const { content, size } = params;
+  return (
+    content.length < 1024 &&
+    content.toString().startsWith("version https://git-lfs.github.com/spec/") &&
+    content.toString().split("\n").includes(`size ${size}`)
+  );
+}
+
+/**
+ * The bytes of a file whose size is known from a directory listing. A symlink
+ * to a file of the same repository gives the bytes of that file; GitHub
+ * resolves no other symlink, and lists those as symlinks, not as files. The
+ * listing has the length of the link's text, so the bytes are checked against
+ * the size GitHub gives when asked for the path itself, which is the target's.
+ * For a target kept in Git LFS that is the size of the object, while the
+ * download is the pointer to it, as it is for any LFS file.
+ *
+ * Throws a `GitHubFileTooLargeError` for a target over the size limit.
+ */
+export async function getListedFileBuffer(params: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  file: Pick<GitHubFileEntry, "path" | "size">;
+  ref?: string;
+}): Promise<Buffer> {
+  const { client, owner, repo, file, ref } = params;
+  try {
+    return await client.getFileBuffer({ owner, repo, file, ref });
+  } catch (error) {
+    if (!(error instanceof GitHubFileSizeError)) {
+      throw error;
+    }
+    const { content } = error;
+    const info = await client.getFileInfo(owner, repo, file.path, ref);
+    if (
+      info !== null &&
+      info.size !== file.size &&
+      (info.size === content.length || isLfsPointerTo({ content, size: info.size }))
+    ) {
+      return content;
+    }
+    throw error;
+  }
 }
 
 /**

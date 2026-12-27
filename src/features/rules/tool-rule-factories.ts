@@ -61,6 +61,7 @@ import { ProjectInstructionBudget } from "./instruction-budget.js";
 import { JcodeRule } from "./jcode-rule.js";
 import { JunieRule } from "./junie-rule.js";
 import { KiloRule } from "./kilo-rule.js";
+import { KimchiRule } from "./kimchi-rule.js";
 import { KimiCodePluginRule } from "./kimi-code-plugin-rule.js";
 import { KimiCodeRule } from "./kimi-code-rule.js";
 import { KiroCliRule } from "./kiro-cli-rule.js";
@@ -1000,6 +1001,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         ruleDiscoveryMode: "auto",
         mcpInstructionsRegistrar: KiloMcp,
         collisionPolicy: "compose",
+      },
+    },
+  ],
+  [
+    "kimchi",
+    {
+      // Kimchi reads the shared project-root `AGENTS.md` and the user
+      // `~/.config/kimchi/harness/AGENTS.md`. Its only rules folder,
+      // `.agents/rules/`, belongs to the Antigravity targets, so topic rules
+      // fold into the single file.
+      // https://github.com/getkimchi/kimchi/blob/v1.70.1/README.md#context-files
+      class: KimchiRule,
+      meta: {
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],

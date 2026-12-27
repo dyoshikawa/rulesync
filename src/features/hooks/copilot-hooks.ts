@@ -19,6 +19,7 @@ import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import * as v from "../../utils/valibot.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -173,7 +174,14 @@ function canonicalToCopilotHooks(
     const copilotEventName =
       lookupOwn({ record: CANONICAL_TO_COPILOT_EVENT_NAMES, key: eventName }) ?? eventName;
     const entries: CopilotHookEntry[] = [];
-    for (const def of definitions) {
+    for (const authoredDef of definitions) {
+      // Copilot tests the matcher as `^(?:...)$`.
+      const def = authoredDef.matcher
+        ? {
+            ...authoredDef,
+            matcher: joinUnmatchableNameList({ matcher: authoredDef.matcher, eventName }),
+          }
+        : authoredDef;
       const hookType = def.type ?? "command";
 
       // The hooks reference documents `matcher` filtering on a fixed set of

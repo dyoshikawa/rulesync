@@ -25,6 +25,7 @@ import {
   parseSharedConfigFile,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -141,6 +142,10 @@ function canonicalDefToPoolEntry({
         `${quoteValueForWarning(def.name ?? def.command)} under "${event}" was dropped.`,
     );
     matcher = POOL_MATCH_ALL;
+  } else {
+    // Pool reads `a|b` as exact names and a matcher with any other character
+    // as a regex. https://docs.poolside.ai/hooks
+    matcher = joinUnmatchableNameList({ matcher, eventName: event });
   }
   // `name` first, the way Pool's docs spell an entry.
   const entry: PoolHookEntry = {

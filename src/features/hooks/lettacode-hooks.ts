@@ -54,6 +54,9 @@ export const LETTACODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   noMatcherEvents: LETTACODE_NO_MATCHER_EVENTS,
   supportedHookTypes: new Set(["command"]),
   timeoutUnit: "milliseconds",
+  // Letta Code tests `matcher` as `^(?:...)$`.
+  // https://github.com/letta-ai/letta-code/blob/v0.34.121/src/hooks/loader.ts
+  joinsUnmatchableNameLists: true,
 };
 
 /**

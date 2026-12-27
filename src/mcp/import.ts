@@ -1,6 +1,6 @@
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
-import { importFromTool, type ImportResult } from "../lib/import.js";
+import { getImportDestination, importFromTool, type ImportResult } from "../lib/import.js";
 import { type RulesyncFeatures } from "../types/features.js";
 import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
@@ -47,6 +47,8 @@ export type McpImportResult = {
     global: boolean;
     outputRoots: string[];
   };
+  /** The source tree the files were written to; absent when nothing was imported. */
+  destination?: string;
   error?: string;
 } & McpWarnings;
 
@@ -151,6 +153,7 @@ function buildSuccessResponse(params: {
       global: config.getGlobal(),
       outputRoots: config.getOutputRoots(),
     },
+    ...(totalCount > 0 ? { destination: getImportDestination({ config, tool }) } : {}),
     ...warningsField(logger),
   };
 }

@@ -130,7 +130,7 @@ export function buildGeneratePlanFromResult(result: GenerateResult): GeneratePla
   });
 }
 
-/** A file whose write a run refused (see `AiFile.describeWriteRefusal`). */
+/** A file whose write a run refused (see `WriteResult.refusedPaths`). */
 export type RefusedWrite = {
   feature: string;
   /**

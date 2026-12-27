@@ -147,6 +147,9 @@ describe("fromRovodevBashCommand", () => {
     "^ls src/\\[id\\]$",
     "^cat a\\|b$",
     "^echo \\(x\\)$",
+    // Without the anchors these would match other commands.
+    "^|b $",
+    "^b |$",
   ])("keeps the hand-written expression %j, which generates itself again", (command) => {
     const pattern = fromRovodevBashCommand({ command, permission: "allow" });
 

@@ -288,6 +288,7 @@ const skillsGenerateTargets = [
     target: "vibe",
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
+  { target: "kimchi", outputPath: join(".agents", "skills", "test-skill", "SKILL.md") },
   { target: "maki", outputPath: join(".maki", "skills", "test-skill", "SKILL.md") },
   { target: "aiderdesk", outputPath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
   {
@@ -652,6 +653,7 @@ describe("E2E: skills (import)", () => {
     // GitLab Duo also reads the project-root `skills/`, imported but never written.
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
+    { target: "kimchi", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "maki", sourcePath: join(".maki", "skills", "test-skill", "SKILL.md") },
     { target: "aiderdesk", sourcePath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "skill", "test-skill", "SKILL.md") },
@@ -662,6 +664,8 @@ describe("E2E: skills (import)", () => {
     { target: "deepagents", sourcePath: join(".deepagents", "skills", "test-skill", "SKILL.md") },
     { target: "cline", sourcePath: join(".cline", "skills", "test-skill", "SKILL.md") },
     { target: "codebuddy", sourcePath: join(".codebuddy", "skills", "test-skill", "SKILL.md") },
+    // CodeBuddy Code also reads the shared `.agents/skills/`, imported but never written.
+    { target: "codebuddy", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "crush", sourcePath: join(".crush", "skills", "test-skill", "SKILL.md") },
     { target: "kilo", sourcePath: join(".kilo", "skills", "test-skill", "SKILL.md") },
     {
@@ -1375,6 +1379,7 @@ This is the fallback skill body content.`;
       linkTarget: (testDir: string) => dirname(testDir),
       // The write through the link is refused, not just its claim.
       leadsOutside: true,
+      refused: true,
     },
     {
       label: "onto the project root",
@@ -1382,20 +1387,23 @@ This is the fallback skill body content.`;
       // A write landing on the root itself is refused too, so the hand-written
       // root `SKILL.md` below is not overwritten.
       leadsOutside: false,
+      refused: true,
     },
     {
       label: "onto its own skills directory",
       linkTarget: () => ".",
       leadsOutside: false,
+      refused: false,
     },
     {
       label: "onto an ancestor inside the project",
       linkTarget: () => "..",
       leadsOutside: false,
+      refused: false,
     },
   ])(
     "should not let a skill directory linked $label silence other sweeps",
-    async ({ linkTarget, leadsOutside }) => {
+    async ({ linkTarget, leadsOutside, refused }) => {
       // A skill directory that does not land directly below its own skills
       // directory must not claim the tree it lands on, or no file under that
       // tree would ever read as an orphan again.
@@ -1417,11 +1425,16 @@ This is the fallback skill body content.`;
       await writeFileContent(rootSkillPath, handWrittenSkill);
       await symlink(linkTarget(testDir), join(testDir, ".claude", "skills", "review"));
 
-      await runGenerate({
+      const run = runGenerate({
         target: "claudecode",
         features: "skills,commands",
         deleteFiles: true,
       });
+      if (refused) {
+        await expect(run).rejects.toMatchObject({ code: 1 });
+      } else {
+        await run;
+      }
 
       expect(await fileExists(stalePath)).toBe(false);
       expect(await fileExists(staleSkillPath)).toBe(false);
@@ -1538,6 +1551,10 @@ const skillsGlobalTargets = [
   {
     target: "trae",
     outputPath: join(".trae", "skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "kimchi",
+    outputPath: join(".config", "kimchi", "harness", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "maki",

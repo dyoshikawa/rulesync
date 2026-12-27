@@ -75,6 +75,13 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // `.junie/config.json` layout and carry the user's own Junie settings beside
   // the default `model` (and, for the user file, the `hooks` block).
   ".junie/config.json",
+  // Kimchi permissions: Kimchi itself saves the user's rules and `defaultMode`
+  // into these files, and the project one is meant to be committed. The user
+  // `mcp.json` is listed so a global generate with no servers does not create
+  // it empty.
+  ".kimchi/permissions.json",
+  ".config/kimchi/harness/permissions.json",
+  ".config/kimchi/harness/mcp.json",
   // Letta Code settings: the project file and the user one share the same
   // `.letta/settings.json` layout and carry the user's own settings beside the
   // `hooks` and `permissions` blocks.

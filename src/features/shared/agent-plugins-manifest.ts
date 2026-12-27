@@ -2,7 +2,7 @@ import { basename, join, resolve } from "node:path";
 
 import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
 import { quoteForLog } from "../../utils/control-characters.js";
-import { addTrailingNewline, readFileContentOrNull } from "../../utils/file.js";
+import { addTrailingNewline, displayPath, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
@@ -135,6 +135,7 @@ export async function ensureAgentPluginsManifests({
     checkExistingManifest,
   } = dialect;
   const paths: string[] = [];
+  const refusedPaths: string[] = [];
   const noteName = createPluginNameCollisionTracker({ logger, toolName: tool });
 
   for (const outputRoot of outputRoots) {
@@ -182,6 +183,7 @@ export async function ensureAgentPluginsManifests({
       continue;
     }
     if (await refusesWriteOutsideRoot({ logger, rootPath: outputRoot, targetPath: filePath })) {
+      refusedPaths.push(displayPath({ filePath }));
       continue;
     }
 
@@ -222,5 +224,5 @@ export async function ensureAgentPluginsManifests({
     paths.push(AGENT_PLUGINS_MANIFEST_FILE_NAME);
   }
 
-  return toPluginManifestResult(paths);
+  return toPluginManifestResult(paths, refusedPaths);
 }

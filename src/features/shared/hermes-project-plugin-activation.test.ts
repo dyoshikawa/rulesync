@@ -163,7 +163,13 @@ describe("Hermes project plugin activation", () => {
           logger,
         });
 
-        expect(result).toEqual({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [expect.stringMatching(/\.hermes\/config\.yaml$/)],
+          hasDiff: true,
+          sourceLoadFailed: false,
+        });
         expect(await readFileContent(outsideConfig)).toBe("model: hermes-3\n");
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Refusing to write"));
       } finally {

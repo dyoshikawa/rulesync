@@ -446,37 +446,47 @@ describe("DshHooks", () => {
       await ensureDir(project);
       await symlink(elsewhere, join(project, "link"), "junction");
 
-      const pathSeenFor = async (path: string, name = "write", field = "file_path") => {
-        const call = toolCall(name, { [field]: path });
+      let calls = 0;
+      const pathSeenFor = async (path: string, name: string, field: string) => {
+        const call = toolCall(name, { [field]: path }, { callId: `call-${(calls += 1)}` });
         call.agent.session.directory = project;
         await plugin.preToolUse(call);
-        return (await log.read()).at(-1).tool_input[field];
+        const payload = (await log.read()).find(({ tool_use_id }) => tool_use_id === call.callId);
+        return payload.tool_input[field];
       };
       const home = homedir();
-      expect(await pathSeenFor("~/pwned.txt")).toBe(join(home, "pwned.txt"));
-      expect(await pathSeenFor("~", "read")).toBe(home);
-      expect(await pathSeenFor("~/.ssh/id", "edit")).toBe(join(home, ".ssh", "id"));
-      expect(await pathSeenFor("~/a.png", "read_image")).toBe(join(home, "a.png"));
-      expect(await pathSeenFor("~/a", "str_replace_editor", "path")).toBe(join(home, "a"));
-      expect(await pathSeenFor(join(testDir, "a.txt"))).toBe(join(testDir, "a.txt"));
-      // Neither is a home directory to dsh.
-      expect(await pathSeenFor("~root/x")).toBe(join(project, "~root", "x"));
-      expect(await pathSeenFor("a/~/x")).toBe(join(project, "a", "~", "x"));
-      // ripgrep gets the path as written, so the guard does too.
-      expect(await pathSeenFor("~/x", "grep", "path")).toBe("~/x");
-
+      const cases: [path: string, seen: string, name?: string, field?: string][] = [
+        ["~/pwned.txt", join(home, "pwned.txt")],
+        ["~", home, "read"],
+        ["~/.ssh/id", join(home, ".ssh", "id"), "edit"],
+        ["~/a.png", join(home, "a.png"), "read_image"],
+        ["~/a", join(home, "a"), "str_replace_editor", "path"],
+        [join(testDir, "a.txt"), join(testDir, "a.txt")],
+        // Neither is a home directory to dsh.
+        ["~root/x", join(project, "~root", "x")],
+        ["a/~/x", join(project, "a", "~", "x")],
+        // ripgrep gets the path as written, so the guard does too.
+        ["~/x", "~/x", "grep", "path"],
+      ];
       if (process.platform !== "win32") {
-        expect(await pathSeenFor("~\\x")).toBe(join(project, "~\\x"));
-        // ".." leaves the directory the link leads to; as text it would stay in the project.
-        expect(await pathSeenFor("link/../new.txt")).toBe(join(testDir, "elsewhere", "new.txt"));
-        expect(await pathSeenFor("link/../a/b.txt")).toBe(join(testDir, "elsewhere", "a", "b.txt"));
-        expect(await pathSeenFor(`${project}/link/../new.txt`)).toBe(
-          join(testDir, "elsewhere", "new.txt"),
+        cases.push(
+          ["~\\x", join(project, "~\\x")],
+          // ".." leaves the directory the link leads to; as text it would stay in the project.
+          ["link/../new.txt", join(testDir, "elsewhere", "new.txt")],
+          ["link/../a/b.txt", join(testDir, "elsewhere", "a", "b.txt")],
+          [`${project}/link/../new.txt`, join(testDir, "elsewhere", "new.txt")],
+          ["../elsewhere/x", join(testDir, "elsewhere", "x")],
+          // dsh refuses this one, so it is not made to look like a path in the project.
+          ["missing/../x", `${project}/missing/../x`],
         );
-        expect(await pathSeenFor("../elsewhere/x")).toBe(join(testDir, "elsewhere", "x"));
-        // dsh refuses this one, so it is not made to look like a path in the project.
-        expect(await pathSeenFor("missing/../x")).toBe(`${project}/missing/../x`);
       }
+      const seen = await Promise.all(
+        cases.map(async ([path, , name = "write", field = "file_path"]) => [
+          path,
+          await pathSeenFor(path, name, field),
+        ]),
+      );
+      expect(seen).toEqual(cases.map(([path, expected]) => [path, expected]));
     });
 
     it("keeps credentials and dsh's own variables from the command, as dsh does", async () => {
@@ -552,10 +562,12 @@ describe("DshHooks", () => {
         });
         const names = ["bash", "read", "read_image", "edit", "write", "web_fetch", "web_search"];
         const seen: string[] = [];
-        for (const name of [...names, "mcp__docs__search"]) {
-          const decision = (await plugin.preToolUse(toolCall(name, {}))) as { kind: string };
-          if (decision.kind === "deny") seen.push(name);
-        }
+        await Promise.all(
+          [...names, "mcp__docs__search"].map(async (name) => {
+            const decision = (await plugin.preToolUse(toolCall(name, {}))) as { kind: string };
+            if (decision.kind === "deny") seen.push(name);
+          }),
+        );
         expect(seen.toSorted()).toEqual([...denied].toSorted());
       },
     );
@@ -596,17 +608,25 @@ describe("DshHooks", () => {
       const permission = (permissionDecision: string) => ({
         hookSpecificOutput: { permissionDecision, permissionDecisionReason: "because" },
       });
-      expect(await decide(permission("deny"))).toEqual({ kind: "deny", reason: "because" });
-      expect(await decide({ decision: "block", reason: "old form" })).toEqual({
-        kind: "deny",
-        reason: "old form",
-      });
-      expect(await decide(permission("ask"))).toEqual({ kind: "ask", reason: "because" });
       // Neither "allow" nor "ask" loosens what a later listener decides.
       const denied = { kind: "deny", reason: "sandbox" };
-      expect(await decide(permission("allow"), denied)).toEqual(denied);
-      expect(await decide(permission("ask"), denied)).toEqual(denied);
-      expect(await decide(["not", "an", "object"])).toEqual({ kind: "allow" });
+      expect(
+        await Promise.all([
+          decide(permission("deny")),
+          decide({ decision: "block", reason: "old form" }),
+          decide(permission("ask")),
+          decide(permission("allow"), denied),
+          decide(permission("ask"), denied),
+          decide(["not", "an", "object"]),
+        ]),
+      ).toEqual([
+        { kind: "deny", reason: "because" },
+        { kind: "deny", reason: "old form" },
+        { kind: "ask", reason: "because" },
+        denied,
+        denied,
+        { kind: "allow" },
+      ]);
     });
 
     it("lets a deny win over an earlier ask", async () => {
@@ -621,10 +641,9 @@ describe("DshHooks", () => {
       expect(await plugin.preToolUse(toolCall("bash", {}))).toEqual({ kind: "deny", reason: "no" });
     });
 
-    it.each([undefined, true, false])(
-      "denies a call whose command timed out unless failClosed is false (%s)",
-      async (failClosed) => {
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    it("denies a call whose command timed out unless failClosed is false", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const decide = async (failClosed: boolean | undefined) => {
         const plugin = await loadPlugin({
           hooks: {
             preToolUse: [
@@ -632,14 +651,14 @@ describe("DshHooks", () => {
             ],
           },
         });
-        expect(await plugin.preToolUse(toolCall("bash", {}))).toEqual(
-          failClosed === false
-            ? { kind: "allow" }
-            : { kind: "deny", reason: "Hook command timed out after 0.3 seconds." },
-        );
-        expect(error).toHaveBeenCalledTimes(failClosed === false ? 1 : 0);
-      },
-    );
+        return plugin.preToolUse(toolCall("bash", {}));
+      };
+      const denied = { kind: "deny", reason: "Hook command timed out after 0.3 seconds." };
+      expect(await Promise.all([decide(undefined), decide(true)])).toEqual([denied, denied]);
+      expect(error).not.toHaveBeenCalled();
+      expect(await decide(false)).toEqual({ kind: "allow" });
+      expect(error).toHaveBeenCalledTimes(1);
+    });
 
     it("lets failClosed: false through for a timeout only", async () => {
       const plugin = await loadPlugin({

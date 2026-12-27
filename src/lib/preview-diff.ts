@@ -32,6 +32,17 @@ export type PreviewDiffOptions = {
    * must not get to print those files.
    */
   shownRoots: readonly string[] | "all";
+  /** Set when the run read sources through links (see `preview-source-links.ts`). */
+  linkedSources?: LinkedSources | undefined;
+};
+
+export type LinkedSources = {
+  /**
+   * What the run would change without those sources. Content that comes out the
+   * same either way holds nothing of them; any other is not shown.
+   */
+  changesWithout: ReadonlyMap<string, string | Buffer | null>;
+  reason: string;
 };
 
 /**
@@ -65,7 +76,10 @@ async function reasonNotShown({
   filePath,
   removed,
   shownRoots,
-}: PreviewDiffOptions & { filePath: string; removed: boolean }): Promise<string | undefined> {
+}: Pick<PreviewDiffOptions, "shownRoots"> & {
+  filePath: string;
+  removed: boolean;
+}): Promise<string | undefined> {
   const roots = [process.cwd(), ...(shownRoots === "all" ? [] : shownRoots)];
   const rootPath = roots.find((root) => !pathEscapesRoot(relative(root, filePath)));
   if (rootPath === undefined) {
@@ -79,8 +93,14 @@ async function reasonNotShown({
 async function diffFile({
   filePath,
   after,
+  sourceReason,
   shownRoots,
-}: PreviewDiffOptions & { filePath: string; after: Buffer | null }): Promise<string | undefined> {
+}: Pick<PreviewDiffOptions, "shownRoots"> & {
+  filePath: string;
+  after: Buffer | null;
+  /** Why the content may not be shown because of where it came from. */
+  sourceReason: string | undefined;
+}): Promise<string | undefined> {
   const path = displayPath({ filePath });
   const removed = after === null;
   let reason: string | undefined;
@@ -88,12 +108,17 @@ async function diffFile({
     const before = await readCurrentContent({ filePath, removed });
     // A skill directory is rewritten whole when one file in it changes.
     if (before === after || (before !== null && after?.equals(before))) return undefined;
-    reason = await reasonNotShown({ filePath, removed, shownRoots });
+    reason = (await reasonNotShown({ filePath, removed, shownRoots })) ?? sourceReason;
     if (reason === undefined) return formatUnifiedDiff({ path, before, after });
   } catch (error) {
     reason = formatError(error);
   }
   return stripControlCharacters(`Diff of ${path} not shown: ${reason}`);
+}
+
+function isSameContent(a: string | Buffer | null, b: string | Buffer | null | undefined): boolean {
+  if (a === null || b === null || b === undefined) return a === b;
+  return Buffer.from(a).equals(Buffer.from(b));
 }
 
 /**
@@ -116,19 +141,29 @@ async function listRemovedPaths(path: string): Promise<string[]> {
  * preview writes nothing, so the disk still holds the "before" of every file
  * and one that several features write gets a single diff of the net change.
  */
-export async function buildPreviewDiffs({ shownRoots }: PreviewDiffOptions): Promise<FileDiff[]> {
-  const changes = new Map<string, Buffer | null>();
+export async function buildPreviewDiffs({
+  shownRoots,
+  linkedSources,
+}: PreviewDiffOptions): Promise<FileDiff[]> {
+  const changes = new Map<string, { after: Buffer | null; sourceReason: string | undefined }>();
   for (const [filePath, content] of getPreviewChanges()) {
+    const sourceReason =
+      linkedSources === undefined ||
+      isSameContent(content, linkedSources.changesWithout.get(filePath))
+        ? undefined
+        : linkedSources.reason;
     if (content === null) {
-      for (const removedPath of await listRemovedPaths(filePath)) changes.set(removedPath, null);
+      for (const removedPath of await listRemovedPaths(filePath)) {
+        changes.set(removedPath, { after: null, sourceReason });
+      }
     } else {
-      changes.set(filePath, Buffer.from(content));
+      changes.set(filePath, { after: Buffer.from(content), sourceReason });
     }
   }
 
   const diffs: FileDiff[] = [];
-  for (const [filePath, after] of changes) {
-    const diff = await diffFile({ filePath, after, shownRoots });
+  for (const [filePath, change] of changes) {
+    const diff = await diffFile({ filePath, ...change, shownRoots });
     if (diff !== undefined) diffs.push({ path: displayPath({ filePath }), diff });
   }
   return diffs.toSorted((a, b) => (a.path < b.path ? -1 : 1));

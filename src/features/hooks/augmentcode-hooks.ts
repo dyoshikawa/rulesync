@@ -66,6 +66,9 @@ export const AUGMENTCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // generate.
   arrayPassthroughFields: [{ canonical: "args", tool: "args" }],
   groupPassthroughFields: [{ canonical: "metadata", tool: "metadata" }],
+  // Auggie tests `matcher` as a case-insensitive regex.
+  // https://docs.augmentcode.com/cli/hooks
+  joinsUnmatchableNameLists: true,
 };
 
 /**

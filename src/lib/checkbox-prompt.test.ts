@@ -46,7 +46,7 @@ class FakeTerminal {
 
   /** Resolves once the question is on screen, which is when keys start to count. */
   async shown(): Promise<void> {
-    await vi.waitFor(() => expect(this.written).toContain("Pick"));
+    await vi.waitFor(() => expect(this.written).toContain("Pick"), { interval: 5 });
   }
 
   resize(size: { columns: number; rows?: number }): void {
@@ -69,6 +69,17 @@ function listenerCounts(terminal: FakeTerminal): Record<string, number> {
     counts[`output ${event}`] = terminal.output.listenerCount(event);
   }
   return counts;
+}
+
+/**
+ * The prompt is shown once nothing has been typed for 50 ms. Nothing is typed in
+ * most tests, so they wait for less; one that types meanwhile needs the real time.
+ */
+function shortenQuietPeriod(): void {
+  const realSetTimeout = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (callback: () => void, ms?: number) =>
+    realSetTimeout(callback, ms === 50 ? 5 : ms),
+  );
 }
 
 /** Let the streams deliver what was written to them. */
@@ -102,6 +113,7 @@ describe("checkboxPrompt", () => {
   let before: Record<string, number>;
 
   beforeEach(() => {
+    shortenQuietPeriod();
     terminal = new FakeTerminal();
     before = listenerCounts(terminal);
   });
@@ -110,6 +122,7 @@ describe("checkboxPrompt", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   /** What every way out of the prompt has to leave behind. */
@@ -196,6 +209,7 @@ describe("checkboxPrompt", () => {
     ["the first half of an arrow key", ["\u001b"]],
     ["one key after another", ["a", " ", "\r"]],
   ])("should drop %s typed before the question was shown", async (_description, chunks) => {
+    vi.unstubAllGlobals();
     const answer = open({ terminal, checked: ["pdf"] });
     for (const chunk of chunks) {
       expect(terminal.written).toBe("");
@@ -212,6 +226,7 @@ describe("checkboxPrompt", () => {
   });
 
   it("should wait for the typing to stop before the question is shown", async () => {
+    vi.unstubAllGlobals();
     vi.useFakeTimers({ toFake: ["setTimeout", "setImmediate"] });
     const deliver = (): Promise<void> => new Promise((resolve) => process.nextTick(resolve));
     const answer = open({ terminal, checked: ["pdf"] });
@@ -237,6 +252,7 @@ describe("checkboxPrompt", () => {
   });
 
   it("should drop what waited in the terminal while the process was busy", async () => {
+    vi.unstubAllGlobals();
     const answer = open({ terminal, checked: ["pdf"] });
     // Delivered the way a terminal delivers its bytes, by the turn of the event
     // loop that comes after the timers, and the timer is overdue by then.
@@ -607,55 +623,58 @@ async function runOnPty(params: {
   return JSON.parse(stdout);
 }
 
-describe.skipIf(!hasPty)("checkboxPrompt on a pseudo-terminal", { timeout: 40_000 }, () => {
-  it("should select, submit, and let the process end", async () => {
-    const result = await runOnPty({
-      steps: [
-        ["submit", "\u001b[B"],
-        ["submit", " "],
-        ["submit", "\r"],
-      ],
-    });
-    expect(result.output).toContain('selected ["docx"]');
-    expect(result.output.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(
-      result.output.lastIndexOf(HIDE_CURSOR),
-    );
-    expect(result).toMatchObject({ status: 0, restored: true });
-  });
-
-  // An empty text to wait for is there from the start, so the first keys are in
-  // the terminal long before the prompt is.
-  it.each([
-    ["everything and enter", "a\n", [], ["docx"]],
-    ["enter over a checked box", "\n", ["pdf"], ["pdf", "docx"]],
-    ["a box and enter", " \n", [], ["docx"]],
-    ["a letter without a line end", "a", [], ["docx"]],
-  ])(
-    "should not take %s typed ahead for an answer",
-    async (_description, typedAhead, preselected, expected) => {
+// Each test waits for a process of its own.
+describe
+  .skipIf(!hasPty)
+  .concurrent("checkboxPrompt on a pseudo-terminal", { timeout: 40_000 }, () => {
+    it("should select, submit, and let the process end", async () => {
       const result = await runOnPty({
         steps: [
-          ["", typedAhead],
           ["submit", "\u001b[B"],
           ["submit", " "],
           ["submit", "\r"],
         ],
-        preselected,
       });
-      expect(result.output).toContain(`selected ${JSON.stringify(expected)}`);
+      expect(result.output).toContain('selected ["docx"]');
+      expect(result.output.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(
+        result.output.lastIndexOf(HIDE_CURSOR),
+      );
       expect(result).toMatchObject({ status: 0, restored: true });
-    },
-  );
+    });
 
-  it("should turn Ctrl+C into a cancelled selection", async () => {
-    const result = await runOnPty({ steps: [["submit", "\u0003"]] });
-    expect(result.output).toContain("failed SkillSelectionCancelledError");
-    expect(result).toMatchObject({ status: 0, restored: true });
-  });
+    // An empty text to wait for is there from the start, so the first keys are in
+    // the terminal long before the prompt is.
+    it.each([
+      ["everything and enter", "a\n", [], ["docx"]],
+      ["enter over a checked box", "\n", ["pdf"], ["pdf", "docx"]],
+      ["a box and enter", " \n", [], ["docx"]],
+      ["a letter without a line end", "a", [], ["docx"]],
+    ])(
+      "should not take %s typed ahead for an answer",
+      async (_description, typedAhead, preselected, expected) => {
+        const result = await runOnPty({
+          steps: [
+            ["", typedAhead],
+            ["submit", "\u001b[B"],
+            ["submit", " "],
+            ["submit", "\r"],
+          ],
+          preselected,
+        });
+        expect(result.output).toContain(`selected ${JSON.stringify(expected)}`);
+        expect(result).toMatchObject({ status: 0, restored: true });
+      },
+    );
 
-  it("should leave a usable terminal behind when it is killed", async () => {
-    const result = await runOnPty({ steps: [["submit", "signal 15"]] });
-    expect(result.output.endsWith(SHOW_CURSOR)).toBe(true);
-    expect(result).toMatchObject({ status: 15, restored: true });
+    it("should turn Ctrl+C into a cancelled selection", async () => {
+      const result = await runOnPty({ steps: [["submit", "\u0003"]] });
+      expect(result.output).toContain("failed SkillSelectionCancelledError");
+      expect(result).toMatchObject({ status: 0, restored: true });
+    });
+
+    it("should leave a usable terminal behind when it is killed", async () => {
+      const result = await runOnPty({ steps: [["submit", "signal 15"]] });
+      expect(result.output.endsWith(SHOW_CURSOR)).toBe(true);
+      expect(result).toMatchObject({ status: 15, restored: true });
+    });
   });
-});

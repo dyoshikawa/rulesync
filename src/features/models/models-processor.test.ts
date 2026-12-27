@@ -135,8 +135,9 @@ describe("ModelsProcessor", () => {
     expect(await fileExists(join(testDir, ".rulesync", "models.jsonc"))).toBe(false);
   });
 
-  it("supports both OpenCode generations, Junie and Qwen Code in both scopes, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
+  it("supports both OpenCode generations, Factory Droid, Junie and Qwen Code in both scopes, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
     expect(ModelsProcessor.getToolTargets({ global: true })).toEqual([
+      "factorydroid",
       "goose",
       "hermesagent",
       "junie",
@@ -146,6 +147,7 @@ describe("ModelsProcessor", () => {
       "qwencode",
     ]);
     expect(ModelsProcessor.getToolTargets()).toEqual([
+      "factorydroid",
       "junie",
       "opencode",
       "opencodev1",

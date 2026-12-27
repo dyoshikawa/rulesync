@@ -1,5 +1,5 @@
 import { ConfigResolver, ConfigResolverResolveParams } from "../../config/config-resolver.js";
-import { importFromTool } from "../../lib/import.js";
+import { getImportDestination, importFromTool } from "../../lib/import.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
 import type { Logger } from "../../utils/logger.js";
 import {
@@ -53,14 +53,20 @@ export async function importCommand(logger: Logger, options: ImportOptions): Pro
     return;
   }
 
+  const destination = getImportDestination({ config, tool });
+
   // Capture JSON data if in JSON mode
   if (logger.jsonMode) {
     logger.captureData("tool", tool);
     logger.captureData("features", featureCountsByFeature(result));
     logger.captureData("totalFiles", totalImported);
+    logger.captureData("destination", destination);
   }
 
   const parts = buildFeatureCountSummaryParts(result);
 
-  logger.success(`Imported ${totalImported} file(s) total (${parts.join(" + ")})`);
+  // A global import writes to the home directory, not to the current one.
+  const location = config.getGlobal() ? ` to ${destination}` : "";
+
+  logger.success(`Imported ${totalImported} file(s) total (${parts.join(" + ")})${location}`);
 }

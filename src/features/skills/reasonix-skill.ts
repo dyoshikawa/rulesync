@@ -7,7 +7,7 @@ import {
   REASONIX_SUBAGENT_RUN_AS,
 } from "../../constants/reasonix-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
-import { readFileContent } from "../../utils/file.js";
+import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatterWithYamlRepair } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
@@ -227,8 +227,11 @@ export class ReasonixSkill extends ToolSkill {
    * `.reasonix/skills/` is shared with the subagents feature: a directory whose
    * SKILL.md declares `runAs: subagent` is a subagent profile, not a regular
    * skill, so it must be neither imported as a skill nor deleted as an orphan
-   * skill. Directories without a readable/parsable SKILL.md keep the default
-   * skills-feature ownership, matching the previous behavior for such dirs.
+   * skill. A directory without a `SKILL.md` is likewise not owned by skills, so
+   * once the subagents sweep removes `SKILL.md` from a subagent directory, the
+   * skills sweep does not delete the remaining directory and any user files in
+   * it. Directories with an existing but unparsable `SKILL.md` keep the default
+   * skills-feature ownership.
    */
   static async isDirOwned({
     outputRoot,
@@ -245,7 +248,10 @@ export class ReasonixSkill extends ToolSkill {
   }): Promise<boolean> {
     const skillFilePath = join(outputRoot, relativeDirPath, dirName, SKILL_FILE_NAME);
     try {
-      const fileContent = await readFileContent(skillFilePath);
+      const fileContent = await readFileContentOrNull(skillFilePath);
+      if (fileContent === null) {
+        return false;
+      }
       const { frontmatter } = parseFrontmatterWithYamlRepair(fileContent, skillFilePath, {
         quiet: true,
       });
