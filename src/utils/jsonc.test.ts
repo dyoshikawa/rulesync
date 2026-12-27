@@ -17,6 +17,10 @@ describe("parseJsonc", () => {
     expect(() => parseJsonc("\uFEFF{,}")).toThrow("at offset 2");
   });
 
+  it("should still require a value after a byte order mark and whitespace", () => {
+    expect(() => parseJsonc("\uFEFF   ")).toThrow("ValueExpected at offset 4");
+  });
+
   it("should parse JSONC with line comments", () => {
     const content = `{
       // comment

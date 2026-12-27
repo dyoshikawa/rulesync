@@ -113,11 +113,15 @@ describe("collectConfigFileDiagnostics", () => {
     expect(collectConfigFileDiagnostics({ file: FILE, content: `\uFEFF${broken}` })).toEqual(
       collectConfigFileDiagnostics({ file: FILE, content: ` ${broken}` }),
     );
+    expect(collectConfigFileDiagnostics({ file: FILE, content: "\uFEFF{,}" })).toMatchObject([
+      { code: "config/parse-error", line: 1, column: 3 },
+    ]);
   });
 
   it("warns on an empty file", () => {
     const diagnostics = collectConfigFileDiagnostics({ file: FILE, content: "" });
     expect(codesOf(diagnostics)).toEqual(["config/empty-file"]);
+    expect(collectConfigFileDiagnostics({ file: FILE, content: "\uFEFF" })).toEqual(diagnostics);
   });
 
   it("errors when the root is not an object", () => {
