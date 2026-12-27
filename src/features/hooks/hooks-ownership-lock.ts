@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import * as v from "../../utils/valibot.js";
 
 /**
@@ -61,7 +62,7 @@ export function parseHooksOwnershipLock(content: string | null): ReadonlySet<str
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch {
     return new Set();
   }
