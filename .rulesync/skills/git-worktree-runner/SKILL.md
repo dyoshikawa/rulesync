@@ -70,7 +70,7 @@ git gtr ai feature-branch
 ```bash
 # Run an arbitrary command in a worktree
 git gtr run feature-branch npm test
-git gtr run feature-branch pnpm build
+git gtr run feature-branch bun run build
 ```
 
 ### Navigation
@@ -143,7 +143,7 @@ git gtr new review-pr-123 --from origin/pr-branch
 git gtr editor review-pr-123
 
 # Run tests in isolation
-git gtr run review-pr-123 pnpm test
+git gtr run review-pr-123 bun run test
 
 # Clean up after review
 git gtr rm review-pr-123

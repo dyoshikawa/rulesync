@@ -5,6 +5,7 @@
       "Bash(git commit --no-verify:*)",
       "Bash(git remote add:*)",
       "Bash(git remote set-url:*)",
+      "Bash(bun publish:*)",
       "Bash(npm publish:*)",
       "Bash(pnpm publish:*)",
       "Bash(rm -rf //**)",
@@ -16,7 +17,7 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "pnpm dlx ccstatusline@latest",
+    "command": "bunx --minimum-release-age 86400 --ignore-scripts ccstatusline@latest",
     "padding": 0
   },
   "env": {
@@ -49,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "git pull && pnpm i"
+            "command": "git pull && bun ci"
           }
         ]
       }

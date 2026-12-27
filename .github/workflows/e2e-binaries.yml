@@ -57,7 +57,7 @@ jobs:
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts
+        run: bun ci --ignore-scripts
 
       - name: Build binary
         uses: ./.github/actions/build-bun-binary
@@ -67,4 +67,4 @@ jobs:
       - name: Test binary
         env:
           RULESYNC_CMD: dist-bun/rulesync-${{ matrix.target }}${{ matrix.ext }}
-        run: pnpm test:e2e
+        run: bun run test:e2e

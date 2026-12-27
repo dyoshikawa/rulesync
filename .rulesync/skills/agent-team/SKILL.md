@@ -50,7 +50,7 @@ Delegate to the Implementer Agent via the Agent tool.
   - Address every Reviewer finding from the previous round. For each finding,
     either fix it or, if you intentionally reject it, record the reason.
   - Edit files directly; do not only describe changes.
-  - Run `pnpm cicheck` (or the narrower `pnpm cicheck:code` / `cicheck:content`
+  - Run `bun run cicheck` (or the narrower `bun run cicheck:code` / `cicheck:content`
     when appropriate) and fix any failures before returning.
   - Report: a concise summary of the changes, the list of modified files, how
     each previous finding was handled, and the result of the checks.

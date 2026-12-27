@@ -1,7 +1,7 @@
 version: 2
 updates:
-  # Automatic updates for npm dependencies
-  - package-ecosystem: "npm"
+  # Automatic updates for npm dependencies, through bun.lock
+  - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -26,7 +26,6 @@ updates:
           - "major"
     commit-message:
       prefix: "chore"
-      prefix-development: "chore"
       include: "scope"
     labels:
       - "dependencies"

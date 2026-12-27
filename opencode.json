@@ -41,8 +41,8 @@
       "rulesync": {
         "type": "local",
         "command": [
-          "pnpm",
-          "dev",
+          "bun",
+          "src/cli/index.ts",
           "mcp"
         ],
         "environment": {}

@@ -116,7 +116,7 @@ function main(): void {
   const [version, sumsPath, outPath] = process.argv.slice(2);
   if (!version || !sumsPath || !outPath) {
     throw new Error(
-      "Usage: tsx scripts/generate-homebrew-formula.ts <version> <SHA256SUMS path> <output path>",
+      "Usage: bun scripts/generate-homebrew-formula.ts <version> <SHA256SUMS path> <output path>",
     );
   }
 

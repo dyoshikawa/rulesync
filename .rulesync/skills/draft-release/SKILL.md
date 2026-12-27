@@ -23,8 +23,8 @@ Let's resume the release process.
 
 3. Run `git pull`.
 4. Run `git checkout -b release/v${new_version}`.
-5. Update `getVersion()` function to return the ${new_version} in `src/cli/program.ts`, and run `pnpm cicheck`. If the checks fail, fix the code until pass. Then, execute `git add`, `git commit` and `git push`.
-6. Update the version with `pnpm version ${new_version} --no-git-tag-version`.
+5. Update `getVersion()` function to return the ${new_version} in `src/cli/program.ts`, and run `bun run cicheck`. If the checks fail, fix the code until pass. Then, execute `git add`, `git commit` and `git push`.
+6. Update the version with `bun pm version ${new_version} --no-git-tag-version`.
 7. Since `package.json` will be modified, execute `git commit` and `git push`.
 8. As a precaution, verify that `getVersion()` in `src/cli/program.ts` is updated to the ${new_version}.
 9. Run `gh pr create` to the main branch.

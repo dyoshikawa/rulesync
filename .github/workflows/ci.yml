@@ -35,22 +35,30 @@ jobs:
       - name: Setup Takumi Guard npm registry
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
+      - name: Check dependency safeguards
+        # Before the installation: `bun ci` takes whatever URL bun.lock names, and
+        # a version of any age. (On `main` itself there is no difference to the
+        # base, so the age is only looked up in pull requests.)
+        run: |
+          git fetch --depth=1 origin main
+          bun scripts/check-dependency-safeguards.ts --base FETCH_HEAD
+
       - name: Install dependencies
-        run: pnpm install --ignore-scripts
+        run: bun ci --ignore-scripts
 
       - name: Check no files generated
         run: |
           if [ -n "$(git status --porcelain)" ]; then
-            echo "Error: Files were generated or modified after pnpm install"
+            echo "Error: Files were generated or modified after bun install"
             git status --porcelain
             exit 1
           fi
 
       - name: Run cicheck
-        run: pnpm cicheck
+        run: bun run cicheck
 
       - name: Build
-        run: pnpm build
+        run: bun run build
 
       - name: Check no uncommitted changes after build
         run: |

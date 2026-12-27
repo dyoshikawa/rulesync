@@ -29,17 +29,20 @@ A runtime dependency is anything in `dependencies`, `optionalDependencies` or `p
 
 ## Development Setup
 
+You need [Bun](https://bun.com/) 1.5, which installs the dependencies and runs the scripts, and Node.js, on which the tests run. `mise install` sets up both. An older Bun does not read `bun.lock` and resolves every package anew.
+
 ```bash
 git clone https://github.com/dyoshikawa/rulesync # Should be your fork repository URL actually
 cd rulesync
-pnpm i
-pnpm cicheck # Run code style check, type check, and tests
+bun install
+bun run cicheck # Run code style check, type check, and tests
+bun run test src/utils/file.test.ts # One test file; not `bun test`, which is another test runner
 
 # Manual test using current code
-pnpm dev generate -t claudecode -f "*"
-pnpm dev import -t claudecode -f "*"
+bun run dev generate -t claudecode -f "*"
+bun run dev import -t claudecode -f "*"
 
-pnpm dev generate
+bun run dev generate
 ```
 
 ## How to Add Support for a New Tool/Feature
@@ -53,9 +56,9 @@ To add support for a new Tool/Feature (e.g., rules), follow these steps:
 5. `src/features/{feature}/{feature}-processor.ts` - register the implementation in the factory.
 6. Define each scope the tool supports through `getSettablePaths`, based on the tool's official documentation. Ordinary project-scope gitignore entries are derived from the paths returned for `global: false`. Only add exceptional third-party by-products, shared trees, or global-only paths to `HAND_MAINTAINED_GITIGNORE_ENTRIES` in `src/lib/gitignore-entries.ts`.
 7. Add or preserve end-to-end happy-path coverage for the Tool × Feature combination.
-8. Run `pnpm dev gitignore` to update the project `.gitignore`.
-9. Run `pnpm run generate:tables` to update the generated supported-tools tables in `README.md` and `docs/reference/supported-tools.md`; do not edit those tables manually.
-10. Keep the hand-written file-format documentation synchronized with the implementation, then run `pnpm cicheck`.
+8. Run `bun run dev gitignore` to update the project `.gitignore`.
+9. Run `bun run generate:tables` to update the generated supported-tools tables in `README.md` and `docs/reference/supported-tools.md`; do not edit those tables manually.
+10. Keep the hand-written file-format documentation synchronized with the implementation, then run `bun run cicheck`.
 
 See [.rulesync/rules/feature-change-guidelines.md](.rulesync/rules/feature-change-guidelines.md) for additional guidance.
 
@@ -79,4 +82,4 @@ I'm a Japanese developer. So you must always answer in Japanese. On the other ha
 However, this project is for English speaking people. So when you write any code, comments, documentation, commit messages, PR title and PR descriptions, you must always use English.
 ```
 
-After creating the file, run `pnpm dev generate` to apply your local rules.
+After creating the file, run `bun run dev generate` to apply your local rules.

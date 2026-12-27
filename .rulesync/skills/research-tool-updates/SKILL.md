@@ -95,8 +95,8 @@ avoid overload; launch the next wave as earlier ones finish.
     with a dry-run:
 
     ```bash
-    pnpm run dev generate --targets <id> --features "*" --dry-run
-    pnpm run dev generate --targets <id> --features "*" --global --dry-run
+    bun run dev generate --targets <id> --features "*" --dry-run
+    bun run dev generate --targets <id> --features "*" --global --dry-run
     ```
 
   - Return a structured report. For each gap include: the feature, the upstream

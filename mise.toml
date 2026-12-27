@@ -1,7 +1,6 @@
 [tools]
-bun = "latest"
+bun = "1.5"
 go = "latest"
 node = "latest"
-pnpm = "latest"
 python = "latest"
 uv = "latest"

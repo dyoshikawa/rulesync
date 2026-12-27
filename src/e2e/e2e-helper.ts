@@ -34,7 +34,7 @@ function resolveCli(): { cmd: string; args: string[] } {
     return { cmd: join(originalCwd, process.env.RULESYNC_CMD), args: [] };
   }
   if (!process.env.RULESYNC_E2E_CLI) {
-    throw new Error("RULESYNC_E2E_CLI is not set: run the E2E tests with `pnpm test:e2e`");
+    throw new Error("RULESYNC_E2E_CLI is not set: run the E2E tests with `bun run test:e2e`");
   }
   return process.env.RULESYNC_E2E_CLI.endsWith(".js")
     ? { cmd: process.execPath, args: [process.env.RULESYNC_E2E_CLI] }

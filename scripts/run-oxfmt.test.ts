@@ -31,7 +31,7 @@ describe("runOxfmt", () => {
 
     expect(execFileSyncMock).toHaveBeenCalledTimes(1);
     const [command, args, options] = execFileSyncMock.mock.calls[0]!;
-    expect(command).toBe("npx");
+    expect(command).toBe("bunx");
     expect(args).toEqual([
       "--no-install",
       "oxfmt",
@@ -41,7 +41,7 @@ describe("runOxfmt", () => {
     expect(options?.cwd).toBe(repoRoot);
   });
 
-  it("resolves npx through a shell only on Windows", () => {
+  it("resolves bunx through a shell only on Windows", () => {
     const platform = process.platform;
 
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });

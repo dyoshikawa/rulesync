@@ -90,9 +90,9 @@ Scope:
 Dry-run commands:
 
 ```bash
-pnpm run dev generate --targets <client> --features "*" --dry-run
-pnpm run dev generate --targets <client> --features "*" --global --dry-run
-pnpm run dev generate --targets "*" --features "*" --dry-run
+bun run dev generate --targets <client> --features "*" --dry-run
+bun run dev generate --targets <client> --features "*" --global --dry-run
+bun run dev generate --targets "*" --features "*" --dry-run
 ```
 
 Use client all-feature dry-runs by default. Use the all-target dry-run for

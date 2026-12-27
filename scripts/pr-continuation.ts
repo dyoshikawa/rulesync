@@ -19,13 +19,15 @@
 //   - `.github/actions/**`       (composite / local actions)
 //   - `package.json` fields:     `scripts` (postinstall / prepare /
 //                                prepublishOnly / etc.), `trustedDependencies`
-//   - `pnpm-workspace.yaml`      (`allowBuilds` entries — re-enabling a
-//                                postinstall opens a code-execution path)
+//                                (re-enabling a dependency's postinstall opens
+//                                a code-execution path), `patchedDependencies`
+//   - `bunfig.toml`, `.env*`     (Bun loads both for every script it runs; a
+//                                `preload` or `NODE_OPTIONS` is code)
 //   - `vite.config.*` (its `staged` block runs on commit), `.vite-hooks/**`,
 //     `vitest.config.*`, `vitest.e2e.config.*`, `eslint.config.*`, `scripts/**`
 //   - Test files that import/execute shell commands or write to the filesystem
 // When in doubt, check out the PR locally in a sandbox first and inspect what
-// runs during `pnpm install`, `pnpm test`, and `pnpm build`.
+// runs during `bun install`, `bun run test`, and `bun run build`.
 
 import { simpleGit, type SimpleGit } from "simple-git";
 
@@ -78,7 +80,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
 
   if (!prInput) {
     throw new Error(
-      "Missing PR identifier. Usage: pnpm pr-continuation <pr-number-or-url> [--remote <name>] [--dry-run]",
+      "Missing PR identifier. Usage: bun run pr-continuation <pr-number-or-url> [--remote <name>] [--dry-run]",
     );
   }
 

@@ -255,7 +255,7 @@ export function stringifyFrontmatter(
   // scalar (>- or |-). Some tools use simplified frontmatter parsers that read
   // those indicators as literal string values. The default output is dumped
   // with js-yaml 4, as gray-matter did in this repository and the release
-  // binaries through its pnpm override, because
+  // binaries through an override, because
   // v5 stops folding a long string that has no space to break at and would
   // change files on regeneration.
   const yaml = (

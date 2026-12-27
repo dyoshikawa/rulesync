@@ -90,10 +90,10 @@ Make the edits for every actionable issue. When several issues touch the same ar
 Run the project checks and fix anything they surface before committing:
 
 ```bash
-pnpm cicheck
+bun run cicheck
 ```
 
-If the change affects generated config files (commands, rules, gitignore, etc.), regenerate them as the relevant docs/rules instruct (for example, `pnpm dev gitignore`) and keep `README.md` and `docs/**` in sync with the implemented behavior.
+If the change affects generated config files (commands, rules, gitignore, etc.), regenerate them as the relevant docs/rules instruct (for example, `bun run dev gitignore`) and keep `README.md` and `docs/**` in sync with the implemented behavior.
 
 ### 6e. Commit, push, and open ONE consolidated PR
 
@@ -116,7 +116,7 @@ The PR description should include:
 - A summary of the changes, grouped by the issue each part resolves.
 - `Closes #<issue_number>` lines for every actionable issue (one consolidated PR even when there are multiple issues).
 - The validation evidence (key research links) that justified the change.
-- A test plan / the result of `pnpm cicheck`.
+- A test plan / the result of `bun run cicheck`.
 
 If a PR already exists for the branch, update it instead of creating a duplicate (use `gh api repos/<owner>/<repo>/pulls/<pr-number> -X PATCH` to avoid GraphQL deprecation warnings).
 
