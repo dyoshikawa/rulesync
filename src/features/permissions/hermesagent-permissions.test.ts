@@ -290,6 +290,42 @@ security:
     });
   });
 
+  it("writes a trailing :* deny with a space too, and withholds the allows it covers", () => {
+    const generated = HermesagentPermissions.fromRulesyncPermissions({
+      outputRoot: "/tmp/home",
+      global: true,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: {
+            bash: {
+              "rm:*": "deny",
+              "git push:*": "ask",
+              "git push origin": "allow",
+              "ls:*": "allow",
+            },
+          },
+        }),
+      }),
+    });
+
+    const config = parseSharedConfig({
+      format: "yaml",
+      fileContent: generated.getFileContent(),
+    });
+    expect(config.approvals).toEqual({ deny: ["rm:*", "rm *"] });
+    expect(config.command_allowlist).toEqual(["ls:*"]);
+    // The withheld allow is still in the canonical rules after an import.
+    expect(generated.toRulesyncPermissions().getJson().permission.bash).toEqual({
+      "git push:*": "ask",
+      "git push origin": "allow",
+      "ls:*": "allow",
+      "rm:*": "deny",
+      "rm *": "deny",
+    });
+  });
+
   it("maps bash deny rules to approvals.deny (hard denylist)", async () => {
     const rulesyncPermissions = new RulesyncPermissions({
       relativeDirPath: ".rulesync",

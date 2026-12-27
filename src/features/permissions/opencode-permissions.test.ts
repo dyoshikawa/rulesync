@@ -26,6 +26,35 @@ describe("OpencodePermissions", () => {
     vi.restoreAllMocks();
   });
 
+  it("should write a trailing :* deny or ask with a space too, so OpenCode enforces it", async () => {
+    const instance = await OpencodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: {
+            bash: { "*": "allow", "rm:*": "deny", "git push:*": "ask", "ls:*": "allow" },
+          },
+        }),
+      }),
+    });
+
+    const rules = instance.getJson().permissions ?? [];
+    expect(rules.map(({ resource, effect }) => [resource, effect])).toEqual([
+      ["*", "allow"],
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+      ["ls:*", "allow"],
+    ]);
+    const effectOf = (command: string) =>
+      rules.findLast(({ resource }) => toOpencodeWildcardRegExp(resource).test(command))?.effect;
+    expect(effectOf("rm -rf build")).toBe("deny");
+    expect(effectOf("git push origin main")).toBe("ask");
+  });
+
   it("should resolve project and global settable paths", () => {
     expect(OpencodePermissions.getSettablePaths()).toEqual({
       relativeDirPath: ".",
