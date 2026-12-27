@@ -14,6 +14,7 @@ globs: ["**/*.ts"]
 - Do not add a runtime dependency; write the code yourself. See the "Dependency Policy" in `CONTRIBUTING.md`.
 - To import codes, you should always use static imports. You should not use dynamic imports.
   - Because static imports are easier to analyze and optimize by bundlers such as tree-shaking.
+  - The exception is what only one CLI command needs: `src/cli/program.ts` imports each command when it runs, so that the others do not wait for it to load.
 - TypeScript file names should be in kebab-case, even for class implementation files.
 - Don't create ballel files. Please always direct import the implementation file.
   - The maintainer thinks that ballel files are harmful to tree-shaking and import path transparency.

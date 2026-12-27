@@ -18,14 +18,6 @@ import {
   type GenerateResult,
   inspectInputRoots,
 } from "../../lib/generate.js";
-import {
-  buildConfigFilePaths,
-  buildWatchTargets,
-  closeWatch,
-  formatTriggerPaths,
-  WatchScheduler,
-  watchTargets,
-} from "../../lib/watch.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
@@ -580,6 +572,16 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     isJsonMode: logger.jsonMode,
     isRetiring: config.getRetireTargets().length > 0,
   });
+
+  // Loaded here: no other run needs the file watcher.
+  const {
+    buildConfigFilePaths,
+    buildWatchTargets,
+    closeWatch,
+    formatTriggerPaths,
+    WatchScheduler,
+    watchTargets,
+  } = await import("../../lib/watch.js");
 
   const inputRoots = config.getInputRoots();
   // Take the path the resolver actually loaded rather than re-deriving it:

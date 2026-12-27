@@ -8,11 +8,14 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   // `vp pack` (tsdown): the published `dist/` (see package.json `exports`/`bin`).
   pack: {
-    entry: ["src/cli/index.ts", "src/index.ts"],
+    entry: ["src/cli/index.ts", "src/cli/program.ts", "src/index.ts"],
     format: ["cjs", "esm"],
     dts: true,
     clean: true,
     fixedExtension: false,
+    // Node.js reads the whole source again on every start, even with the
+    // compiled code cached, and JSDoc is a quarter of it. The source maps keep it.
+    outputOptions: { comments: { jsdoc: false } },
   },
 
   // `vp fmt` (Oxfmt).

@@ -328,6 +328,10 @@ export function fileContentsEquivalent({
   if (existing === null) {
     return false;
   }
+  // The usual case, and by far the cheapest to tell.
+  if (existing === expected) {
+    return true;
+  }
 
   const structured = tryFileContentsEquivalent({ filePath, expected, existing, orderedKeyPaths });
 

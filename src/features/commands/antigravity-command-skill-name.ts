@@ -1,4 +1,4 @@
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 import {
   COMMANDS_FEATURE_SUBDIR,
@@ -6,10 +6,11 @@ import {
   SKILLS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { directoryExists, findFilesByGlobs, toPosixPath } from "../../utils/file.js";
+import { directoryExists } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
-import { RulesyncCommand } from "./rulesync-command.js";
+import { listCommandSources, loadCommandSource } from "./command-source-cache.js";
+import type { RulesyncCommand } from "./rulesync-command.js";
 
 /**
  * The slash-command trigger an Antigravity command answers to: the
@@ -186,8 +187,7 @@ export async function antigravityCommandSkillNameExists({
   const commandsByPath = new Map<string, { root: string; relativeFilePath: string }>();
   for (const root of inputRoots) {
     const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-    for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-      const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
+    for (const relativeFilePath of await listCommandSources(commandsDirPath)) {
       commandsByPath.set(relativeFilePath, { root, relativeFilePath });
     }
   }
@@ -195,7 +195,7 @@ export async function antigravityCommandSkillNameExists({
   for (const { root, relativeFilePath } of commandsByPath.values()) {
     let rulesyncCommand: RulesyncCommand;
     try {
-      rulesyncCommand = await RulesyncCommand.fromFile({
+      rulesyncCommand = await loadCommandSource({
         outputRoot: root,
         relativeDirPath: COMMANDS_FEATURE_SUBDIR,
         relativeFilePath,
