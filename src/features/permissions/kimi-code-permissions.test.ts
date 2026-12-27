@@ -1070,4 +1070,136 @@ describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
       "kimi-code": { rules: [{ decision: "allow", pattern: "Read", scope: "project" }] },
     });
   });
+
+  it("should preserve non-rule kimi-code keys and other blocks when merging a project import", () => {
+    const projectImport = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: [
+        "[[permission.rules]]",
+        'decision = "allow"',
+        'pattern = "Read"',
+        'scope = "project"',
+        "",
+      ].join("\n"),
+      global: false,
+    });
+    const existing = {
+      permission: { bash: { "git status": "allow" } },
+      "kimi-code": {
+        dangerousCommandGuard: false,
+        defaultPermissionMode: "yolo",
+        tools: { disabled: ["WebSearch"] },
+        skills: { config: [{ name: "review-pr", enabled: false }] },
+        permission: { bash: { "rm *": "deny" } },
+        customKey: "keep-me",
+        rules: [{ decision: "deny", pattern: "Bash(old *)", scope: "project" }],
+      },
+      claudecode: { permission: { read: { "*": "allow" } } },
+    };
+
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing,
+      imported: JSON.parse(projectImport.toRulesyncPermissions().getFileContent()),
+      toolTarget: "kimi-code",
+      keptBlock: (blocks) => projectImport.getOverrideValuesNotRead(blocks),
+    });
+
+    expect(merged).toEqual({
+      permission: { bash: { "git status": "allow" } },
+      "kimi-code": {
+        dangerousCommandGuard: false,
+        defaultPermissionMode: "yolo",
+        tools: { disabled: ["WebSearch"] },
+        skills: { config: [{ name: "review-pr", enabled: false }] },
+        permission: { bash: { "rm *": "deny" } },
+        customKey: "keep-me",
+        rules: [{ decision: "allow", pattern: "Read", scope: "project" }],
+      },
+      claudecode: { permission: { read: { "*": "allow" } } },
+    });
+  });
+
+  it("should keep non-rule kimi-code keys and drop old rules when local.toml has no rules", () => {
+    const emptyProjectImport = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: '[workspace]\nadditional_dir = ["/tmp/shared"]\n',
+      global: false,
+    });
+    const withGuard = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: {},
+        "kimi-code": {
+          dangerousCommandGuard: false,
+          rules: [{ decision: "deny", pattern: "Bash(old *)", scope: "project" }],
+        },
+      },
+      imported: JSON.parse(emptyProjectImport.toRulesyncPermissions().getFileContent()),
+      toolTarget: "kimi-code",
+      keptBlock: (blocks) => emptyProjectImport.getOverrideValuesNotRead(blocks),
+    });
+    expect(withGuard).toEqual({
+      permission: {},
+      "kimi-code": { dangerousCommandGuard: false },
+    });
+
+    const rulesOnly = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: {},
+        "kimi-code": {
+          rules: [{ decision: "deny", pattern: "Bash(old *)", scope: "project" }],
+        },
+      },
+      imported: JSON.parse(emptyProjectImport.toRulesyncPermissions().getFileContent()),
+      toolTarget: "kimi-code",
+      keptBlock: (blocks) => emptyProjectImport.getOverrideValuesNotRead(blocks),
+    });
+    expect(rulesOnly).toEqual({ permission: {} });
+  });
+
+  it("should handle absent or empty kimi-code blocks and keep global import behavior", () => {
+    const projectImport = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent:
+        '[[permission.rules]]\ndecision = "allow"\npattern = "Read"\nscope = "project"\n',
+      global: false,
+    });
+    for (const existing of [{ permission: {} }, { permission: {}, "kimi-code": {} }]) {
+      expect(
+        RulesyncPermissions.mergeImportedJson({
+          existing,
+          imported: JSON.parse(projectImport.toRulesyncPermissions().getFileContent()),
+          toolTarget: "kimi-code",
+          keptBlock: (blocks) => projectImport.getOverrideValuesNotRead(blocks),
+        }),
+      ).toEqual({
+        permission: {},
+        "kimi-code": { rules: [{ decision: "allow", pattern: "Read", scope: "project" }] },
+      });
+    }
+
+    const globalImport = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: '[[permission.rules]]\ndecision = "allow"\npattern = "Read"\nscope = "user"\n',
+      global: true,
+    });
+    expect(
+      globalImport.getOverrideValuesNotRead({
+        existingBlock: { dangerousCommandGuard: false, defaultPermissionMode: "yolo" },
+      }),
+    ).toEqual({});
+    expect(
+      RulesyncPermissions.mergeImportedJson({
+        existing: {
+          permission: {},
+          "kimi-code": { dangerousCommandGuard: false, defaultPermissionMode: "yolo" },
+        },
+        imported: JSON.parse(globalImport.toRulesyncPermissions().getFileContent()),
+        toolTarget: "kimi-code",
+        keptBlock: (blocks) => globalImport.getOverrideValuesNotRead(blocks),
+      }),
+    ).toEqual({
+      permission: {},
+      "kimi-code": { rules: [{ decision: "allow", pattern: "Read", scope: "user" }] },
+    });
+  });
 });
