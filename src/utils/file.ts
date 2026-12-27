@@ -4,22 +4,24 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdirSync,
   openSync,
+  readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
+  statSync,
   type Stats,
+  writeFileSync,
 } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
   cp,
   lstat,
-  mkdir,
   mkdtemp,
   open,
   readFile,
   readdir,
-  readlink,
-  realpath,
   rename,
   rm,
   stat,
@@ -49,6 +51,14 @@ import { getPreviewWrite } from "./preview-write-overlay.js";
 import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
+
+// Looking up a path, and reading or writing one text file, is done with the
+// synchronous calls of `node:fs`. A run makes tens of thousands of them, nearly all
+// one after another, and a call through the thread pool takes many times as long as
+// the lookup itself. What can take long stays asynchronous: binary files, which are
+// read in parallel, and copying or removing whole trees. The functions stay `async`,
+// so callers need not know. `realpathSync.native` is the counterpart of the
+// `realpath()` of `node:fs/promises`; plain `realpathSync` is not.
 
 /**
  * Whether a relative path leads out of the root it is relative to. Matching
@@ -82,11 +92,14 @@ export async function assertWritablePathInsideRoot(params: {
   let existingPath = targetPath;
   while (true) {
     try {
-      const stats = await lstat(existingPath);
+      const stats = lstatSync(existingPath);
       if (resolve(existingPath) !== resolve(rootPath) && stats.isSymbolicLink()) {
         throw new Error(`Refusing to write through a symbolic link: ${targetPath}.`);
       }
-      const relativeRealPath = relative(await realpath(rootPath), await realpath(existingPath));
+      const relativeRealPath = relative(
+        realpathSync.native(rootPath),
+        realpathSync.native(existingPath),
+      );
       if (pathEscapesRoot(relativeRealPath)) {
         throw new Error(`Writable path must resolve inside the root: ${targetPath}.`);
       }
@@ -147,7 +160,7 @@ export async function assertPathResolvesInsideRoot(params: {
   const { rootPath, targetPath } = params;
   let realRoot: string;
   try {
-    realRoot = await realpath(rootPath);
+    realRoot = realpathSync.native(rootPath);
   } catch (error) {
     // A root that does not exist yet has nothing inside it, so no link either;
     // the write will create the whole tree. A dangling link in its place would
@@ -169,7 +182,7 @@ export async function assertPathResolvesInsideRoot(params: {
   while (true) {
     let realExisting: string;
     try {
-      realExisting = await realpath(existingPath);
+      realExisting = realpathSync.native(existingPath);
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
         throw error;
@@ -228,7 +241,7 @@ export async function assertNoSymlinkBelowRoot(params: {
     currentPath = join(currentPath, segment);
     let stats: Stats;
     try {
-      stats = await lstat(currentPath);
+      stats = lstatSync(currentPath);
     } catch (error) {
       if (isFileNotFoundError(error)) {
         return;
@@ -266,7 +279,7 @@ export async function removeFileWithoutFollowingSymlinks(params: {
   }
   let stats: Stats;
   try {
-    stats = await lstat(targetPath);
+    stats = lstatSync(targetPath);
   } catch (error) {
     if (isFileNotFoundError(error)) {
       return;
@@ -288,7 +301,7 @@ export async function assertTreeContainsNoSymlinks(
   dirPath: string,
   { operation = "write into" }: { operation?: "write into" | "read" } = {},
 ): Promise<void> {
-  for (const entry of await readdir(dirPath, { withFileTypes: true })) {
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
     const entryPath = join(dirPath, entry.name);
     if (entry.isSymbolicLink()) {
       throw new SymlinkRefusedError(
@@ -303,7 +316,7 @@ export async function assertTreeContainsNoSymlinks(
 
 export async function assertDirectoryIfExists(dirPath: string): Promise<void> {
   try {
-    if (!(await lstat(dirPath)).isDirectory()) {
+    if (!lstatSync(dirPath).isDirectory()) {
       throw new Error(`Expected a directory at writable path: ${dirPath}.`);
     }
   } catch (error) {
@@ -332,7 +345,7 @@ export async function runWithDirectoryRollback<T>(params: {
       const backupPath = join(backupRoot, String(index));
       let existed = false;
       try {
-        const stats = await lstat(directoryPath);
+        const stats = lstatSync(directoryPath);
         if (!stats.isDirectory()) {
           throw new Error(`Expected a directory at rollback path: ${directoryPath}.`);
         }
@@ -373,9 +386,9 @@ export async function runWithDirectoryRollback<T>(params: {
 
 export async function ensureDir(dirPath: string): Promise<void> {
   try {
-    await stat(dirPath);
+    statSync(dirPath);
   } catch {
-    await mkdir(dirPath, { recursive: true });
+    mkdirSync(dirPath, { recursive: true });
   }
 }
 
@@ -629,7 +642,7 @@ export async function directoryExists(dirPath: string): Promise<boolean> {
     return false;
   }
   try {
-    const stats = await stat(dirPath);
+    const stats = statSync(dirPath);
     return stats.isDirectory();
   } catch {
     return false;
@@ -651,7 +664,7 @@ export async function readFileContent(filepath: string): Promise<string> {
   }
   if (previewed !== undefined) return previewed;
   await assertReadNotRefused(filepath);
-  return readFile(filepath, "utf-8");
+  return readFileSync(filepath, "utf-8");
 }
 
 /**
@@ -729,7 +742,7 @@ export function addTrailingNewline(content: string): string {
 
 export async function writeFileContent(filepath: string, content: string): Promise<void> {
   await ensureDir(dirname(filepath));
-  await writeFile(filepath, content, "utf-8");
+  writeFileSync(filepath, content, "utf-8");
 }
 
 /**
@@ -1087,7 +1100,7 @@ async function statStrict(path: string): Promise<Stats | undefined> {
     return undefined;
   }
   try {
-    return await stat(path);
+    return statSync(path);
   } catch (error) {
     if (!isFileNotFoundError(error)) {
       throw error;
@@ -1099,7 +1112,7 @@ async function statStrict(path: string): Promise<Stats | undefined> {
     // at a shared tree by symlink — exactly the case where the target can go
     // missing. `lstat` looks at the link itself and settles which it is.
     try {
-      await lstat(path);
+      lstatSync(path);
     } catch {
       return undefined;
     }
@@ -1121,11 +1134,11 @@ async function statStrict(path: string): Promise<Stats | undefined> {
  */
 export async function isPresentButUnresolvable(path: string): Promise<boolean> {
   try {
-    await stat(path);
+    statSync(path);
     return false;
   } catch {
     try {
-      await lstat(path);
+      lstatSync(path);
       return true;
     } catch {
       return false;
@@ -1142,7 +1155,7 @@ export async function isPresentButUnresolvable(path: string): Promise<boolean> {
  */
 export async function isPathAbsent(path: string): Promise<boolean> {
   try {
-    await lstat(path);
+    lstatSync(path);
     return false;
   } catch (error) {
     return isFileNotFoundError(error) || isNotDirectoryError(error);
@@ -1190,7 +1203,7 @@ export async function fileExists(filepath: string): Promise<boolean> {
     return false;
   }
   try {
-    await stat(filepath);
+    statSync(filepath);
     return true;
   } catch {
     return false;
@@ -1206,7 +1219,7 @@ export async function getFileSizeAndExecutableBit(
   filepath: string,
 ): Promise<{ size: number; executable: boolean }> {
   try {
-    const stats = await stat(filepath);
+    const stats = statSync(filepath);
     return { size: stats.size, executable: (stats.mode & 0o111) !== 0 };
   } catch (error) {
     throw new Error(`Failed to stat "${filepath}": ${formatError(error)}`, {
@@ -1230,7 +1243,7 @@ export function displayPath({ filePath }: { filePath: string }): string {
 
 export async function isSymlink(filepath: string): Promise<boolean> {
   try {
-    const stats = await lstat(filepath);
+    const stats = lstatSync(filepath);
     return stats.isSymbolicLink();
   } catch {
     return false;
@@ -1326,7 +1339,7 @@ function nativePathToPosix(filePath: string): string {
  */
 async function realFileIdentity(filePath: string): Promise<string> {
   try {
-    return nativePathToPosix(await realpath(filePath));
+    return nativePathToPosix(realpathSync.native(filePath));
   } catch {
     // realpath can fail on a broken link or a race; fall back to the literal path so the
     // entry still counts (and is still deduplicated against identical literals).
@@ -1449,7 +1462,7 @@ export async function writeLandingPath(targetPath: string): Promise<string | nul
     }
     let stats: Stats;
     try {
-      stats = await lstat(current);
+      stats = lstatSync(current);
     } catch (error) {
       if (!isFileNotFoundError(error) && !isNotADirectoryError(error)) {
         throw error;
@@ -1467,12 +1480,12 @@ export async function writeLandingPath(targetPath: string): Promise<string | nul
     }
     try {
       // A link that resolves is replaced by what it resolves to.
-      current = await realpath(current);
+      current = realpathSync.native(current);
       continue;
     } catch {
       // Dangling, or a cycle `realpath` gave up on: walk its target by hand.
     }
-    const linkTarget = await readlink(current);
+    const linkTarget = readlinkSync(current);
     if (isAbsolute(linkTarget)) {
       const target = splitAbsolutePath(linkTarget);
       current = target.root;
@@ -1571,7 +1584,7 @@ export async function firstLinkBelowRoot({
     current = join(current, segment);
     let stats: Stats;
     try {
-      stats = await lstat(current);
+      stats = lstatSync(current);
     } catch (error) {
       if (isFileNotFoundError(error) || isNotADirectoryError(error)) {
         return null;
@@ -1878,7 +1891,7 @@ async function listEntryNames(params: {
   if (await isReadRefused(dirPath)) {
     return [];
   }
-  const entries = await readdir(dirPath, { withFileTypes: true });
+  const entries = readdirSync(dirPath, { withFileTypes: true });
   // Hidden entries are left out by default, matching the `dot: false` the glob
   // this replaced ran with. It is not cosmetic: the deletion sweep takes every
   // directory it is handed, so a `.git` or `.venv` beside the skills would be

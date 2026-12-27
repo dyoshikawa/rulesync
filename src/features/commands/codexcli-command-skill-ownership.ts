@@ -1,5 +1,5 @@
-import type { Stats } from "node:fs";
-import { lstat, readdir, rmdir } from "node:fs/promises";
+import { lstatSync, readdirSync, type Stats } from "node:fs";
+import { rmdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import {
@@ -64,7 +64,7 @@ type SkillDirInspection =
 
 async function lstatOrNull(path: string): Promise<Stats | null> {
   try {
-    return await lstat(path);
+    return lstatSync(path);
   } catch (error) {
     if (isFileNotFoundError(error)) return null;
     throw error;
@@ -73,7 +73,7 @@ async function lstatOrNull(path: string): Promise<Stats | null> {
 
 /** The entries of a directory, hidden ones (`.DS_Store`, editor files) left out. */
 async function listVisibleEntries(dirPath: string): Promise<string[]> {
-  return (await readdir(dirPath)).filter((entry) => !entry.startsWith("."));
+  return readdirSync(dirPath).filter((entry) => !entry.startsWith("."));
 }
 
 /** Whether `SKILL.md` has no more than the frontmatter a command writes. */
@@ -161,7 +161,7 @@ async function inspectSkillDir({
     if (
       entries.length === 1 &&
       entries[0] === SKILL_FILE_NAME &&
-      (await lstat(skillFilePath)).isFile()
+      lstatSync(skillFilePath).isFile()
     ) {
       return { kind: "skill-file-only", content: await readFileContent(skillFilePath) };
     }
@@ -412,8 +412,8 @@ export async function removeEmptiedCommandSkillDir({
     return;
   }
   const isLeftWithNothing =
-    (await readdir(sidecarDirPath)).length === 1 &&
-    (await readdir(skillDirPath)).every(
+    readdirSync(sidecarDirPath).length === 1 &&
+    readdirSync(skillDirPath).every(
       (entry) => entry === SKILL_FILE_NAME || entry === CODEXCLI_SIDECAR_DIR_NAME,
     );
   if (isLeftWithNothing) {
