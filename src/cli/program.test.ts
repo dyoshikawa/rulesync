@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createProgram } from "./program.js";
@@ -9,7 +12,38 @@ vi.mock("./commands/generate.js", async (importOriginal) => {
   return { ...actual, generateCommand: generateCommandMock };
 });
 
+/** Every module of this repository `entry` loads before a command runs. */
+function staticImportsOf(entry: string): Set<string> {
+  const loaded = new Set<string>();
+  const pending = [entry];
+  for (let filePath = pending.pop(); filePath !== undefined; filePath = pending.pop()) {
+    if (loaded.has(filePath)) continue;
+    loaded.add(filePath);
+    const source = readFileSync(filePath, "utf-8");
+    for (const [, specifier] of source.matchAll(
+      /^(?:import|export) (?!type )(?:[^;"]*? from )?"(\.[^"]+)"/gm,
+    )) {
+      pending.push(join(dirname(filePath), specifier!.replace(/\.js$/, ".ts")));
+    }
+  }
+  return loaded;
+}
+
 describe("createProgram", () => {
+  it("should load what a command needs only when the command runs", () => {
+    const srcDir = join(import.meta.dirname, "..");
+    const loaded = [...staticImportsOf(join(import.meta.dirname, "program.ts"))].map((filePath) =>
+      filePath.slice(srcDir.length + 1).replaceAll("\\", "/"),
+    );
+
+    expect(loaded).toContain("utils/logger.ts");
+    expect(
+      loaded.filter((filePath) =>
+        /^(?:cli\/commands|config|features|generated|lib)\//.test(filePath),
+      ),
+    ).toEqual([]);
+  });
+
   beforeEach(() => {
     generateCommandMock.mockReset();
     generateCommandMock.mockResolvedValue(undefined);

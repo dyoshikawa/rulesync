@@ -67,13 +67,14 @@ async function compile(outDir: string): Promise<string | undefined> {
 async function bundle(outDir: string): Promise<string> {
   await build({
     config: false,
-    entry: { index: "src/cli/index.ts" },
-    format: "esm",
-    outDir,
+    // Laid out as in the npm package, where the entry finds the program and
+    // keeps its compiled code.
+    entry: { "cli/index": "src/cli/index.ts", "cli/program": "src/cli/program.ts" },
+    format: ["esm", "cjs"],
+    outDir: join(outDir, "dist"),
     dts: false,
     fixedExtension: false,
     logLevel: "error",
   });
-  process.env.NODE_COMPILE_CACHE = join(outDir, "compile-cache");
-  return join(outDir, "index.js");
+  return join(outDir, "dist", "cli", "index.js");
 }

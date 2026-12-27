@@ -1,11 +1,25 @@
-import { constants, type Dirent, type Stats } from "node:fs";
-import type { FileHandle } from "node:fs/promises";
-import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import {
+  closeSync,
+  constants,
+  type Dirent,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFile,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from "node:fs";
 import path, { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import { mapWithConcurrency } from "../utils/concurrency.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
+import { eventLoopTurnIfDue } from "../utils/event-loop-turn.js";
 import {
   fileExists,
   isHiddenPathSegment,
@@ -362,7 +376,7 @@ async function resolvesThroughSystemPseudoPath(
     // a file descriptor while spelling nothing but the skill's own directory.
     // Resolving the parent at every hop is what sees it.
     try {
-      if (isSystemPseudoPath(await realpath(dirname(currentPath)))) {
+      if (isSystemPseudoPath(realpathSync.native(dirname(currentPath)))) {
         return { throughPseudoPath: true, hops };
       }
     } catch {
@@ -371,7 +385,7 @@ async function resolvesThroughSystemPseudoPath(
     }
     let linkStats: Stats;
     try {
-      linkStats = await lstat(currentPath);
+      linkStats = lstatSync(currentPath);
     } catch {
       return { throughPseudoPath: false, hops };
     }
@@ -380,7 +394,7 @@ async function resolvesThroughSystemPseudoPath(
     }
     let target: string;
     try {
-      target = await readlink(currentPath);
+      target = readlinkSync(currentPath);
     } catch {
       return { throughPseudoPath: false, hops };
     }
@@ -409,7 +423,11 @@ const MAX_CARRIED_DIRECTORIES = 10_000;
 const MAX_CARRIED_ENTRIES_EXAMINED = 200_000;
 const MAX_CARRIED_BYTES = 100 * 1024 * 1024;
 
-/** How many `realpath` calls the carried-file filter keeps in flight. */
+/** The size up to which a carried file is read in one synchronous call. */
+const MAX_SYNC_READ_BYTES = 1024 * 1024;
+const readFileAsync = promisify(readFile);
+
+/** How many entries the carried-file filter judges at once. */
 const CARRIED_REALPATH_CONCURRENCY = 32;
 
 /** Sort directory entries by name so a walk of the same tree is reproducible. */
@@ -527,9 +545,10 @@ async function walkCarriedFiles(
 
   /** Carry what a symbolic link names, or hold its directory for the next round. */
   const routeLinkedEntry = async (child: PendingCarriedDir, entryName: string): Promise<void> => {
+    await eventLoopTurnIfDue();
     let targetStats: Stats;
     try {
-      targetStats = await stat(child.dirPath);
+      targetStats = statSync(child.dirPath);
     } catch {
       // A broken link resolves to nothing to read.
       return;
@@ -568,9 +587,10 @@ async function walkCarriedFiles(
     if (isFull()) {
       return;
     }
+    await eventLoopTurnIfDue();
     let realCurrentPath: string;
     try {
-      realCurrentPath = await realpath(pending.dirPath);
+      realCurrentPath = realpathSync.native(pending.dirPath);
     } catch {
       unreadablePaths.add(pending.dirPath);
       return;
@@ -600,7 +620,7 @@ async function walkCarriedFiles(
 
     let entries: Dirent[];
     try {
-      entries = await readdir(pending.dirPath, { withFileTypes: true });
+      entries = readdirSync(pending.dirPath, { withFileTypes: true });
     } catch {
       unreadablePaths.add(pending.dirPath);
       return;
@@ -724,6 +744,13 @@ export type AiDirFromDirParams = Pick<
   AiDirParams,
   "outputRoot" | "relativeDirPath" | "dirName" | "global"
 >;
+
+/**
+ * What {@link AiDir.getDirPath} worked out, since a run asks each directory
+ * many times. The fields it is made of never change. Kept outside the instance,
+ * so that a copy with another output root does not take it along.
+ */
+const dirPaths = new WeakMap<AiDir, string>();
 
 export abstract class AiDir {
   /**
@@ -880,6 +907,10 @@ export abstract class AiDir {
   }
 
   getDirPath(): string {
+    const known = dirPaths.get(this);
+    if (known !== undefined) {
+      return known;
+    }
     const fullPath = path.join(this.outputRoot, this.relativeDirPath, this.dirName);
 
     // Security check: ensure the final path doesn't escape outputRoot via path traversal
@@ -897,6 +928,7 @@ export abstract class AiDir {
       );
     }
 
+    dirPaths.set(this, fullPath);
     return fullPath;
   }
 
@@ -1044,7 +1076,7 @@ export abstract class AiDir {
   ): Promise<CarriedFilterResult> {
     let realDirPath: string;
     try {
-      realDirPath = await realpath(dirPath);
+      realDirPath = realpathSync.native(dirPath);
     } catch {
       realDirPath = resolve(dirPath);
     }
@@ -1057,8 +1089,7 @@ export abstract class AiDir {
     const realFilePathByPath = new Map<string, string>();
 
     // Bounded rather than `Promise.all`: a carried directory can hold thousands
-    // of entries, and one `realpath` per entry all at once queues that many
-    // closures on the thread pool before the first of them answers.
+    // of entries.
     const verdicts = await mapWithConcurrency({
       items: filePaths,
       limit: CARRIED_REALPATH_CONCURRENCY,
@@ -1072,9 +1103,10 @@ export abstract class AiDir {
           return false;
         }
 
+        await eventLoopTurnIfDue();
         let realFilePath: string;
         try {
-          realFilePath = await realpath(filePath);
+          realFilePath = realpathSync.native(filePath);
         } catch {
           return true;
         }
@@ -1378,11 +1410,16 @@ export abstract class AiDir {
       // another if the link moved in between -- long enough for `--watch` or a
       // script the skill itself runs to swap a benign target for a private key.
       const classifiedPath = carried.realFilePathByPath.get(filePath) ?? filePath;
-      let fileHandle: FileHandle;
+      await eventLoopTurnIfDue();
+      let fd: number;
       try {
         // `O_NOFOLLOW`: the classified path is already fully resolved, so it is
-        // a link only if one was put there since.
-        fileHandle = await open(classifiedPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        // a link only if one was put there since. `O_NONBLOCK`: nor can a FIFO
+        // put there since hold up the open.
+        fd = openSync(
+          classifiedPath,
+          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+        );
       } catch (error) {
         recordIncompleteCarriedFiles();
         warnOnceWithFallback(
@@ -1392,7 +1429,7 @@ export abstract class AiDir {
         continue;
       }
       try {
-        const fileStats = await fileHandle.stat();
+        const fileStats = fstatSync(fd);
         const fileSize = fileStats.size;
         if (carriedBytes + fileSize > MAX_CARRIED_BYTES) {
           recordIncompleteCarriedFiles();
@@ -1402,7 +1439,10 @@ export abstract class AiDir {
           );
           break;
         }
-        const fileBuffer = await fileHandle.readFile();
+        const fileBuffer =
+          fileStats.isFile() && fileSize > 0 && fileSize <= MAX_SYNC_READ_BYTES
+            ? readFileSync(fd)
+            : await readFileAsync(fd);
         carriedBytes += fileBuffer.byteLength;
         files.push({
           relativeFilePathToDirPath: relative(dirPath, filePath),
@@ -1419,7 +1459,7 @@ export abstract class AiDir {
           `Not carrying ${stripControlCharacters(toPosixPath(filePath))}: ${stripControlCharacters(formatError(error))}.`,
         );
       } finally {
-        await fileHandle.close();
+        closeSync(fd);
       }
     }
 

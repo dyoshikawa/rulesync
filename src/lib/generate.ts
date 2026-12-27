@@ -10,6 +10,7 @@ import {
 } from "../constants/hermesagent-paths.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
+import { withCommandSourceCache } from "../features/commands/command-source-cache.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -1257,7 +1258,9 @@ export async function generate({
   // the same file decides the way it would after the real write.
   const run = (logger: Logger): Promise<GenerateResult> =>
     withWriteLandingCache(() =>
-      withRulesyncSkillCache(() => generateInWriteLandingScope({ ...params, logger })),
+      withRulesyncSkillCache(() =>
+        withCommandSourceCache(() => generateInWriteLandingScope({ ...params, logger })),
+      ),
     );
   return await withPreviewWriteOverlay(async () => {
     if (diff === undefined) return await run(params.logger);

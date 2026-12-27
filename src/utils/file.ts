@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
+  type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -54,12 +55,12 @@ import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-con
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
-// Most functions here that look up a path, or read or write one text file, do so
+// Most functions here that look up a path, or read or write one file, do so
 // with the synchronous calls of `node:fs`. A run makes tens of thousands of them,
 // nearly all one after another, and a call through the thread pool takes many times
 // as long as the lookup itself. They await `eventLoopTurnIfDue()`, so that the
 // process still reacts meanwhile. What can take long stays asynchronous: copying or
-// removing trees, buffers, and anything but a text file of ordinary size (see
+// removing trees, writing buffers, and anything but a file of ordinary size (see
 // `mayTakeLong`). `realpathSync.native` is the counterpart of the `realpath()` of
 // `node:fs/promises`; plain `realpathSync` is not.
 
@@ -87,6 +88,20 @@ export function subdirectoryDepthOf(relativeFilePath: string): number {
   return splitPathSegments(relativeFilePath).length - 1;
 }
 
+/**
+ * The real paths of two existing paths. Within a run (see
+ * `write-landing-cache.ts`) a path known to have no link in it is its own real
+ * path. Both have to be known: on a case-insensitive filesystem `realpath`
+ * also corrects the spelling, so its answer only compares with another of its own.
+ */
+function realPathPair(left: string, right: string): [string, string] {
+  const knownNonLinks = getKnownNonLinkPaths();
+  if (knownNonLinks?.has(left) && knownNonLinks.has(right)) {
+    return [left, right];
+  }
+  return [realpathSync.native(left), realpathSync.native(right)];
+}
+
 export async function assertWritablePathInsideRoot(params: {
   rootPath: string;
   targetPath: string;
@@ -99,11 +114,8 @@ export async function assertWritablePathInsideRoot(params: {
       if (resolve(existingPath) !== resolve(rootPath) && stats.isSymbolicLink()) {
         throw new Error(`Refusing to write through a symbolic link: ${targetPath}.`);
       }
-      const relativeRealPath = relative(
-        realpathSync.native(rootPath),
-        realpathSync.native(existingPath),
-      );
-      if (pathEscapesRoot(relativeRealPath)) {
+      const [realRootPath, realExistingPath] = realPathPair(rootPath, existingPath);
+      if (pathEscapesRoot(relative(realRootPath, realExistingPath))) {
         throw new Error(`Writable path must resolve inside the root: ${targetPath}.`);
       }
       return;
@@ -661,8 +673,8 @@ export async function directoryExists(dirPath: string): Promise<boolean> {
   }
 }
 
-/** The size up to which a text file is read or written in one synchronous call. */
-const MAX_SYNC_TEXT_BYTES = 1024 * 1024;
+/** The size up to which a file is read or written in one synchronous call. */
+const MAX_SYNC_BYTES = 1024 * 1024;
 
 /**
  * Whether reading or writing what is at the path could hold up the process: a
@@ -675,8 +687,7 @@ function mayTakeLong(filepath: string): boolean {
   try {
     const stats = statSync(filepath, { throwIfNoEntry: false });
     return (
-      stats !== undefined &&
-      (!stats.isFile() || stats.size === 0 || stats.size > MAX_SYNC_TEXT_BYTES)
+      stats !== undefined && (!stats.isFile() || stats.size === 0 || stats.size > MAX_SYNC_BYTES)
     );
   } catch {
     return true;
@@ -711,7 +722,7 @@ export async function readFileContent(filepath: string): Promise<string> {
  * it.
  */
 async function assertReadNotRefused(filepath: string): Promise<void> {
-  if (await isReadRefused(filepath)) {
+  if (hasReadConfinement() && (await isReadRefused(filepath))) {
     throw Object.assign(
       new Error(
         `ENOENT: not read, it resolves outside the directory being read through a symbolic link, '${filepath}'`,
@@ -753,8 +764,9 @@ export async function readFileContentOrNull(filepath: string): Promise<string | 
 }
 
 export async function readFileBuffer(filepath: string): Promise<Buffer> {
+  await eventLoopTurnIfDue();
   await assertReadNotRefused(filepath);
-  return readFile(filepath);
+  return mayTakeLong(filepath) ? readFile(filepath) : readFileSync(filepath);
 }
 
 /**
@@ -778,7 +790,7 @@ export function addTrailingNewline(content: string): string {
 
 export async function writeFileContent(filepath: string, content: string): Promise<void> {
   await ensureDir(dirname(filepath));
-  if (content.length > MAX_SYNC_TEXT_BYTES || mayTakeLong(filepath)) {
+  if (content.length > MAX_SYNC_BYTES || mayTakeLong(filepath)) {
     await writeFile(filepath, content, "utf-8");
   } else {
     writeFileSync(filepath, content, "utf-8");
@@ -1483,13 +1495,37 @@ function isNotADirectoryError(error: unknown): boolean {
  */
 export async function writeLandingPath(targetPath: string): Promise<string | null> {
   await eventLoopTurnIfDue();
-  const start = splitAbsolutePath(isAbsolute(targetPath) ? targetPath : resolve(targetPath));
+  return writeLandingPathSync(targetPath);
+}
+
+function writeLandingPathSync(targetPath: string): string | null {
+  const absolutePath = isAbsolute(targetPath) ? targetPath : resolve(targetPath);
+  const knownNonLinks = getKnownNonLinkPaths();
+  // A known path was reached with every link on the way resolved, so a write to
+  // it lands right there, and the walk to an entry in it can start from it.
+  if (knownNonLinks?.has(absolutePath)) {
+    return absolutePath;
+  }
+  const parentPath = dirname(absolutePath);
+  const start = knownNonLinks?.has(parentPath)
+    ? { root: parentPath, segments: splitPathSegments(basename(absolutePath)) }
+    : splitAbsolutePath(absolutePath);
+  return followToLanding({ start, knownNonLinks });
+}
+
+/** The walk {@link writeLandingPath} describes, from `start.root`, which has no link in it. */
+function followToLanding({
+  start,
+  knownNonLinks,
+}: {
+  start: { root: string; segments: string[] };
+  knownNonLinks: Set<string> | undefined;
+}): string | null {
   let current = start.root;
   let pending = start.segments;
   // Once a segment is missing, nothing below it can be a link.
   let exists = true;
   let linkHops = 0;
-  const knownNonLinks = getKnownNonLinkPaths();
   while (pending.length > 0) {
     const segment = pending.shift();
     if (segment === undefined || segment === "" || segment === ".") {
@@ -1591,14 +1627,17 @@ export async function relativeWriteLanding({
   rootPath: string;
   targetPath: string;
 }): Promise<string | null> {
-  const [rootLanding, targetLanding] = await Promise.all([
-    writeLandingPath(rootPath),
-    writeLandingPath(targetPath),
-  ]);
+  await eventLoopTurnIfDue();
+  const rootLanding = writeLandingPathSync(rootPath);
+  const targetLanding = writeLandingPathSync(targetPath);
   if (rootLanding === null || targetLanding === null) {
     return null;
   }
-  return relative(rootLanding, targetLanding);
+  // Both are resolved already, so what follows the root is the relative path.
+  const rootPrefix = rootLanding.endsWith(sep) ? rootLanding : `${rootLanding}${sep}`;
+  return targetLanding.startsWith(rootPrefix)
+    ? targetLanding.slice(rootPrefix.length)
+    : relative(rootLanding, targetLanding);
 }
 
 /**
@@ -1910,6 +1949,16 @@ export async function findFilesByGlobs(
 /** How many entries are read back from disk at once while classifying a directory. */
 const ENTRY_CLASSIFY_CONCURRENCY = 32;
 
+/**
+ * The entries of `dirPath`. A directory a read confinement refuses lists as an
+ * empty one; below a directory it accepts, only a link can lead out, so only
+ * links are judged.
+ */
+async function readEntries(dirPath: string): Promise<Dirent[]> {
+  await eventLoopTurnIfDue();
+  return (await isReadRefused(dirPath)) ? [] : readdirSync(dirPath, { withFileTypes: true });
+}
+
 /** An entry of the requested kind, and whether the name reaches it through a link. */
 type ClassifiedEntry = { name: string; isLink: boolean };
 
@@ -1922,6 +1971,8 @@ type ClassifiedEntry = { name: string; isLink: boolean };
  */
 async function listEntryNames(params: {
   dirPath: string;
+  /** What {@link readEntries} gave for `dirPath`, where the caller has it already. */
+  entries?: Dirent[];
   kind: "dir" | "file";
   followSymbolicLinks: boolean;
   includeHidden: boolean;
@@ -1930,13 +1981,7 @@ async function listEntryNames(params: {
   const { dirPath, kind, followSymbolicLinks, includeHidden, nameFilter } = params;
   const matches = (stats: { isDirectory: () => boolean; isFile: () => boolean }): boolean =>
     kind === "dir" ? stats.isDirectory() : stats.isFile();
-  await eventLoopTurnIfDue();
-  // A directory a read confinement refuses lists as an empty one; below a
-  // directory it accepts, only a link can lead out, so only links are judged.
-  if (await isReadRefused(dirPath)) {
-    return [];
-  }
-  const entries = readdirSync(dirPath, { withFileTypes: true });
+  const entries = params.entries ?? (await readEntries(dirPath));
   // Hidden entries are left out by default, matching the `dot: false` the glob
   // this replaced ran with. It is not cosmetic: the deletion sweep takes every
   // directory it is handed, so a `.git` or `.venv` beside the skills would be
@@ -2179,10 +2224,14 @@ export async function listFilePathsRecursively(
         continue;
       }
       walkedIdentities.add(identity);
-      const [fileNames, dirNames] = await Promise.all([
-        listFileNames(currentPath, { followSymbolicLinks, includeHidden, nameFilter }),
-        listSubdirectoryNames(currentPath, { followSymbolicLinks, includeHidden }),
-      ]);
+      const listing = {
+        dirPath: currentPath,
+        entries: await readEntries(currentPath),
+        followSymbolicLinks,
+        includeHidden,
+      };
+      const fileNames = await listEntryNames({ ...listing, kind: "file", nameFilter });
+      const dirNames = await listEntryNames({ ...listing, kind: "dir", nameFilter: undefined });
       for (const fileName of fileNames) {
         filePaths.push(prefix === "" ? fileName : join(prefix, fileName));
       }

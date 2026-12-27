@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DEFAULT_LATEST_COUNT } from "../constants/release-notes.js";
 import type { GitHubRelease } from "../types/fetch.js";
 import {
-  DEFAULT_LATEST_COUNT,
   fetchReleaseNotes,
   formatReleaseNotesMarkdown,
   parseRepository,

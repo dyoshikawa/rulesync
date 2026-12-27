@@ -1,6 +1,7 @@
 import { ConfigResolver } from "../config/config-resolver.js";
-import { INSTALL_MODES, installCommand } from "../lib/install.js";
+import { installCommand } from "../lib/install.js";
 import { redactSourceForLog } from "../lib/source-credentials.js";
+import { INSTALL_MODES } from "../types/install-mode.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import * as v from "../utils/valibot.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
