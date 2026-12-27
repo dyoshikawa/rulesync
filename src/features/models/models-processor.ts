@@ -9,6 +9,7 @@ import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import { FactorydroidModels } from "./factorydroid-models.js";
 import { GooseModels } from "./goose-models.js";
 import { HermesagentModels } from "./hermesagent-models.js";
 import { JunieModels } from "./junie-models.js";
@@ -56,6 +57,12 @@ type ToolModelsFactory = {
 };
 
 export const toolModelsFactories = new Map<ModelsProcessorToolTarget, ToolModelsFactory>([
+  // Factory Droid reads `customModels` from `.factory/settings.json` and
+  // `~/.factory/settings.json`, merged by entry ID.
+  [
+    "factorydroid",
+    { class: FactorydroidModels, meta: { supportsProject: true, supportsGlobal: true } },
+  ],
   // Goose reads custom providers from `~/.config/goose/custom_providers/` and
   // its active model from `~/.config/goose/config.yaml` only.
   ["goose", { class: GooseModels, meta: { supportsProject: false, supportsGlobal: true } }],

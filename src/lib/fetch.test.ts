@@ -84,6 +84,9 @@ vi.mock("./github-client.js", () => ({
     listDirectory(...args: any[]) {
       return mockClientInstance.listDirectory(...args);
     }
+    async getFileBuffer({ owner, repo, file, ref }: any) {
+      return Buffer.from(await mockClientInstance.getFileContent(owner, repo, file.path, ref));
+    }
     getFileContent(...args: any[]) {
       return mockClientInstance.getFileContent(...args);
     }
@@ -98,6 +101,8 @@ vi.mock("./github-client.js", () => ({
       this.statusCode = statusCode;
     }
   },
+  GitHubFileSizeError: class GitHubFileSizeError extends Error {},
+  GitHubFileTooLargeError: class GitHubFileTooLargeError extends Error {},
 }));
 
 function mockMixedFeatureRepository(): { rulePath: string; skillPath: string } {

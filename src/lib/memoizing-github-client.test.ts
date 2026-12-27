@@ -25,6 +25,24 @@ describe("MemoizingGitHubClient", () => {
     expect(getFileContent).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses the prefetched bytes when installing a skill asset", async () => {
+    const bytes = Buffer.from([0xff, 0x00, 0x80]);
+    const getFileBuffer = vi
+      .spyOn(GitHubClient.prototype, "getFileBuffer")
+      .mockResolvedValue(bytes);
+    const client = new MemoizingGitHubClient();
+
+    const params = {
+      owner: "org",
+      repo: "repo",
+      file: { path: "logo.png", size: bytes.length },
+      ref: "sha",
+    };
+    await client.getFileBuffer(params);
+    expect(await client.getFileBuffer(params)).toEqual(bytes);
+    expect(getFileBuffer).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps distinct requests apart", async () => {
     const getFileContent = vi
       .spyOn(GitHubClient.prototype, "getFileContent")

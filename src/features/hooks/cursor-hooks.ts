@@ -10,6 +10,7 @@ import {
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -101,7 +102,11 @@ export class CursorHooks extends ToolHooks {
           ...(def.command !== undefined && def.command !== null && { command: def.command }),
           ...(def.timeout !== undefined && def.timeout !== null && { timeout: def.timeout }),
           ...(def.loop_limit !== undefined && { loop_limit: def.loop_limit }),
-          ...(def.matcher !== undefined && def.matcher !== null && { matcher: def.matcher }),
+          // Cursor tests the matcher as a regex. https://cursor.com/docs/hooks#matcher-configuration
+          ...(def.matcher !== undefined &&
+            def.matcher !== null && {
+              matcher: joinUnmatchableNameList({ matcher: def.matcher, eventName }),
+            }),
           ...(def.prompt !== undefined && def.prompt !== null && { prompt: def.prompt }),
           // Prompt hooks accept an optional `model` overriding the fast model
           // that evaluates the condition. https://cursor.com/docs/hooks

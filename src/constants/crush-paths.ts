@@ -76,4 +76,6 @@ export const CRUSH_SAFE_COMMANDS_KEY = "safe_commands";
 export const CRUSH_BLOCKED_COMMANDS_KEY = "blocked_commands";
 export const CRUSH_OPTIONS_KEY = "options";
 export const CRUSH_DISABLED_TOOLS_KEY = "disabled_tools";
+// Opt-in built-in tools (Crush v1.2.0+), read only to tell whether an allow has an effect.
+export const CRUSH_ENABLED_TOOLS_KEY = "enabled_tools";
 export const CRUSH_HOOKS_KEY = "hooks";

@@ -26,6 +26,15 @@ import {
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import {
+  flattenOauth,
+  foldFlatOauthClient,
+  keptNativeWarning,
+  malformedWarning,
+  mapOauthClientId,
+  mapOauthScopes,
+  type OauthFieldMapping,
+} from "./flat-oauth.js";
+import {
   declaresNoTransport,
   isRemoteMcpServer,
   resolveLocalMcpCommand,
@@ -147,10 +156,6 @@ function isValidPort(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_PORT;
 }
 
-function isNonEmptyStringArray(value: unknown): value is string[] {
-  return isStringArray(value) && value.length > 0;
-}
-
 /**
  * Canonical (Claude Code style) `oauth` keys that map onto a Copilot CLI
  * field. Copilot CLI reads OAuth settings flat on a remote server entry
@@ -165,37 +170,6 @@ const COPILOTCLI_OAUTH_KEYS: ReadonlySet<string> = new Set([
   "scopes",
   "scope",
 ]);
-
-type OauthFieldMapping = {
-  /** Fields to set on the server entry. */
-  patch?: Record<string, unknown>;
-  /** Why the nested value does not go out. */
-  warning?: string;
-};
-
-const keptNativeWarning = (nativeKey: string, canonicalKey: string): string =>
-  `keeping ${quoteForLog(nativeKey)} and dropping ${quoteForLog(`oauth.${canonicalKey}`)}, which sets the same field.`;
-
-const malformedWarning = (key: string, expected: string): string =>
-  `dropping malformed ${quoteForLog(`oauth.${key}`)}: expected ${expected}.`;
-
-function mapOauthClientId({
-  oauth,
-  server,
-}: {
-  oauth: Record<string, unknown>;
-  server: Record<string, unknown>;
-}): OauthFieldMapping {
-  const clientId = oauth["clientId"];
-  if (clientId === undefined) return {};
-  if (Object.hasOwn(server, "oauthClientId")) {
-    return { warning: keptNativeWarning("oauthClientId", "clientId") };
-  }
-  if (typeof clientId === "string" && clientId.trim() !== "") {
-    return { patch: { oauthClientId: clientId } };
-  }
-  return { warning: malformedWarning("clientId", "a non-empty string") };
-}
 
 function mapOauthCallbackPort({
   oauth,
@@ -220,37 +194,6 @@ function mapOauthCallbackPort({
     return { warning: malformedWarning("callbackPort", `a port number between 1 and ${MAX_PORT}`) };
   }
   return { patch: { auth: { ...auth, redirectPort: callbackPort } } };
-}
-
-function mapOauthScopes({
-  oauth,
-  server,
-}: {
-  oauth: Record<string, unknown>;
-  server: Record<string, unknown>;
-}): OauthFieldMapping {
-  const scopes = oauth["scopes"];
-  const scope = oauth["scope"];
-  if (scopes === undefined && scope === undefined) return {};
-  if (Object.hasOwn(server, "oauthScopes")) {
-    return { warning: keptNativeWarning("oauthScopes", scopes !== undefined ? "scopes" : "scope") };
-  }
-  if (scopes !== undefined) {
-    if (!isNonEmptyStringArray(scopes)) {
-      return { warning: malformedWarning("scopes", "a non-empty list of strings") };
-    }
-    return {
-      patch: { oauthScopes: scopes },
-      ...(scope !== undefined && {
-        warning: 'dropping "oauth.scope", since "oauth.scopes" already sets "oauthScopes".',
-      }),
-    };
-  }
-  const scopeList = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : [];
-  if (scopeList.length === 0) {
-    return { warning: malformedWarning("scope", "a non-empty space-separated string") };
-  }
-  return { patch: { oauthScopes: scopeList } };
 }
 
 /**
@@ -281,31 +224,15 @@ function flattenOauthForCopilotcli({
   serverName: string;
   logger?: Logger;
 }): Record<string, unknown> {
-  const { oauth, ...rest } = server;
-  if (oauth === undefined) {
-    return rest;
-  }
-  const warn = (message: string): void => {
-    logger?.warn(`[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: ${message}`);
-  };
-  if (!isPlainObject(oauth)) {
-    warn(`dropping "oauth", which must be an object to map onto Copilot CLI's OAuth fields.`);
-    return rest;
-  }
-
-  for (const key of Object.keys(oauth)) {
-    if (!COPILOTCLI_OAUTH_KEYS.has(key)) {
-      warn(`dropping ${quoteForLog(`oauth.${key}`)}, which Copilot CLI does not read.`);
-    }
-  }
-
-  const result: Record<string, unknown> = { ...rest };
-  for (const map of [mapOauthClientId, mapOauthCallbackPort, mapOauthScopes]) {
-    const { patch, warning } = map({ oauth, server: rest });
-    if (warning !== undefined) warn(warning);
-    if (patch !== undefined) Object.assign(result, patch);
-  }
-  return result;
+  return flattenOauth({
+    server,
+    canonicalKeys: COPILOTCLI_OAUTH_KEYS,
+    mappers: [mapOauthClientId, mapOauthCallbackPort, mapOauthScopes],
+    productName: "Copilot CLI",
+    warn: (message) => {
+      logger?.warn(`[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: ${message}`);
+    },
+  });
 }
 
 /**
@@ -601,21 +528,8 @@ export function dropOidcImportedFromOtherTools({
  * Rulesync passes through to every target as authored.
  */
 function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string, unknown> {
-  const { oauthClientId, oauthScopes, auth, oauth: legacyOauth, ...rest } = server;
-  const oauth: Record<string, unknown> = isPlainObject(legacyOauth) ? { ...legacyOauth } : {};
-  const result: Record<string, unknown> = { ...rest };
-
-  if (typeof oauthClientId === "string") {
-    oauth["clientId"] = oauthClientId;
-  } else if (oauthClientId !== undefined) {
-    result["oauthClientId"] = oauthClientId;
-  }
-
-  if (isStringArray(oauthScopes)) {
-    oauth["scopes"] = oauthScopes;
-  } else if (oauthScopes !== undefined) {
-    result["oauthScopes"] = oauthScopes;
-  }
+  const { auth, oauth: legacyOauth, ...flat } = server;
+  const { oauth, rest: result } = foldFlatOauthClient({ server: flat, legacyOauth });
 
   const otherAuth = isPlainObject(auth) ? { ...auth } : undefined;
   if (isValidPort(otherAuth?.["redirectPort"])) {

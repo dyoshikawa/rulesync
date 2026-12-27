@@ -21,9 +21,11 @@ import {
   fileExists,
   listFilePathsRecursively,
   listSubdirectoryNames,
+  readFileBuffer,
   readFileContent,
   removeDirectoryStrict as removeDirectory,
   removeFileStrict as removeFile,
+  writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
 import { computeRuleIntegrity, computeSkillIntegrity } from "./sources-lock.js";
@@ -45,6 +47,24 @@ vi.mock("./github-client.js", () => ({
     listDirectory(...args: any[]) {
       return mockClientInstance.listDirectory(...args);
     }
+    getFileBuffer({
+      owner,
+      repo,
+      file,
+      ref,
+    }: {
+      owner: string;
+      repo: string;
+      file: { path: string };
+      ref?: string;
+    }) {
+      return (mockClientInstance.getFileBuffer ?? mockClientInstance.getFileContent)(
+        owner,
+        repo,
+        file.path,
+        ref,
+      );
+    }
     getFileContent(...args: any[]) {
       return mockClientInstance.getFileContent(...args);
     }
@@ -65,6 +85,8 @@ vi.mock("./github-client.js", () => ({
       this.statusCode = statusCode;
     }
   },
+  GitHubFileSizeError: class GitHubFileSizeError extends Error {},
+  GitHubFileTooLargeError: class GitHubFileTooLargeError extends Error {},
   logGitHubAuthHints: vi.fn(),
 }));
 
@@ -82,9 +104,11 @@ vi.mock("../utils/file.js", async (importOriginal) => {
     fileExists: vi.fn(),
     listFilePathsRecursively: vi.fn(),
     listSubdirectoryNames: vi.fn(),
+    readFileBuffer: vi.fn(),
     readFileContent: vi.fn(),
     removeDirectoryStrict: vi.fn(),
     removeFileStrict: vi.fn(),
+    writeFileBuffer: vi.fn(),
     writeFileContent: vi.fn(),
     assertDirectoryIfExists: vi.fn(),
     assertTreeContainsNoSymlinks: vi.fn(),
@@ -100,7 +124,7 @@ const logger = createMockLogger();
  * so a curated skill written by one install is what the next one verifies
  * against the lockfile integrity.
  */
-const writtenFiles = new Map<string, string>();
+const writtenFiles = new Map<string, string | Buffer>();
 
 /**
  * Put a curated skill on the in-memory disk and return the integrity the
@@ -225,8 +249,14 @@ describe("resolveAndFetchSources", () => {
     vi.mocked(fileExists).mockResolvedValue(false);
     vi.mocked(listSubdirectoryNames).mockResolvedValue([]);
     writtenFiles.clear();
+    vi.mocked(readFileBuffer).mockImplementation(async (path) =>
+      Buffer.from(writtenFiles.get(path) ?? ""),
+    );
+    vi.mocked(writeFileBuffer).mockImplementation(async (path, content) => {
+      writtenFiles.set(path, content);
+    });
     vi.mocked(readFileContent).mockImplementation(
-      async (path: string) => writtenFiles.get(path) ?? "",
+      async (path: string) => writtenFiles.get(path)?.toString() ?? "",
     );
     // The in-memory files join the real ones, which the local rules live in.
     const actualFile = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
@@ -1255,19 +1285,29 @@ describe("resolveAndFetchSources", () => {
   });
 
   it("should fetch skills from a remote source", async () => {
-    // Mock: remote has one skill directory with one file
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
     mockClientInstance.listDirectory.mockImplementation(
       async (_owner: string, _repo: string, path: string) => {
         if (path === "skills") {
           return [{ name: "my-skill", path: "skills/my-skill", type: "dir" }];
         }
         if (path === "skills/my-skill") {
-          return [{ name: "SKILL.md", path: "skills/my-skill/SKILL.md", type: "file", size: 100 }];
+          return [
+            { name: "SKILL.md", path: "skills/my-skill/SKILL.md", type: "file", size: 100 },
+            {
+              name: "logo.png",
+              path: "skills/my-skill/logo.png",
+              type: "file",
+              size: bytes.length,
+            },
+          ];
         }
         return [];
       },
     );
-    mockClientInstance.getFileContent.mockResolvedValue("# My Skill\nContent here.");
+    mockClientInstance.getFileBuffer = vi.fn(async (_owner: string, _repo: string, path: string) =>
+      path.endsWith("logo.png") ? bytes : Buffer.from("# My Skill\nContent here."),
+    );
 
     const result = await resolveAndFetchSources({
       logger,
@@ -1275,6 +1315,7 @@ describe("resolveAndFetchSources", () => {
       projectRoot: testDir,
     });
 
+    expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
     expect(result.fetchedSkillCount).toBe(1);
     expect(result.sourcesProcessed).toBe(1);
 
@@ -1284,7 +1325,15 @@ describe("resolveAndFetchSources", () => {
       "my-skill",
       "SKILL.md",
     );
-    expect(writeFileContent).toHaveBeenCalledWith(expectedFilePath, "# My Skill\nContent here.");
+    expect(writeFileBuffer).toHaveBeenCalledWith(
+      expectedFilePath,
+      Buffer.from("# My Skill\nContent here."),
+    );
+    expect(
+      writtenFiles.get(
+        join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "my-skill", "logo.png"),
+      ),
+    ).toEqual(bytes);
   });
 
   it("should keep the executable bit git records for a GitHub skill's scripts", async () => {
@@ -2464,9 +2513,9 @@ describe("resolveAndFetchSources", () => {
 
     expect(result.fetchedSkillCount).toBe(1);
     expect(fetchTarball).toHaveBeenCalled();
-    expect(writeFileContent).toHaveBeenCalledWith(
+    expect(writeFileBuffer).toHaveBeenCalledWith(
       join(curatedDir, "skill-a", "SKILL.md"),
-      "# Exported A",
+      Buffer.from("# Exported A"),
     );
     expect(vi.mocked(writeNpmLockFile).mock.calls.at(-1)?.[0].lock.sources.example).toMatchObject({
       skillSelection: ["*"],
@@ -4861,9 +4910,9 @@ describe("resolveAndFetchSources", () => {
             tarballUrl: "https://registry.npmjs.org/acme-skills/-/acme-skills-2.0.0.tgz",
           }),
         );
-        expect(writeFileContent).toHaveBeenCalledWith(
+        expect(writeFileBuffer).toHaveBeenCalledWith(
           join(curatedDir, "demo", "SKILL.md"),
-          "# demo 2.0.0\n",
+          Buffer.from("# demo 2.0.0\n"),
         );
         expect(
           vi.mocked(writeNpmLockFile).mock.calls.at(-1)?.[0].lock.sources["acme-skills"],
@@ -5962,7 +6011,9 @@ describe("resolveAndFetchSources", () => {
           integrity: "sha512-example",
         });
         vi.mocked(fetchTarball).mockResolvedValue(Buffer.from("tarball"));
+        const asset = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff]);
         vi.mocked(extractPackageTarball).mockReturnValue([
+          { relativePath: `${filePrefix}/demo/asset.gz`, content: asset },
           { relativePath: `${filePrefix}/demo/SKILL.md`, content: Buffer.from("# Demo") },
           { relativePath: "elsewhere/other/SKILL.md", content: Buffer.from("# Other") },
         ]);
@@ -5974,10 +6025,11 @@ describe("resolveAndFetchSources", () => {
         });
 
         expect(first.fetchedSkillCount).toBe(1);
-        expect(writeFileContent).toHaveBeenCalledWith(
+        expect(writeFileBuffer).toHaveBeenCalledWith(
           join(curatedDir, "demo", "SKILL.md"),
-          "# Demo",
+          Buffer.from("# Demo"),
         );
+        expect(writtenFiles.get(join(curatedDir, "demo", "asset.gz"))).toEqual(asset);
         const writtenLock = vi.mocked(writeNpmLockFile).mock.calls.at(-1)?.[0].lock;
         expect(Object.values(writtenLock?.sources ?? {})).toEqual([
           expect.objectContaining({ skillsPath: lockPath }),
@@ -7058,8 +7110,14 @@ describe("resolveAndFetchSources commands and subagents", () => {
     vi.mocked(fileExists).mockImplementation(async (path: string) => writtenFiles.has(path));
     vi.mocked(listSubdirectoryNames).mockResolvedValue([]);
     writtenFiles.clear();
+    vi.mocked(readFileBuffer).mockImplementation(async (path) =>
+      Buffer.from(writtenFiles.get(path) ?? ""),
+    );
+    vi.mocked(writeFileBuffer).mockImplementation(async (path, content) => {
+      writtenFiles.set(path, content);
+    });
     vi.mocked(readFileContent).mockImplementation(
-      async (path: string) => writtenFiles.get(path) ?? "",
+      async (path: string) => writtenFiles.get(path)?.toString() ?? "",
     );
     const actualFile = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
     vi.mocked(listFilePathsRecursively).mockImplementation(async (dirPath, options) => {

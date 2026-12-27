@@ -342,7 +342,9 @@ export class JsonLogger extends BaseLogger implements Logger {
       }
     }
 
-    const jsonStr = JSON.stringify(output, null, 2);
+    // GitHub Actions runs `##[command]…` anywhere in a log line, and the document
+    // can quote file content. Outside strings JSON never holds a `#`.
+    const jsonStr = JSON.stringify(output, null, 2).replaceAll("##[", "#\\u0023[");
 
     if (success) {
       console.log(jsonStr);
@@ -628,4 +630,15 @@ export class WarningCollectingLogger extends ConsoleLogger {
   getWarnings(): string[] {
     return this.warnings.toArray();
   }
+}
+
+/** Reports nothing, errors included: for a run whose diagnostics another run already gave. */
+export class DiscardingLogger extends ConsoleLogger {
+  constructor() {
+    super({ silent: true });
+  }
+
+  override warn(): void {}
+
+  override error(): void {}
 }

@@ -10,6 +10,7 @@ import { isPlainObject } from "../../utils/type-guards.js";
 import {
   capitalizedMatcherNames,
   isMatcherName,
+  joinUnmatchableNameList,
   MATCHER_TOKEN_PATTERN,
   normalizeExactNamesMatcher,
 } from "./hook-matcher-tool-names.js";
@@ -80,7 +81,10 @@ const DEEPCODE_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
   spawn_agent: "Agent",
 };
 
-/** DeepCode's exact-matcher form: alternatives compared by equality. */
+/**
+ * DeepCode's exact-matcher form: alternatives compared by equality. A hyphen
+ * makes it search the matcher as an unanchored regular expression instead.
+ */
 function isExactMatcher(matcher: string): boolean {
   return /^[A-Za-z0-9_|]+$/.test(matcher);
 }
@@ -124,9 +128,12 @@ function canonicalToDeepcodeMatcher({
   eventName: string;
   warn: (message: string) => void;
 }): string {
-  if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return matcher;
+  if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return normalizeExactNamesMatcher(matcher);
+  // A list DeepCode already matched in part as a regex (`Edit, Write|mcp__srv`)
+  // comes back with a group and stays a regex, so `mcp__srv__tool` keeps matching.
+  const joined = joinUnmatchableNameList({ matcher, eventName });
   const translated = rewriteMatcherNames({
-    matcher: normalizeExactNamesMatcher(matcher),
+    matcher: joined.includes("(") ? joined : normalizeExactNamesMatcher(matcher),
     names: CANONICAL_TO_DEEPCODE_TOOL_NAMES,
   });
   const unmatched = capitalizedMatcherNames(translated);

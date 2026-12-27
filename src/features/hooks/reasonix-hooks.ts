@@ -13,6 +13,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig, isSafeEnvEntry } from "./tool-hooks-converter.js";
 import {
@@ -93,7 +94,9 @@ function canonicalToReasonixHooks({
       const entry: ReasonixHookEntry = { command: def.command };
       if (typeof def.matcher === "string" && def.matcher !== "") {
         if (isMatcherEvent) {
-          entry.match = def.matcher;
+          // Reasonix tests the matcher as `^(?:...)$`.
+          // https://github.com/esengine/DeepSeek-Reasonix/blob/studio-v2.61.0/internal/ext/hook/unevaluable.go
+          entry.match = joinUnmatchableNameList({ matcher: def.matcher, eventName: event });
         } else {
           logger?.warn(
             `matcher "${def.matcher}" on "${event}" hook will be ignored — Reasonix's "${reasonixEvent}" event does not support matchers`,

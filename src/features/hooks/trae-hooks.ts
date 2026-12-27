@@ -54,6 +54,9 @@ const TRAE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     toTool: ({ matcher }) => replaceMatcherNames(matcher, CANONICAL_TO_TRAE_TOOL_NAMES),
     toCanonical: (matcher) => replaceMatcherNames(matcher, TRAE_TO_CANONICAL_TOOL_NAMES),
   },
+  // TRAE tests `matcher` as a regex.
+  // https://docs.trae.ai/ide/hook-configuration-reference?_lang=en
+  joinsUnmatchableNameLists: true,
 };
 
 const TRAE_SPEC: SettingsJsonHooksSpec = {

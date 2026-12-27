@@ -14,6 +14,7 @@ import {
 } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
+import { globsIntersect } from "../../utils/glob.js";
 import {
   getKimiCodeConfigSharedFileKey,
   getKimiCodeRelativeDirPath,
@@ -42,7 +43,10 @@ import {
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
 
-type KimiCodePermissionsParams = Omit<AiFileParams, "relativeDirPath" | "relativeFilePath">;
+type KimiCodePermissionsParams = Omit<AiFileParams, "relativeDirPath" | "relativeFilePath"> & {
+  /** Patterns of the authored allow rules `withholdAllowsOverridingGuard` left out. */
+  withheldAllowPatterns?: string[];
+};
 
 type KimiCodePermissionRule = {
   decision: PermissionAction;
@@ -126,9 +130,11 @@ function mergeKimiCodeToolsSection({
 function mergeKimiCodePermissionSection({
   existingContent,
   patch,
+  withheldAllowPatterns,
 }: {
   existingContent: string;
   patch: Record<string, unknown>;
+  withheldAllowPatterns: string[];
 }): Record<string, unknown> {
   const siblings = readKimiCodePermissionSiblings(existingContent);
   // Kimi folds the legacy `deny` / `allow` / `ask` arrays into the same rule
@@ -146,6 +152,7 @@ function mergeKimiCodePermissionSection({
       }),
       generated: toRecord(patch.permission).rules,
       ignoredScopes: KIMI_CODE_IGNORED_USER_RULE_SCOPES,
+      withheldAllowPatterns,
     });
     if (leftOut.length === 0) {
       for (const key of arrayKeys) {
@@ -198,9 +205,11 @@ const KIMI_CODE_PERMISSION_ARRAY_KEYS = ["deny", "allow", "ask"] as const;
 function mergeKimiCodeLocalPermissionSection({
   existingContent,
   patch,
+  withheldAllowPatterns,
 }: {
   existingContent: string;
   patch: Record<string, unknown>;
+  withheldAllowPatterns: string[];
 }): Record<string, unknown> | undefined {
   const rules = toRecord(patch.permission).rules;
   // Rulesync owns this list, but Kimi also appends to it (rules approved for
@@ -211,6 +220,7 @@ function mergeKimiCodeLocalPermissionSection({
       includeArrayForm: false,
     }),
     generated: rules,
+    withheldAllowPatterns,
   });
   if (leftOut.length > 0) {
     warnWithFallback(
@@ -402,7 +412,7 @@ function canonicalToKimiCodeRules({
   config: PermissionsConfig;
   logger?: Logger;
   global: boolean;
-}): KimiCodePermissionRule[] {
+}): { rules: KimiCodePermissionRule[]; withheldAllowPatterns: string[] } {
   const canonicalRules: KimiCodePermissionRule[] = [];
   const scope = global ? "user" : "project";
   const overrideRules = selectKimiCodeOverrideRules({ config, logger, global });
@@ -454,12 +464,78 @@ function canonicalToKimiCodeRules({
       });
     }
   }
-  const rules = [...overrideRules, ...sortKimiCodeRulesFailClosed(canonicalRules)];
+  const { kept, withheldAllowPatterns } =
+    config["kimi-code"]?.dangerousCommandGuard === true
+      ? withholdAllowsOverridingGuard({ canonicalRules, overrideRules, logger })
+      : { kept: canonicalRules, withheldAllowPatterns: [] };
+  const rules = [...overrideRules, ...sortKimiCodeRulesFailClosed(kept)];
   if (global) {
     warnAboutIgnoredKimiCodeRuleScopes({ rules: overrideRules, logger });
   }
   warnAboutShadowedKimiCodeRules({ rules, logger });
-  return rules;
+  return { rules, withheldAllowPatterns };
+}
+
+/** The tools whose calls Kimi's built-in guards check. */
+const KIMI_CODE_GUARDED_TOOLS = ["Bash", "Read", "Write", "Edit", "Grep", "Glob"];
+
+/** An argument that matches everything: only `*`s, or a leading `**` path glob. */
+const KIMI_CODE_CATCH_ALL_ARGUMENT = /^(?:\*+|\/?\*\*(?:\/\*+)*)$/;
+
+/** Whether `rule` allows every call of a tool the built-in guards check. */
+function isCatchAllAllowOfGuardedTool(rule: KimiCodePermissionRule): boolean {
+  const { tool, argument } = splitKimiCodePattern(rule.pattern.trim());
+  return (
+    rule.decision === "allow" &&
+    (argument === "" || KIMI_CODE_CATCH_ALL_ARGUMENT.test(argument)) &&
+    KIMI_CODE_GUARDED_TOOLS.some((guarded) => globsIntersect(tool, guarded))
+  );
+}
+
+/**
+ * Kimi evaluates a matching `allow` rule before its built-in guards (sensitive
+ * files and git control paths, and since 2.11.0 dangerous commands too), so a
+ * catch-all `allow` next to `dangerous_command_guard = true` leaves the guard
+ * nothing to check. An explicit `kimi-code.dangerousCommandGuard: true` is the
+ * stricter, tool-specific statement of the two, so the canonical catch-all is
+ * left out and Kimi's permission mode decides those calls: `yolo` still runs
+ * them all except what the guards catch, `manual` prompts. A native
+ * `kimi-code.rules` entry was written for Kimi itself (and is what import
+ * produces), so it is written as authored, with a warning.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.11.0/packages/agent-core-v2/src/agent/permissionPolicy/permissionPolicyService.ts
+ */
+function withholdAllowsOverridingGuard({
+  canonicalRules,
+  overrideRules,
+  logger,
+}: {
+  canonicalRules: KimiCodePermissionRule[];
+  overrideRules: KimiCodePermissionRule[];
+  logger?: Logger;
+}): { kept: KimiCodePermissionRule[]; withheldAllowPatterns: string[] } {
+  const quote = (patterns: string[]): string => patterns.map((p) => `"${p}"`).join(", ");
+  const withheldAllowPatterns = canonicalRules
+    .filter(isCatchAllAllowOfGuardedTool)
+    .map((rule) => rule.pattern);
+  if (withheldAllowPatterns.length > 0) {
+    logger?.warn(
+      `Kimi Code permissions: not writing the allow rules for ${quote(withheldAllowPatterns)}: a matching allow rule outranks Kimi's built-in guards (for dangerous commands since Kimi Code 2.11.0), which \`kimi-code.dangerousCommandGuard: true\` keeps on. Kimi's permission mode decides these calls instead, so the default Always Ask mode may prompt for them. To allow them despite the guards, author the rules in \`kimi-code.rules\`.`,
+    );
+  }
+  const nativePatterns = overrideRules
+    .filter((rule) => !KIMI_CODE_IGNORED_USER_RULE_SCOPES.has(rule.scope ?? ""))
+    .filter(isCatchAllAllowOfGuardedTool)
+    .map((rule) => rule.pattern);
+  if (nativePatterns.length > 0) {
+    logger?.warn(
+      `Kimi Code permissions: the \`kimi-code.rules\` allow rules for ${quote(nativePatterns)} outrank Kimi's built-in guards (for dangerous commands since Kimi Code 2.11.0), so \`kimi-code.dangerousCommandGuard: true\` does not cover the calls they match. Add ask or deny rules for the calls that must not run unprompted.`,
+    );
+  }
+  return {
+    kept: canonicalRules.filter((rule) => !isCatchAllAllowOfGuardedTool(rule)),
+    withheldAllowPatterns,
+  };
 }
 
 /**
@@ -765,9 +841,12 @@ function describeKimiCodeRulesLeftOut({
   existing,
   generated,
   ignoredScopes = new Set<string>(),
+  withheldAllowPatterns,
 }: {
   existing: KimiCodePermissionRule[];
   generated: unknown;
+  /** Allows the source has but generation withheld, with their own warning. */
+  withheldAllowPatterns: string[];
   /** Scopes Kimi drops in the file being written; such a rule covers nothing. */
   ignoredScopes?: ReadonlySet<string>;
 }): string[] {
@@ -782,6 +861,7 @@ function describeKimiCodeRulesLeftOut({
     existing
       // A rule Kimi ignores in this file enforces nothing, so it needs no cover.
       .filter((rule) => !ignoredScopes.has(rule.scope ?? ""))
+      .filter((rule) => rule.decision !== "allow" || !withheldAllowPatterns.includes(rule.pattern))
       .map((rule) => `${rule.decision} ${rule.pattern}`)
       .filter((rule) => !kept.has(rule))
   );
@@ -795,11 +875,14 @@ function describeKimiCodeRulesLeftOut({
  * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#permission
  */
 export class KimiCodePermissions extends ToolPermissions {
-  constructor(params: KimiCodePermissionsParams) {
+  private readonly withheldAllowPatterns: string[];
+
+  constructor({ withheldAllowPatterns = [], ...params }: KimiCodePermissionsParams) {
     super({
       ...params,
       ...KimiCodePermissions.getSettablePaths({ global: params.global ?? true }),
     });
+    this.withheldAllowPatterns = withheldAllowPatterns;
   }
 
   static getSettablePaths({
@@ -846,7 +929,11 @@ export class KimiCodePermissions extends ToolPermissions {
         feature: "permissions",
         existingContent: fileContent,
         patch: {
-          permission: mergeKimiCodeLocalPermissionSection({ existingContent: fileContent, patch }),
+          permission: mergeKimiCodeLocalPermissionSection({
+            existingContent: fileContent,
+            patch,
+            withheldAllowPatterns: this.withheldAllowPatterns,
+          }),
         },
         filePath: join(paths.relativeDirPath, paths.relativeFilePath),
       });
@@ -860,6 +947,7 @@ export class KimiCodePermissions extends ToolPermissions {
     const mergedPermission = mergeKimiCodePermissionSection({
       existingContent: fileContent,
       patch,
+      withheldAllowPatterns: this.withheldAllowPatterns,
     });
     // And `skills` is a table whose siblings rulesync does not author must survive.
     const mergedSkills = mergeKimiCodeSkillsSection({ existingContent: fileContent, patch });
@@ -907,6 +995,11 @@ export class KimiCodePermissions extends ToolPermissions {
     const dangerousCommandGuard = config["kimi-code"]?.dangerousCommandGuard;
     const tools = buildKimiCodeToolsSection(config["kimi-code"]?.tools);
     const skills = buildKimiCodeSkillsSection({ skills: config["kimi-code"]?.skills, logger });
+    const { rules, withheldAllowPatterns } = canonicalToKimiCodeRules({
+      config,
+      logger,
+      global: true,
+    });
     const document = {
       ...(defaultPermissionMode && {
         default_permission_mode: defaultPermissionMode,
@@ -917,7 +1010,7 @@ export class KimiCodePermissions extends ToolPermissions {
         ...(typeof dangerousCommandGuard === "boolean" && {
           dangerous_command_guard: dangerousCommandGuard,
         }),
-        rules: canonicalToKimiCodeRules({ config, logger, global: true }),
+        rules,
       },
     };
 
@@ -939,6 +1032,7 @@ export class KimiCodePermissions extends ToolPermissions {
       outputRoot,
       fileContent,
       global: true,
+      withheldAllowPatterns,
     });
   }
 
@@ -969,7 +1063,11 @@ export class KimiCodePermissions extends ToolPermissions {
         `Kimi Code permissions: ${globalOnlyKeys.join(", ")} only take effect in the user config.toml, so they are skipped for ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY}. Generate with --global to write them.`,
       );
     }
-    const rules = canonicalToKimiCodeRules({ config, logger, global: false });
+    const { rules, withheldAllowPatterns } = canonicalToKimiCodeRules({
+      config,
+      logger,
+      global: false,
+    });
     return new KimiCodePermissions({
       outputRoot,
       fileContent:
@@ -977,6 +1075,7 @@ export class KimiCodePermissions extends ToolPermissions {
           ? stringifySharedConfig({ format: "toml", document: { permission: { rules } } })
           : "",
       global: false,
+      withheldAllowPatterns,
     });
   }
 
@@ -999,6 +1098,13 @@ export class KimiCodePermissions extends ToolPermissions {
       : undefined;
     const tools = buildKimiCodeToolsSection(userConfig.tools);
     const skills = buildKimiCodeSkillsSection({ skills: userConfig.skills, logger });
+    // Experimental in Kimi Code 2.11.0 and not modeled. Generation never touches
+    // the table (rulesync does not own that key), so only the copy is missing.
+    if (userConfig.auto_review !== undefined) {
+      logger?.warn(
+        `Kimi Code permissions: the experimental \`[auto_review]\` table of ${this.getRelativePathFromCwd()} is not imported. Rulesync leaves it in that file as written.`,
+      );
+    }
     const toolOverride = {
       ...(defaultPermissionMode === "manual" ||
       defaultPermissionMode === "yolo" ||

@@ -53,6 +53,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "bb", label: "bb", group: "ai" },
   { key: "cline", label: "Cline", group: "ai" },
   { key: "kilo", label: "Kilo Code", group: "ai" },
+  { key: "kimchi", label: "Kimchi", group: "ai" },
   { key: "kimi-code", label: "Kimi Code", group: "ai" },
   { key: "kimi-code-plugin", label: "Kimi Code plugin", group: "ai" },
   { key: "roo", label: "Roo Code ⚠️", group: "ai" },

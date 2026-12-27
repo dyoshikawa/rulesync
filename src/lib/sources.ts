@@ -1,4 +1,5 @@
 import { basename, join, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { getSourceTransport, type SourceEntry } from "../config/config.js";
 import {
@@ -784,7 +785,7 @@ async function fetchSingleSource(params: {
   lock: SourcesLock;
   npmLock: NpmSourcesLock;
 }> {
-  const { sourceEntry, lockKey, lock, npmLock } = params;
+  const { sourceEntry, lockKey, lock, npmLock, updateSources } = params;
   assertNonEmptySelections(sourceEntry);
   if (getSourceTransport(sourceEntry) === "npm") {
     const result = await fetchSourceViaNpm({
@@ -805,7 +806,9 @@ async function fetchSingleSource(params: {
       fileCounts: result.fileCounts,
       fetchedFileNames: result.fetchedFileNames,
       lock,
-      npmLock: result.updatedLock,
+      npmLock: updateSources
+        ? result.updatedLock
+        : keepLockUnlessContentChanged({ lock: npmLock, updatedLock: result.updatedLock }),
     };
   }
   const filters = getSourceFilters(sourceEntry);
@@ -881,9 +884,28 @@ async function fetchSingleSource(params: {
     fetchedSkillNames,
     fileCounts,
     fetchedFileNames,
-    lock: updatedLock,
+    lock: updateSources ? updatedLock : keepLockUnlessContentChanged({ lock, updatedLock }),
     npmLock,
   };
+}
+
+/**
+ * The lock as it was when a source was fetched again at its locked revision and
+ * nothing came of it but another `resolvedAt`, so that the lockfile, which is
+ * meant to be committed, does not change with every such install.
+ */
+function keepLockUnlessContentChanged<T extends SourcesLock | NpmSourcesLock>(params: {
+  lock: T;
+  updatedLock: T;
+}): T {
+  const { lock, updatedLock } = params;
+  const withoutTimes = (value: T): unknown =>
+    JSON.parse(
+      JSON.stringify(value, (key, field: unknown) =>
+        key === "resolvedAt" && typeof field === "string" ? undefined : field,
+      ),
+    );
+  return isDeepStrictEqual(withoutTimes(lock), withoutTimes(updatedLock)) ? lock : updatedLock;
 }
 
 /**

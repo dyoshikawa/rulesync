@@ -303,6 +303,7 @@ describe("CommandsProcessor", () => {
         rulesyncCommand: mockRulesyncCommand,
         global: false,
         logger: expect.anything(),
+        runToolTargets: [],
       });
       expect(result).toEqual([mockClaudecodeCommand]);
     });
@@ -345,6 +346,7 @@ describe("CommandsProcessor", () => {
         rulesyncCommand: mockRulesyncCommand,
         global: true,
         logger: expect.anything(),
+        runToolTargets: [],
       });
     });
 
@@ -381,6 +383,7 @@ describe("CommandsProcessor", () => {
         rulesyncCommand: mockRulesyncCommand,
         global: false,
         logger: expect.anything(),
+        runToolTargets: [],
       });
       expect(result).toEqual([mockRooCommand]);
     });
@@ -421,6 +424,7 @@ describe("CommandsProcessor", () => {
         rulesyncCommand: mockRulesyncCommand,
         global: true,
         logger: expect.anything(),
+        runToolTargets: [],
       });
     });
 
@@ -1449,6 +1453,7 @@ describe("CommandsProcessor", () => {
           "cline",
           "codebuddy",
           "codewhale",
+          "codexcli",
           "commandcode",
           "continue",
           "copilot",
@@ -1514,6 +1519,7 @@ describe("CommandsProcessor", () => {
           "cline",
           "codebuddy",
           "codewhale",
+          "codexcli",
           "commandcode",
           "continue",
           "copilot",
@@ -1578,6 +1584,7 @@ describe("CommandsProcessor", () => {
           "cline",
           "codebuddy",
           "codewhale",
+          "codexcli",
           "codexcli",
           "commandcode",
           "continue",

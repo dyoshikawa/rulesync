@@ -43,6 +43,9 @@ const CONTINUE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     { canonical: "once", tool: "once" },
     { canonical: "async", tool: "async", commandOnly: true },
   ],
+  // Continue tests `matcher` as an unanchored regex.
+  // https://github.com/continuedev/continue/blob/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/cli/src/hooks/hookConfig.ts
+  joinsUnmatchableNameLists: true,
 };
 
 const CONTINUE_SPEC: SettingsJsonHooksSpec = {

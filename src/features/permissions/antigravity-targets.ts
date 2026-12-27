@@ -36,7 +36,9 @@ import { parseToolPatternEntry } from "./tool-pattern-entry.js";
  *   every file.
  * - `read_url` takes a domain and covers its subdomains. The URL path is
  *   ignored, and `*` covers every domain.
- * - `execute_url` takes a domain, like `read_url`.
+ * - `execute_url` and `download_url` take a domain, like `read_url`, but keep
+ *   loopback hosts apart by port (`localhost:3000`) and leave sensitive Google
+ *   subdomains such as `mail.google.com` out of `google.com`.
  * - `command` and `unsandboxed` take literal words or a per-word `regex:`,
  *   matched word by word (see `antigravity-command-patterns.ts`).
  * - `mcp` takes `server/tool` or `server/*`, matched exactly. A canonical
@@ -54,7 +56,29 @@ import { parseToolPatternEntry } from "./tool-pattern-entry.js";
 const PATH_ACTIONS = new Set(["read_file", "write_file"]);
 
 // Actions whose target is a domain.
-const URL_ACTIONS = new Set(["read_url", "execute_url"]);
+const URL_ACTIONS = new Set(["read_url", "execute_url", "download_url"]);
+
+// The URL actions of the browser agent, which match loopback hosts by port.
+const BROWSER_URL_ACTIONS = new Set(["execute_url", "download_url"]);
+
+// A loopback host with an optional port. A host without one covers every port.
+// `*.localhost` is read as `localhost`, as `*.` is dropped from any domain.
+// @see https://antigravity.google/docs/browser
+const LOOPBACK_AUTHORITY = /^(?:\*\.(?!\[))?(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/;
+
+// Google hosts that a browser rule for a parent domain does not cover.
+// @see https://antigravity.google/docs/browser
+const SENSITIVE_GOOGLE_HOSTS = [
+  "accounts.google.com",
+  "myaccount.google.com",
+  "mail.google.com",
+  "docs.google.com",
+  "drive.google.com",
+  "calendar.google.com",
+  "chat.google.com",
+  "colab.research.google.com",
+  "console.cloud.google.com",
+];
 
 // Every path the engine sees, written as a glob.
 const MATCH_ALL_PATH_GLOBS = new Set(["*", "**", "**/*"]);
@@ -205,45 +229,163 @@ function fromPathTarget(target: string): string[] {
 }
 
 /**
- * A URL or domain pattern becomes its hostname. A leading `*.` is dropped,
- * since a domain already covers its subdomains, and the URL path is ignored.
- * Claude Code's `domain:` form is read as well.
+ * The parts of a URL or domain pattern a target is built from. Claude Code's
+ * `domain:` form is read as well.
  */
-function toUrlTarget(pattern: string): TargetResult {
-  const withoutPrefix = pattern.startsWith("domain:") ? pattern.slice("domain:".length) : pattern;
-  if (withoutPrefix === "*") {
-    return { target: "*" };
-  }
-  const withoutScheme = withoutPrefix.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+function splitUrlTarget(pattern: string): { bare: string; authority: string; path: string } {
+  const bare = pattern.startsWith("domain:") ? pattern.slice("domain:".length) : pattern;
+  const withoutScheme = bare.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
   // The authority ends at the path, the query or the fragment.
   const authorityEnd = withoutScheme.search(/[/?#]/);
   const authority = authorityEnd === -1 ? withoutScheme : withoutScheme.slice(0, authorityEnd);
-  const host = authority
-    .replace(/^[^@]*@/, "")
-    .replace(/:\d+$/, "")
-    .replace(/^\*\./, "")
-    .toLowerCase();
-  // `https://*` names every host. The bare action also covers other schemes.
-  // With a path (`https://*/x`) it would turn into every URL, so it is skipped.
-  const path = authorityEnd === -1 ? "" : withoutScheme.slice(authorityEnd);
-  if (host === "*" && ["", "/", "/*", "/**"].includes(path)) {
-    return { target: "*", note: "Antigravity matches by domain, so it covers every URL" };
+  return {
+    bare,
+    authority: authority.replace(/^[^@]*@/, "").toLowerCase(),
+    path: authorityEnd === -1 ? "" : withoutScheme.slice(authorityEnd),
+  };
+}
+
+/** Whether a URL path names every path of its host. */
+function isWholeHostPath(path: string): boolean {
+  return ["", "/", "/*", "/**"].includes(path);
+}
+
+/** The loopback host and port a browser URL pattern names, if any. */
+function parseLoopback({
+  action,
+  pattern,
+}: {
+  action: string;
+  pattern: string;
+}): { host: string; port: string | undefined } | undefined {
+  const match = BROWSER_URL_ACTIONS.has(action)
+    ? LOOPBACK_AUTHORITY.exec(splitUrlTarget(pattern).authority)
+    : null;
+  return match?.[1] === undefined ? undefined : { host: match[1], port: match[2] };
+}
+
+/**
+ * The target of a browser rule for a loopback host. An allow keeps its port,
+ * so it never opens another local server. A deny or ask is written for the
+ * bare host, which covers every port: that is what earlier releases wrote, and
+ * it holds in an Antigravity version that does not match by port. The entry
+ * with the port is written next to it (see `toLoopbackPortEntries`).
+ */
+function toLoopbackTarget({
+  host,
+  port,
+  path,
+  decision,
+}: {
+  host: string;
+  port: string | undefined;
+  path: string;
+  decision: PermissionAction;
+}): { target: string; note?: string } {
+  if (port === undefined) {
+    return {
+      target: host,
+      note: `Antigravity matches by host, so it covers every port and path on ${host}`,
+    };
   }
-  if (!HOSTNAME.test(host)) {
+  return decision === "allow"
+    ? {
+        target: `${host}:${port}`,
+        ...(isWholeHostPath(path)
+          ? {}
+          : { note: `Antigravity ignores the URL path, so it covers all of ${host}:${port}` }),
+      }
+    : {
+        target: host,
+        note: `it is written for ${host} as well, so it covers every port on ${host}`,
+      };
+}
+
+/**
+ * The entry with the port, if any, that goes next to a loopback deny or ask, because
+ * Antigravity documents only for `localhost` that the bare host covers every
+ * port.
+ */
+function toLoopbackPortEntries({ action, pattern }: { action: string; pattern: string }): string[] {
+  const loopback = parseLoopback({ action, pattern });
+  return loopback?.port === undefined ? [] : [`${action}(${loopback.host}:${loopback.port})`];
+}
+
+/**
+ * A URL or domain pattern becomes its hostname. A leading `*.` is dropped,
+ * since a domain already covers its subdomains, and the URL path is ignored.
+ */
+function toUrlTarget({
+  action,
+  pattern,
+  decision,
+}: {
+  action: string;
+  pattern: string;
+  decision: PermissionAction;
+}): TargetResult {
+  const { bare, authority, path } = splitUrlTarget(pattern);
+  // `domain:*` goes on to the download guard below when it is an allow.
+  if (bare === "*" && !(action === "download_url" && decision === "allow")) {
+    return { target: "*" };
+  }
+  const loopback = parseLoopback({ action, pattern });
+  const host = authority.replace(/:\d+$/, "").replace(/^\*\./, "");
+  const isEveryHost = host === "*" && isWholeHostPath(path);
+  if (loopback === undefined && !isEveryHost && !HOSTNAME.test(host)) {
     return {
       skipReason: "Antigravity URL targets are domains. No hostname could be read from it",
     };
   }
-  // A domain target always covers the domain itself, every path on it and its
-  // subdomains, which is more than any URL pattern but `*`. `*.example.com`
-  // leaves out `example.com` itself, so it widens too.
-  return {
-    target: host,
-    note: `Antigravity matches by domain, so it covers all of ${host} and its subdomains`,
-  };
+  const result =
+    loopback !== undefined
+      ? toLoopbackTarget({ ...loopback, path, decision })
+      : isEveryHost
+        ? // `https://*` names every host. The bare action also covers other
+          // schemes. With a path (`https://*/x`) it would turn into every URL,
+          // so it is skipped above.
+          { target: "*", note: "Antigravity matches by domain, so it covers every URL" }
+        : // A domain target always covers the domain itself, every path on it
+          // and its subdomains, which is more than any URL pattern but `*`.
+          // `*.example.com` leaves out `example.com` itself, so it widens too.
+          {
+            target: host,
+            note: `Antigravity matches by domain, so it covers all of ${host} and its subdomains${describeSensitiveGoogleHosts({ action, host })}`,
+          };
+  // Earlier releases copied `download_url` patterns verbatim, so an allow that
+  // is not the target itself approved nothing. It must not start to approve
+  // downloads now, neither from the author's rules nor from an imported file.
+  if (
+    action === "download_url" &&
+    decision === "allow" &&
+    pattern.toLowerCase() !== result.target
+  ) {
+    return {
+      skipReason: `An allow for ${action} is written only when its pattern is the target itself. Use \`${result.target}\` as the pattern to allow every download ${action}(${result.target}) covers`,
+    };
+  }
+  return result;
 }
 
-function toTarget(action: string, pattern: string): TargetResult {
+/** The part of a domain warning that names what a Google domain leaves out. */
+function describeSensitiveGoogleHosts({ action, host }: { action: string; host: string }): string {
+  const excluded = BROWSER_URL_ACTIONS.has(action)
+    ? SENSITIVE_GOOGLE_HOSTS.filter((sensitive) => sensitive.endsWith(`.${host}`))
+    : [];
+  return excluded.length === 0
+    ? ""
+    : `, except ${excluded.join(", ")}, which each need a rule of their own`;
+}
+
+function toTarget({
+  action,
+  pattern,
+  decision,
+}: {
+  action: string;
+  pattern: string;
+  decision: PermissionAction;
+}): TargetResult {
   if (COMMAND_ACTIONS.has(action)) {
     return toAntigravityCommandTarget(pattern);
   }
@@ -251,7 +393,7 @@ function toTarget(action: string, pattern: string): TargetResult {
     return toPathTarget(pattern);
   }
   if (URL_ACTIONS.has(action)) {
-    return toUrlTarget(pattern);
+    return toUrlTarget({ action, pattern, decision });
   }
   return { target: pattern };
 }
@@ -434,7 +576,7 @@ export function buildAntigravityPermissionEntry({
     ? toMcpRuleTarget(category, pattern)
     : pattern === "*"
       ? { target: "*" }
-      : toTarget(action, pattern);
+      : toTarget({ action, pattern, decision });
   const rule = `${category}: { "${pattern}": "${decision}" }`;
   if ("skipReason" in result) {
     const lead =
@@ -477,6 +619,27 @@ export function buildAntigravityPermissionEntry({
     : result.target;
   warnHomeOrVariablePath({ action, target, rule, decision, logger, toolLabel });
   return target === "*" ? action : `${action}(${target})`;
+}
+
+/**
+ * Build the test for an allow on a loopback port: does a deny or ask of the
+ * same action name the same host? The bare host is documented to cover every
+ * port for `localhost` only, so such an allow is left out rather than trusted
+ * to lose against the restriction.
+ */
+function createLoopbackPortRestrictionTest(
+  rules: readonly { action: string; pattern: string; decision: PermissionAction }[],
+): (rule: { action: string; pattern: string }) => boolean {
+  const restrictedHosts = new Set(
+    rules.flatMap(({ action, pattern, decision }) => {
+      const loopback = decision === "allow" ? undefined : parseLoopback({ action, pattern });
+      return loopback === undefined ? [] : [`${action}(${loopback.host})`];
+    }),
+  );
+  return ({ action, pattern }) => {
+    const loopback = parseLoopback({ action, pattern });
+    return loopback?.port !== undefined && restrictedHosts.has(`${action}(${loopback.host})`);
+  };
 }
 
 /**
@@ -548,7 +711,10 @@ export function convertRulesyncToAntigravityPermissions({
   const groupOf = ({ action, category }: { action: string; category: string }): string =>
     category.startsWith(MCP_CATEGORY_PREFIX) ? category : action;
   for (const { action, category, pattern, decision, entry } of translated) {
-    if (entry === undefined && decision !== "allow") {
+    // The bare `[::1]` is not documented to cover every port, so its
+    // restrictions keep withholding the allows they overlap as well.
+    const isEnforced = entry !== undefined && parseLoopback({ action, pattern })?.host !== "[::1]";
+    if (!isEnforced && decision !== "allow") {
       const group = groupOf({ action, category });
       skippedRestrictionsByAction.set(group, [
         ...(skippedRestrictionsByAction.get(group) ?? []),
@@ -592,6 +758,8 @@ export function convertRulesyncToAntigravityPermissions({
     return test;
   };
   const withheld: string[] = [];
+  const isRestrictedLoopbackPort = createLoopbackPortRestrictionTest(translated);
+  const withheldLoopback: string[] = [];
 
   for (const { action, category, pattern, decision, entry } of translated) {
     if (entry === undefined) {
@@ -607,21 +775,34 @@ export function convertRulesyncToAntigravityPermissions({
           withheld.push(`${category}: ${pattern}`);
           break;
         }
+        if (isRestrictedLoopbackPort({ action, pattern })) {
+          withheldLoopback.push(`${category}: ${pattern}`);
+          break;
+        }
         allow.push(entry);
         break;
       case "ask":
-        ask.push(entry);
-        break;
       case "deny":
-        deny.push(entry);
+        (decision === "ask" ? ask : deny).push(
+          entry,
+          ...toLoopbackPortEntries({ action, pattern }),
+        );
         break;
     }
   }
   if (withheld.length > 0) {
     logger.warn(
       `${toolLabel} permissions: the allow rule(s) for ${withheld.join(", ")} were not written ` +
-        `because a deny or ask rule ${toolLabel} cannot express (skipped above) covers the same ` +
+        `because a deny or ask rule ${toolLabel} cannot express in full covers the same ` +
         `inputs, and the stricter rule wins.`,
+    );
+  }
+
+  if (withheldLoopback.length > 0) {
+    logger.warn(
+      `${toolLabel} permissions: the allow rule(s) for ${withheldLoopback.join(", ")} were not ` +
+        `written because a deny or ask rule for the same local host covers every port on it, and ` +
+        `the stricter rule wins.`,
     );
   }
 
@@ -651,8 +832,9 @@ function effectiveTargetScope(entry: string): string {
     return target.endsWith("*") ? target : `${target}*`;
   }
   // A domain target is a pathless host, which `urlPatternsOverlap` reads as
-  // every URL on it and its subdomains.
-  return target;
+  // every URL on it and its subdomains. A loopback port is left out, so a
+  // restriction on another port of the host still withholds the allow.
+  return parseLoopback({ action: toolName, pattern: target })?.host ?? target;
 }
 
 /**

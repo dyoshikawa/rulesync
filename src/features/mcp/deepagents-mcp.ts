@@ -104,19 +104,22 @@ function applyDeepagentsCommand({
   return true;
 }
 
+/** GitHub's MCP server signs in with its own app, so dcode refuses `oauth` there. */
+const GITHUB_MCP_HOST = "api.githubcopilot.com";
+
 /**
- * Translate a canonical `oauth` block into dcode's custom Slack OAuth app
+ * Translate a canonical `oauth` block into dcode's pre-registered OAuth client
  * settings, or `undefined` (after warning) when it has to be left out.
  *
- * Since deepagents-code 0.1.87, `_validate_slack_oauth_config` accepts `oauth`
- * only as `{ client_id, client_secret? }` of non-empty strings, and only on a
- * `slack.com` / `*.slack.com` server with `auth: "oauth"`; anything else makes
- * dcode skip the whole server. The canonical block usually carries Claude
- * Code's `{ clientId, callbackPort, ... }` shape, so `clientId` becomes
- * `client_id` (a native `client_id` wins), `client_secret` passes through, and
- * every other key is dropped.
+ * Since deepagents-code 0.2.29, `_validate_oauth_client_config` accepts `oauth`
+ * as `{ client_id, client_secret? }` of non-empty strings on any server with
+ * `auth: "oauth"` but GitHub's; anything else makes dcode skip the whole
+ * server. (Up to 0.2.28 it accepted `oauth` on Slack servers only.) The
+ * canonical block usually carries Claude Code's `{ clientId, callbackPort, ... }`
+ * shape, so `clientId` becomes `client_id` (a native `client_id` wins),
+ * `client_secret` passes through, and every other key is dropped.
  *
- * @see https://github.com/langchain-ai/deepagents/blob/deepagents-code%3D%3D0.1.87/libs/code/deepagents_code/mcp_config.py
+ * @see https://github.com/langchain-ai/deepagents/blob/deepagents-code%3D%3D0.2.29/libs/code/deepagents_code/mcp_config.py
  */
 function toDeepagentsOauth({
   name,
@@ -129,10 +132,17 @@ function toDeepagentsOauth({
   converted: Record<string, unknown>;
   logger?: Logger;
 }): Record<string, string> | undefined {
-  if (!isSlackOauthServer(converted)) {
+  if (converted.auth !== "oauth" || typeof converted.url !== "string") {
     logger?.warn(
-      `${TOOL_NAME} MCP: dropping oauth on "${name}"; deepagents reads it only on a Slack ` +
-        `(slack.com) server with auth: "oauth" and skips any other server that sets it.`,
+      `${TOOL_NAME} MCP: dropping oauth on "${name}"; deepagents reads it only on a remote ` +
+        `server with auth: "oauth" and skips any other server that sets it.`,
+    );
+    return undefined;
+  }
+  if (isGithubMcpUrl(converted.url)) {
+    logger?.warn(
+      `${TOOL_NAME} MCP: dropping oauth on "${name}"; deepagents signs in to ` +
+        `${GITHUB_MCP_HOST} with its own app and skips the server when oauth is set.`,
     );
     return undefined;
   }
@@ -175,17 +185,17 @@ function isDeepagentsOauthValue(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "" && !/[\x00-\x1f\x7f]/.test(value);
 }
 
-function isSlackOauthServer(server: Record<string, unknown>): boolean {
-  if (server.auth !== "oauth" || typeof server.url !== "string") {
-    return false;
-  }
-  let host: string;
+/**
+ * A url that does not parse (such as one built from `${VAR}` references, which
+ * dcode expands at load time) cannot be told apart here, so it counts as any
+ * other server.
+ */
+function isGithubMcpUrl(url: string): boolean {
   try {
-    host = new URL(server.url).hostname.toLowerCase();
+    return new URL(url).hostname.toLowerCase() === GITHUB_MCP_HOST;
   } catch {
     return false;
   }
-  return host === "slack.com" || host.endsWith(".slack.com");
 }
 
 const MILLISECONDS_PER_SECOND = 1000;

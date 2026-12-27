@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
@@ -17,14 +19,18 @@ const logger = createMockLogger();
 const createMockProcessor = () => ({
   loadToolFiles: vi.fn().mockResolvedValue([{ file: "tool" }]),
   convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{ file: "rulesync" }]),
-  convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([{ file: "dest-tool" }]),
+  convertRulesyncFilesToToolFiles: vi
+    .fn()
+    .mockResolvedValue([{ file: "dest-tool", getClaimedDirPaths: () => [] }]),
   writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
 });
 
 const createMockSkillsProcessor = () => ({
   loadToolDirs: vi.fn().mockResolvedValue([{ dir: "tool" }]),
   convertToolDirsToRulesyncDirs: vi.fn().mockResolvedValue([{ dir: "rulesync" }]),
-  convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue([{ dir: "dest-tool" }]),
+  convertRulesyncDirsToToolDirs: vi
+    .fn()
+    .mockResolvedValue([{ dir: "dest-tool", getDirPath: () => "dest-tool" }]),
   writeAiDirs: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
 });
 
@@ -491,6 +497,45 @@ describe("convertFromTool", () => {
   });
 
   describe("skills feature", () => {
+    it("should warn once about a skill written to the directory of a converted command", async () => {
+      mockConfig.getFeatures.mockReturnValue(["commands", "skills"]);
+      const skillDir = join("root", ".agents", "skills", "deploy");
+      vi.mocked(CommandsProcessor).mockImplementation(function () {
+        return {
+          loadToolFiles: vi.fn().mockResolvedValue([{}]),
+          convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{}]),
+          convertRulesyncFilesToToolFiles: vi
+            .fn()
+            .mockResolvedValue([{ getClaimedDirPaths: () => [skillDir] }]),
+          writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
+        } as unknown as CommandsProcessor;
+      });
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return {
+          loadToolDirs: vi.fn().mockResolvedValue([{}]),
+          convertToolDirsToRulesyncDirs: vi.fn().mockResolvedValue([{}]),
+          convertRulesyncDirsToToolDirs: vi
+            .fn()
+            .mockResolvedValue([{ getDirPath: () => skillDir }]),
+          writeAiDirs: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
+        } as unknown as SkillsProcessor;
+      });
+      const warn = vi.spyOn(logger, "warn");
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["claudecode"],
+      });
+
+      expect(
+        warn.mock.calls
+          .flat()
+          .filter((message) => String(message).startsWith("A command and a skill")),
+      ).toHaveLength(1);
+    });
+
     it("should convert skill directories", async () => {
       mockConfig.getFeatures.mockReturnValue(["skills"]);
 

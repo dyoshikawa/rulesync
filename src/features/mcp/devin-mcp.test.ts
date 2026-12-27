@@ -666,4 +666,224 @@ describe("DevinMcp", () => {
       expect(newDevinMcp.getFilePath()).toBe(join(testDir, ".devin", "mcp_config.json"));
     });
   });
+
+  describe("oauth and transport", () => {
+    const url = "https://mcp.example.com/mcp";
+
+    const generate = async (mcpServers: Record<string, unknown>) => {
+      const logger = createMockLogger();
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+      const mcp = await DevinMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp, logger });
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      return { mcp, servers: mcp.getJson().mcpServers, warnings };
+    };
+
+    const importServers = (mcpServers: Record<string, unknown>) =>
+      new DevinMcp({
+        relativeDirPath: ".devin",
+        relativeFilePath: "mcp_config.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      }).toRulesyncMcp();
+
+    it("should write the canonical oauth block as Devin's flat fields", async () => {
+      const { servers, warnings } = await generate({
+        app: {
+          type: "http",
+          url,
+          oauth: {
+            clientId: "lsc_app",
+            clientSecret: "app-secret",
+            scopes: ["read", "write"],
+            resource: "api://app",
+            callbackPort: 8080,
+          },
+        },
+        noResource: { url, oauth: { clientId: "a", scope: "read write", resource: false } },
+        defaultResource: { url, oauth: { client_secret: "app-secret", resource: "auto" } },
+      });
+
+      expect(servers).toEqual({
+        app: {
+          url,
+          transport: "http",
+          oauthClientId: "lsc_app",
+          oauthClientSecret: "app-secret",
+          oauthScopes: ["read", "write"],
+          oauthResource: "api://app",
+        },
+        noResource: {
+          url,
+          oauthClientId: "a",
+          oauthScopes: ["read", "write"],
+          oauthResource: "",
+        },
+        defaultResource: { url, oauthClientSecret: "app-secret" },
+      });
+      expect(warnings).toEqual([
+        'Devin MCP server "app": dropping "oauth.callbackPort", which Devin does not read.',
+      ]);
+    });
+
+    it("should keep one spelling when a server has both flat and nested values", async () => {
+      const { servers, warnings } = await generate({
+        app: {
+          url,
+          oauthClientId: "flat",
+          oauthResource: "",
+          oauthClientSecret: "flat-secret",
+          oauth: { clientId: "nested", clientSecret: "nested-secret", resource: "https://x.test" },
+        },
+        namespaced: {
+          url,
+          devinOauthClientSecret: "canonical-secret",
+          oauthClientSecret: "flat-secret",
+        },
+      });
+
+      expect(servers).toEqual({
+        app: {
+          url,
+          oauthClientId: "flat",
+          oauthResource: "",
+          oauthClientSecret: "flat-secret",
+        },
+        namespaced: { url, oauthClientSecret: "canonical-secret" },
+      });
+      expect(warnings).toHaveLength(3);
+      expect(warnings.join("\n")).not.toMatch(/flat-secret|nested-secret|canonical-secret/);
+    });
+
+    it("should drop malformed values without quoting them", async () => {
+      const { servers, warnings } = await generate({
+        app: { url, oauth: { clientId: " ", clientSecret: 1234567, resource: true } },
+        scalar: { url, oauth: true },
+        blank: { url, devinOauthClientSecret: " " },
+      });
+
+      expect(servers).toEqual({ app: { url }, scalar: { url }, blank: { url } });
+      expect(warnings).toHaveLength(5);
+      expect(warnings.join("\n")).not.toContain("1234567");
+    });
+
+    it("should name the transport of a remote server transport and skip WebSocket", async () => {
+      const { servers, warnings } = await generate({
+        sse: { type: "sse", url },
+        streamable: { type: "streamable-http", url },
+        alias: { transport: "sse", url },
+        unstated: { url },
+        socket: { type: "ws", url: "wss://mcp.example.com" },
+        local: { type: "stdio", command: "server", oauth: { clientId: "a" } },
+      });
+
+      expect(servers).toEqual({
+        sse: { transport: "sse", url },
+        streamable: { transport: "http", url },
+        alias: { transport: "sse", url },
+        unstated: { url },
+        local: { type: "stdio", command: "server" },
+      });
+      expect(warnings).toEqual([
+        expect.stringContaining('skipping "socket"'),
+        'Devin MCP server "local": dropping "oauth", which Devin reads only on remote servers.',
+      ]);
+    });
+
+    it("should import the flat fields as canonical ones no other tool misreads", () => {
+      const imported = importServers({
+        app: {
+          url,
+          transport: "sse",
+          oauthClientId: "lsc_app",
+          oauthClientSecret: "app-secret",
+          oauthScopes: ["read"],
+          oauthResource: "",
+        },
+      });
+
+      expect(imported.getJson().mcpServers).toEqual({
+        app: {
+          type: "sse",
+          url,
+          oauth: { clientId: "lsc_app", scopes: ["read"], resource: false },
+          devinOauthClientSecret: "app-secret",
+        },
+      });
+      // What every other tool's generator sees.
+      expect(imported.getMcpServers()).toEqual({
+        app: {
+          type: "sse",
+          url,
+          oauth: { clientId: "lsc_app", scopes: ["read"], resource: false },
+        },
+      });
+    });
+
+    it("should converge a file that holds the old nested oauth next to flat keys", async () => {
+      const imported = importServers({
+        old: { url, oauth: { clientId: "nested", clientSecret: "app-secret", callbackPort: 8080 } },
+        both: {
+          url,
+          oauthClientId: "flat",
+          oauthClientSecret: "flat-secret",
+          oauth: { clientId: "nested", clientSecret: "nested-secret" },
+        },
+      });
+
+      expect(imported.getJson().mcpServers).toEqual({
+        old: {
+          url,
+          oauth: { clientId: "nested", callbackPort: 8080 },
+          devinOauthClientSecret: "app-secret",
+        },
+        both: { url, oauth: { clientId: "flat" }, devinOauthClientSecret: "flat-secret" },
+      });
+
+      const { servers } = await generate(imported.getJson().mcpServers);
+      expect(servers).toEqual({
+        old: { url, oauthClientId: "nested", oauthClientSecret: "app-secret" },
+        both: { url, oauthClientId: "flat", oauthClientSecret: "flat-secret" },
+      });
+    });
+
+    it("should not let a blank flat secret win over a nested one on import", () => {
+      const imported = importServers({
+        app: { url, oauthClientSecret: "", oauth: { clientId: "a", clientSecret: "app-secret" } },
+      });
+
+      expect(imported.getJson().mcpServers).toEqual({
+        app: { url, oauth: { clientId: "a" }, devinOauthClientSecret: "app-secret" },
+      });
+    });
+
+    it("should name the secret key the author wrote on a local server", async () => {
+      const { servers, warnings } = await generate({
+        local: { command: "server", devinOauthClientSecret: "app-secret" },
+      });
+
+      expect(servers).toEqual({ local: { command: "server" } });
+      expect(warnings).toEqual([expect.stringContaining('dropping "devinOauthClientSecret"')]);
+    });
+
+    it("should round-trip through import and generate", async () => {
+      const native = {
+        app: {
+          url,
+          transport: "http",
+          oauthClientId: "lsc_app",
+          oauthClientSecret: "${env:SECRET}",
+          oauthScopes: ["read"],
+          oauthResource: "api://app",
+          disabledTools: ["danger"],
+        },
+      };
+
+      const { servers } = await generate(importServers(native).getJson().mcpServers);
+
+      expect(servers).toEqual(native);
+    });
+  });
 });

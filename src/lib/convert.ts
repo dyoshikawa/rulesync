@@ -12,8 +12,10 @@ import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
+import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { quoteForLog } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
@@ -46,6 +48,8 @@ type ConvertContext = {
   logger: Logger;
   /** Collects the refused writes of every feature and destination. */
   refusedPaths: Map<Feature, Set<string>>;
+  /** The skill directories the converted commands are written to, resolved. */
+  commandSkillDirPaths: Set<string>;
 };
 
 /**
@@ -91,7 +95,7 @@ export async function convertFromTool(params: {
   }
 
   const refusedPaths = new Map<Feature, Set<string>>();
-  const ctx: ConvertContext = { ...params, refusedPaths };
+  const ctx: ConvertContext = { ...params, refusedPaths, commandSkillDirPaths: new Set() };
 
   const [
     rulesCount,
@@ -402,7 +406,13 @@ function buildCommandsStrategy(ctx: ConvertContext) {
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
-    fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
+    fromRulesync: async (p, files) => {
+      const toolFiles = await p.convertRulesyncFilesToToolFiles(files);
+      for (const dirPath of toolFiles.flatMap((file) => file.getClaimedDirPaths())) {
+        ctx.commandSkillDirPaths.add(resolve(dirPath));
+      }
+      return toolFiles;
+    },
     write: (p, files) => p.writeAiFiles(files),
   } satisfies ConvertStrategy<
     CommandsProcessor,
@@ -446,6 +456,30 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
   >;
 }
 
+/**
+ * Warn about a skill written to the directory a command of this conversion was
+ * just written to. Unlike `generate`, a conversion has no sources to look the
+ * skill up in before it writes the command.
+ */
+function warnCommandSkillCollisions({
+  ctx,
+  toolDirs,
+}: {
+  ctx: ConvertContext;
+  toolDirs: readonly AiDir[];
+}): void {
+  for (const dirPath of new Set(toolDirs.map((dir) => dir.getDirPath()))) {
+    // Deleted, so targets sharing the directory report it once.
+    if (ctx.commandSkillDirPaths.delete(resolve(dirPath))) {
+      ctx.logger.warn(
+        `A command and a skill are both written to ${quoteForLog(dirPath)}: the skill replaces ` +
+          "the command's SKILL.md, but other files of the command stay beside it. Rename one of " +
+          "them and convert again to keep both.",
+      );
+    }
+  }
+}
+
 function buildSkillsStrategy(ctx: ConvertContext) {
   const { config, logger } = ctx;
   const global = config.getGlobal();
@@ -466,7 +500,11 @@ function buildSkillsStrategy(ctx: ConvertContext) {
       }),
     loadSource: (p) => p.loadToolDirs(),
     toRulesync: (p, dirs) => p.convertToolDirsToRulesyncDirs(dirs),
-    fromRulesync: (p, dirs) => p.convertRulesyncDirsToToolDirs(dirs),
+    fromRulesync: async (p, dirs) => {
+      const toolDirs = await p.convertRulesyncDirsToToolDirs(dirs);
+      warnCommandSkillCollisions({ ctx, toolDirs });
+      return toolDirs;
+    },
     write: (p, dirs) => p.writeAiDirs(dirs),
   } satisfies ConvertStrategy<
     SkillsProcessor,

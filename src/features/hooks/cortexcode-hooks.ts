@@ -93,6 +93,9 @@ const CORTEXCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     toTool: canonicalToCortexcodeMatcher,
     toCanonical: cortexcodeToCanonicalMatcher,
   },
+  // Cortex Code tests `matcher` as a regex.
+  // https://docs.snowflake.com/en/user-guide/cortex-code/extensibility
+  joinsUnmatchableNameLists: true,
 };
 
 const CORTEXCODE_SPEC: SettingsJsonHooksSpec = {

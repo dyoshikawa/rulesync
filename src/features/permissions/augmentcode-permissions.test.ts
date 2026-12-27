@@ -106,6 +106,120 @@ describe("AugmentcodePermissions", () => {
     expect(await generate()).toBe(first);
   });
 
+  describe("rows both existing and written", () => {
+    type Row = { toolName: string; permission: { type: string }; [key: string]: unknown };
+
+    /** Generate twice over `existing`; the second run must not change the file. */
+    const generateRows = async ({
+      existing,
+      permission = {},
+      authored,
+    }: {
+      existing: Row[];
+      permission?: Record<string, Record<string, string>>;
+      authored: Row[];
+    }): Promise<Row[]> => {
+      const settingsPath = join(testDir, ".augment", "settings.json");
+      await ensureDir(join(testDir, ".augment"));
+      await writeFileContent(settingsPath, JSON.stringify({ toolPermissions: existing }));
+      const generate = async () => {
+        const instance = await AugmentcodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({ permission, augmentcode: { toolPermissions: authored } }),
+          }),
+        });
+        await writeFileContent(settingsPath, instance.getFileContent());
+        return instance.getFileContent();
+      };
+      const first = await generate();
+      expect(await generate()).toBe(first);
+      return JSON.parse(first).toolPermissions;
+    };
+
+    const deny = { type: "deny" };
+
+    it("should not mix up a tool name and a regex that contain the same delimiter", async () => {
+      const existing = { toolName: "launch-process", shellInputRegex: "rm|", permission: deny };
+      const authored = { toolName: "launch-process|rm", permission: deny };
+
+      expect(await generateRows({ existing: [existing], authored: [authored] })).toEqual([
+        existing,
+        authored,
+      ]);
+    });
+
+    it("should keep an unconditional deny next to an authored one with an unknown field", async () => {
+      const existing = { toolName: "view", permission: deny };
+      const authored = { toolName: "view", pathRegex: "secret", permission: deny };
+
+      expect(await generateRows({ existing: [existing], authored: [authored] })).toEqual([
+        existing,
+        authored,
+      ]);
+    });
+
+    it("should treat an explicit default eventType as the same deny", async () => {
+      const authored = { toolName: "view", permission: deny };
+
+      expect(
+        await generateRows({
+          existing: [{ ...authored, eventType: "tool-call" }],
+          authored: [authored],
+        }),
+      ).toEqual([authored]);
+    });
+
+    it("should write a row once when a category and the override both state it", async () => {
+      const denyRm = { toolName: "launch-process", shellInputRegex: "^rm .*$", permission: deny };
+      const askOther = { toolName: "other-tool", permission: { type: "ask-user" } };
+
+      expect(
+        await generateRows({
+          existing: [],
+          permission: { bash: { "rm *": "deny", "git *": "allow" } },
+          authored: [denyRm, askOther, askOther],
+        }),
+      ).toEqual([
+        denyRm,
+        {
+          toolName: "launch-process",
+          shellInputRegex: "^git .*$",
+          permission: { type: "allow" },
+        },
+        askOther,
+      ]);
+    });
+
+    it("should write an authored alias row with a shellInputRegex once, next to category rows", async () => {
+      const authored = { toolName: "terminal", shellInputRegex: "^rm .*$", permission: deny };
+
+      expect(
+        await generateRows({
+          existing: [authored, authored],
+          permission: { bash: { "*": "ask" }, read: { "*": "allow" } },
+          authored: [authored],
+        }),
+      ).toEqual([
+        authored,
+        { toolName: "launch-process", permission: { type: "ask-user" } },
+        { toolName: "view", permission: { type: "allow" } },
+      ]);
+    });
+
+    it("should keep an existing launch-process deny next to an authored bash deny", async () => {
+      const existing = { toolName: "launch-process", permission: deny };
+      const authored = { toolName: "bash", permission: deny };
+
+      expect(await generateRows({ existing: [existing], authored: [authored] })).toEqual([
+        existing,
+        authored,
+      ]);
+    });
+  });
+
   it("should map rulesync permissions to AugmentCode toolPermissions entries", async () => {
     const rulesyncPermissions = new RulesyncPermissions({
       relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,

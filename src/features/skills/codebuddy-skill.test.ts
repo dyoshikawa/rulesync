@@ -26,9 +26,13 @@ describe("CodebuddySkill", () => {
   });
 
   describe("getSettablePaths", () => {
-    it("should return .codebuddy/skills for both scopes", () => {
-      expect(CodebuddySkill.getSettablePaths().relativeDirPath).toBe(skillsDir);
-      expect(CodebuddySkill.getSettablePaths({ global: true }).relativeDirPath).toBe(skillsDir);
+    it("should return .codebuddy/skills with the import-only .agents/skills for both scopes", () => {
+      const expected = {
+        relativeDirPath: skillsDir,
+        importOnlySkillRoots: [join(".agents", "skills")],
+      };
+      expect(CodebuddySkill.getSettablePaths()).toEqual(expected);
+      expect(CodebuddySkill.getSettablePaths({ global: true })).toEqual(expected);
     });
   });
 

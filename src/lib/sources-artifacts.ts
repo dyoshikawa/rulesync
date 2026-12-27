@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { join, resolve, sep } from "node:path";
 
 import { getSourceTransport, type SourceEntry } from "../config/config.js";
@@ -5,6 +6,7 @@ import { SKILL_FILE_NAME } from "../constants/general.js";
 import {
   RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
@@ -15,10 +17,12 @@ import {
   fileExists,
   listFilePathsRecursively,
   normalizePosixDirPath,
+  readFileBuffer,
   readFileContent,
   removeFileStrict,
   removeDirectoryStrict,
   toPosixPath,
+  writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
@@ -42,7 +46,7 @@ import {
 
 export type RemoteSkillFile = {
   relativePath: string;
-  content: string;
+  content: string | Buffer;
   /**
    * Whether the source records the file as executable (git mode `100755`, a
    * checked-out file with an execute bit, or a tar entry with one). A skill's
@@ -164,6 +168,18 @@ export function lockedRefMatchesDeclared(params: {
   );
 }
 
+/** The UTF-8 bytes of U+FFFD, which decoding puts in the place of a byte that is not text. */
+const REPLACEMENT_CHARACTER_BYTES = Buffer.from("\uFFFD");
+
+/**
+ * Whether a file looks like a binary one that an older rulesync read as text
+ * and so damaged: it holds NUL bytes, as next to no text does, and replacement
+ * characters, and yet all of it is valid UTF-8, as next to no binary file is.
+ */
+function looksDamagedByTextDecoding(content: Buffer): boolean {
+  return content.includes(0) && content.includes(REPLACEMENT_CHARACTER_BYTES) && isUtf8(content);
+}
+
 /**
  * Check that every locked skill is on disk in the curated directory with the
  * content the lockfile records: its files hash to the locked integrity, so a
@@ -177,13 +193,25 @@ export function lockedRefMatchesDeclared(params: {
  * for: one an earlier source already installed under the same name (the
  * curated directory then holds that source's copy, which wins), and one locked
  * with an empty integrity by the migration from the legacy lockfile format.
+ *
+ * `refuseDamagedFiles` also turns down a skill whose lock entry vouches for a
+ * binary file an older rulesync damaged (see `looksDamagedByTextDecoding`). It
+ * is for an install that may write the lockfile: that one fetches the skill
+ * again at its locked commit and records the new hash. A file that only looks
+ * damaged costs such a fetch on each install and is otherwise left alone.
  */
 export async function checkLockedSkillsAreValid(params: {
   curatedDir: string;
   skills: Record<string, { integrity: string }>;
   presenceOnlySkillNames?: Pick<Set<string>, "has">;
+  refuseDamagedFiles?: boolean;
 }): Promise<boolean> {
-  const { curatedDir, skills, presenceOnlySkillNames = new Set() } = params;
+  const {
+    curatedDir,
+    skills,
+    presenceOnlySkillNames = new Set(),
+    refuseDamagedFiles = false,
+  } = params;
   for (const [name, entry] of Object.entries(skills)) {
     const skillDir = join(curatedDir, name);
     if (!(await directoryExists(skillDir))) {
@@ -196,7 +224,7 @@ export async function checkLockedSkillsAreValid(params: {
       (await listFilePathsRecursively(skillDir, { includeHidden: true })).map(
         async (relativePath) => ({
           relativePath,
-          content: await readFileContent(join(skillDir, relativePath)),
+          content: await readFileBuffer(join(skillDir, relativePath)),
         }),
       ),
     );
@@ -211,6 +239,9 @@ export async function checkLockedSkillsAreValid(params: {
         ) === entry.integrity,
     );
     if (!matches) {
+      return false;
+    }
+    if (refuseDamagedFiles && files.some((file) => looksDamagedByTextDecoding(file.content))) {
       return false;
     }
   }
@@ -590,6 +621,28 @@ async function writeFeatureFileAndComputeIntegrity(params: {
 }
 
 /**
+ * Whether `integrity` is the hash an older rulesync, which read every file as
+ * text, gave to these files. The GitHub transport also dropped a byte order
+ * mark, which `TextDecoder` does and `Buffer.toString()` does not.
+ */
+function isLegacySkillIntegrity(params: { integrity: string; files: RemoteSkillFile[] }): boolean {
+  const { integrity, files } = params;
+  const decoders = [
+    (content: Buffer) => content.toString("utf8"),
+    (content: Buffer) => new TextDecoder().decode(content),
+  ];
+  return decoders.some(
+    (decode) =>
+      computeSkillIntegrity(
+        files.map(({ relativePath, content }) => ({
+          path: relativePath,
+          content: typeof content === "string" ? content : decode(content),
+        })),
+      ) === integrity,
+  );
+}
+
+/**
  * Write skill files to disk, compute integrity, and check against the lockfile.
  * Returns the computed LockedSkill entry.
  */
@@ -625,8 +678,13 @@ export async function writeSkillAndComputeIntegrity(params: {
     lockedSkillEntry.integrity !== integrity &&
     resolvedSha === locked?.resolvedRef
   ) {
+    // The older hash does not pass --frozen: different bytes that are not text
+    // decode to the same characters, so it does not vouch for these.
+    const isLegacy = isLegacySkillIntegrity({ integrity: lockedSkillEntry.integrity, files });
     reportIntegrityMismatch({
-      message: `Integrity mismatch for skill ${quoteForLog(skillName)} from ${sourceKey}: expected "${lockedSkillEntry.integrity}", got "${integrity}". Content may have been tampered with.`,
+      message: isLegacy
+        ? `The lockfile entry for skill ${quoteForLog(skillName)} from ${sourceKey} was written by an older Rulesync, which read every file as text. ${frozen ? `To refresh it at the locked revision, remove ${toPosixPath(RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH)}/ and run 'rulesync install'; to move to the latest revision, run 'rulesync install --update'.` : "Its hash is refreshed."}`
+        : `Integrity mismatch for skill ${quoteForLog(skillName)} from ${sourceKey}: expected "${lockedSkillEntry.integrity}", got "${integrity}". Content may have been tampered with.`,
       frozen,
       logger,
     });
@@ -634,7 +692,11 @@ export async function writeSkillAndComputeIntegrity(params: {
 
   for (const file of files) {
     const filePath = join(curatedDir, skillName, file.relativePath);
-    await writeFileContent(filePath, file.content);
+    if (typeof file.content === "string") {
+      await writeFileContent(filePath, file.content);
+    } else {
+      await writeFileBuffer(filePath, file.content);
+    }
     if (file.executable === true) {
       await applyFileMode(filePath, 0o755);
     }
@@ -1022,6 +1084,7 @@ export async function canReuseLockedSkills(params: {
       curatedDir,
       skills: locked.skills,
       presenceOnlySkillNames: await getAlreadyFetchedSkillNames(),
+      refuseDamagedFiles: !frozen,
     }))
   );
 }

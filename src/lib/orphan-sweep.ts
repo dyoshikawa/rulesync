@@ -25,10 +25,13 @@ export type KeyOperation = {
  * What a deferred sweep wrote rather than deleted (or would, under
  * `--dry-run`/`--check`): shared config rewritten to follow the removed files.
  * `paths` are relative to the output root like {@link DeletedPath.path}.
+ * `refusedPaths` names the shared config it had to leave as it is, in the form
+ * {@link OrphanSweepPlan.recordRefusedPaths} takes.
  */
 export type SweepWrites = {
   paths: readonly string[];
   keyOperations: readonly KeyOperation[];
+  refusedPaths?: readonly string[];
 };
 
 /**
@@ -228,6 +231,10 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
     existing.push(...operations);
     keyOperationsByFeature.set(feature, existing);
   };
+  const addRefusedPaths = (feature: string, paths: readonly string[]): void => {
+    if (paths.length === 0) return;
+    refusedPathsByFeature.set(feature, [...(refusedPathsByFeature.get(feature) ?? []), ...paths]);
+  };
   // Several sweeps can ask about one path; it is reported once.
   const warnedUnresolvable = new Set<string>();
 
@@ -350,9 +357,13 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
       } of deferredSweeps) {
         if (await sweep()) hasDiff = true;
         if (reportFailedRemoval?.() === true) failedRemoval = true;
+        const written = reportWritten?.();
+        const refusedPaths = written?.refusedPaths ?? [];
+        // A refused write is still a change this run owes.
+        if (refusedPaths.length > 0) hasDiff = true;
         if (feature === undefined) continue;
         addDeletedPaths(feature, reportDeleted?.() ?? []);
-        const written = reportWritten?.();
+        addRefusedPaths(feature, refusedPaths);
         if (written !== undefined && written.paths.length > 0) {
           const existing = sweepWrittenPathsByFeature.get(feature) ?? [];
           existing.push(...written.paths);
@@ -385,11 +396,7 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
           addDeletedPaths(feature, deleted);
         },
         recordRefusedPaths(paths) {
-          if (paths.length === 0) return;
-          refusedPathsByFeature.set(feature, [
-            ...(refusedPathsByFeature.get(feature) ?? []),
-            ...paths,
-          ]);
+          addRefusedPaths(feature, paths);
         },
       };
     },

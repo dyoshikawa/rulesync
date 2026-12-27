@@ -157,12 +157,10 @@ describe("E2E: KIRO_HOME", () => {
       env,
     });
 
-    // Kiro steering imports always land in the working directory, with or
-    // without KIRO_HOME; the other features go where a default-home import
-    // puts them.
+    // Every feature goes where a default-home import puts it.
     expect(
       await readFileContent(
-        join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+        join(homeDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
       ),
     ).toContain("Imported custom-home rule");
     expect(await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH))).toContain(

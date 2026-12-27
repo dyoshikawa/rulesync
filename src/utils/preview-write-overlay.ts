@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 /**
  * What the file writes of one `--dry-run`/`--check` run would have left on
@@ -69,6 +69,26 @@ export function recordPreviewChange({
   content: string | Buffer | null;
 }): void {
   previewWrites.getStore()?.changes.set(resolve(filePath), content);
+}
+
+/**
+ * Whether an earlier step of this preview would have removed `filePath`, itself
+ * or with a directory above it. A sweep asks this so that a path several
+ * targets sweep is reported once, as in a real run, where it is gone by then.
+ */
+export function isRemovedInPreview(filePath: string): boolean {
+  const changes = previewWrites.getStore()?.changes;
+  if (changes === undefined) return false;
+  let current = resolve(filePath);
+  for (;;) {
+    const change = changes.get(current);
+    // The nearest record decides: a file written after its directory was
+    // removed is there.
+    if (change !== undefined) return change === null;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
 }
 
 /** The last content recorded for each path in this scope, by resolved path. */

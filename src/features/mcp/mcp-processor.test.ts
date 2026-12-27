@@ -1026,7 +1026,10 @@ describe("McpProcessor", () => {
           fileContent: JSON.stringify({ mcpServers: {} }),
         });
 
-        vi.spyOn(mcpClass, "fromRulesyncMcp").mockResolvedValue({} as any);
+        vi.spyOn(mcpClass, "fromRulesyncMcp").mockResolvedValue({
+          getFilePath: () => "mcp.json",
+          getFileContent: () => "{}",
+        } as any);
 
         const processor = new McpProcessor({
           logger: createMockLogger(),

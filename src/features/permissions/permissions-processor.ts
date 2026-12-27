@@ -41,6 +41,7 @@ import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
+import { KimchiPermissions } from "./kimchi-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { KiroCliScopedPermissions, KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
@@ -420,6 +421,19 @@ export const toolPermissionsFactories = new Map<
       class: HermesagentPermissions,
       meta: {
         supportsProject: false,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
+    "kimchi",
+    {
+      class: KimchiPermissions,
+      meta: {
+        // `.kimchi/permissions.json` (project) and
+        // `~/.config/kimchi/harness/permissions.json` (user).
+        // https://github.com/getkimchi/kimchi/blob/v1.70.1/docs/permission-modes.md
+        supportsProject: true,
         supportsGlobal: true,
       },
     },

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
+  displayPath,
   applyFileMode,
   ensureDir,
   readFileBufferOrNull,
@@ -16,6 +17,7 @@ import {
   writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
+import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import { recordIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
 import { DirFeatureProcessor } from "./dir-feature-processor.js";
@@ -566,6 +568,22 @@ describe("DirFeatureProcessor", () => {
         '[DRY RUN] Would delete directory: "/path/to/orphan2"',
       );
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("kept"));
+    });
+
+    it("should preview a directory two processors sweep once", async () => {
+      const logger = createMockLogger();
+      const sweep = () =>
+        new TestDirProcessor({ logger, outputRoot: "/path/to", dryRun: true }).removeOrphanAiDirs(
+          [createMockDir({ dirPath: "/path/to/orphan" })],
+          [],
+        );
+
+      const counts = await withPreviewWriteOverlay(async () => [await sweep(), await sweep()]);
+
+      expect(counts).toEqual([1, 0]);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+        '[DRY RUN] Would delete directory: "/path/to/orphan"',
+      );
     });
 
     it("should report removed directories relative to the output root", async () => {
@@ -1396,7 +1414,11 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath: keptDir, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(keptDir, "SKILL.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(keptDir, "SKILL.md")],
+          refusedPaths: [displayPath({ filePath: join(linkedDir, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalledWith(linkedDir);
         expect(writeFileContent).not.toHaveBeenCalledWith(
           join(linkedDir, "SKILL.md"),
@@ -1405,7 +1427,8 @@ describe("DirFeatureProcessor", () => {
         expect(readFileContentOrNull).not.toHaveBeenCalledWith(join(linkedDir, "SKILL.md"));
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedDir)}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1429,14 +1452,19 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath: keptDir, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 1, paths: [join(keptDir, "SKILL.md")] });
+        expect(result).toEqual({
+          count: 1,
+          paths: [join(keptDir, "SKILL.md")],
+          refusedPaths: [displayPath({ filePath: join(linkedDir, "SKILL.md") })],
+        });
         expect(writeFileContent).not.toHaveBeenCalledWith(
           join(linkedDir, "SKILL.md"),
           expect.anything(),
         );
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(linkedDir)}: it resolves to ` +
-            `${JSON.stringify(root)} itself through a symbolic link`,
+            `${JSON.stringify(root)} itself through a symbolic link` +
+            "; replace the link, or point it at a directory of its own",
         );
       },
     );
@@ -1460,13 +1488,18 @@ describe("DirFeatureProcessor", () => {
           createMockDirWithFiles({ dirPath, mainFileBody: "body" }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: join(dirPath, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalled();
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(readFileContentOrNull).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(join(dirPath, "SKILL.md"))}: it resolves outside ` +
-            `${JSON.stringify(root)} through a symbolic link`,
+            `${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );
@@ -1497,13 +1530,18 @@ describe("DirFeatureProcessor", () => {
           }),
         ]);
 
-        expect(result).toEqual({ count: 0, paths: [] });
+        expect(result).toEqual({
+          count: 0,
+          paths: [],
+          refusedPaths: [displayPath({ filePath: join(dirPath, "SKILL.md") })],
+        });
         expect(ensureDir).not.toHaveBeenCalled();
         expect(writeFileContent).not.toHaveBeenCalled();
         expect(writeFileBuffer).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to write ${JSON.stringify(join(dirPath, "scripts", "run.sh"))}: it resolves ` +
-            `outside ${JSON.stringify(root)} through a symbolic link`,
+            `outside ${JSON.stringify(root)} through a symbolic link` +
+            "; replace the link, or point it inside that directory",
         );
       },
     );

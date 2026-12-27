@@ -58,6 +58,37 @@ export class GitHubClientError extends Error {
   }
 }
 
+/**
+ * A file that did not arrive with the size its directory listing gives. That
+ * need not be a failure: the listing has the length of a symlink's text, and
+ * the download is the file it points to. See `getListedFileBuffer`.
+ */
+export class GitHubFileSizeError extends GitHubClientError {
+  public readonly content: Buffer;
+
+  constructor(params: { path: string; expected: number; content: Buffer }) {
+    const { path, expected, content } = params;
+    super(
+      `Unexpected file size of ${quoteForLog(path)}: expected ${expected} bytes, received ${content.length}`,
+    );
+    this.name = "GitHubFileSizeError";
+    this.content = content;
+  }
+}
+
+/** A file over the size limit. */
+export class GitHubFileTooLargeError extends GitHubClientError {
+  public readonly size: number;
+
+  constructor(params: { path: string; size: number }) {
+    // `path` names a file in the remote repository, so it is stripped and
+    // quoted before it reaches a terminal.
+    super(`File ${quoteForLog(params.path)} exceeds maximum size limit of ${MAX_FILE_SIZE_MB}MB`);
+    this.name = "GitHubFileTooLargeError";
+    this.size = params.size;
+  }
+}
+
 /** Check the shape of a response; `name` says in the error which one it was. */
 function parseResponse<T extends v.GenericSchema>(params: {
   schema: T;
@@ -224,6 +255,37 @@ export class GitHubClient {
   }
 
   /**
+   * A file as its bytes, refused with a {@link GitHubFileSizeError} when it does
+   * not have the size its directory listing gives.
+   */
+  async getFileBuffer(params: {
+    owner: string;
+    repo: string;
+    file: Pick<GitHubFileEntry, "path" | "size">;
+    ref?: string;
+  }): Promise<Buffer> {
+    const { owner, repo, file, ref } = params;
+    try {
+      const data = await this.requestContent({
+        owner,
+        repo,
+        path: file.path,
+        ref,
+        raw: { fileSize: file.size },
+      });
+      if (!Buffer.isBuffer(data)) {
+        throw new GitHubClientError("Unexpected response format for file content");
+      }
+      if (data.length !== file.size) {
+        throw new GitHubFileSizeError({ path: file.path, expected: file.size, content: data });
+      }
+      return data;
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+
+  /**
    * Get raw file content from a repository
    */
   async getFileContent(owner: string, repo: string, path: string, ref?: string): Promise<string> {
@@ -269,11 +331,7 @@ export class GitHubClient {
       }
 
       if (parsed.data.size > MAX_FILE_SIZE) {
-        throw new GitHubClientError(
-          // `path` names a file in the remote repository, so it is stripped
-          // and quoted before it reaches a terminal.
-          `File ${quoteForLog(path)} exceeds maximum size limit of ${MAX_FILE_SIZE_MB}MB`,
-        );
+        throw new GitHubFileTooLargeError({ path, size: parsed.data.size });
       }
 
       return parsed.data;
@@ -451,7 +509,7 @@ export class GitHubClient {
     repo: string;
     endpoint: GitHubApiPathSegment[];
     query?: Record<string, string | number | undefined>;
-    raw?: boolean;
+    raw?: boolean | { fileSize: number };
   }): Promise<unknown> {
     const { owner, repo, endpoint, query, raw } = params;
     return requestGitHubApi({
@@ -474,7 +532,7 @@ export class GitHubClient {
     repo: string;
     path: string;
     ref?: string;
-    raw?: boolean;
+    raw?: boolean | { fileSize: number };
   }): Promise<unknown> {
     const { owner, repo, path, ref, raw } = params;
     const isRoot = path === "" || path === ".";

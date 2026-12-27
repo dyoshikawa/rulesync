@@ -17,6 +17,7 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { normalizeExactNamesMatcher } from "./hook-matcher-tool-names.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -307,6 +308,18 @@ function isReservedQwencodeHooksKey({ key, logger }: { key: string; logger?: Log
 }
 
 /**
+ * Qwen Code splits a matcher on `|` and trims each name, but reads a comma as
+ * part of a regex, so `Edit, Write` is written as `Edit|Write`. A `fileChanged`
+ * matcher is a file name, which may have a comma, and is kept as written.
+ * @see https://github.com/QwenLM/qwen-code/blob/1baf3cd/packages/core/src/hooks/hook-matcher.ts
+ */
+function toQwencodeMatcher({ matcher, eventName }: { matcher: string; eventName: string }): string {
+  return matcher.includes(",") && eventName !== "fileChanged"
+    ? normalizeExactNamesMatcher(matcher)
+    : matcher;
+}
+
+/**
  * Convert canonical hooks config to Qwen Code format.
  * Filters shared hooks to QWENCODE_HOOK_EVENTS, merges config.qwencode?.hooks,
  * then converts to PascalCase and Qwen Code matcher/hooks structure.
@@ -348,7 +361,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
           `Qwen Code prompt hook on '${eventName}' has no 'prompt' field; Qwen Code will load it and fail it at runtime.`,
         );
       }
-      const key = def.matcher ?? "";
+      const key = toQwencodeMatcher({ matcher: def.matcher ?? "", eventName });
       const list = byMatcher.get(key);
       if (list) list.push(def);
       else byMatcher.set(key, [def]);
@@ -358,6 +371,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
       const hooks = defs.map((def) => canonicalDefToQwencodeHook({ def, eventName, logger }));
       // A matcher group runs sequentially when any of its definitions opt in.
       // Qwen Code defaults to parallel execution, so only emit when true.
+      // The order holds inside this group only, not across matchers.
       const sequential = defs.some((def) => def.sequential === true);
       const group: Record<string, unknown> = matcherKey
         ? { matcher: matcherKey, hooks }
@@ -827,6 +841,8 @@ function splitExistingQwencodeConfigFields(existingContent: string): {
   disabledList: { readonly value: unknown } | undefined;
   otherFields: Record<string, unknown>;
   eventsContent: string;
+  /** The file's top-level switch, set beside the fields. */
+  disableAllHooks?: unknown;
 } {
   const none = { disabledList: undefined, otherFields: {}, eventsContent: existingContent };
   let parsed: unknown;
@@ -843,6 +859,7 @@ function splitExistingQwencodeConfigFields(existingContent: string): {
   return {
     disabledList: Object.hasOwn(parsed.hooks, QWENCODE_DISABLED_LIST_KEY) ? { value } : undefined,
     otherFields,
+    disableAllHooks: parsed.disableAllHooks,
     eventsContent: JSON.stringify({
       ...parsed,
       hooks: Object.fromEntries(entries.filter(([key]) => !QWENCODE_HOOKS_CONFIG_FIELDS.has(key))),
@@ -1099,6 +1116,7 @@ export class QwencodeHooks extends ToolHooks {
       disabledList: existingDisabledList,
       otherFields,
       eventsContent,
+      disableAllHooks: existingDisableAllHooks,
     } = splitExistingQwencodeConfigFields(existingContent);
     const config = rulesyncHooks.getJson();
     const previouslyOwned = preserveUnowned
@@ -1106,9 +1124,9 @@ export class QwencodeHooks extends ToolHooks {
       : undefined;
     // A preserved third-party group keeps its own `sequential` flag: the
     // helper folds it into a generated group only when every group-level key
-    // agrees, so the flag is never dropped or copied onto another group. (Qwen
-    // Code still runs a whole plan sequentially when any matching group sets
-    // it.)
+    // agrees, so the flag is never dropped or copied onto another group. (Since
+    // v0.30.8 Qwen Code orders only the hooks inside the group that sets it;
+    // other matching groups run at the same time.)
     const generatedHooks = canonicalToQwencodeHooks(config, logger);
     const merged = mergeGeneratedHookLists({
       // The reserved settings fields are not event arrays; they are added below.
@@ -1127,9 +1145,15 @@ export class QwencodeHooks extends ToolHooks {
       global,
       logger,
     });
-    if (otherFields.enabled === false && Object.keys(generatedHooks).length > 0) {
+    // With every hook switched off on purpose, the field changes nothing.
+    const disableAllHooks = config.qwencode?.disableAllHooks;
+    if (
+      otherFields.enabled === false &&
+      Object.keys(generatedHooks).length > 0 &&
+      (disableAllHooks ?? existingDisableAllHooks) !== true
+    ) {
       logger?.warn(
-        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it, or set "qwencode.disableAllHooks" to say whether hooks run.`,
+        `Kept "hooks.enabled": false already in settings.json: a Qwen Code version that still reads this undocumented field runs none of the generated hooks. Remove it from settings.json.`,
       );
     }
     // `generate` rewrites the whole `hooks` object, so the reserved settings
@@ -1143,7 +1167,6 @@ export class QwencodeHooks extends ToolHooks {
       },
     };
     // Round-trip Qwen Code's top-level switch that disables every hook.
-    const disableAllHooks = config.qwencode?.disableAllHooks;
     if (typeof disableAllHooks === "boolean") {
       patch.disableAllHooks = disableAllHooks;
     }

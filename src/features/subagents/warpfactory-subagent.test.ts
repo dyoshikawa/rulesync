@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { fileExists, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
@@ -231,6 +232,126 @@ describe("WarpfactorySubagent", () => {
       (toolFiles[0] as WarpfactorySubagent).toRulesyncSubagent().getFrontmatter().description,
     ).toBe("From worker.md.");
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("agent.md is ignored"));
+  });
+
+  describe("@<alias>/<name> overrides", () => {
+    const makeOverride = (relativeFilePath: string, frontmatter: Record<string, unknown> = {}) =>
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: join(".rulesync", "subagents"),
+        relativeFilePath,
+        frontmatter: { targets: ["*"], name: "reviewer", ...frontmatter } as never,
+        body: "",
+      });
+    const convert = async (subagents: RulesyncSubagent[], toolTarget: ToolTarget) => {
+      const logger = createMockLogger();
+      const processor = new SubagentsProcessor({ outputRoot: testDir, toolTarget, logger });
+      return { files: await processor.convertRulesyncFilesToToolFiles(subagents), logger };
+    };
+
+    it("should write the override at its path and fill in extends", async () => {
+      const { files, logger } = await convert(
+        [
+          makeOverride(join("@platform", "reviewer.md"), { warpfactory: { model: "auto" } }),
+          makeOverride(join("@platform", "Change Requested.md")),
+        ],
+        "warpfactory",
+      );
+
+      expect(files.map((file) => file.getRelativeFilePath())).toEqual([
+        join("@platform", "reviewer", "worker.md"),
+        join("@platform", "Change Requested", "worker.md"),
+      ]);
+      expect((files[0] as WarpfactorySubagent).getFrontmatter()).toEqual({
+        model: "auto",
+        extends: "platform/reviewer",
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should let the path win over a different extends, with a warning", async () => {
+      const { files, logger } = await convert(
+        [makeOverride(join("@platform", "reviewer.md"), { warpfactory: { extends: "other/x" } })],
+        "warpfactory",
+      );
+      expect((files[0] as WarpfactorySubagent).getFrontmatter().extends).toBe("platform/reviewer");
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("platform/reviewer"));
+    });
+
+    it.each([
+      "team/reviewer.md",
+      "@platform/deep/reviewer.md",
+      "team/@platform/reviewer.md",
+      "@/reviewer.md",
+      "@../reviewer.md",
+      "@platform/...md",
+      "@platform/../reviewer.md",
+      "@plat form/reviewer.md",
+      "@platform/ reviewer.md",
+      "@platform/@reviewer.md",
+    ])("should skip the nested path %s with a warning", async (path) => {
+      const { files, logger } = await convert([makeOverride(path)], "warpfactory");
+      expect(files).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('only supports flat subagent paths and "@<alias>/<name>.md"'),
+      );
+    });
+
+    it.each(["copilot", "codexcli", "cursor"] as const)(
+      "should still skip an override for the flat target %s",
+      async (toolTarget) => {
+        const { files, logger } = await convert(
+          [makeOverride(join("@platform", "reviewer.md"), { description: "Reviews" })],
+          toolTarget,
+        );
+        expect(files).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/only supports flat subagent paths\.$/),
+        );
+      },
+    );
+
+    it("should import overrides, scoped to warpfactory, and round-trip them", async () => {
+      await writeFileContent(
+        join(workersDir(), "@platform", "reviewer", "worker.md"),
+        "---\nextends: platform/reviewer\nmodel: auto\n---\n",
+      );
+      await writeFileContent(
+        join(workersDir(), "@platform", "tester", "agent.md"),
+        "---\nextends: platform/tester\n---\n",
+      );
+      await writeFileContent(join(workersDir(), "@bad alias", "x", "worker.md"), "Body.\n");
+      await writeFileContent(join(workersDir(), "reviewer", "worker.md"), "Local.\n");
+      const logger = createMockLogger();
+      const processor = new SubagentsProcessor({
+        outputRoot: testDir,
+        toolTarget: "warpfactory",
+        logger,
+      });
+
+      const imported = (await processor.convertToolFilesToRulesyncFiles(
+        await processor.loadToolFiles(),
+      )) as RulesyncSubagent[];
+
+      expect(imported.map((file) => file.getRelativeFilePath())).toEqual([
+        "reviewer.md",
+        join("@platform", "reviewer.md"),
+        join("@platform", "tester.md"),
+      ]);
+      expect(imported[1]!.getFrontmatter()).toEqual({
+        targets: ["warpfactory"],
+        name: "reviewer",
+        warpfactory: { extends: "platform/reviewer", model: "auto" },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("@bad alias"));
+
+      const { files } = await convert(imported, "warpfactory");
+      expect(files.map((file) => file.getRelativeFilePath())).toContain(
+        join("@platform", "reviewer", "worker.md"),
+      );
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+    });
   });
 
   it("should leave hand-written workers alone in the --delete sweep", async () => {

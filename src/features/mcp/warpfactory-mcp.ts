@@ -6,7 +6,7 @@ import {
   WARPFACTORY_ROOT_DIR,
 } from "../../constants/warpfactory-paths.js";
 import type { McpServer, McpServers } from "../../types/mcp.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -49,6 +49,11 @@ const SILENTLY_DROPPED_KEYS = new Set(["type", "transport", "httpUrl", "descript
 
 /** The v1alpha1 `url` pattern: an absolute http or https URL with a host. */
 const HTTP_URL_PATTERN = /^\s*https?:\/\/[^/\s]+/i;
+
+/** Whether `factory.yaml`'s `extends` (one reference or a list) names anything. */
+function hasSharedSettings(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.trim() !== "";
+}
 
 function hasEntries(value: Record<string, string> | undefined): value is Record<string, string> {
   return value !== undefined && Object.keys(value).length > 0;
@@ -390,6 +395,19 @@ export class WarpfactoryMcp extends ToolMcp {
       }),
     );
 
+    const servers = { ...carriedOver, ...converted };
+    // Warned once: after this write the key is the file's own.
+    if (
+      Object.keys(servers).length > 0 &&
+      !Object.hasOwn(existing, WARPFACTORY_MCP_SERVERS_KEY) &&
+      hasSharedSettings(existing.extends)
+    ) {
+      warnWithFallback(
+        logger,
+        `${LABEL} MCP: adding ${WARPFACTORY_MCP_SERVERS_KEY} to ${toPosixPath(join(paths.relativeDirPath, paths.relativeFilePath))}, which inherits shared settings through its top-level \`extends\`. A key set in the file replaces the whole inherited value, so MCP servers those shared settings define no longer reach the workers. Declare the shared servers you still need in .rulesync/mcp.jsonc as well, or put these servers in a worker's own \`mcpServers\`.`,
+      );
+    }
+
     return new WarpfactoryMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -401,7 +419,7 @@ export class WarpfactoryMcp extends ToolMcp {
         // With no server left the key is retracted rather than left as an
         // empty map, so the file states nothing rulesync no longer generates.
         patch: {
-          [WARPFACTORY_MCP_SERVERS_KEY]: undefinedWhenEmpty({ ...carriedOver, ...converted }),
+          [WARPFACTORY_MCP_SERVERS_KEY]: undefinedWhenEmpty(servers),
         },
         filePath,
       }),

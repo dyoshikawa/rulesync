@@ -871,4 +871,151 @@ describe("CrushPermissions", () => {
       expect(permissions.toRulesyncPermissions().getJson().permission).toEqual({});
     });
   });
+
+  describe("tools Crush v1.2.0 retired or made opt-in", () => {
+    const generate = async (
+      permission: Record<string, Record<string, string>>,
+      existing?: Record<string, unknown>,
+    ) => {
+      if (existing !== undefined) {
+        await writeFileContent(projectConfigPath(), JSON.stringify(existing));
+      }
+      const logger = createMockLogger();
+      const permissions = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions(permission),
+        logger,
+      });
+      return { json: permissions.getJson(), logger };
+    };
+
+    it.each([
+      ["multiedit", "edit"],
+      ["edit", "multiedit"],
+      ["job_list", "job_output"],
+    ])("should not write an allow for %s while %s asks", async (allowed, asked) => {
+      const { json, logger } = await generate({
+        [allowed]: { "*": "allow" },
+        [asked]: { "*": "ask" },
+      });
+      expect(json).toEqual({});
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`"allow" rule for "${allowed}" is not added`),
+      );
+    });
+
+    it("should not write a multiedit allow while edit has only narrower rules", async () => {
+      const { json } = await generate({
+        multiedit: { "*": "allow" },
+        edit: { "*": "allow", "secrets/**": "deny" },
+      });
+      expect(json).toEqual({});
+    });
+
+    it("should not withhold an allow because the other name has an empty category", async () => {
+      const { json } = await generate({ edit: { "*": "allow" }, multiedit: {} });
+      expect(json).toEqual({ permissions: { allowed_tools: ["edit"] } });
+    });
+
+    it("should warn that a kept disabled old name overrides an allow", async () => {
+      const existing = { options: { disabled_tools: ["multiedit"] } };
+      const { json, logger } = await generate({ edit: { "*": "allow" } }, existing);
+      expect(json).toEqual({ permissions: { allowed_tools: ["edit"] }, ...existing });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('entry "multiedit" is kept'),
+      );
+    });
+
+    it("should write both names when both are allowed", async () => {
+      const { json } = await generate({ multiedit: { "*": "allow" }, edit: { "*": "allow" } });
+      expect(json).toEqual({ permissions: { allowed_tools: ["multiedit", "edit"] } });
+    });
+
+    it("should warn that a multiedit allow alone approves every edit", async () => {
+      const { json, logger } = await generate({ multiedit: { "*": "allow" } });
+      expect(json).toEqual({ permissions: { allowed_tools: ["multiedit"] } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('approves every "edit" call there'),
+      );
+    });
+
+    it("should keep the old name for a deny and warn that it removes the new tool", async () => {
+      const { json, logger } = await generate({
+        multiedit: { "*": "deny" },
+        edit: { "*": "allow" },
+      });
+      expect(json).toEqual({
+        permissions: { allowed_tools: ["edit"] },
+        options: { disabled_tools: ["multiedit"] },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('removes the whole "edit" tool there'),
+      );
+    });
+
+    it("should remove an existing entry for the other name while the rule asks", async () => {
+      const existing = { permissions: { allowed_tools: ["multiedit", "multiedit:write", "ls"] } };
+      const { json, logger } = await generate({ edit: { "*": "ask" } }, existing);
+      expect(json).toEqual({ permissions: { allowed_tools: ["multiedit:write", "ls"] } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('entry "multiedit" was removed'),
+      );
+    });
+
+    it("should keep an existing entry for the other name while the rule allows", async () => {
+      const existing = { permissions: { allowed_tools: ["multiedit"] } };
+      const { json } = await generate({ edit: { "*": "allow" } }, existing);
+      expect(json).toEqual({ permissions: { allowed_tools: ["multiedit", "edit"] } });
+    });
+
+    it.each([
+      ["download", 'Deny "webfetch" as well', "webfetch"],
+      ["crush_logs", 'Deny "crush_info" as well', "crush_info"],
+    ])("should warn that a %s deny has no effect", async (retired, hint, successor) => {
+      const { json, logger } = await generate({ [retired]: { "*": "deny" } });
+      expect(json).toEqual({ options: { disabled_tools: [retired] } });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(hint));
+
+      const both = await generate({ [retired]: { "*": "deny" }, [successor]: { "*": "deny" } });
+      expect(both.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should warn about an allow for an opt-in LSP tool that is not enabled", async () => {
+      const permission = { lsp_rename: { "*": "allow" }, lsp_diagnostics: { "*": "allow" } };
+      const { logger } = await generate(permission);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('leaves out "lsp_rename" unless options.enabled_tools'),
+      );
+
+      const enabled = await generate(permission, { options: { enabled_tools: ["lsp_rename"] } });
+      expect(enabled.logger.warn).not.toHaveBeenCalled();
+      expect(enabled.json).toEqual({
+        permissions: { allowed_tools: ["lsp_rename", "lsp_diagnostics"] },
+        options: { enabled_tools: ["lsp_rename"] },
+      });
+    });
+
+    it("should import a disabled old name as a deny for both names", async () => {
+      await writeFileContent(
+        projectConfigPath(),
+        JSON.stringify({
+          permissions: { allowed_tools: ["edit", "job_list"] },
+          options: { disabled_tools: ["multiedit", "job_output"] },
+        }),
+      );
+      const logger = createMockLogger();
+      const imported = (await CrushPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions({ logger })
+        .getJson().permission;
+      expect(imported).toEqual({
+        multiedit: { "*": "deny" },
+        edit: { "*": "deny" },
+        job_output: { "*": "deny" },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('imported as a deny for "edit" too'),
+      );
+    });
+  });
 });

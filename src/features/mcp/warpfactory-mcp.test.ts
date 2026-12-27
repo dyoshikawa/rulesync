@@ -160,6 +160,55 @@ describe("WarpfactoryMcp", () => {
     });
   });
 
+  it.each([
+    ["one reference", "extends: platform/org-defaults\n", 1],
+    ["a list", "extends: [platform/org-defaults]\n", 1],
+    ["no extends", "", 0],
+    [
+      "servers of its own",
+      "extends: platform/org-defaults\nmcpServers:\n  a:\n    command: a\n",
+      0,
+    ],
+  ])(
+    "should warn when it adds mcpServers beside inherited settings (%s)",
+    async (_, extra, warnings) => {
+      const base = "schemaVersion: v1alpha1\nname: payments\nrepositories: []\n";
+      await writeFileContent(factoryYamlPath(), base + extra);
+      const logger = createMockLogger();
+      const generate = () =>
+        WarpfactoryMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp({ docs: { command: "docs-server" } }),
+          logger,
+        });
+      const mcp = await generate();
+
+      expect(documentOf(mcp).mcpServers).toEqual({ docs: { command: "docs-server" } });
+      expect(logger.warn).toHaveBeenCalledTimes(warnings);
+      if (warnings > 0) {
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/adding mcpServers .*`extends`.* replaces the whole inherited/),
+        );
+      }
+
+      // The key is the file's own from now on.
+      await writeFileContent(factoryYamlPath(), mcp.getFileContent());
+      await generate();
+      expect(logger.warn).toHaveBeenCalledTimes(warnings);
+    },
+  );
+
+  it("should not warn about inherited settings when no server is written", async () => {
+    await writeFileContent(factoryYamlPath(), "name: payments\nextends: platform/org-defaults\n");
+    const logger = createMockLogger();
+    await WarpfactoryMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({}),
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should not write factory.yaml when it does not exist, with a warning", async () => {
     const logger = createMockLogger();
 

@@ -177,8 +177,41 @@ describe("KiroHooks", () => {
 
       const parsed = JSON.parse(kiroHooks.getFileContent());
       expect(parsed.hooks.preToolUse[0].command).toBe("echo check");
-      expect(parsed.hooks.preToolUse[0].matcher).toBe("Bash");
+      expect(parsed.hooks.preToolUse[0].matcher).toBe("shell");
       expect(parsed.hooks.preToolUse[0].timeout_ms).toBe(5000);
+    });
+
+    it("should write one entry per name of a list and import the names back", async () => {
+      const generate = (preToolUse: unknown) =>
+        KiroHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks({
+            outputRoot: testDir,
+            relativeDirPath: ".rulesync",
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({ hooks: { preToolUse } }),
+            validate: false,
+          }),
+          validate: false,
+        });
+      const kiroHooks = await generate([
+        { command: "guard.sh", matcher: "Bash|Read" },
+        { command: "format.sh", matcher: "Edit" },
+        { command: "format.sh", matcher: "Write" },
+      ]);
+
+      const written = JSON.parse(kiroHooks.getFileContent()).hooks.preToolUse;
+      // Edit and Write are one CLI 2.x tool, so `format.sh` is written once.
+      expect(written).toEqual([
+        { command: "guard.sh", matcher: "shell" },
+        { command: "guard.sh", matcher: "fs_read" },
+        { command: "format.sh", matcher: "fs_write" },
+      ]);
+
+      const imported = kiroHooks.toRulesyncHooks().getJson().hooks.preToolUse;
+      expect(imported?.map(({ matcher }) => matcher)).toEqual(["Bash", "Read", "Edit|Write"]);
+      const again = await generate(imported);
+      expect(JSON.parse(again.getFileContent()).hooks.preToolUse).toEqual(written);
     });
 
     it("should emit cacheTtl as cache_ttl_seconds", async () => {

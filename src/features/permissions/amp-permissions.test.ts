@@ -1395,57 +1395,86 @@ describe("AmpPermissions", () => {
       const handler = await loadHandler({ permission: { bash: { "rm *": "deny" } } });
       const commandCandidates = await loadCommandCandidates();
 
-      const started = performance.now();
       // Over the cap: tested only as a whole, and refused as too long to check.
       await expect(handler(shellCall("env -Senv ".repeat(100_000)), noUi())).resolves.toEqual({
         action: "reject-and-continue",
         message: expect.stringContaining("longer than 10000 characters"),
       });
-      // Just under the cap, with nesting that a quadratic reading would make slow.
-      for (const command of [
-        "env -Senv ".repeat(999),
-        "env -S\\_".repeat(1249),
-        "! ".repeat(4999),
-        "sudo -u x ".repeat(999),
-        "a;".repeat(4999),
-        "{" + "a,".repeat(4999),
-        "{echo" + ",x".repeat(4990) + "}",
-        "env --ch x ".repeat(909),
-        "sudo -p 'a b' --us x ".repeat(476),
-        // Quotes that never close, which scanning again from every quote would make slow.
-        '" \'\\" '.repeat(1666),
-        "' ".repeat(4999),
-        "\\ ".repeat(4999),
-        "$'\\' ".repeat(1999),
-        "sudo -u >x ".repeat(909),
-        "env a.b=1 ".repeat(999),
-        "sudo A=b -u>x ".repeat(714),
-        "a\rb ".repeat(2499),
-        // Runs of redirection characters, which must not read the word again each time.
-        ">".repeat(9990),
-        "<".repeat(9990),
-        "1".repeat(4995) + ">".repeat(4995),
-        ">&".repeat(4995),
-        "sudo -u" + ">".repeat(9983),
-        // Substitutions and quotes the shell reading of #4303 splits on, and its wrappers.
-        '"$('.repeat(3333),
-        '"\x60'.repeat(4995),
-        "(".repeat(4999) + ")".repeat(4999),
-        "'a;b' ".repeat(1666),
-        // Each "&>" read as its own word adds a blank, as each ">" does on main.
-        "x&>y ".repeat(1666),
-        "env -- -a=b ".repeat(833),
-        "timeout 5 ".repeat(999),
-        "x $(y) ".repeat(1249),
-        "x <(y ".repeat(1666),
-        "#'\n".repeat(3333),
-      ]) {
+
+      // At scale 1 just under the cap, with nesting that a quadratic reading would make slow.
+      const commandsAt = (scale: number): string[] => {
+        const at = (count: number): number => Math.floor(count * scale);
+        return [
+          "env -Senv ".repeat(at(999)),
+          "env -S\\_".repeat(at(1249)),
+          "! ".repeat(at(4999)),
+          "sudo -u x ".repeat(at(999)),
+          "a;".repeat(at(4999)),
+          "{" + "a,".repeat(at(4999)),
+          "{echo" + ",x".repeat(at(4990)) + "}",
+          "env --ch x ".repeat(at(909)),
+          "sudo -p 'a b' --us x ".repeat(at(476)),
+          // Quotes that never close, which scanning again from every quote would make slow.
+          '" \'\\" '.repeat(at(1666)),
+          "' ".repeat(at(4999)),
+          "\\ ".repeat(at(4999)),
+          "$'\\' ".repeat(at(1999)),
+          "sudo -u >x ".repeat(at(909)),
+          "env a.b=1 ".repeat(at(999)),
+          "sudo A=b -u>x ".repeat(at(714)),
+          "a\rb ".repeat(at(2499)),
+          // Runs of redirection characters, which must not read the word again each time.
+          ">".repeat(at(9990)),
+          "<".repeat(at(9990)),
+          "1".repeat(at(4995)) + ">".repeat(at(4995)),
+          ">&".repeat(at(4995)),
+          "sudo -u" + ">".repeat(at(9983)),
+          // Substitutions and quotes the shell reading of #4303 splits on, and its wrappers.
+          '"$('.repeat(at(3333)),
+          '"\x60'.repeat(at(4995)),
+          "(".repeat(at(4999)) + ")".repeat(at(4999)),
+          "'a;b' ".repeat(at(1666)),
+          // Each "&>" read as its own word adds a blank, as each ">" does on main.
+          "x&>y ".repeat(at(1666)),
+          "env -- -a=b ".repeat(at(833)),
+          "timeout 5 ".repeat(at(999)),
+          "x $(y) ".repeat(at(1249)),
+          "x <(y ".repeat(at(1666)),
+          "#'\n".repeat(at(3333)),
+        ];
+      };
+      const longCommands = commandsAt(1);
+      const halfCommands = commandsAt(0.5);
+      const fastestRun = async (command: string): Promise<number> => {
+        let fastest = Number.POSITIVE_INFINITY;
+        for (let run = 0; run < 3; run++) {
+          // CPU time, so that waiting for a core on a busy machine does not count.
+          const started = process.cpuUsage();
+          commandCandidates(command);
+          await handler(shellCall(command), noUi());
+          const used = process.cpuUsage(started);
+          fastest = Math.min(fastest, (used.user + used.system) / 1000);
+        }
+        return fastest;
+      };
+
+      for (const [index, command] of longCommands.entries()) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
-        commandCandidates(command);
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+
+        // Twice the length takes twice the time when linear and four times when quadratic.
+        // Compared with each other, not with a fixed limit, which a busy machine exceeds. A
+        // stall can still hit all the runs of one length, so only a repeated excess counts.
+        let ratio = Number.POSITIVE_INFINITY;
+        for (let attempt = 0; attempt < 5 && ratio >= 3; attempt++) {
+          const half = await fastestRun(halfCommands[index] ?? "");
+          const full = await fastestRun(command);
+          // A millisecond on both sides keeps timer noise out of the shortest runs.
+          ratio = (full + 1) / (half + 1);
+        }
+        expect(ratio, command.slice(0, 40)).toBeLessThan(3);
       }
-      expect(performance.now() - started).toBeLessThan(1000);
-    });
+    }, 30_000);
 
     it("refuses a call it cannot show or check, instead of throwing", async () => {
       const shellAsk = await loadHandler({

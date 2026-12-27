@@ -52,6 +52,9 @@ export const COMMANDCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   prefixDotRelativeCommandsOnly: true,
   noMatcherEvents: COMMANDCODE_NO_MATCHER_EVENTS,
   supportedHookTypes: new Set(["command"]),
+  // Command Code tests `matcher` as a regex.
+  // https://commandcode.ai/docs/hooks
+  joinsUnmatchableNameLists: true,
 };
 
 /**

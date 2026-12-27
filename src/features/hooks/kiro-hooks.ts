@@ -14,6 +14,12 @@ import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import * as v from "../../utils/valibot.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  fromKiroAgentConfigMatcher,
+  type KiroMatchedHook,
+  settleDoubledHooks,
+  toKiroAgentConfigMatchers,
+} from "./kiro-hook-matchers.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
 import {
@@ -29,25 +35,45 @@ import {
  * then maps event names and emits the agent config's hook arrays.
  */
 /** Build the agent-config hook entries for a single canonical event's definitions. */
-function buildKiroEntriesForEvent(definitions: HooksConfig["hooks"][string]): unknown[] {
-  const entries: unknown[] = [];
+function buildKiroEntriesForEvent({
+  eventName,
+  definitions,
+  logger,
+}: {
+  eventName: string;
+  definitions: HooksConfig["hooks"][string];
+  logger?: Logger;
+}): unknown[] {
+  const warn = (message: string) => logger?.warn(message);
+  const entries: KiroMatchedHook<unknown>[] = [];
   for (const def of definitions) {
     if ((def.type ?? "command") !== "command") continue;
-    entries.push({
-      command: def.command,
-      ...(def.matcher !== undefined &&
-        def.matcher !== null &&
-        def.matcher !== "" && { matcher: def.matcher }),
-      ...(def.timeout !== undefined &&
-        def.timeout !== null &&
-        def.timeout > 0 && { timeout_ms: def.timeout }),
-      ...(def.cacheTtl !== undefined && { cache_ttl_seconds: def.cacheTtl }),
-      ...(def.name !== undefined && def.name !== null && { name: def.name }),
-      ...(def.description !== undefined &&
-        def.description !== null && { description: def.description }),
-    });
+    const authored = def.matcher === null || def.matcher === "" ? undefined : def.matcher;
+    const matchers =
+      authored === undefined
+        ? [undefined]
+        : toKiroAgentConfigMatchers({ matcher: authored, eventName, warn });
+    for (const matcher of matchers) {
+      entries.push({
+        trigger: eventName,
+        matcher,
+        action: JSON.stringify(def.command),
+        rewritten: matcher !== authored,
+        entry: {
+          command: def.command,
+          ...(matcher !== undefined && { matcher }),
+          ...(def.timeout !== undefined &&
+            def.timeout !== null &&
+            def.timeout > 0 && { timeout_ms: def.timeout }),
+          ...(def.cacheTtl !== undefined && { cache_ttl_seconds: def.cacheTtl }),
+          ...(def.name !== undefined && def.name !== null && { name: def.name }),
+          ...(def.description !== undefined &&
+            def.description !== null && { description: def.description }),
+        },
+      });
+    }
   }
-  return entries;
+  return settleDoubledHooks({ hooks: entries, format: "agent-config", warn });
 }
 
 /**
@@ -150,7 +176,11 @@ function canonicalToKiroHooks({
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     const kiroEventName =
       lookupOwn({ record: CANONICAL_TO_KIRO_EVENT_NAMES, key: eventName }) ?? eventName;
-    const entries = buildKiroEntriesForEvent(dropSessionTypes({ eventName, definitions, logger }));
+    const entries = buildKiroEntriesForEvent({
+      eventName: kiroEventName,
+      definitions: dropSessionTypes({ eventName, definitions, logger }),
+      logger,
+    });
     if (entries.length > 0) {
       if (kiro[kiroEventName]) {
         kiro[kiroEventName].push(...entries);
@@ -205,7 +235,12 @@ function kiroHooksToCanonical(kiroHooks: unknown): HooksConfig["hooks"] {
         command: entry.command,
         ...(entry.matcher !== undefined &&
           entry.matcher !== null &&
-          entry.matcher !== "" && { matcher: entry.matcher }),
+          entry.matcher !== "" && {
+            matcher: fromKiroAgentConfigMatcher({
+              matcher: entry.matcher,
+              eventName: kiroEventName,
+            }),
+          }),
         ...(entry.timeout_ms !== undefined &&
           entry.timeout_ms !== null && { timeout: entry.timeout_ms }),
         ...importCacheTtl(entry),

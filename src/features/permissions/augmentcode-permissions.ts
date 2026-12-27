@@ -228,6 +228,29 @@ function dedupeSpecialEntries(entries: AugmentToolPermission[]): AugmentToolPerm
 }
 
 /**
+ * Whether two basic entries are the same row once their `toolName`s are set aside (the caller
+ * compares those, since an alias can name the same tool). A left-out `shellInputRegex` equals an
+ * empty one and a left-out `eventType` equals the default `tool-call`. Every other field must be
+ * equal too: a field rulesync does not know may narrow its row, so a narrowed row must not pass
+ * for an unconditional one.
+ */
+function isSameBasicRule({
+  a,
+  b,
+}: {
+  a: AugmentToolPermission;
+  b: AugmentToolPermission;
+}): boolean {
+  const normalize = (entry: AugmentToolPermission): AugmentToolPermission => ({
+    ...entry,
+    toolName: "",
+    shellInputRegex: entry.shellInputRegex ?? "",
+    eventType: entry.eventType ?? "tool-call",
+  });
+  return isDeepStrictEqual(normalize(a), normalize(b));
+}
+
+/**
  * Validate/normalize the `augmentcode` override's `toolPermissions` array into
  * typed `AugmentToolPermission` entries, dropping any malformed item (with a
  * warning so a typo is not lost silently). The override schema is intentionally
@@ -496,7 +519,15 @@ export class AugmentcodePermissions extends ToolPermissions {
     // (deny-first, specific-before-catch-all) as canonical-generated entries — matching Amp's
     // guarantee that no authored entry can shadow a generated deny.
     const authoredSpecials = authoredEntries.filter((entry) => isSpecialEntry(entry));
-    const authoredBasics = authoredEntries.filter((entry) => !isSpecialEntry(entry));
+    // A basic row equal to a generated one, or authored twice, is written once. The earlier copy
+    // stays and the sort below is stable, so the first match does not change.
+    const authoredBasics = authoredEntries.filter(
+      (entry, index) =>
+        !isSpecialEntry(entry) &&
+        ![...generated, ...authoredEntries.slice(0, index)].some((earlier) =>
+          isDeepStrictEqual(earlier, entry),
+        ),
+    );
     const preservedSpecials = override?.toolPermissions
       ? []
       : existingEntries.filter((entry) => isSpecialEntry(entry));
@@ -510,18 +541,15 @@ export class AugmentcodePermissions extends ToolPermissions {
     //   denies cannot be silently dropped by regeneration. This applies to ALL managed tools
     //   (launch-process / view / str-replace-editor / save-file / web-fetch / web-search, or the
     //   current aliases terminal / read / edit / write), not just shell commands. Duplicates that
-    //   match a generated entry once the alias is resolved are dropped to avoid double-emitting
-    //   the same row.
+    //   match a written entry (generated or authored) once the alias is resolved are dropped to
+    //   avoid double-emitting the same row.
     // - Existing managed-tool `allow` / `ask-user` entries: replaced (rulesync owns the
     //   permissive surface for managed namespaces).
-    // Keyed by the spelling actually emitted: an existing row is a duplicate when a written
+    // Compared by the spelling actually emitted: an existing row is a duplicate when a written
     // row re-emits it under its own spelling or under the legacy spelling rulesync manages. A
     // passed-through current name (a canonical `terminal` category is emitted verbatim) must
     // not retire an existing legacy-named deny, which is the spelling the shipped CLI honours.
     const writtenBasics = [...generated, ...authoredBasics];
-    const writtenKeys = new Set(
-      writtenBasics.map((e) => `${e.toolName}|${e.shellInputRegex ?? ""}|${e.permission.type}`),
-    );
 
     // The namespace rulesync does not own is kept, but a row equal to a written one is the
     // previous generate's own (a passed-through category such as `github_*` or `read*`, or a basic
@@ -543,10 +571,10 @@ export class AugmentcodePermissions extends ToolPermissions {
       // duplicated by a written entry (which would be re-emitted with the same shape under
       // the legacy name).
       if (entry.permission.type === "deny") {
-        const suffix = `|${entry.shellInputRegex ?? ""}|${entry.permission.type}`;
-        return (
-          !writtenKeys.has(`${entry.toolName}${suffix}`) &&
-          !writtenKeys.has(`${legacyToolName}${suffix}`)
+        return !writtenBasics.some(
+          (candidate) =>
+            (candidate.toolName === entry.toolName || candidate.toolName === legacyToolName) &&
+            isSameBasicRule({ a: candidate, b: entry }),
         );
       }
 

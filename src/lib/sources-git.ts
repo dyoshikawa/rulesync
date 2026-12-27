@@ -321,7 +321,7 @@ export async function fetchFilesViaGit(params: {
     sourceEntry,
     candidates: files.filter((file) => getFirstPathSeparatorIndex(file.relativePath) === -1),
     getFileName: (file) => file.relativePath,
-  }).map(({ candidate, name }) => ({ name, content: candidate.content }));
+  }).map(({ candidate, name }) => ({ name, content: candidate.content.toString() }));
   const remoteNames = remoteFiles.map((file) => file.name);
   assertMatchingFilesFound({ feature, names: remoteNames, source: sourceKey });
   const fetchedFiles = await replaceCuratedFiles({

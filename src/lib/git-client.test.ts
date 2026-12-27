@@ -18,7 +18,7 @@ vi.mock("../utils/file.js", async (importOriginal) => ({
   isSymlink: vi.fn(),
   listDirectoryEntryNames: vi.fn(),
   getFileSizeAndExecutableBit: vi.fn(),
-  readFileContent: vi.fn(),
+  readFileBuffer: vi.fn(),
   resolvedRelativePath: vi.fn(),
 }));
 import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
@@ -29,7 +29,7 @@ import {
   getFileSizeAndExecutableBit,
   isSymlink,
   listDirectoryEntryNames,
-  readFileContent,
+  readFileBuffer,
   removeTempDirectory,
   resolvedRelativePath,
 } from "../utils/file.js";
@@ -677,7 +677,7 @@ describe("git-client", () => {
         return [];
       });
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 100, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("# Content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("# Content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -685,7 +685,12 @@ describe("git-client", () => {
         skillsPath: "skills",
       });
       expect(files).toEqual([
-        { relativePath: "skill-a/file.md", content: "# Content", size: 100, executable: false },
+        {
+          relativePath: "skill-a/file.md",
+          content: Buffer.from("# Content"),
+          size: 100,
+          executable: false,
+        },
       ]);
       expect(removeTempDirectory).toHaveBeenCalledWith("/tmp/test");
     });
@@ -703,7 +708,7 @@ describe("git-client", () => {
         return [];
       });
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
       vi.mocked(getFileSizeAndExecutableBit).mockImplementation(async (p: string) => ({
         size: 10,
         executable: p.endsWith("run.sh"),
@@ -806,7 +811,7 @@ describe("git-client", () => {
       vi.mocked(directoryExists).mockImplementation(async (p: string) => p.endsWith("skills"));
       vi.mocked(listDirectoryEntryNames).mockResolvedValue([gitDirName, "file.md"]);
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -825,7 +830,7 @@ describe("git-client", () => {
       vi.mocked(listDirectoryEntryNames).mockResolvedValue(["link", "file.md"]);
       vi.mocked(isSymlink).mockImplementation(async (p: string) => p.endsWith("link"));
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -849,7 +854,7 @@ describe("git-client", () => {
         mockExecFileAsync.mockResolvedValue({ stdout: "", stderr: "" });
         vi.mocked(createTempDirectory).mockResolvedValue("/tmp/test");
         vi.mocked(removeTempDirectory).mockResolvedValue(undefined);
-        vi.mocked(readFileContent).mockResolvedValue("content");
+        vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
       });
 
       const warnings = () => vi.mocked(logger.warn).mock.calls.map(([message]) => message);
@@ -920,7 +925,7 @@ describe("git-client", () => {
       vi.mocked(resolvedRelativePath).mockResolvedValueOnce("../outside/rules");
       vi.mocked(listDirectoryEntryNames).mockResolvedValue(["secret.md"]);
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -935,7 +940,7 @@ describe("git-client", () => {
         targetPath: join("/tmp/test", "rules"),
       });
       expect(vi.mocked(listDirectoryEntryNames)).not.toHaveBeenCalled();
-      expect(vi.mocked(readFileContent)).not.toHaveBeenCalled();
+      expect(vi.mocked(readFileBuffer)).not.toHaveBeenCalled();
       expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
         expect.stringContaining("resolves outside the repository"),
       );
@@ -952,7 +957,7 @@ describe("git-client", () => {
         vi.mocked(resolvedRelativePath).mockResolvedValueOnce(resolved);
         vi.mocked(listDirectoryEntryNames).mockResolvedValue(["config"]);
         vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-        vi.mocked(readFileContent).mockResolvedValue("content");
+        vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
         const files = await fetchSkillFiles({
           url: "https://example.com/repo.git",
@@ -963,7 +968,7 @@ describe("git-client", () => {
 
         expect(files).toEqual([]);
         expect(vi.mocked(listDirectoryEntryNames)).not.toHaveBeenCalled();
-        expect(vi.mocked(readFileContent)).not.toHaveBeenCalled();
+        expect(vi.mocked(readFileBuffer)).not.toHaveBeenCalled();
         expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
           expect.stringContaining('resolves into the ".git" directory'),
         );
@@ -979,7 +984,7 @@ describe("git-client", () => {
       vi.mocked(resolvedRelativePath).mockResolvedValueOnce(".github");
       vi.mocked(listDirectoryEntryNames).mockResolvedValue(["a.md"]);
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -997,7 +1002,7 @@ describe("git-client", () => {
       vi.mocked(directoryExists).mockImplementation(async (p: string) => p.endsWith("rules"));
       vi.mocked(listDirectoryEntryNames).mockResolvedValue(["a.md"]);
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -1010,7 +1015,7 @@ describe("git-client", () => {
         targetPath: join("/tmp/test", "rules"),
       });
       expect(files).toEqual([
-        { relativePath: "a.md", content: "content", size: 10, executable: false },
+        { relativePath: "a.md", content: Buffer.from("content"), size: 10, executable: false },
       ]);
     });
 
@@ -1055,7 +1060,7 @@ describe("git-client", () => {
       });
       vi.mocked(listDirectoryEntryNames).mockResolvedValue(["root-file.md"]);
       vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
-      vi.mocked(readFileContent).mockResolvedValue("content");
+      vi.mocked(readFileBuffer).mockResolvedValue(Buffer.from("content"));
 
       const files = await fetchSkillFiles({
         url: "https://example.com/repo.git",
@@ -1117,7 +1122,7 @@ describe("git-client", () => {
       vi.mocked(getFileSizeAndExecutableBit).mockImplementation(
         actualFile.getFileSizeAndExecutableBit,
       );
-      vi.mocked(readFileContent).mockImplementation(actualFile.readFileContent);
+      vi.mocked(readFileBuffer).mockImplementation(actualFile.readFileBuffer);
       vi.mocked(resolvedRelativePath).mockImplementation(actualFile.resolvedRelativePath);
       ({ testDir, cleanup } = await setupTestDirectory());
     });
@@ -1202,6 +1207,17 @@ describe("git-client", () => {
       );
     });
 
+    it("reads binary skill assets without decoding them as UTF-8", async () => {
+      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+      const url = await createRepo(async (repoDir) => {
+        await mkdir(join(repoDir, "skills", "demo"), { recursive: true });
+        await writeFile(join(repoDir, "skills", "demo", "logo.png"), bytes);
+      });
+
+      const files = await fetchSkillFiles({ url, ref: "main", skillsPath: "skills", logger });
+      expect(files).toMatchObject([{ relativePath: join("demo", "logo.png"), content: bytes }]);
+    });
+
     describe("a locked commit", () => {
       /** Commits `content` as skills/demo/SKILL.md on the checked-out branch and returns the commit. */
       const commitSkill = async (repoDir: string, content: string): Promise<string> => {
@@ -1283,7 +1299,7 @@ describe("git-client", () => {
         });
 
         expect(files.map(({ relativePath, content }) => ({ relativePath, content }))).toEqual([
-          { relativePath: join("demo", "SKILL.md"), content: "trusted v1\n" },
+          { relativePath: join("demo", "SKILL.md"), content: Buffer.from("trusted v1\n") },
         ]);
       });
 
@@ -1296,7 +1312,7 @@ describe("git-client", () => {
           resolvedRef: v1,
           skillsPath: "skills",
         });
-        expect(files.map(({ content }) => content)).toEqual(["trusted v1\n"]);
+        expect(files.map(({ content }) => content)).toEqual([Buffer.from("trusted v1\n")]);
 
         await expect(
           fetchSkillFiles({ url, ref: "v2", resolvedRef: v3, skillsPath: "skills" }),
@@ -1335,7 +1351,7 @@ describe("git-client", () => {
             skillsPath: "skills",
           });
 
-          expect(files.map(({ content }) => content)).toEqual(["trusted v1\n"]);
+          expect(files.map(({ content }) => content)).toEqual([Buffer.from("trusted v1\n")]);
         },
       );
 
