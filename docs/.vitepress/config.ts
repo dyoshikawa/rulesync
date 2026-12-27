@@ -57,7 +57,7 @@ export default defineConfig({
   },
 
   head: [
-    ["link", { rel: "icon", href: "/logo.jpg" }],
+    ["link", { rel: "icon", type: "image/png", href: "/icon.png" }],
     ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:title", content: "Rulesync" }],
     [
@@ -95,7 +95,7 @@ export default defineConfig({
   ],
 
   themeConfig: {
-    logo: "/logo.jpg",
+    logo: "/icon.png",
 
     nav: [
       { text: "Guide", link: "/getting-started/installation" },

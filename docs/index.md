@@ -5,7 +5,7 @@ hero:
   text: Unified AI Rules Management
   tagline: Generate configuration files for various AI development tools from unified AI rule files.
   image:
-    src: /logo.jpg
+    src: /icon.png
     alt: Rulesync Logo
   actions:
     - theme: brand
