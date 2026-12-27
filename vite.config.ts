@@ -48,7 +48,7 @@ export default defineConfig({
     ],
   },
 
-  // `vp lint` (Oxlint). Type checking stays with `tsgo` (`bun run typecheck`):
+  // `vp lint` (Oxlint). Type checking stays with `bun check` (`bun run typecheck`):
   // Oxlint's type-aware mode would add rules this repository does not use.
   lint: {
     plugins: ["typescript", "import", "unicorn"],
