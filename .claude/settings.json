@@ -17,7 +17,7 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "bunx ccstatusline@latest",
+    "command": "bunx --minimum-release-age 86400 --ignore-scripts ccstatusline@latest",
     "padding": 0
   },
   "env": {
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "git pull && bun install"
+            "command": "git pull && bun ci"
           }
         ]
       }

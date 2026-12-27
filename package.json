@@ -47,6 +47,7 @@
   "scripts": {
     "build": "vp pack && bun run check:dist-types",
     "check": "bun run --parallel fmt:check oxlint typecheck",
+    "check:dependency-safeguards": "bun scripts/check-dependency-safeguards.ts",
     "check:dist-types": "tsgo --noEmit --ignoreConfig --strict --module nodenext --target es2023 --types node dist/index.d.ts dist/index.d.cts",
     "check:docs-content": "bun run generate:docs-content && git diff --exit-code src/generated/docs-content.ts docs/reference/file-formats.md",
     "check:gitignore": "bun run dev gitignore && git diff --exit-code .gitignore .gitattributes",

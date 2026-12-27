@@ -60,7 +60,7 @@ jobs:
           experimental: true
 
       - name: Install dependencies
-        # The tracked .npmrc routes this installation through Takumi Guard.
+        # bun.lock names Takumi Guard as the source of every package.
         run: bun ci --ignore-scripts
 
       - name: Build binary
@@ -113,7 +113,7 @@ jobs:
           experimental: true
 
       - name: Install dependencies
-        # The tracked .npmrc routes this installation through Takumi Guard.
+        # bun.lock names Takumi Guard as the source of every package.
         run: bun ci --ignore-scripts
 
       - name: Download binaries

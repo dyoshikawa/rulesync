@@ -1,5 +1,5 @@
 [tools]
-bun = "latest"
+bun = "1.5"
 go = "latest"
 node = "latest"
 python = "latest"

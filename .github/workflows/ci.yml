@@ -35,6 +35,13 @@ jobs:
       - name: Setup Takumi Guard npm registry
         uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
 
+      - name: Check dependency safeguards
+        # Before the installation: `bun ci` takes whatever URL bun.lock names, and
+        # a version of any age.
+        run: |
+          git fetch --depth=1 origin main
+          bun scripts/check-dependency-safeguards.ts --base FETCH_HEAD
+
       - name: Install dependencies
         run: bun ci --ignore-scripts
 

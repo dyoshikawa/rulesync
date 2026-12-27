@@ -120,7 +120,7 @@ RUN curl -fsSL https://github.com/AikidoSec/safe-chain/releases/latest/download/
 # Install global packages
 ENV npm_config_registry=https://npm.flatt.tech/
 ENV PATH=/home/node/.bun/bin:$PATH
-RUN mise exec -- bun add -g \
+RUN mise exec -- bun add -g --minimum-release-age 86400 --ignore-scripts \
     @google/gemini-cli
 
 # Install Claude Code

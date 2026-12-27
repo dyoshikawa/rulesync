@@ -4,7 +4,7 @@
     "sessionStart": [
       {
         "type": "command",
-        "command": "git pull && bun install"
+        "command": "git pull && bun ci"
       }
     ]
   }

@@ -21,7 +21,8 @@
 //                                prepublishOnly / etc.), `trustedDependencies`
 //                                (re-enabling a dependency's postinstall opens
 //                                a code-execution path), `patchedDependencies`
-//   - `bunfig.toml`              (a `preload` runs with every `bun` command)
+//   - `bunfig.toml`, `.env*`     (Bun loads both for every script it runs; a
+//                                `preload` or `NODE_OPTIONS` is code)
 //   - `vite.config.*` (its `staged` block runs on commit), `.vite-hooks/**`,
 //     `vitest.config.*`, `vitest.e2e.config.*`, `eslint.config.*`, `scripts/**`
 //   - Test files that import/execute shell commands or write to the filesystem

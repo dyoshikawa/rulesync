@@ -29,7 +29,7 @@ A runtime dependency is anything in `dependencies`, `optionalDependencies` or `p
 
 ## Development Setup
 
-You need [Bun](https://bun.com/) 1.5 or later, which installs the dependencies and runs the scripts, and Node.js, on which the tests run. `mise install` sets up both.
+You need [Bun](https://bun.com/) 1.5, which installs the dependencies and runs the scripts, and Node.js, on which the tests run. `mise install` sets up both. An older Bun does not read `bun.lock` and resolves every package anew.
 
 ```bash
 git clone https://github.com/dyoshikawa/rulesync # Should be your fork repository URL actually

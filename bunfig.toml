@@ -1,2 +1,10 @@
+# The registry and `save-exact` come from .npmrc, which Bun reads as well.
+# scripts/check-dependency-safeguards.ts checks these settings.
+[install]
+# Packages only see the dependencies they declare.
+linker = "isolated"
+minimumReleaseAge = 86400 # seconds: 1 day
+
+# Only `bun test`, which is not what runs the tests here.
 [test]
 preload = ["./scripts/reject-bun-test.ts"]

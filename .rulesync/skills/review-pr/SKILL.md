@@ -36,7 +36,7 @@ Integrate and report the execution results from each subagent. Additionaly, plea
 
 Check the PR against the "Dependency Policy" in `CONTRIBUTING.md`, read from `origin/main` rather than from the PR, when it does any of the following:
 
-- changes dependency fields, `scripts`, `overrides`, `trustedDependencies` or `patchedDependencies` in `package.json`, or `bun.lock`, `bunfig.toml`, `.npmrc`, `patches/`, `mise.toml` or `.devcontainer/`;
+- changes dependency fields, `scripts`, `overrides`, `trustedDependencies` or `patchedDependencies` in `package.json`, or `bun.lock`, `bunfig.toml`, `.npmrc`, `.env*`, `patches/`, `mise.toml` or `.devcontainer/`;
 - imports a package not used before, or adds code that downloads and runs one (`npx`, `bunx`, `curl`);
 - adds or changes an action in `.github/`. Apply `github-actions-security.md` there too.
 

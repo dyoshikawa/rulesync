@@ -11,15 +11,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Switch Bun to canary
-      # AOT compilation (`bun compile`) has only shipped in canary builds so
-      # far. Canary moves daily and cannot be pinned, so the exact revision is
-      # printed for every build.
-      shell: bash
-      run: |
-        bun upgrade --canary
-        bun --revision
-
     - name: Compile binary
       # `bun compile` is `bun build --compile --aot`: the code is compiled to
       # machine code at build time, which starts much faster and makes a
@@ -32,7 +23,9 @@ runs:
       shell: bash
       env:
         OUTFILE: ${{ inputs.outfile }}
-      run: bun compile --no-script --minify --explain --outfile="$OUTFILE" ./src/cli/index.ts
+      run: |
+        bun --revision
+        bun compile --no-script --minify --explain --outfile="$OUTFILE" ./src/cli/index.ts
 
     - name: Smoke test binary
       shell: bash

@@ -238,11 +238,14 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
 - **`.npmrc`, `bunfig.toml` and `patches/**`**, which are how a fork
   turns any `bun` command into arbitrary code. `.npmrc` sets the registry, so
   editing it redirects every install to a registry of the contributor's
-  choosing; `bunfig.toml` can name a `preload` script that every `bun` command
+  choosing; `bunfig.toml` can name a `preload` script that `bun <file>`
   runs first, and holds `minimumReleaseAge`; and `patches/**` (applied through
   `patchedDependencies` in `package.json`) is applied to dependency source
   before it is ever imported. None of these is `package.json` or a lockfile, so
   none of them is caught by looking only at the obvious two;
+- **`.env*`**, the files Bun loads by itself into every script it runs:
+  `.env.development` setting `NODE_OPTIONS` runs the fork's code in each Node.js
+  child, and `.env` setting `NPM_CONFIG_REGISTRY` overrides `.npmrc`;
 - **anything under a path `.gitignore` ignores**, `node_modules/**` first among
   them. Git never writes there on its own, but a fork can commit a file there,
   and Step 4's `git switch` overwrites an ignored file without a word — the same
@@ -253,7 +256,7 @@ Stop, report the paths, and ask the user to confirm — or ask the author to mer
   paths above, answers this for a diff too long to eyeball;
 - **any configuration file a local command loads**: `vite.config.ts` (loaded by
   every `vp fmt` / `vp lint` / `vp pack` / `vp staged`, so its top-level code
-  runs on each of them; its `staged` block runs `npx`, which reads `.npmrc`
+  runs on each of them; its `staged` block runs `bunx`, which reads `.npmrc`
   too), `vitest.config.ts` and `vitest.e2e.config.ts`, `knip.ts`,
   `tsconfig.json`, `mise.toml`, `.claude/**`, and the configuration every check
   loads — `cspell.json`, `.secretlintrc.json`, the last of which runs on
