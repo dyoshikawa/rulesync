@@ -102,7 +102,7 @@ describe("findSafeguardProblems", () => {
   // Bun reads the first of two equal keys, `JSON.parse()` the last.
   it.each([
     ["the packages", "lockfile", /\}\s*$/, ', "packages": {} }'],
-    ["the packages, escaped", "lockfile", /\}\s*$/, ', "\\u0070ackages": {} }'],
+    ["the packages, escaped", "lockfile", /\}\s*$/, ', "package\\u0073": {} }'],
     ["trusted dependencies", "packageJson", /^\{/, '{ "trustedDependencies": ["esbuild"],'],
   ] as const)("refuses a file that repeats %s", (_what, file, search, replacement) => {
     expect(() => problemsAfter(file, search, replacement)).toThrow(/repeats a key/);
