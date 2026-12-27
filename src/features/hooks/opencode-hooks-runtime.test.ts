@@ -1270,11 +1270,12 @@ describe.concurrent("OpencodeHooks generated plugin at runtime (real Bun)", () =
         '  console.log("rulesync");',
         "  process.exit(0);",
         "}",
-        'fs.appendFileSync("pids.txt", "root " + process.pid + "\\n");',
         'process.on("SIGTERM", () => {',
         '  const late = require("node:child_process").spawn("sleep", ["300"], { stdio: "ignore" });',
         '  fs.appendFileSync("pids.txt", "late " + late.pid + "\\n");',
         "});",
+        // Only now, so that the file tells that SIGTERM is handled.
+        'fs.appendFileSync("pids.txt", "root " + process.pid + "\\n");',
         "setInterval(() => {}, 1000);",
       ].join("\n");
       const hostPath = join(testDir, "host.cjs");

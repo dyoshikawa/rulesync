@@ -25,7 +25,7 @@ export default defineConfig({
     // back for the main process. `VITEST_MAX_WORKERS` still wins.
     maxWorkers: "100%",
     // Only for `describe.concurrent`, whose tests wait for child processes.
-    maxConcurrency: 12,
+    maxConcurrency: 16,
     projects: [
       {
         extends: true,

@@ -1,3 +1,4 @@
+// cspell:ignore statfs tmpfs bavail
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -14,7 +15,8 @@ import { join } from "node:path";
 const NAME_PREFIX = "rulesync-tests-";
 /** Far more than a run ever holds at once. */
 const MIN_FREE_BYTES = 512 * 1024 ** 2;
-const TMPFS_MAGIC = 0x01021994;
+/** What `statfs()` reports for a file system in memory (tmpfs). */
+const IN_MEMORY_TYPE = 0x01021994;
 
 /**
  * Puts the directories of `setupTestDirectory()` in memory where the system
@@ -43,13 +45,13 @@ function createInMemoryRoot(runtimeDir: string | undefined): string | undefined 
   let testRoot: string | undefined;
   try {
     const { type, bavail, bsize } = statfsSync(runtimeDir);
-    if (type !== TMPFS_MAGIC || bavail * bsize < MIN_FREE_BYTES) return undefined;
+    if (type !== IN_MEMORY_TYPE || bavail * bsize < MIN_FREE_BYTES) return undefined;
     removeLeftovers(runtimeDir);
     testRoot = mkdtempSync(join(runtimeDir, `${NAME_PREFIX}${process.pid}-`));
     // Generated modules are loaded as they would be inside the repository.
     copyFileSync("package.json", join(testRoot, "package.json"));
     symlinkSync(join(process.cwd(), "node_modules"), join(testRoot, "node_modules"));
-    // Some tests run scripts they wrote, which a `noexec` mount refuses.
+    // Some tests run scripts they wrote, which a mount may refuse.
     const script = join(testRoot, "probe.sh");
     writeFileSync(script, "#!/bin/sh\n");
     chmodSync(script, 0o755);

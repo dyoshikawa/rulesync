@@ -71,6 +71,17 @@ function listenerCounts(terminal: FakeTerminal): Record<string, number> {
   return counts;
 }
 
+/**
+ * The prompt is shown once nothing has been typed for 50 ms. Nothing is typed in
+ * most tests, so they wait for less; one that types meanwhile needs the real time.
+ */
+function shortenQuietPeriod(): void {
+  const realSetTimeout = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (callback: () => void, ms?: number) =>
+    realSetTimeout(callback, ms === 50 ? 5 : ms),
+  );
+}
+
 /** Let the streams deliver what was written to them. */
 async function settleStreams(): Promise<void> {
   for (let turn = 0; turn < 5; turn++) {
@@ -102,6 +113,7 @@ describe("checkboxPrompt", () => {
   let before: Record<string, number>;
 
   beforeEach(() => {
+    shortenQuietPeriod();
     terminal = new FakeTerminal();
     before = listenerCounts(terminal);
   });
@@ -110,6 +122,7 @@ describe("checkboxPrompt", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   /** What every way out of the prompt has to leave behind. */
@@ -196,6 +209,7 @@ describe("checkboxPrompt", () => {
     ["the first half of an arrow key", ["\u001b"]],
     ["one key after another", ["a", " ", "\r"]],
   ])("should drop %s typed before the question was shown", async (_description, chunks) => {
+    vi.unstubAllGlobals();
     const answer = open({ terminal, checked: ["pdf"] });
     for (const chunk of chunks) {
       expect(terminal.written).toBe("");
@@ -212,6 +226,7 @@ describe("checkboxPrompt", () => {
   });
 
   it("should wait for the typing to stop before the question is shown", async () => {
+    vi.unstubAllGlobals();
     vi.useFakeTimers({ toFake: ["setTimeout", "setImmediate"] });
     const deliver = (): Promise<void> => new Promise((resolve) => process.nextTick(resolve));
     const answer = open({ terminal, checked: ["pdf"] });
@@ -237,6 +252,7 @@ describe("checkboxPrompt", () => {
   });
 
   it("should drop what waited in the terminal while the process was busy", async () => {
+    vi.unstubAllGlobals();
     const answer = open({ terminal, checked: ["pdf"] });
     // Delivered the way a terminal delivers its bytes, by the turn of the event
     // loop that comes after the timers, and the timer is overdue by then.
