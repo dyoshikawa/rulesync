@@ -1186,6 +1186,56 @@ describe("importFromTool", () => {
       }
     });
 
+    it("should keep the comments and byte order mark of an existing source that starts with one", async () => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(testDir);
+      try {
+        await ensureDir(join(testDir, RULESYNC_RELATIVE_DIR_PATH));
+        const existing = [
+          "\uFEFF{",
+          "  // Reviewed by the team.",
+          '  "permission": {',
+          '    "read": { ".env": "deny" },',
+          "",
+          '    "bash": {',
+          '      "git *": "allow"',
+          "    }",
+          "  }",
+          "}",
+        ].join("\n");
+        await writeFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH), existing);
+        const mockProcessor = createMockProcessor({
+          convertedFiles: [
+            new RulesyncPermissions({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: "permissions.jsonc",
+              fileContent: JSON.stringify({ permission: { bash: { "npm *": "allow" } } }),
+            }),
+          ],
+        });
+        vi.mocked(PermissionsProcessor).mockImplementation(function () {
+          return mockProcessor as unknown as PermissionsProcessor;
+        });
+        mockConfig.getFeatures.mockReturnValue(["permissions"]);
+        mockConfig.getOutputRoots.mockReturnValue([testDir]);
+
+        await importFromTool({
+          logger,
+          config: mockConfig as never,
+          tool: "claudecode",
+        });
+
+        const writtenFiles = mockProcessor.writeAiFiles.mock.calls[0]?.[0] as RulesyncPermissions[];
+        expect(writtenFiles[0]?.getFileContent().trimEnd()).toBe(
+          existing.replace('"git *"', '"npm *"'),
+        );
+      } finally {
+        cwdSpy.mockRestore();
+        await cleanup();
+      }
+    });
+
     it("should refuse to overwrite an existing permissions source that fails validation", async () => {
       const { testDir, cleanup } = await setupTestDirectory();
       const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(testDir);

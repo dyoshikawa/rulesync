@@ -460,6 +460,35 @@ describe("serializeSharedConfig", () => {
     ).toBe(commented);
   });
 
+  it.each(["jsonc", "json5"] as const)(
+    "edits a %s file that starts with a byte order mark in place, keeping the mark",
+    (format) => {
+      const logger = createMockLogger();
+      const existingContent = `\uFEFF${commented}`;
+      const document = parse(commented);
+
+      expect(serializeSharedConfig({ format, document, existingContent, logger })).toBe(
+        existingContent,
+      );
+
+      document.servers = { kept: { command: "bun" } };
+      expect(serializeSharedConfig({ format, document, existingContent, logger })).toBe(
+        existingContent.replace('"node"', '"bun"'),
+      );
+
+      document.added = true;
+      delete document.inputs;
+      const result = serializeSharedConfig({ format, document, existingContent, logger });
+      expect(result.startsWith("\uFEFF{")).toBe(true);
+      expect(result).toContain("// The comment the user wrote about their servers.");
+      expect(parse(result.slice(1))).toEqual({
+        servers: { kept: { command: "bun" } },
+        added: true,
+      });
+      expect(wholeRewriteWarnings(logger)).toEqual([]);
+    },
+  );
+
   it("writes an ordered key's objects in the document's key order", () => {
     const existingContent = [
       "{",

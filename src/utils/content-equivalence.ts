@@ -6,6 +6,7 @@ import * as smolToml from "smol-toml";
 
 import { addTrailingNewline } from "./file.js";
 import { parseFrontmatter } from "./frontmatter.js";
+import { blankBom } from "./jsonc.js";
 import { loadYaml } from "./yaml.js";
 
 /**
@@ -35,7 +36,7 @@ function tryParseStructured({
     case ".json":
     case ".jsonc": {
       const errors: ParseError[] = [];
-      const value = parseJsonc(content, errors);
+      const value = parseJsonc(blankBom(content), errors);
       return errors.length > 0 ? PARSE_FAILED : { ok: true, value };
     }
     case ".yaml":
