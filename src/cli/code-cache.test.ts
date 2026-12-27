@@ -1,11 +1,11 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import module from "node:module";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
+import { ensureDir, fileExists, removeDirectory, writeFileContent } from "../utils/file.js";
 import { loadProgramWithCodeCache } from "./code-cache.js";
 
 describe("loadProgramWithCodeCache", () => {
@@ -44,7 +44,7 @@ exports.answer = () => path.posix.join(chunk.answer(), "end"); exports.file = __
       "node_modules",
       ".cache",
       "rulesync",
-      `${process.version}-${process.arch}`,
+      `${process.version}-${process.platform}-${process.arch}`,
     );
     exitListeners = [];
     vi.stubEnv("CI", "");
@@ -86,6 +86,29 @@ exports.answer = () => path.posix.join(chunk.answer(), "end"); exports.file = __
     expect(readFileSync(cachePath).equals(written)).toBe(true);
   });
 
+  it("should add what a later run compiled, but look for it only now and then", async () => {
+    const body = Array.from({ length: 200 }, (_, i) => `total += Math.sqrt(${i} + total);`);
+    await writeFileContent(
+      join(testDir, "dist", "chunk.cjs"),
+      `exports.answer = () => { let total = 1; ${body.join("\n")} return String(total > 1); };`,
+    );
+    const cachePath = join(cacheDir, "chunk.cjs.bin");
+    load();
+    exit();
+    const { size } = statSync(cachePath);
+
+    load()?.answer();
+    exit();
+    expect(statSync(cachePath).size).toBe(size);
+
+    const longAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(cacheDir, longAgo, longAgo);
+    load()?.answer();
+    exit();
+    expect(statSync(cachePath).size).toBeGreaterThan(size * 1.05);
+    expect(statSync(cacheDir).mtimeMs).toBeGreaterThan(longAgo.getTime() + 60 * 60 * 1000);
+  });
+
   it("should not run the compiled code of a source of the same length", async () => {
     load()?.answer();
     exit();
@@ -122,9 +145,18 @@ exports.answer = () => path.posix.join(chunk.answer(), "end"); exports.file = __
   it("should write nothing in CI", async () => {
     vi.stubEnv("CI", "true");
 
-    expect(load()?.answer()).toBe("first/end");
-    exit();
+    expect(load()).toBeUndefined();
     expect(await fileExists(cacheDir)).toBe(false);
+
+    vi.stubEnv("CI", "");
+    load();
+    vi.mocked(module.enableCompileCache).mockClear();
+    exitListeners = [];
+    vi.stubEnv("CI", "true");
+
+    expect(load()?.answer()).toBe("first/end");
+    expect(exitListeners).toEqual([]);
+    expect(module.enableCompileCache).not.toHaveBeenCalled();
   });
 
   it("should leave the program to the caller when the cache is turned off", () => {
@@ -138,9 +170,28 @@ exports.answer = () => path.posix.join(chunk.answer(), "end"); exports.file = __
     await ensureDir(join(testDir, "node_modules"));
     await writeFileContent(join(testDir, "node_modules", ".cache"), "a file");
 
+    expect(load()).toBeUndefined();
+  });
+
+  it("should go on when the cache has gone by the end of the run", async () => {
     expect(load()?.answer()).toBe("first/end");
+    await removeDirectory(cacheDir);
+
     expect(exit).not.toThrow();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "should let only the owner write the cache, and use no other",
+    () => {
+      load()?.answer();
+      exit();
+      expect(statSync(cacheDir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(cacheDir, "chunk.cjs.bin")).mode & 0o777).toBe(0o600);
+
+      chmodSync(cacheDir, 0o770);
+      expect(load()).toBeUndefined();
+    },
+  );
 
   it("should leave the program to the caller for the sources or without a path", () => {
     expect(load(join(testDir, "src", "cli", "index.ts"))).toBeUndefined();

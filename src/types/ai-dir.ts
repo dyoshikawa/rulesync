@@ -1430,6 +1430,10 @@ export abstract class AiDir {
       }
       try {
         const fileStats = fstatSync(fd);
+        if (!fileStats.isFile()) {
+          // Put there since it was listed. A FIFO would read as an empty file.
+          throw new Error("not a regular file");
+        }
         const fileSize = fileStats.size;
         if (carriedBytes + fileSize > MAX_CARRIED_BYTES) {
           recordIncompleteCarriedFiles();
@@ -1440,7 +1444,7 @@ export abstract class AiDir {
           break;
         }
         const fileBuffer =
-          fileStats.isFile() && fileSize > 0 && fileSize <= MAX_SYNC_READ_BYTES
+          fileSize > 0 && fileSize <= MAX_SYNC_READ_BYTES
             ? readFileSync(fd)
             : await readFileAsync(fd);
         carriedBytes += fileBuffer.byteLength;

@@ -154,4 +154,4 @@ A graphical front end can be built on top of Rulesync instead, from either of tw
 
 On Node.js, the npm package keeps its compiled code between runs, which makes every command start faster. The files take a few megabytes, are in `node_modules/.cache/rulesync/` inside the installed package, and are removed together with it. You can delete them at any time.
 
-Nothing is written when `CI` is set, or when the package belongs to another user (a global installation made with `sudo`, for example). Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off. The single-binary version does not need one.
+The cache holds nothing of your project. It is not written when `CI` is set or when the package belongs to another user (a global installation made with `sudo`, for example). Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off. The single-binary version does not need one.

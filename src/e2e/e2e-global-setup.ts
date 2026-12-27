@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -76,5 +76,17 @@ async function bundle(outDir: string): Promise<string> {
     fixedExtension: false,
     logLevel: "error",
   });
-  return join(outDir, "dist", "cli", "index.js");
+  const entryPath = join(outDir, "dist", "cli", "index.js");
+  // The entry goes on without its code cache when that fails, which no spec
+  // would notice.
+  await execFileAsync(process.execPath, [entryPath, "--version"], {
+    env: { ...process.env, CI: "", NODE_DISABLE_COMPILE_CACHE: "" },
+  });
+  const files = await readdir(join(outDir, "node_modules", ".cache", "rulesync"), {
+    recursive: true,
+  });
+  if (!files.some((file) => file.endsWith("program.cjs.bin"))) {
+    throw new Error("The CLI did not keep its compiled code.");
+  }
+  return entryPath;
 }

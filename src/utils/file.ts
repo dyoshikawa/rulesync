@@ -89,19 +89,10 @@ export function subdirectoryDepthOf(relativeFilePath: string): number {
 }
 
 /**
- * The real paths of two existing paths. Within a run (see
- * `write-landing-cache.ts`) a path known to have no link in it is its own real
- * path. Both have to be known: on a case-insensitive filesystem `realpath`
- * also corrects the spelling, so its answer only compares with another of its own.
+ * Asked right before a write or a deletion, so it always looks at the disk: an
+ * answer remembered from earlier in the run would miss a directory that has
+ * been replaced by a link since.
  */
-function realPathPair(left: string, right: string): [string, string] {
-  const knownNonLinks = getKnownNonLinkPaths();
-  if (knownNonLinks?.has(left) && knownNonLinks.has(right)) {
-    return [left, right];
-  }
-  return [realpathSync.native(left), realpathSync.native(right)];
-}
-
 export async function assertWritablePathInsideRoot(params: {
   rootPath: string;
   targetPath: string;
@@ -114,8 +105,11 @@ export async function assertWritablePathInsideRoot(params: {
       if (resolve(existingPath) !== resolve(rootPath) && stats.isSymbolicLink()) {
         throw new Error(`Refusing to write through a symbolic link: ${targetPath}.`);
       }
-      const [realRootPath, realExistingPath] = realPathPair(rootPath, existingPath);
-      if (pathEscapesRoot(relative(realRootPath, realExistingPath))) {
+      const relativeRealPath = relative(
+        realpathSync.native(rootPath),
+        realpathSync.native(existingPath),
+      );
+      if (pathEscapesRoot(relativeRealPath)) {
         throw new Error(`Writable path must resolve inside the root: ${targetPath}.`);
       }
       return;

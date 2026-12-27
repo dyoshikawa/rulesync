@@ -1942,6 +1942,28 @@ describe("file utilities", () => {
         },
       );
 
+      it.skipIf(process.platform === "win32")(
+        "should let assertWritablePathInsideRoot see that a known parent became a link",
+        async () => {
+          const root = join(testDir, "root");
+          const outside = join(testDir, "outside");
+          const skillDir = join(root, "skills", "foo");
+          await ensureDir(skillDir);
+          await ensureDir(join(outside, "foo"));
+
+          await withWriteLandingCache(async () => {
+            await relativeWriteLanding({ rootPath: root, targetPath: skillDir });
+
+            await removeDirectory(join(root, "skills"));
+            await symlink(outside, join(root, "skills"));
+
+            await expect(
+              assertWritablePathInsideRoot({ rootPath: root, targetPath: skillDir }),
+            ).rejects.toThrow("must resolve inside the root");
+          });
+        },
+      );
+
       it("should let assertWritablePathInsideRoot refuse a known path outside the root", async () => {
         const root = join(testDir, "root");
         const outside = join(testDir, "outside");
