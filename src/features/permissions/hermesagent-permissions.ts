@@ -75,8 +75,9 @@ type CanonicalPermissionBlock = Record<string, Record<string, PermissionAction>>
 
 /**
  * The canonical rules that govern shell commands, as Hermes has to be given
- * them: it compares a command with the pattern as a plain glob, so the colon of
- * a legacy `git push:*` would only match a literal colon.
+ * them: it compares a command with `fnmatch`, so the colon of a legacy
+ * `git push:*` would only match a literal colon and `git push *` would miss
+ * the bare `git push` command.
  */
 function collectHermesCommandRules(
   permission: CanonicalPermissionBlock,
@@ -85,7 +86,12 @@ function collectHermesCommandRules(
   return collectShellCommandRules(
     bash === undefined
       ? permission
-      : { ...permission, [SHELL_PERMISSION_CATEGORY]: withLegacyPrefixRestrictions(bash) },
+      : {
+          ...permission,
+          [SHELL_PERMISSION_CATEGORY]: withLegacyPrefixRestrictions(bash, {
+            includeBarePrefix: true,
+          }),
+        },
   );
 }
 

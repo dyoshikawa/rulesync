@@ -35,6 +35,10 @@ export const CATCH_ALL_PATTERN = "*";
  * the rule would restrict nothing there. An `allow` keeps only its literal
  * reading, so that it never approves more than it says.
  *
+ * When `includeBarePrefix` is true, a `deny` also writes the bare command
+ * prefix (`git push`), for tools whose glob matcher (`fnmatch`) requires a
+ * space after `git push` to match `git push *`.
+ *
  * The added pattern takes the position of the rule it comes from, for tools
  * that apply the last matching rule. Where a rule for the same pattern exists
  * too, the stricter of the two is kept, whichever is written first.
@@ -43,12 +47,15 @@ export const CATCH_ALL_PATTERN = "*";
  */
 export function withLegacyPrefixRestrictions(
   rules: Record<string, PermissionAction>,
+  { includeBarePrefix = false }: { includeBarePrefix?: boolean } = {},
 ): Record<string, PermissionAction> {
   const expanded: Record<string, PermissionAction> = {};
   for (const [pattern, action] of Object.entries(rules)) {
     const patterns =
       action !== "allow" && /\S:\*$/.test(pattern)
-        ? [pattern, `${pattern.slice(0, -2)} *`]
+        ? includeBarePrefix && action === "deny"
+          ? [pattern, `${pattern.slice(0, -2)} *`, pattern.slice(0, -2)]
+          : [pattern, `${pattern.slice(0, -2)} *`]
         : [pattern];
     for (const written of patterns) {
       const existing = Object.hasOwn(expanded, written) ? expanded[written] : undefined;
@@ -160,8 +167,8 @@ export function widenToPrefixGlob(pattern: string): string {
 // - The flat glob matcher reads `**/.env` as "something, then `/.env`", so it
 //   misses `.env` itself, while most tools read a `**/` segment as zero or more
 //   directories and `src/**` as also naming `src`. Both become a bare `*`.
-// - A trailing ` *` is optional in the canonical reading and in OpenCode's
-//   matcher (`secrets *` also matches `secrets`), so it becomes `*`.
+// - A trailing ` *` or legacy `:*` is optional in the canonical reading
+//   (`secrets *` and `secrets:*` both match `secrets`), so both become `*`.
 // - Brace patterns may contain nested alternatives or ranges, which the glob
 //   matcher cannot model. Any `{` is therefore read as `*` for overlap checks,
 //   even if it might be literal in a particular tool.
@@ -174,7 +181,10 @@ function widenForOverlap(pattern: string): string {
     return "*";
   }
   const widened = pattern.replaceAll("**/", "*").replaceAll("/**", "*");
-  return widened.endsWith(" *") ? `${widened.slice(0, -2)}*` : widened;
+  if (widened.endsWith(" *")) {
+    return `${widened.slice(0, -2)}*`;
+  }
+  return /\S:\*$/.test(widened) ? `${widened.slice(0, -2)}*` : widened;
 }
 
 /**

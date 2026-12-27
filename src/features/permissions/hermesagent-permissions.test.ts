@@ -314,7 +314,7 @@ security:
       format: "yaml",
       fileContent: generated.getFileContent(),
     });
-    expect(config.approvals).toEqual({ deny: ["rm:*", "rm *"] });
+    expect(config.approvals).toEqual({ deny: ["rm:*", "rm *", "rm"] });
     expect(config.command_allowlist).toEqual(["ls:*"]);
     // The withheld allow is still in the canonical rules after an import.
     expect(generated.toRulesyncPermissions().getJson().permission.bash).toEqual({
@@ -323,6 +323,77 @@ security:
       "ls:*": "allow",
       "rm:*": "deny",
       "rm *": "deny",
+      rm: "deny",
+    });
+  });
+
+  it("writes the bare command for a trailing :* deny even beside an allow for it", () => {
+    const generated = HermesagentPermissions.fromRulesyncPermissions({
+      outputRoot: "/tmp/home",
+      global: true,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: {
+            bash: {
+              "git push:*": "deny",
+              "git push": "allow",
+              "git status": "allow",
+            },
+          },
+        }),
+      }),
+    });
+
+    const config = parseSharedConfig({
+      format: "yaml",
+      fileContent: generated.getFileContent(),
+    });
+    expect(config.approvals).toEqual({ deny: ["git push:*", "git push *", "git push"] });
+    expect(config.command_allowlist).toEqual(["git status"]);
+  });
+
+  it("withholds bash allows covered by an all-tools * trailing :* restriction", () => {
+    const logger = createMockLogger();
+    const generated = HermesagentPermissions.fromRulesyncPermissions({
+      outputRoot: "/tmp/home",
+      global: true,
+      logger,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: {
+            "*": {
+              "git push:*": "deny",
+              "rm:*": "ask",
+            },
+            bash: {
+              "git push": "allow",
+              "git push origin": "allow",
+              rm: "allow",
+              "rm -rf /tmp": "allow",
+              ls: "allow",
+            },
+          },
+        }),
+      }),
+    });
+
+    const config = parseSharedConfig({
+      format: "yaml",
+      fileContent: generated.getFileContent(),
+    });
+    expect(config.approvals).toBeUndefined();
+    expect(config.command_allowlist).toEqual(["ls"]);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("covered none"));
+    expect(generated.toRulesyncPermissions().getJson().permission.bash).toEqual({
+      "git push": "allow",
+      "git push origin": "allow",
+      rm: "allow",
+      "rm -rf /tmp": "allow",
+      ls: "allow",
     });
   });
 
