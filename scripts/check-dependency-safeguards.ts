@@ -37,8 +37,8 @@ export function findSafeguardProblems(files: DependencyFiles): string[] {
       `bunfig.toml: install.minimumReleaseAge must be at least ${MIN_RELEASE_AGE_SECONDS} (seconds).`,
     );
   }
-  if (/"""|'''/.test(files.bunfig)) {
-    problems.push("bunfig.toml: multi-line strings could hide what it sets.");
+  if (/"""|'''|\\/.test(files.bunfig)) {
+    problems.push("bunfig.toml: multi-line strings and escapes could hide what it sets.");
   }
   if (install.get("linker") !== '"isolated"') {
     problems.push('bunfig.toml: install.linker must be "isolated".');
@@ -148,8 +148,9 @@ function findEntryProblem(
   return undefined;
 }
 
+/** Whether the last package name in the path `key`, its scope included, is `name`. */
 function isAt(key: string, name: string): boolean {
-  return key === name || key.endsWith(`/${name}`);
+  return /(?:^|\/)((?:@[^/]+\/)?[^/]+)$/.exec(key)?.[1] === name;
 }
 
 /** When each version of a package was published, as the registry tells. */

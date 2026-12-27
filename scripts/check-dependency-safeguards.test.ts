@@ -108,10 +108,24 @@ describe("findSafeguardProblems", () => {
     expect(() => problemsAfter(file, search, replacement)).toThrow(/repeats a key/);
   });
 
-  it("reports multi-line strings in bunfig.toml", () => {
-    expect(problemsAfter("bunfig", "[install]", 'a = """\n[install]').join()).toContain(
-      "multi-line",
-    );
+  it.each([
+    ["a multi-line string", 'a = """\n[install]'],
+    [
+      "an escaped table name",
+      '["instal\\u006c".registry]\nurl = "https://registry.example/"\n\n[install]',
+    ],
+  ])("reports %s in bunfig.toml", (_what, replacement) => {
+    expect(problemsAfter("bunfig", "[install]", replacement).join("\n")).toContain("could hide");
+  });
+
+  it("reports an unscoped package under the name of a scoped one", () => {
+    expect(
+      problemsAfter(
+        "lockfile",
+        /"@types\/semver@([\d.]+)", "https:\/\/npm\.flatt\.tech\/@types\/semver\//,
+        '"semver@$1", "https://npm.flatt.tech/semver/',
+      ),
+    ).toEqual([expect.stringContaining("@types/semver stands for another package, semver")]);
   });
 
   it("reports a package from outside a registry, and one without a hash", () => {
