@@ -4,12 +4,14 @@ import { defineConfig } from "vite-plus";
 
 const include = ["src/**/*.test.ts", "scripts/**/*.test.ts"];
 
-// A test file that replaces modules needs a module graph of its own. All others
-// share one per worker: loading the graph again for each of ~800 files took more
-// time than the tests themselves. The list is read from the files, so a file that
-// starts to use `vi.mock()` moves to the isolated project by itself.
+// Loading the module graph again for each of ~800 files takes more time than the
+// tests themselves, so files share one graph per worker. A test file that
+// replaces modules cannot: the `mocking` project drops all modules before each of
+// its files. It still reuses the worker process, with what does not change in it
+// (Node.js, Vitest, the packages in `node_modules`). The list is read from the
+// files, so a file that starts to use `vi.mock()` moves there by itself.
 const mocksModules = /\bvi\s*\.\s*(?:mock|doMock|unmock|doUnmock|resetModules)\s*\(/;
-const isolatedFiles = globSync(include, { cwd: import.meta.dirname })
+const mockingFiles = globSync(include, { cwd: import.meta.dirname })
   .filter((file) => mocksModules.test(readFileSync(new URL(file, import.meta.url), "utf8")))
   .map((file) => file.replaceAll("\\", "/"));
 
@@ -17,23 +19,37 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    isolate: false,
+    globalSetup: ["src/test-utils/test-root-global-setup.ts"],
+    // Workers wait for files and child processes much of the time, so none is held
+    // back for the main process. `VITEST_MAX_WORKERS` still wins.
+    maxWorkers: "100%",
+    // Only for `describe.concurrent`, whose tests wait for child processes.
+    maxConcurrency: 16,
     projects: [
       {
         extends: true,
         test: {
           name: "shared",
           include,
-          exclude: isolatedFiles,
-          isolate: false,
-          setupFiles: ["src/test-utils/vitest-setup.ts", "src/test-utils/vitest-setup-shared.ts"],
+          exclude: mockingFiles,
+          setupFiles: [
+            "src/test-utils/vitest-setup.ts",
+            "src/test-utils/vitest-setup-shared.ts",
+            "src/test-utils/vitest-setup-logger.ts",
+          ],
         },
       },
       {
         extends: true,
         test: {
-          name: "isolated",
-          include: isolatedFiles,
-          setupFiles: ["src/test-utils/vitest-setup.ts"],
+          name: "mocking",
+          include: mockingFiles,
+          setupFiles: [
+            "src/test-utils/vitest-setup-mocking.ts",
+            "src/test-utils/vitest-setup.ts",
+            "src/test-utils/vitest-setup-shared.ts",
+          ],
         },
       },
     ],

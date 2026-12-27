@@ -7,6 +7,18 @@ import {
 } from "./last-match-restate.js";
 import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
 
+// The random run below matches the same few patterns millions of times.
+const matchers = new Map<string, RegExp>();
+function matches(pattern: string, value: string, ignoreCase: boolean): boolean {
+  const key = `${ignoreCase ? "i" : "s"}:${pattern}`;
+  let matcher = matchers.get(key);
+  if (matcher === undefined) {
+    matcher = toOpencodeWildcardRegExp(pattern, { ignoreCase });
+    matchers.set(key, matcher);
+  }
+  return matcher.test(value);
+}
+
 /**
  * The decision OpenCode reaches: the last matching rule across keys, in key
  * order, matched case-sensitively as on Linux or not as on macOS and Windows.
@@ -24,10 +36,10 @@ function decideAsOpencode({
 }): PermissionAction | undefined {
   let decision: PermissionAction | undefined;
   for (const [key, value] of Object.entries(permission)) {
-    if (!toOpencodeWildcardRegExp(key, { ignoreCase }).test(tool)) continue;
+    if (!matches(key, tool, ignoreCase)) continue;
     const rules = typeof value === "string" ? { "*": value } : value;
     for (const [pattern, action] of Object.entries(rules)) {
-      if (toOpencodeWildcardRegExp(pattern, { ignoreCase }).test(input)) decision = action;
+      if (matches(pattern, input, ignoreCase)) decision = action;
     }
   }
   return decision;

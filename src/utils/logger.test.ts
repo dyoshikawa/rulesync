@@ -1047,7 +1047,7 @@ describe("Logger.error with a parser error that was not wrapped", () => {
   });
 });
 
-describe("a closed stderr", () => {
+describe.concurrent("a closed stderr", () => {
   it.each([
     ["ConsoleLogger", "new ConsoleLogger()"],
     ["JsonLogger", 'new JsonLogger({ command: "test", version: "1" })'],

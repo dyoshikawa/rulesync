@@ -27,7 +27,7 @@ if (process.env.RULESYNC_CMD) {
 }
 
 // The CLI under test: the binary `RULESYNC_CMD` names (relative to the
-// repository), or the bundle `e2e-global-setup.ts` made from the sources.
+// repository), or what `e2e-global-setup.ts` made from the sources.
 // For execFile, we need to separate command and arguments
 function resolveCli(): { cmd: string; args: string[] } {
   if (process.env.RULESYNC_CMD) {
@@ -36,7 +36,9 @@ function resolveCli(): { cmd: string; args: string[] } {
   if (!process.env.RULESYNC_E2E_CLI) {
     throw new Error("RULESYNC_E2E_CLI is not set: run the E2E tests with `pnpm test:e2e`");
   }
-  return { cmd: process.execPath, args: [process.env.RULESYNC_E2E_CLI] };
+  return process.env.RULESYNC_E2E_CLI.endsWith(".js")
+    ? { cmd: process.execPath, args: [process.env.RULESYNC_E2E_CLI] }
+    : { cmd: process.env.RULESYNC_E2E_CLI, args: [] };
 }
 export const { cmd: rulesyncCmd, args: rulesyncArgs } = resolveCli();
 
@@ -167,9 +169,7 @@ async function runCleanups(cleanups: Array<() => Promise<void>>): Promise<void> 
  *
  * Every CLI child also gets an empty pseudo-home through `HOME_DIR`. A project
  * run still reads some user-level files (Codex's `~/.codex/config.toml`, for
- * one), and the child inherits `NODE_ENV=test` from vitest, under which
- * `getHomeDirectory()` throws without `HOME_DIR`; the compiled binary CI runs
- * ignores `NODE_ENV` and would read the runner's real home instead. A spec
+ * one), and the compiled binary would read the runner's real home without it. A spec
  * that passes its own `HOME_DIR` in `env` still wins.
  *
  * NOTE: `process.chdir()` and `HOME_DIR` affect the entire Node.js process. Test files run in

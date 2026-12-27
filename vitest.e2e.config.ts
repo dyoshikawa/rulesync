@@ -5,7 +5,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/e2e/**/*.spec.ts"],
-    globalSetup: ["src/e2e/e2e-global-setup.ts"],
+    globalSetup: ["src/test-utils/test-root-global-setup.ts", "src/e2e/e2e-global-setup.ts"],
     // The specs call `process.chdir()`, which needs a process per test file:
     // it is not available in worker threads.
     pool: "forks",
