@@ -63,20 +63,32 @@ describe("findSafeguardProblems", () => {
     ]);
   });
 
-  it.each(["packageJson", "lockfile"] as const)("reports trusted dependencies in %s", (file) => {
+  it("needs an empty list of trusted dependencies in package.json", () => {
+    const problem = [expect.stringContaining("package.json: trustedDependencies must be an empty")];
+    expect(problemsAfter("packageJson", '"trustedDependencies"', '"other"')).toEqual(problem);
     expect(
       problemsAfter(
-        file,
-        /"trustedDependencies": \[[^\]]*\]/,
+        "packageJson",
+        '"trustedDependencies": []',
         '"trustedDependencies": ["esbuild"]',
       ),
-    ).toEqual([expect.stringContaining("trustedDependencies must be an empty list")]);
+    ).toEqual(problem);
   });
 
-  it("needs the empty list of trusted dependencies in package.json, not in bun.lock", () => {
-    expect(problemsAfter("packageJson", '"trustedDependencies"', '"other"')).toHaveLength(1);
-    // As written by the Bun that Dependabot runs.
-    expect(problemsAfter("lockfile", '"trustedDependencies"', '"other"')).toEqual([]);
+  it("accepts no other list in bun.lock, which may leave the empty one out", () => {
+    // The Bun that Dependabot runs leaves it out, so either may be in the repository.
+    const without = files.lockfile.replace(/\s*"trustedDependencies": \[[^\]]*\],/, "");
+    const problemsWith = (list: string) =>
+      findSafeguardProblems({
+        ...files,
+        lockfile: without.replace("{", `{ "trustedDependencies": ${list},`),
+      });
+
+    expect(findSafeguardProblems({ ...files, lockfile: without })).toEqual([]);
+    expect(problemsWith("[]")).toEqual([]);
+    expect(problemsWith('["esbuild"]')).toEqual([
+      expect.stringContaining("bun.lock: trustedDependencies must be an empty"),
+    ]);
   });
 
   it.each([
