@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_OVERVIEW_FILE_NAME,
@@ -14,7 +15,14 @@ import {
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
-import { runGenerate, runImport, useGlobalTestDirectories } from "./e2e-helper.js";
+import {
+  execFileAsync,
+  rulesyncArgs,
+  rulesyncCmd,
+  runGenerate,
+  runImport,
+  useGlobalTestDirectories,
+} from "./e2e-helper.js";
 
 const ALL_GLOBAL_FEATURES = "rules,mcp,commands,skills,subagents,hooks,permissions";
 
@@ -181,6 +189,34 @@ describe("E2E: CODEX_HOME", () => {
     expect(await fileExists(join(projectDir, "AGENTS.md"))).toBe(true);
     expect(await fileExists(join(projectDir, ".codex", "config.toml"))).toBe(true);
     expect(await fileExists(join(homeDir, "AGENTS.md"))).toBe(false);
+  });
+
+  it("does not need the directory for gitignore and install, but refuses to import and convert", async () => {
+    const { projectDir, homeDir, codexHome } = await setUp();
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["codexcli"], features: ["rules"], global: true }),
+    );
+    const run = (args: string[]) =>
+      execFileAsync(rulesyncCmd, [...rulesyncArgs, ...args], {
+        env: { ...process.env, HOME_DIR: homeDir, CODEX_HOME: codexHome, NODE_ENV: "e2e" },
+      });
+
+    await run(["gitignore"]);
+    expect(await fileExists(join(projectDir, ".gitignore"))).toBe(true);
+    await run(["install"]);
+
+    for (const args of [
+      ["import", "--global", "--targets", "codexcli", "--features", "rules"],
+      ["convert", "--global", "--from", "codexcli", "--to", "claudecode", "--features", "rules"],
+      ["convert", "--global", "--from", "claudecode", "--to", "codexcli", "--features", "rules"],
+    ]) {
+      await expect(run(args)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("does not exist"),
+      });
+    }
+    expect(await fileExists(codexHome)).toBe(false);
   });
 
   it("refuses a CODEX_HOME that is the home directory, inside the sources or missing", async () => {

@@ -45,6 +45,7 @@ import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
 import { intersection } from "../utils/array.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
@@ -1251,6 +1252,13 @@ export async function generate({
       ErrorCodes.VALIDATION_FAILED,
     );
   }
+  const { config } = params;
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets: config.getTargets(),
+    getFeatures: () => config.getFeatures("codexcli"),
+    logger: params.logger,
+  });
   // Every write is checked against links on its way, and those checks look up
   // the same ancestor directories over and over; one run shares what it found.
   // Every target loads the same source skills too, so the run loads each once.
@@ -1264,7 +1272,7 @@ export async function generate({
     );
   return await withPreviewWriteOverlay(async () => {
     if (diff === undefined) return await run(params.logger);
-    const { config, logger } = params;
+    const { logger } = params;
     const { result, linkedSources } = await runPreviewFindingLinkedSources({
       inputRoots: config.getInputRoots(),
       namedInputRoots: diff.inputRoots ?? (diff.inputRoot === undefined ? [] : [diff.inputRoot]),

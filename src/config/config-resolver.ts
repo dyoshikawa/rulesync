@@ -14,11 +14,7 @@ import {
   assertClaudecodeConfigDirOutsideInputRoots,
   getClaudecodeConfigDirWarning,
 } from "../utils/claudecode-config-dir.js";
-import {
-  assertCodexHomeIsDirectory,
-  assertCodexHomeOutsideInputRoots,
-  followsCodexHome,
-} from "../utils/codex-home.js";
+import { assertCodexHomeOutsideInputRoots } from "../utils/codex-home.js";
 import {
   fileExists,
   getHomeDirectory,
@@ -809,13 +805,6 @@ function assertToolHomesOutsideInputRoots({
   }
   if ([...config.getTargets(), ...config.getConfigFileTargets()].includes("codexcli")) {
     assertCodexHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
-    // Only a run that reads or writes a file there needs the directory.
-    if (
-      config.getTargets().includes("codexcli") &&
-      config.getFeatures("codexcli").some(followsCodexHome)
-    ) {
-      assertCodexHomeIsDirectory();
-    }
   }
 }
 

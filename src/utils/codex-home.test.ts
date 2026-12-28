@@ -3,14 +3,17 @@ import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { withCanonicalToolPaths } from "./canonical-tool-paths.js";
 import {
   assertCodexHomeIsDirectory,
   assertCodexHomeOutsideInputRoots,
+  checkCodexHomeForRun,
   getCodexcliRelativeDirPath,
   getCodexHome,
   getCodexUserConfigFile,
+  isCodexUserConfigFile,
 } from "./codex-home.js";
 
 describe("codex-home", () => {
@@ -24,6 +27,7 @@ describe("codex-home", () => {
 
   afterEach(async () => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     await cleanup();
   });
 
@@ -65,6 +69,20 @@ describe("codex-home", () => {
       await symlink(dotfiles, join(homeDir, ".codex"), "junction");
       vi.stubEnv("CODEX_HOME", dotfiles);
       expect(getCodexHome()).toBeUndefined();
+    });
+
+    it("uses a directory outside home that ~/.codex links to when it is named itself", async () => {
+      const { testDir: outside, cleanup: cleanupOutside } = await setupTestDirectory();
+      try {
+        await symlink(outside, join(homeDir, ".codex"), "junction");
+        vi.stubEnv("CODEX_HOME", outside);
+        expect(getCodexHome()).toBe(outside);
+        // Named through the link, it is the default location.
+        vi.stubEnv("CODEX_HOME", join(homeDir, ".codex"));
+        expect(getCodexHome()).toBeUndefined();
+      } finally {
+        await cleanupOutside();
+      }
     });
 
     it("does not mistake a directory inside ~/.codex for the default", () => {
@@ -109,6 +127,58 @@ describe("codex-home", () => {
       const path = join(homeDir, "codex", "config.toml");
       vi.stubEnv("CODEX_HOME", join(homeDir, "codex"));
       expect(getCodexUserConfigFile()).toEqual({ path, displayPath: path });
+    });
+  });
+
+  describe("isCodexUserConfigFile", () => {
+    it("recognizes the user-level file however it is reached", async () => {
+      await mkdir(join(homeDir, "codex"));
+      await symlink(join(homeDir, "codex"), join(homeDir, "link"), "junction");
+      vi.stubEnv("CODEX_HOME", join(homeDir, "codex"));
+      expect(isCodexUserConfigFile(join(homeDir, "codex", "config.toml"))).toBe(true);
+      expect(isCodexUserConfigFile(join(homeDir, "link", "config.toml"))).toBe(true);
+      expect(isCodexUserConfigFile(join(homeDir, ".codex", "config.toml"))).toBe(false);
+    });
+  });
+
+  describe("checkCodexHomeForRun", () => {
+    const run = (overrides: Partial<Parameters<typeof checkCodexHomeForRun>[0]> = {}) => {
+      const logger = createMockLogger();
+      checkCodexHomeForRun({
+        global: true,
+        toolTargets: ["codexcli"],
+        getFeatures: () => ["rules"],
+        logger,
+        ...overrides,
+      });
+      return logger;
+    };
+
+    it("names the relocated directory once and stays quiet for the default", async () => {
+      vi.stubEnv("CODEX_HOME", "");
+      expect(run().info).not.toHaveBeenCalled();
+
+      await mkdir(join(homeDir, "codex"));
+      vi.stubEnv("CODEX_HOME", join(homeDir, "codex"));
+      const logger = run();
+      expect(logger.info).toHaveBeenCalledTimes(1);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("CODEX_HOME is set"));
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("refuses a missing directory only for a run that uses it", () => {
+      vi.stubEnv("CODEX_HOME", join(homeDir, "missing"));
+      expect(() => run()).toThrow(/does not exist/);
+      expect(() => run({ global: false })).not.toThrow();
+      expect(() => run({ toolTargets: ["claudecode"] })).not.toThrow();
+      expect(() => run({ getFeatures: () => ["skills", "commands"] })).not.toThrow();
+    });
+
+    it("warns about a relative value", async () => {
+      vi.spyOn(process, "cwd").mockReturnValue(homeDir);
+      await mkdir(join(homeDir, "codex"));
+      vi.stubEnv("CODEX_HOME", "codex");
+      expect(run().warn).toHaveBeenCalledWith(expect.stringContaining("is a relative path"));
     });
   });
 

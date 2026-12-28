@@ -1,12 +1,18 @@
 import { type Stats, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME } from "../constants/codexcli-paths.js";
 import type { Feature } from "../types/features.js";
+import type { ToolTarget } from "../types/tool-targets.js";
 import { areCanonicalToolPathsRequested } from "./canonical-tool-paths.js";
-import { stripControlCharacters } from "./control-characters.js";
+import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
-import { getHomeDirectory, isSameOrAncestorIncludingLinks } from "./file.js";
+import {
+  getHomeDirectory,
+  isSameOrAncestorIncludingLinks,
+  realpathOfNearestExisting,
+} from "./file.js";
+import type { Logger } from "./logger.js";
 
 export const CODEX_HOME_ENV = "CODEX_HOME";
 
@@ -43,7 +49,10 @@ function readConfiguredValue(): string | undefined {
  * A value that names `~/.codex` itself, also through a symbolic link, answers
  * `undefined`: every file is the same one, and the default keeps the run
  * confined to the home directory rather than to `~/.codex`, so files linked
- * from there into a dotfiles directory go on working.
+ * from there into a dotfiles directory go on working. The exception is a
+ * `~/.codex` that links out of the home directory: a run confined to the home
+ * directory refuses to write through that link, so a value that names the
+ * directory by another path is used as given.
  *
  * @throws Error when the value is the home directory, one of its ancestors or
  *   the filesystem root (also through a symbolic link): a generate (and
@@ -66,13 +75,30 @@ export function getCodexHome(): string | undefined {
     );
   }
   const defaultHome = join(homeDirectory, CODEXCLI_DIR);
-  if (
-    isSameOrAncestorIncludingLinks({ ancestor: codexHome, descendant: defaultHome }) &&
-    isSameOrAncestorIncludingLinks({ ancestor: defaultHome, descendant: codexHome })
-  ) {
-    return undefined;
+  if (codexHome === defaultHome) return undefined;
+  const isDefaultHome = isSamePathIncludingLinks(codexHome, defaultHome);
+  return isDefaultHome && resolvesInside({ directory: homeDirectory, path: codexHome })
+    ? undefined
+    : codexHome;
+}
+
+function isSamePathIncludingLinks(a: string, b: string): boolean {
+  return (
+    isSameOrAncestorIncludingLinks({ ancestor: a, descendant: b }) &&
+    isSameOrAncestorIncludingLinks({ ancestor: b, descendant: a })
+  );
+}
+
+/** Whether `path` is inside `directory` once its links are resolved, however it is spelled. */
+function resolvesInside({ directory, path }: { directory: string; path: string }): boolean {
+  try {
+    return isSameOrAncestorIncludingLinks({
+      ancestor: realpathOfNearestExisting(directory),
+      descendant: realpathOfNearestExisting(path),
+    });
+  } catch {
+    return false;
   }
-  return codexHome;
 }
 
 /**
@@ -113,6 +139,15 @@ export function getCodexUserConfigFile(): { path: string; displayPath: string } 
 }
 
 /**
+ * Whether a project's `config.toml` is itself the user-level one, as with
+ * `CODEX_HOME=$PWD/.codex` or in the home directory. Codex then loads the file
+ * once, as the user layer, so it has no user layer beneath it.
+ */
+export function isCodexUserConfigFile(filePath: string): boolean {
+  return isSamePathIncludingLinks(resolve(filePath), getCodexUserConfigFile().path);
+}
+
+/**
  * Refuse a `CODEX_HOME` that equals, contains or lies inside a rulesync input
  * root, for a global run that targets Codex CLI: its files would be written
  * over, or swept from, the very sources they are generated from. Same rule, and
@@ -137,6 +172,44 @@ export function assertCodexHomeOutsideInputRoots({
       );
     }
   }
+}
+
+/**
+ * Check `CODEX_HOME` for a run that reads or writes the files in it (`generate`,
+ * `import`, `convert`, and `doctor`, which predicts `generate`): warn about a
+ * relative value, refuse a missing directory, and say once where the files are.
+ * Not part of resolving the configuration, which commands such as `gitignore`
+ * and `install` do without ever touching the directory.
+ *
+ * Without a `logger`, only the refusal applies.
+ */
+export function checkCodexHomeForRun({
+  global,
+  toolTargets,
+  getFeatures,
+  logger,
+}: {
+  global: boolean;
+  toolTargets: readonly ToolTarget[];
+  /** The `codexcli` features of the run. */
+  getFeatures: () => readonly Feature[];
+  logger?: Logger;
+}): void {
+  if (!global || !toolTargets.includes("codexcli") || !getFeatures().some(followsCodexHome)) {
+    return;
+  }
+  const codexHome = getCodexHome();
+  if (codexHome === undefined) return;
+  const configured = readConfiguredValue();
+  if (configured !== undefined && !isAbsolute(configured)) {
+    logger?.warn(
+      `${CODEX_HOME_ENV} ${quoteForLog(configured)} is a relative path, which Rulesync resolves against the current directory as ${quoteForLog(codexHome)} and Codex CLI against the directory it is started in (neither expands "~"). Use an absolute path.`,
+    );
+  }
+  assertCodexHomeIsDirectory();
+  logger?.info(
+    `${CODEX_HOME_ENV} is set: Codex CLI's global files, except skills and commands, are in ${quoteForLog(codexHome)} instead of ~/${CODEXCLI_DIR}.`,
+  );
 }
 
 /**

@@ -248,7 +248,8 @@ If you already have `CODEX_HOME` set, `generate --global` writes there and no lo
 to `~/.codex`. The directory must exist, as Codex requires. The home directory, its
 ancestors and a directory that overlaps the `.rulesync/` sources are refused. See
 [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
-for the full rules, including what `--delete` removes.
+for the full rules, and for what the first run replaces in a directory that already has
+hand-written `mcp_servers`, hooks or an `AGENTS.md`: back it up or import it first.
 
 Apple documents `~/Library/Developer/Xcode/CodingAssistant/codex` as the folder for
 Codex configuration in Xcode, used only by agents launched from Xcode

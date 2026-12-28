@@ -17,7 +17,11 @@ import {
   type PermissionsConfig,
 } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
-import { getCodexcliRelativeDirPath, getCodexUserConfigFile } from "../../utils/codex-home.js";
+import {
+  getCodexcliRelativeDirPath,
+  getCodexUserConfigFile,
+  isCodexUserConfigFile,
+} from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { matchesGlob, parseGlobPattern } from "../../utils/glob.js";
@@ -332,8 +336,8 @@ export class CodexcliPermissions extends ToolPermissions {
       logger,
     });
     const profile = mergeWithExistingProfile({ newProfile, existingProfile });
-    await warnAboutUnenforcedNetworkDomains({ profile, existing, global, logger });
-    if (!global) await warnAboutGrantsFromUserConfig({ profile, logger });
+    await warnAboutUnenforcedNetworkDomains({ profile, existing, filePath, global, logger });
+    if (!global) await warnAboutGrantsFromUserConfig({ profile, filePath, logger });
     warnOnTrustAffectingEntries({
       toolLabel: "Codex CLI",
       entries: collectTrustAffectingProfileOptions(canonicalConfig.codexcli),
@@ -1385,9 +1389,10 @@ function readCodexNetworkProxySetting(config: UnknownTable): boolean | undefined
 }
 
 // The user layer (`~/.codex/config.toml`, or the one in `CODEX_HOME`) under a
-// project config. A missing or
-// unparsable file sets nothing.
-async function readCodexUserConfig(): Promise<UnknownTable> {
+// project config. A missing or unparsable file sets nothing, and neither does
+// one that is the project config being written: Codex loads it once.
+async function readCodexUserConfig(projectConfigPath: string): Promise<UnknownTable> {
+  if (isCodexUserConfigFile(projectConfigPath)) return {};
   const content = await readFileContentOrNull(getCodexUserConfigFile().path);
   if (content === null) return {};
   try {
@@ -1406,11 +1411,13 @@ async function readCodexUserConfig(): Promise<UnknownTable> {
 async function warnAboutUnenforcedNetworkDomains({
   profile,
   existing,
+  filePath,
   global,
   logger,
 }: {
   profile: CodexPermissionProfile;
   existing: UnknownTable;
+  filePath: string;
   global: boolean;
   logger?: Logger;
 }): Promise<void> {
@@ -1423,7 +1430,7 @@ async function warnAboutUnenforcedNetworkDomains({
   // only decides when the project does not set the feature.
   const proxyEnabled =
     readCodexNetworkProxySetting(existing) ??
-    (global ? undefined : readCodexNetworkProxySetting(await readCodexUserConfig()));
+    (global ? undefined : readCodexNetworkProxySetting(await readCodexUserConfig(filePath)));
   if (proxyEnabled === true) return;
   const userConfigFile = getCodexUserConfigFile().displayPath;
   const configFile = global ? userConfigFile : ".codex/config.toml";
@@ -1475,15 +1482,17 @@ function listInheritedFilesystemGrants({
 // https://learn.chatgpt.com/docs/permissions
 async function warnAboutGrantsFromUserConfig({
   profile,
+  filePath,
   logger,
 }: {
   profile: CodexPermissionProfile;
+  filePath: string;
   logger?: Logger;
 }): Promise<void> {
   const isReadOnly = profile.extends === CODEX_READ_ONLY_BASELINE;
   if (profile.extends !== undefined && !isReadOnly) return;
   const userConfigFile = getCodexUserConfigFile().displayPath;
-  const userPermissions = toMutableTable((await readCodexUserConfig()).permissions);
+  const userPermissions = toMutableTable((await readCodexUserConfig(filePath)).permissions);
   const { profile: userProfile } = toCodexProfile(userPermissions[RULESYNC_PROFILE_NAME]);
   const grants = listInheritedFilesystemGrants({
     user: userProfile?.filesystem ?? {},

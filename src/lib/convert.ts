@@ -15,6 +15,7 @@ import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js
 import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
@@ -93,6 +94,15 @@ export async function convertFromTool(params: {
         "with it in outputRoots (--output-roots).",
     );
   }
+
+  const { config, fromTool, toTools, logger } = params;
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets: [fromTool, ...toTools],
+    // The source tool's features decide what is converted.
+    getFeatures: () => config.getFeatures(fromTool),
+    logger,
+  });
 
   const refusedPaths = new Map<Feature, Set<string>>();
   const ctx: ConvertContext = { ...params, refusedPaths, commandSkillDirPaths: new Set() };

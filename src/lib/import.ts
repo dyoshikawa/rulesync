@@ -29,6 +29,7 @@ import type { PermissionAction } from "../types/permissions.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
 import type { ToolFile } from "../types/tool-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import { fileExists, isSameOrAncestorIncludingLinks, readFileContent } from "../utils/file.js";
@@ -216,6 +217,13 @@ export async function importFromTool(params: {
   if (config.getGlobal() && isPackagingToolTarget(tool)) {
     throw new Error(formatPackagingTargetGlobalMessage(tool));
   }
+
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets: [tool],
+    getFeatures: () => config.getFeatures(tool),
+    logger,
+  });
 
   await assertPluginRootSafe({
     toolTarget: tool,
