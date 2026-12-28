@@ -669,4 +669,51 @@ describe("withLegacyPrefixRestrictions", () => {
       "rm:*": "ask",
     });
   });
+
+  it("can also write the bare prefix for a trailing :* deny when requested", () => {
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions(
+          {
+            "git push:*": "deny",
+            "git push": "allow",
+            "rm:*": "ask",
+            "ls:*": "allow",
+            ":*": "deny",
+          },
+          { includeBarePrefix: true },
+        ),
+      ),
+    ).toEqual([
+      ["git push:*", "deny"],
+      ["git push *", "deny"],
+      ["git push", "deny"],
+      ["rm:*", "ask"],
+      ["rm *", "ask"],
+      ["ls:*", "allow"],
+      [":*", "deny"],
+    ]);
+
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions(
+          { "git push": "allow", "git push:*": "deny" },
+          { includeBarePrefix: true },
+        ),
+      ),
+    ).toEqual([
+      ["git push:*", "deny"],
+      ["git push *", "deny"],
+      ["git push", "deny"],
+    ]);
+  });
+});
+
+describe("createShadowingRestrictionsTest with trailing :*", () => {
+  it("matches both the bare command and arguments for an all-tools :* restriction", () => {
+    const shadowing = createShadowingRestrictionsTest([allToolsRule("git push:*", "deny")]);
+    expect(shadowing("git push")).toEqual(["git push:*"]);
+    expect(shadowing("git push origin")).toEqual(["git push:*"]);
+    expect(shadowing("git status")).toEqual([]);
+  });
 });
