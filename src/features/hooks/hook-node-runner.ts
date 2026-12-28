@@ -29,10 +29,23 @@
  * JavaScript form also takes the working directory (`cwd`), the environment
  * (`env`, the host's own when unset) and an `AbortSignal` (`signal`) that kills
  * the command when it fires.
+ *
+ * `execForm` adds what the Antigravity hook adapter needs to the plain
+ * JavaScript form: with an argument list (`args`) the command is spawned as an
+ * executable, without a shell, and a timeout error carries the exit code of a
+ * command that had already exited while a child it left behind kept its output
+ * open.
  */
-export function buildNodeRunHelperLines({ typed }: { typed: boolean }): string[] {
+export function buildNodeRunHelperLines({
+  typed,
+  execForm = false,
+}: {
+  typed: boolean;
+  execForm?: boolean;
+}): string[] {
   const ts = (annotation: string): string => (typed ? annotation : "");
   const js = (...lines: string[]): string[] => (typed ? [] : lines);
+  const exec = (...lines: string[]): string[] => (execForm ? lines : []);
   return [
     "const MAX_HOOK_OUTPUT_LENGTH = 1024 * 1024;",
     "",
@@ -45,13 +58,14 @@ export function buildNodeRunHelperLines({ typed }: { typed: boolean }): string[]
     `  command${ts(": string")},`,
     typed
       ? '  { input = "", seconds }: { input?: string; seconds: number },'
-      : '  { input = "", seconds, cwd, env, signal },',
+      : `  { input = "", seconds, cwd, env, signal${execForm ? ", args" : ""} },`,
     `)${ts(": Promise<{ stdout: string; stderr: string }>")} {`,
     "  return new Promise((resolve, reject) => {",
     '    const detached = process.platform !== "win32";',
-    `    const child = spawn(command, { shell: true, detached, windowsHide: true${typed ? "" : ", cwd, env"} });`,
+    `    const child = spawn(command, ${execForm ? "args ?? [], { shell: args === undefined" : "{ shell: true"}, detached, windowsHide: true${typed ? "" : ", cwd, env"} });`,
     '    const output = { stdout: "", stderr: "" };',
     "    let settled = false;",
+    ...exec("    let exitCode = null;", '    child.on("exit", (code) => (exitCode = code));'),
     `    const finish = (error${ts("?: Error")}) => {`,
     "      if (settled) return;",
     "      settled = true;",
@@ -74,7 +88,14 @@ export function buildNodeRunHelperLines({ typed }: { typed: boolean }): string[]
     "    runningHookCommands.add(killTree);",
     "    const timer = setTimeout(() => {",
     "      killTree();",
-    "      finish(new HookTimeoutError(`Hook command timed out after ${seconds} seconds.`));",
+    ...(execForm
+      ? [
+          "      const error = new HookTimeoutError(`Hook command timed out after ${seconds} seconds.`);",
+          "      finish(exitCode === null ? error : Object.assign(error, { code: exitCode, ...output }));",
+        ]
+      : [
+          "      finish(new HookTimeoutError(`Hook command timed out after ${seconds} seconds.`));",
+        ]),
     "    }, seconds * 1000);",
     ...js(
       "    const onAbort = () => {",

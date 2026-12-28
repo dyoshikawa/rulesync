@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { symlink } from "node:fs/promises";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -34,7 +36,7 @@ describe("wrapAntigravityHook", () => {
     });
 
     expect(wrapped.command).toMatch(/^[A-Za-z0-9_./:+ -]+$/);
-    expect(wrapped.command.split(" ")).toHaveLength(7);
+    expect(wrapped.command.split(" ")).toHaveLength(8);
     expect(unwrapAntigravityHook(wrapped.command)).toEqual({ command });
   });
 
@@ -42,6 +44,8 @@ describe("wrapAntigravityHook", () => {
     { command: "a", timeout: 7 },
     { command: "a", timeout: 0.5, failClosed: true },
     { command: "a", failClosed: false },
+    { command: "bash", args: ["a b.sh", "", "+", "$(x)"] },
+    { command: "bash", args: [] },
   ])("should round-trip %j through a preToolUse command", (hook) => {
     const { command } = wrapAntigravityHook({ hook, toolEvent: "PreToolUse", projectScope: false });
 
@@ -63,9 +67,10 @@ describe("wrapAntigravityHook", () => {
 
   it.each([
     "node ./rulesync-antigravity-hook.mjs",
-    "node ./rulesync-antigravity-hook.mjs Stop project - - echo+20a && rm x",
-    "node ./rulesync-antigravity-hook.mjs Stop project - - echo+FFa",
-    "node ./scripts/x.mjs Stop project - - echo",
+    "node ./rulesync-antigravity-hook.mjs Stop project - - shell echo+20a && rm x",
+    "node ./rulesync-antigravity-hook.mjs Stop project - - shell echo+FFa",
+    "node ./rulesync-antigravity-hook.mjs Stop project - - shell echo a",
+    "node ./scripts/x.mjs Stop project - - shell echo",
   ])("should not unwrap %s", (command) => {
     expect(unwrapAntigravityHook(command)).toBeUndefined();
   });
@@ -110,20 +115,19 @@ describe("Antigravity hook adapter", () => {
   const runCommand = ({
     command,
     payload,
-    env = {},
+    cwd = join(testDir, ".agents"),
   }: {
     command: string;
     payload: unknown;
-    env?: Record<string, string>;
+    cwd?: string;
   }) => {
     const result = spawnSync("/bin/sh", ["-c", command], {
-      cwd: join(testDir, ".agents"),
+      cwd,
       input: typeof payload === "string" ? payload : JSON.stringify(payload),
       encoding: "utf8",
       env: {
         ...process.env,
         PATH: [dirname(process.execPath), process.env.PATH].join(delimiter),
-        ...env,
       },
     });
     return { status: result.status, stderr: result.stderr, output: JSON.parse(result.stdout) };
@@ -190,6 +194,47 @@ describe("Antigravity hook adapter", () => {
         input: { file_path: "a.txt", old_string: "x", new_string: "y" },
       },
       { name: "read_file", args: { Path: "a.txt" }, tool: "Read", input: { file_path: "a.txt" } },
+      {
+        name: "view_file",
+        args: { AbsolutePath: "a.txt" },
+        tool: "Read",
+        input: { file_path: "a.txt" },
+      },
+      {
+        name: "write_to_file",
+        args: { TargetFile: "a.txt", CodeContent: "x", Path: "decoy", Content: "decoy" },
+        tool: "Write",
+        input: { file_path: "a.txt", content: "x" },
+      },
+      {
+        name: "replace_file_content",
+        args: { TargetFile: "a.txt", TargetContent: "x", ReplacementContent: "y" },
+        tool: "Edit",
+        input: { file_path: "a.txt", old_string: "x", new_string: "y" },
+      },
+      {
+        name: "replace_file_content",
+        args: {
+          TargetFile: "a.txt",
+          ReplacementChunks: [
+            { TargetContent: "x", ReplacementContent: "y" },
+            { TargetContent: "v", ReplacementContent: "w" },
+          ],
+        },
+        tool: "Edit",
+        input: { file_path: "a.txt", old_string: "x\nv", new_string: "y\nw" },
+      },
+      {
+        name: "replace_file_content",
+        args: {
+          TargetFile: "a.txt",
+          TargetContent: "decoy",
+          ReplacementContent: "decoy",
+          ReplacementChunks: [{ TargetContent: "x", ReplacementContent: "y" }],
+        },
+        tool: "Edit",
+        input: { file_path: "a.txt", old_string: "decoy\nx", new_string: "decoy\ny" },
+      },
     ])("should translate a $name call", async ({ name, args, tool, input }) => {
       await runHook({
         event: "preToolUse",
@@ -221,16 +266,58 @@ describe("Antigravity hook adapter", () => {
       });
     });
 
-    it("should deny a call whose command it cannot read, without running the hook", async () => {
-      const { output } = await runHook({
-        event: "preToolUse",
-        hook: RECORD,
-        payload: { toolCall: { name: "run_command", args: { Cmd: "rm" } } },
-      });
+    it.each([
+      ["run_command", { Cmd: "rm" }, "CommandLine"],
+      ["write_file", { Path: "a" }, "Content"],
+      ["edit_file", { Path: "a", Target: "x" }, "Replacement"],
+    ])("should deny a %s call given as %j", async (name, args, missing) => {
+      const payload = { toolCall: { name, args } };
+      const { output } = await runHook({ event: "preToolUse", hook: RECORD, payload });
 
       expect(output.decision).toBe("deny");
-      expect(output.reason).toContain("CommandLine");
+      expect(output.reason).toContain(`no ${missing} argument`);
       expect(await fileExists(join(testDir, "received.json"))).toBe(false);
+
+      // Nothing else decides the call then, so the hook has to see it.
+      const hook = { ...RECORD, failClosed: false };
+      expect((await runHook({ event: "preToolUse", hook, payload })).output).toEqual({});
+      expect((await received()).tool_input).toEqual(args);
+    });
+
+    it.each([
+      ["~/a/../.ssh/id", join(homedir(), ".ssh", "id")],
+      ["~x/../../etc/passwd", "../etc/passwd"],
+      ["xx:/../a", "a"],
+      ["file:///etc/../etc/passwd", "/etc/passwd"],
+      ["https://example.com/a", "https://example.com/a"],
+      ["https://../../a", "../a"],
+    ])("should resolve the path %s", async (Path, expected) => {
+      await runHook({
+        event: "preToolUse",
+        hook: RECORD,
+        payload: { toolCall: { name: "read_file", args: { Path } } },
+      });
+
+      const isKept = expected.startsWith("/") || expected.startsWith("https:");
+      expect((await received()).tool_input).toMatchObject({
+        file_path: isKept ? expected : join(testDir, expected),
+      });
+    });
+
+    it("should tell a guard that the call leaves the sandbox", async () => {
+      const send = async (extra: Record<string, unknown>) => {
+        await runHook({
+          event: "preToolUse",
+          hook: RECORD,
+          payload: { toolCall: { name: "run_command", args: { CommandLine: "ls", ...extra } } },
+        });
+        return (await received()).tool_input as Record<string, unknown>;
+      };
+
+      expect((await send({ BypassSandbox: true })).dangerouslyDisableSandbox).toBe(true);
+      expect(await send({ dangerouslyDisableSandbox: true })).not.toHaveProperty(
+        "dangerouslyDisableSandbox",
+      );
     });
   });
 
@@ -290,6 +377,102 @@ describe("Antigravity hook adapter", () => {
       },
     ])("should translate $reply", async ({ reply, expected }) => {
       expect(await decide({ command: `echo '${JSON.stringify(reply)}'` })).toEqual(expected);
+    });
+
+    const rewrite = async ({
+      updatedInput,
+      name = "run_command",
+      args = { CommandLine: "ls", BypassSandbox: true },
+      permissionDecision = "allow",
+    }: {
+      updatedInput: unknown;
+      name?: string;
+      args?: Record<string, unknown>;
+      permissionDecision?: string;
+    }) =>
+      (
+        await runHook({
+          event: "preToolUse",
+          hook: {
+            command: `cat > /dev/null; echo '${JSON.stringify({ hookSpecificOutput: { permissionDecision, updatedInput } })}'`,
+          },
+          payload: { toolCall: { name, args } },
+        })
+      ).output;
+
+    it("should apply updatedInput as an overwrite", async () => {
+      expect(await rewrite({ updatedInput: { command: "ls -l" } })).toEqual({
+        overwrite: { CommandLine: "ls -l", BypassSandbox: false },
+      });
+      expect(
+        await rewrite({ updatedInput: { command: "ls -l" }, permissionDecision: "ask" }),
+      ).toMatchObject({ decision: "force_ask", overwrite: { CommandLine: "ls -l" } });
+      expect(
+        await rewrite({
+          name: "write_to_file",
+          args: { TargetFile: "/a", CodeContent: "secret" },
+          updatedInput: { file_path: "/a", content: "***" },
+        }),
+      ).toEqual({ overwrite: { CodeContent: "***" } });
+      expect(
+        await rewrite({
+          name: "call_mcp_tool",
+          args: { ServerName: "s", ToolName: "t", Arguments: { a: 1 } },
+          updatedInput: { a: 2 },
+        }),
+      ).toEqual({ overwrite: { Arguments: { a: 2 } } });
+      expect(
+        await rewrite({ name: "other", args: { a: 1, b: 2 }, updatedInput: { a: 1, b: 3 } }),
+      ).toEqual({ overwrite: { b: 3 } });
+      expect(
+        await rewrite({
+          updatedInput: { command: "ls", dangerouslyDisableSandbox: true },
+        }),
+      ).toEqual({});
+    });
+
+    it.each([
+      { updatedInput: "ls" },
+      { updatedInput: { description: "no command" } },
+      { updatedInput: { command: "ls", timeout: 5 } },
+      { name: "other", args: { a: 1, b: 2 }, updatedInput: { a: 1 } },
+      {
+        name: "replace_file_content",
+        args: {
+          TargetFile: "/a",
+          ReplacementChunks: [{ TargetContent: "x", ReplacementContent: "y" }],
+        },
+        updatedInput: { file_path: "/a", old_string: "x", new_string: "z" },
+      },
+    ])("should ask about an updatedInput it cannot apply: %j", async (params) => {
+      expect(await rewrite(params)).toMatchObject({ decision: "force_ask" });
+    });
+
+    it("should run an argument list without a shell", async () => {
+      await writeFileContent(
+        join(testDir, "guard.sh"),
+        `cat > /dev/null; printf '%s|' "$PWD" "$@" >&2; exit 2`,
+      );
+      const args = ["guard.sh", "$HOME; ls", "", "${CLAUDE_PROJECT_DIR}/x"];
+
+      expect(await decide({ command: "bash", args })).toEqual({
+        decision: "deny",
+        reason: `${testDir}|$HOME; ls||${testDir}/x|`,
+      });
+      expect((await decide({ command: "./no such guard", args: [] })).decision).toBe("deny");
+    });
+
+    it("should keep a block whose background child holds the output open", async () => {
+      const command = "echo why >&2; sleep 20 & exit 2";
+
+      expect(await decide({ command, timeout: 1, failClosed: false })).toEqual({
+        decision: "deny",
+        reason: "why",
+      });
+    });
+
+    it("should run a hook with a timeout longer than a timer can wait", async () => {
+      expect(await decide({ command: "sleep 0.1", timeout: 2_147_483 })).toEqual({});
     });
 
     it("should let the call through when the hook prints plain text", async () => {
@@ -365,6 +548,18 @@ describe("Antigravity hook adapter", () => {
       });
     });
 
+    it.each([
+      [{ updatedToolOutput: "***" }, "***"],
+      [{ updatedToolOutput: "" }, ""],
+      [{ updatedToolOutput: { stdout: "***" } }, '{"stdout":"***"}'],
+      [{ updatedMCPToolOutput: "***" }, "***"],
+      [{ updatedToolOutput: "***", additionalContext: "note" }, "***\n\nnote"],
+    ])("should replace the result for %j", async (hookSpecificOutput, overwriteResult) => {
+      expect(await post({ command: `echo '${JSON.stringify({ hookSpecificOutput })}'` })).toEqual({
+        overwriteResult,
+      });
+    });
+
     it("should pass the tool's result to a postToolUse hook", async () => {
       await post({ command: RECORD.command, result: "out" });
 
@@ -430,22 +625,90 @@ describe("Antigravity hook adapter", () => {
     expect(await readFileContent(join(testDir, "out"))).toBe('x "y" $HOME|it\'s|日本|z|');
   });
 
+  it("should find the project root when .agents is a link", async () => {
+    const shared = join(testDir, "elsewhere", "agents");
+    await writeFileContent(join(shared, "keep"), "");
+    const project = join(testDir, "project");
+    await writeFileContent(join(project, "keep"), "");
+    await symlink(shared, join(project, ".agents"));
+    const { Stop } = await generateHooks({ hooks: { stop: [{ command: "pwd > where" }] } });
+    for (const name of [ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME, ANTIGRAVITY_HOOK_DENY_FILE_NAME]) {
+      await writeFileContent(
+        join(shared, name),
+        await readFileContent(join(testDir, ".agents", name)),
+      );
+    }
+
+    runCommand({
+      command: Stop[0].command,
+      payload: { ...COMMON, workspacePaths: ["/nowhere", project] },
+      cwd: join(project, ".agents"),
+    });
+
+    expect((await readFileContent(join(project, "where"))).trim()).toBe(project);
+  });
+
+  const importHooks = async (options?: { forConversion?: boolean }) =>
+    (await AntigravityCliHooks.fromFile({ outputRoot: testDir }))
+      .toRulesyncHooks(options)
+      .getJson();
+
+  const writeNativeHooks = (hooks: Record<string, unknown>) =>
+    writeFileContent(join(testDir, ".agents", "hooks.json"), JSON.stringify(hooks));
+
+  it("should import native hooks as override hooks, so that generate writes them back", async () => {
+    const native = {
+      PreToolUse: [
+        { matcher: "run_command", hooks: [{ type: "command", command: "./scripts/check.sh" }] },
+      ],
+      Stop: [{ type: "command", command: "node ./stop.js", timeout: 9 }],
+    };
+    await writeNativeHooks({ mine: native });
+
+    const imported = await importHooks();
+
+    expect(imported.hooks).toEqual({});
+    expect(imported["antigravity-ide"]).toEqual(imported["antigravity-cli"]);
+    expect(await generateHooks(imported)).toEqual(native);
+  });
+
+  it("should keep native and shared hooks of one event through an import, each once", async () => {
+    const hooks = { stop: [{ type: "command", command: "shared", timeout: 3 }] };
+    const generated = await generateHooks({ hooks });
+    const mine = { Stop: [{ type: "command", command: "native" }] };
+    await writeNativeHooks({ rulesync: generated, mine });
+
+    const imported = await importHooks();
+
+    expect(imported.hooks).toEqual(hooks);
+    expect(await generateHooks(imported)).toEqual({ Stop: [...generated.Stop, ...mine.Stop] });
+    expect(await importHooks()).toEqual(imported);
+  });
+
+  it("should convert native hooks to other tools as before", async () => {
+    await writeNativeHooks({ mine: { Stop: [{ type: "command", command: "native" }] } });
+
+    const converted = await importHooks({ forConversion: true });
+
+    expect(converted.hooks).toEqual({ stop: [{ type: "command", command: "native" }] });
+    expect(converted["antigravity-ide"]?.hooks).toEqual(converted.hooks);
+  });
+
   it("should restore the shared hooks on import", async () => {
     const hooks = {
       sessionStart: [{ type: "command", command: "./start.sh" }],
       preToolUse: [
         { type: "command", command: "a 'b' && c", matcher: "Bash", timeout: 9, failClosed: false },
-        { type: "command", command: "d", matcher: "Edit|Write" },
+        { type: "command", command: "d", args: ["x y"], matcher: "Edit|Write" },
       ],
       stop: [{ type: "command", command: "e", timeout: 3 }],
     };
     await generateHooks({ hooks });
 
-    const imported = (await AntigravityCliHooks.fromFile({ outputRoot: testDir }))
-      .toRulesyncHooks()
-      .getJson();
+    const imported = await importHooks();
 
     expect(imported.hooks).toEqual(hooks);
+    expect(imported["antigravity-cli"]).toBeUndefined();
   });
 
   it("should leave override hooks native, and write no adapter for them alone", async () => {
@@ -501,7 +764,7 @@ describe("Antigravity hook adapter", () => {
       ANTIGRAVITY_HOOK_DENY_FILE_NAME,
     ]);
     expect(files[0]).toBeInstanceOf(AntigravityPluginHooks);
-    expect(files[0]?.getFileContent()).toContain("Stop - - - ./check.sh");
+    expect(files[0]?.getFileContent()).toContain("Stop - - - shell ./check.sh");
   });
 
   it("should warn about events without a Claude Code counterpart and overlong commands", async () => {
@@ -516,6 +779,20 @@ describe("Antigravity hook adapter", () => {
       return vi.mocked(logger.warn).mock.calls.map(([message]) => message);
     };
     const hooks = { preModelInvocation: [{ command: "a" }] };
+    await writeFileContent(join(testDir, ".agents", "scripts", "check.sh"), "");
+    await writeFileContent(join(testDir, "scripts", "root.sh"), "");
+    const stop = [{ command: "sh ./scripts/check.sh; sh ./scripts/root.sh" }];
+
+    expect(await warningsFor({ hooks: { stop } })).toEqual([
+      expect.stringMatching(/"\.\/scripts\/check\.sh" exists only below "\.agents"/),
+    ]);
+    expect(await warningsFor({ hooks: {}, "antigravity-cli": { hooks: { stop } } })).toEqual([]);
+    expect(
+      await warningsFor({
+        hooks: {},
+        "antigravity-cli": { hooks: { stop: [{ command: "bash", args: ["a.sh"] }] } },
+      }),
+    ).toEqual([expect.stringContaining('Skipped hook(s) with "args" on stop')]);
 
     expect(await warningsFor({ hooks })).toEqual([
       expect.stringContaining("Claude Code has no event like preModelInvocation"),

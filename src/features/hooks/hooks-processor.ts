@@ -1924,6 +1924,7 @@ export class HooksProcessor extends FeatureProcessor {
   }
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly refuseNonBooleanFailClosed: boolean;
+  private readonly forConversion: boolean;
   /** Whether this run generated hooks, so the sweep has nothing of its own to report. */
   private hasGenerated = false;
 
@@ -1935,7 +1936,8 @@ export class HooksProcessor extends FeatureProcessor {
    * such a `failClosed`, leaving the hook to the destination's default on a
    * failure; `import` would be stopped by that check, but with an error that
    * names neither the file nor the fix. `fetch` leaves it off: it writes what it
-   * read, for `generate` to refuse.
+   * read, for `generate` to refuse. `forConversion` is for `rulesync convert`
+   * alone (see `ToolHooks.toRulesyncHooks`).
    */
   constructor({
     outputRoot = process.cwd(),
@@ -1945,6 +1947,7 @@ export class HooksProcessor extends FeatureProcessor {
     dryRun = false,
     preserveUnownedHooks,
     refuseNonBooleanFailClosed = false,
+    forConversion = false,
     logger,
   }: {
     outputRoot?: string;
@@ -1954,6 +1957,7 @@ export class HooksProcessor extends FeatureProcessor {
     dryRun?: boolean;
     preserveUnownedHooks?: boolean;
     refuseNonBooleanFailClosed?: boolean;
+    forConversion?: boolean;
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1967,6 +1971,7 @@ export class HooksProcessor extends FeatureProcessor {
     this.global = global;
     this.preserveUnownedHooks = preserveUnownedHooks;
     this.refuseNonBooleanFailClosed = refuseNonBooleanFailClosed;
+    this.forConversion = forConversion;
   }
 
   async loadRulesyncFiles(): Promise<RulesyncFile[]> {
@@ -2390,7 +2395,7 @@ export class HooksProcessor extends FeatureProcessor {
     // walks several targets, and the converter's warnings do not name one.
     const logger = withToolTargetPrefix({ logger: this.logger, toolTarget: this.toolTarget });
     return hooks.map((h) => {
-      const rulesyncHooks = h.toRulesyncHooks({ logger });
+      const rulesyncHooks = h.toRulesyncHooks({ logger, forConversion: this.forConversion });
       const eventName = this.refuseNonBooleanFailClosed
         ? eventWithNonBooleanFailClosed(rulesyncHooks.getJson())
         : undefined;

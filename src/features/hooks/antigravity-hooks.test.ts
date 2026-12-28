@@ -57,6 +57,10 @@ describe("AntigravityHooks", () => {
   });
 
   describe.each(subclasses)("$name", ({ HooksClass, overrideKey, otherOverrideKey }) => {
+    /** The imported hooks that were native, which go to the override block. */
+    const importedHooks = (hooks: InstanceType<typeof HooksClass>) =>
+      hooks.toRulesyncHooks().getJson()[overrideKey]?.hooks;
+
     describe("getSettablePaths", () => {
       it("should return the project hooks path by default", () => {
         const paths = HooksClass.getSettablePaths();
@@ -470,7 +474,8 @@ describe("AntigravityHooks", () => {
         const { matcher, warnSpy } = await generate("run_command|browser_.*|mcp__srv__Bash");
 
         expect(matcher).toBe("run_command|browser_.*|mcp__srv__Bash");
-        expect(warnSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("`call_mcp_tool`"));
       });
 
       it("should translate a whole name between regex escapes", async () => {
@@ -523,7 +528,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(
+        expect(importedHooks(hooks)?.preToolUse?.[0]?.matcher).toBe(
           "Write|Edit|Read|Bash|WebSearch",
         );
       });
@@ -544,7 +549,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(
+        expect(importedHooks(hooks)?.preToolUse?.[0]?.matcher).toBe(
           "^(Read|Write|Edit|grep_search)$",
         );
       });
@@ -605,8 +610,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        const rulesyncHooks = hooks.toRulesyncHooks();
-        const parsed = rulesyncHooks.getJson();
+        const parsed = { hooks: importedHooks(hooks) ?? {} };
 
         expect(parsed.hooks.preToolUse).toBeDefined();
         expect(parsed.hooks.preToolUse?.[0]).toEqual({
@@ -640,7 +644,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        const parsed = hooks.toRulesyncHooks().getJson();
+        const parsed = { hooks: importedHooks(hooks) ?? {} };
 
         expect(parsed.hooks).toEqual({
           sessionStart: [{ type: "command", command: "echo start" }],
@@ -697,7 +701,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        const parsed = hooks.toRulesyncHooks().getJson();
+        const parsed = { hooks: importedHooks(hooks) ?? {} };
 
         expect(parsed.hooks.preToolUse?.[0]).toEqual({ type: "command", command: "echo pre" });
         expect(parsed.hooks.preModelInvocation?.[0]).toEqual({
@@ -723,7 +727,7 @@ describe("AntigravityHooks", () => {
           }),
         );
 
-        const parsed = hooks.toRulesyncHooks().getJson();
+        const parsed = { hooks: importedHooks(hooks) ?? {} };
 
         // The valid event still imports; the `__proto__` keys are dropped and
         // Object.prototype is untouched.

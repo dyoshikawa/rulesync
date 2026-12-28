@@ -28,8 +28,8 @@ export function isGeneratedAntigravityHookFile(fileContent: string): boolean {
 /** Antigravity's documented default `timeout`, in seconds. */
 const DEFAULT_TIMEOUT_SECONDS = 30;
 
-/** The longest delay `setTimeout` can wait, in seconds. */
-const MAX_TIMEOUT_SECONDS = 2_147_483;
+/** Just under the longest delay `setTimeout` can wait (2,147,483 seconds). */
+const MAX_TIMEOUT_SECONDS = 2_147_000;
 
 /**
  * Seconds Antigravity waits beyond the hook's own timeout. Antigravity lets
@@ -53,6 +53,8 @@ const DENY_FALLBACK =
 
 export type AdaptedHook = {
   command: string;
+  /** Present for a command to spawn as an executable, without a shell. */
+  args?: string[];
   /** Seconds; Antigravity's default when unset. */
   timeout?: number;
   failClosed?: boolean;
@@ -62,10 +64,11 @@ export type AdaptedHook = {
  * Spell a command as one word no shell gives a meaning to: letters, digits and
  * `_./:-` stay readable, every other UTF-8 byte becomes `+XX`. Quoting is not
  * an option, since the line runs in `sh` on macOS and Linux and in `cmd.exe` on
- * Windows, which quote differently.
+ * Windows, which quote differently. A lone `+` is the empty word.
  */
-function encodeCommand(command: string): string {
-  return Array.from(Buffer.from(command, "utf8"), (byte) => {
+function encodeWord(word: string): string {
+  if (word === "") return "+";
+  return Array.from(Buffer.from(word, "utf8"), (byte) => {
     const char = String.fromCharCode(byte);
     return /[A-Za-z0-9_./:-]/.test(char)
       ? char
@@ -73,8 +76,8 @@ function encodeCommand(command: string): string {
   }).join("");
 }
 
-function decodeCommand(encoded: string): string {
-  return decodeURIComponent(encoded.replaceAll("+", "%"));
+function decodeWord(encoded: string): string {
+  return encoded === "+" ? "" : decodeURIComponent(encoded.replaceAll("+", "%"));
 }
 
 /**
@@ -104,7 +107,8 @@ export function wrapAntigravityHook({
     projectScope ? "project" : "-",
     timeout ?? "-",
     failClosed ?? "-",
-    encodeCommand(hook.command),
+    hook.args === undefined ? "shell" : "exec",
+    ...[hook.command, ...(hook.args ?? [])].map(encodeWord),
   ].join(" ");
   return {
     command: `${command}${fallback}`,
@@ -116,8 +120,8 @@ export function wrapAntigravityHook({
 
 const WRAPPED_COMMAND_PATTERN = new RegExp(
   `^node \\./${ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME.replaceAll(".", "\\.")} ` +
-    `[A-Za-z]+ (?:project|-) (-|[0-9.e+-]+) (-|true|false) ` +
-    `((?:[A-Za-z0-9_./:-]|\\+[0-9A-F]{2})+)` +
+    `[A-Za-z]+ (?:project|-) (-|[0-9.e+-]+) (-|true|false) (shell|exec)` +
+    `((?: (?:\\+|(?:[A-Za-z0-9_./:-]|\\+[0-9A-F]{2})+)(?= |$))+?)` +
     `(?: \\|\\| cat \\./${ANTIGRAVITY_HOOK_DENY_FILE_NAME.replaceAll(".", "\\.")} .*)?$`,
 );
 
@@ -125,17 +129,20 @@ const WRAPPED_COMMAND_PATTERN = new RegExp(
 export function unwrapAntigravityHook(command: string): AdaptedHook | undefined {
   const match = WRAPPED_COMMAND_PATTERN.exec(command);
   if (match === null) return undefined;
-  const [, timeoutText = "-", failClosedText = "-", encoded = ""] = match;
+  const [, timeoutText = "-", failClosedText = "-", form, encoded = ""] = match;
   const timeout = Number(timeoutText);
-  let original: string;
+  let words: string[];
   try {
-    original = decodeCommand(encoded);
+    words = encoded.slice(1).split(" ").map(decodeWord);
   } catch {
     // Not UTF-8, so not a command Rulesync encoded.
     return undefined;
   }
+  const [original = "", ...args] = words;
+  if (form === "shell" && args.length > 0) return undefined;
   return {
     command: original,
+    ...(form === "exec" && { args }),
     ...(timeoutText !== "-" && Number.isFinite(timeout) && { timeout }),
     ...(failClosedText !== "-" && { failClosed: failClosedText === "true" }),
   };
@@ -149,8 +156,8 @@ export function unwrapAntigravityHook(command: string): AdaptedHook | undefined 
  */
 const PARENT_PATH_PATTERN = /(?:^|[\s"'=;&|(])\.\.(?:[\\/"'\s;&|)]|$)/;
 
-export function climbsToParentDirectory(command: string): boolean {
-  return PARENT_PATH_PATTERN.test(command);
+export function climbsToParentDirectory({ command, args = [] }: AdaptedHook): boolean {
+  return [command, ...args].some((word) => PARENT_PATH_PATTERN.test(word));
 }
 
 /**
@@ -182,13 +189,16 @@ export function generateAntigravityHookAdapter({
     `// ${ADAPTER_MARKER}`,
     "//",
     "// Runs a hook command written for Claude Code from Antigravity's hooks.json:",
-    "// node <this file> <event> <scope> <timeout> <failClosed> <encoded command>",
+    "// node <this file> <event> <scope> <timeout> <failClosed> <shell|exec> <encoded command> [args]",
     'import { spawn } from "node:child_process";',
-    'import { dirname, resolve } from "node:path";',
+    'import { realpathSync } from "node:fs";',
+    'import { homedir } from "node:os";',
+    'import { basename, dirname, isAbsolute, join, resolve } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
     "",
     `const TOOL_NAMES = ${JSON.stringify(toolNames)};`,
     "",
-    ...buildNodeRunHelperLines({ typed: false }),
+    ...buildNodeRunHelperLines({ typed: false, execForm: true }),
     "",
     ...buildBlockReasonSanitizerLines({ typed: false }),
     "",
@@ -201,7 +211,7 @@ export function generateAntigravityHookAdapter({
 }
 
 const ADAPTER_BODY = `
-const [event, scope, timeoutText, failClosed, encodedCommand] = process.argv.slice(2);
+const [event, scope, timeoutText, failClosed, form, ...encodedWords] = process.argv.slice(2);
 const seconds = timeoutText === "-" ? ${DEFAULT_TIMEOUT_SECONDS} : Math.min(Number(timeoutText), ${MAX_TIMEOUT_SECONDS});
 
 let answered = false;
@@ -236,42 +246,111 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+// The fields a guard reads in each Claude Code tool's input, with Antigravity's
+// argument for each: the current name, then the one the retired tools take.
+const TOOL_FIELDS = {
+  Bash: { command: ["CommandLine"] },
+  Read: { file_path: ["Path", "AbsolutePath"] },
+  Write: { file_path: ["Path", "TargetFile"], content: ["Content", "CodeContent"] },
+  Edit: {
+    file_path: ["Path", "TargetFile"],
+    old_string: ["Target", "TargetContent"],
+    new_string: ["Replacement", "ReplacementContent"],
+  },
+};
+const RETIRED_TOOLS = ["view_file", "write_to_file", "replace_file_content"];
+
+// Claude Code sends an absolute path. Only a URL other than file:// is kept as
+// written, unless it climbs with \`..\`, which only a path can mean.
+function absolutePath(value, cwd) {
+  if (/^file:\\/\\//i.test(value)) {
+    try {
+      return fileURLToPath(value);
+    } catch {}
+  }
+  if (/^~(?:[\\\\/]|$)/.test(value)) return join(homedir(), value.slice(1));
+  if (/^[a-z][a-z0-9+.-]*:\\/\\//i.test(value) && !/(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)/.test(value)) return value;
+  return resolve(cwd, value);
+}
+
 // Claude Code's name and input of a tool call. Antigravity's own arguments stay
 // in the input; the fields a guard reads are written last, so an argument the
-// model added under such a name cannot hide the real one.
+// model added under such a name cannot hide the real one. \`fields\` maps each of
+// them back to the argument it came from.
 function claudeToolCall(toolCall, cwd) {
   const name = toolCall?.name;
   if (typeof name !== "string") throw new Error("Antigravity sent no tool name.");
   const args = isObject(toolCall.args) ? toolCall.args : {};
   if (name === "call_mcp_tool" && typeof args.ServerName === "string" && typeof args.ToolName === "string") {
-    return { name: "mcp__" + args.ServerName + "__" + args.ToolName, input: args.Arguments ?? {} };
+    return { name: "mcp__" + args.ServerName + "__" + args.ToolName, input: args.Arguments ?? {}, args, isMcp: true };
   }
   const claudeName = Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : name;
-  const required = (key) => {
-    if (typeof args[key] === "string") return args[key];
-    throw new Error("Antigravity's " + name + " call has no " + key + " argument to check.");
-  };
-  const path = () => {
-    const value = required("Path");
-    // Claude Code sends an absolute path. A \`~\` or a URL stays as written.
-    return /^(?:~|[A-Za-z][A-Za-z0-9+.-]+:)/.test(value) ? value : resolve(cwd, value);
-  };
-  switch (claudeName) {
-    case "Bash":
-      return { name: claudeName, input: { ...args, command: required("CommandLine") } };
-    case "Read":
-      return { name: claudeName, input: { ...args, file_path: path() } };
-    case "Write":
-      return { name: claudeName, input: { ...args, file_path: path(), content: args.Content } };
-    case "Edit":
-      return {
-        name: claudeName,
-        input: { ...args, file_path: path(), old_string: args.Target, new_string: args.Replacement },
-      };
-    default:
-      return { name: claudeName, input: args };
+  if (!Object.hasOwn(TOOL_FIELDS, claudeName)) return { name: claudeName, input: args, args };
+
+  const input = { ...args };
+  const fields = {};
+  for (const [field, names] of Object.entries(TOOL_FIELDS[claudeName])) {
+    const candidates = RETIRED_TOOLS.includes(name) ? [...names].reverse() : names;
+    const key = candidates.find((candidate) => typeof args[candidate] === "string");
+    const chunks = claudeName === "Edit" && field !== "file_path" ? (args.ReplacementChunks ?? []) : [];
+    if (Array.isArray(chunks) && chunks.length > 0 && chunks.every((chunk) => typeof chunk?.[names[1]] === "string")) {
+      // Several replacements in one call: the guard sees the text of them all.
+      const texts = chunks.map((chunk) => chunk[names[1]]);
+      input[field] = (key === undefined ? texts : [args[key], ...texts]).join("\\n");
+    } else if (key !== undefined && Array.isArray(chunks) && chunks.length === 0) {
+      fields[field] = key;
+      input[field] = field === "file_path" ? absolutePath(args[key], cwd) : args[key];
+    } else {
+      const problem = "Antigravity's " + name + " call has no " + candidates[0] + " argument to check.";
+      if (event === "PreToolUse" && failClosed !== "false") throw new Error(problem);
+      // The call goes on without a verdict, so the command at least sees it.
+      console.error("[rulesync] " + problem + " The hook gets the arguments as they are.");
+      return { name: claudeName, input: args, args };
+    }
   }
+  if (claudeName === "Bash") {
+    delete input.dangerouslyDisableSandbox;
+    if (args.BypassSandbox === true) input.dangerouslyDisableSandbox = true;
+  }
+  return { name: claudeName, input, args, fields };
 }
+
+function isSame(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Claude Code's \`updatedInput\`, which replaces the whole input, as Antigravity's
+// \`overwrite\`, which is merged into the arguments; nothing when a change has no
+// counterpart there.
+function overwriteOf(updated, { name, input, args, fields, isMcp }) {
+  if (!isObject(updated)) return undefined;
+  if (isMcp) return isSame(updated, input) ? {} : { Arguments: updated };
+  if (!fields && Object.keys(input).some((key) => !Object.hasOwn(updated, key))) return undefined;
+
+  const overwrite = {};
+  const translated = new Set(fields ? [...Object.keys(TOOL_FIELDS[name]), "dangerouslyDisableSandbox"] : []);
+  for (const [key, value] of Object.entries(updated)) {
+    if (translated.has(key) || isSame(value, input[key])) continue;
+    if (fields && !Object.hasOwn(args, key)) return undefined;
+    overwrite[key] = value;
+  }
+  for (const field of fields ? Object.keys(TOOL_FIELDS[name]) : []) {
+    if (typeof updated[field] !== "string") return undefined;
+    if (updated[field] === input[field]) continue;
+    if (fields[field] === undefined) return undefined;
+    overwrite[fields[field]] = updated[field];
+  }
+  if (name === "Bash") {
+    const bypasses = updated.dangerouslyDisableSandbox === true;
+    if (bypasses !== (args.BypassSandbox === true)) overwrite.BypassSandbox = bypasses;
+  } else if (fields && updated.dangerouslyDisableSandbox !== undefined) {
+    return undefined;
+  }
+  return overwrite;
+}
+
+// The tool call as the command sees it, kept for translating its answer.
+let call;
 
 function claudePayload(payload, cwd) {
   const input = {
@@ -282,20 +361,41 @@ function claudePayload(payload, cwd) {
     hook_event_name: event,
   };
   if (event === "PreToolUse" || event === "PostToolUse") {
-    const { name, input: toolInput } = claudeToolCall(payload.toolCall, cwd);
-    Object.assign(input, { tool_name: name, tool_input: toolInput, tool_use_id: payload.toolCall.id });
+    call = claudeToolCall(payload.toolCall, cwd);
+    Object.assign(input, { tool_name: call.name, tool_input: call.input, tool_use_id: payload.toolCall.id });
   }
   if (event === "PostToolUse") input.tool_response = payload.result;
   if (event === "Stop") input.stop_hook_active = payload.continuationActive === true;
   return input;
 }
 
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+// For a project's hooks.json, the workspace whose .agents/ this is (it may be a
+// link to a directory elsewhere), or else the directory above.
+function projectDirectory(payload) {
+  const here = process.cwd();
+  const workspaces = Array.isArray(payload.workspacePaths)
+    ? payload.workspacePaths.filter((path) => typeof path === "string" && isAbsolute(path))
+    : [];
+  if (scope !== "project") return payload.cwd || workspaces[0] || here;
+  const real = realPath(here);
+  const linked = workspaces.find((path) => real !== undefined && realPath(join(path, ".agents")) === real);
+  return linked ?? dirname(here);
+}
+
 // The project root for a project's hooks.json, which is where every other tool
 // runs a shared hook; a global or plugin hook stays in the directory of its
 // hooks.json. So does a command that climbs out of .agents/ by itself.
-function workingDirectory(command) {
-  const climbs = ${PARENT_PATH_PATTERN.toString()}.test(command);
-  return scope === "project" && !climbs ? dirname(process.cwd()) : process.cwd();
+function workingDirectory(words, projectDir) {
+  const climbs = words.some((word) => ${PARENT_PATH_PATTERN.toString()}.test(word));
+  return scope === "project" && !climbs ? projectDir : process.cwd();
 }
 
 function parseOutput(stdout) {
@@ -331,10 +431,22 @@ function preToolUseAnswer(output) {
   if (output.continue === false) {
     return { decision: "deny", reason: reasonText(output.stopReason) || "Stopped by a preToolUse hook." };
   }
+  let overwrite = {};
+  if (specific.updatedInput !== undefined && specific.permissionDecision !== "defer") {
+    overwrite = overwriteOf(specific.updatedInput, call);
+    if (overwrite === undefined) {
+      return {
+        decision: "force_ask",
+        reason: "A preToolUse hook changed this call in a way Antigravity cannot apply. Allow it unchanged?",
+      };
+    }
+  }
+  const change = Object.keys(overwrite).length > 0 ? { overwrite } : {};
   // Antigravity's own "ask" is skipped for what "Always Allow" covers.
   if (specific.permissionDecision === "ask") {
-    return { decision: "force_ask", reason: reason || "A preToolUse hook asked for confirmation." };
+    return { decision: "force_ask", reason: reason || "A preToolUse hook asked for confirmation.", ...change };
   }
+  if (change.overwrite) return change;
   // Claude Code's "allow" grants nothing here: Antigravity's own checks go on.
   if (specific.permissionDecision !== undefined || output.decision === "approve") return {};
   return pick(output, ["decision", "reason", "overwrite", "permissionOverrides"]);
@@ -346,7 +458,10 @@ function postToolUseAnswer(output, blockReason, payload) {
   if (feedback) added.push("PostToolUse hook feedback:\\n" + feedback);
   const context = contextText(output?.hookSpecificOutput?.additionalContext);
   if (context) added.push(context);
-  const overwritten = typeof output?.overwriteResult === "string" ? output.overwriteResult : undefined;
+  const specific = output?.hookSpecificOutput;
+  const updated = specific?.updatedToolOutput ?? specific?.updatedMCPToolOutput ?? output?.overwriteResult;
+  // Antigravity's result is text, so another shape is written out as JSON.
+  const overwritten = updated === undefined || typeof updated === "string" ? updated : JSON.stringify(updated);
   if (added.length === 0) return overwritten === undefined ? {} : { overwriteResult: overwritten };
   const result = overwritten ?? (payload.result || payload.error || "");
   return { overwriteResult: [result, ...added].filter(Boolean).join("\\n\\n") };
@@ -374,12 +489,18 @@ function stopAnswer(output, blockReason, payload) {
 }
 
 async function main() {
-  const command = decodeURIComponent(encodedCommand.replaceAll("+", "%"));
   const payload = JSON.parse(await readStdin());
   if (!isObject(payload)) throw new Error("Antigravity sent no hook payload.");
-  const projectDir =
-    scope === "project" ? dirname(process.cwd()) : payload.cwd || payload.workspacePaths?.[0] || process.cwd();
+  const projectDir = projectDirectory(payload);
   const input = JSON.stringify(claudePayload(payload, payload.cwd || projectDir));
+  let words = encodedWords.map((word) => (word === "+" ? "" : decodeURIComponent(word.replaceAll("+", "%"))));
+  const cwd = workingDirectory(words, projectDir);
+  if (form === "exec") {
+    // Without a shell, Claude Code fills in this placeholder itself.
+    words = words.map((word) => word.replaceAll("\${CLAUDE_PROJECT_DIR}", () => projectDir));
+    if (basename(words[0]) !== words[0]) words[0] = resolve(cwd, words[0]);
+  }
+  const [command, ...args] = words;
 
   let stdout = "";
   let blockReason = "";
@@ -387,8 +508,9 @@ async function main() {
     ({ stdout } = await run(command, {
       input,
       seconds,
-      cwd: workingDirectory(command),
+      cwd,
       env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
+      args: form === "exec" ? args : undefined,
     }));
   } catch (error) {
     if (error?.code !== 2) return fail(toBlockReason(error));

@@ -371,14 +371,14 @@ describe("E2E: hooks", () => {
         expect(parsed.rulesync.SessionStart).toEqual([
           {
             type: "command",
-            command: `${adapter} SessionStart ${scope} - - .rulesync/hooks/session-start.sh`,
+            command: `${adapter} SessionStart ${scope} - - shell .rulesync/hooks/session-start.sh`,
             timeout: 35,
           },
         ]);
         expect(parsed.rulesync.Stop).toEqual([
           {
             type: "command",
-            command: `${adapter} Stop ${scope} - - .rulesync/hooks/audit.sh`,
+            command: `${adapter} Stop ${scope} - - shell .rulesync/hooks/audit.sh`,
             timeout: 35,
           },
         ]);

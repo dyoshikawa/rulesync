@@ -13,13 +13,19 @@ import {
   type HooksConfig,
 } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
-import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import {
+  directoryExists,
+  fileExists,
+  readFileContentOrNull,
+  toPosixPath,
+} from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
+  type AdaptedHook,
   ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME,
   ANTIGRAVITY_HOOK_DENY_FILE_CONTENT,
   ANTIGRAVITY_HOOK_DENY_FILE_NAME,
@@ -128,6 +134,14 @@ function canonicalToAntigravityMatcher({
   eventName: string;
   warn: (message: string) => void;
 }): string {
+  if (matcher.includes("mcp__")) {
+    warn(
+      `Antigravity has no tool named like \`mcp__<server>__<tool>\`, so the "${eventName}" ` +
+        `matcher ${quoteValueForWarning(matcher)} will likely never match an MCP tool. Antigravity ` +
+        `calls one as \`call_mcp_tool\`, or as \`mcp_<server>_<tool>\` when the tool is configured with ` +
+        `\`"eager": true\`.`,
+    );
+  }
   const translated = replaceMatcherNames(
     normalizeExactNamesMatcher(matcher),
     CANONICAL_TO_ANTIGRAVITY_TOOL_NAMES,
@@ -276,6 +290,12 @@ function splitShellWords(command: string): string[] {
  * `--loader=ts-node/esm` is flagged.
  */
 function isRelativePathWord(word: string): boolean {
+  const value = relativeValueOf(word);
+  return value !== undefined && /[\\/]/.test(value);
+}
+
+/** The part of a shell word that may name a file, unless it is absolute, a URL or the like. */
+function relativeValueOf(word: string): string | undefined {
   // A redirection's target (`2>/dev/null`, `<input.txt`) is read for the word
   // after the operator, an assignment (`DIR=/opt/hooks`) or an option
   // (`--import=./hook.mjs`) for its value, and a `file:` URL for its path.
@@ -283,21 +303,15 @@ function isRelativePathWord(word: string): boolean {
   if (value.startsWith("-")) {
     const equals = value.indexOf("=");
     if (equals === -1) {
-      return false;
+      return undefined;
     }
     value = value.slice(equals + 1);
   }
   value = value.replace(/^file:/i, "");
   if (value === "" || value.startsWith("-") || value.startsWith("@")) {
-    return false;
+    return undefined;
   }
-  if (/^\.\.?[\\/]/.test(value)) {
-    return true;
-  }
-  if (!/[\\/]/.test(value)) {
-    return false;
-  }
-  return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:)/.test(value);
+  return /^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:)/.test(value) ? undefined : value;
 }
 
 /**
@@ -339,7 +353,9 @@ function collectHooksDirCommands(eventMap: Record<string, unknown[]>): string[] 
     .flatMap((command) => {
       const adapted = unwrapAntigravityHook(command);
       if (adapted === undefined) return [command];
-      return climbsToParentDirectory(adapted.command) ? [adapted.command] : [];
+      return climbsToParentDirectory(adapted)
+        ? [[adapted.command, ...(adapted.args ?? [])].join(" ")]
+        : [];
     });
 }
 
@@ -437,12 +453,12 @@ function withAdaptedSharedHooks({
       toolEvent === undefined || !ADAPTED_EVENTS.has(eventName)
         ? definitions
         : definitions.map((definition) => {
-            const { command, timeout, failClosed } = definition;
+            const { command, args, timeout, failClosed } = definition;
             if ((definition.type ?? "command") !== "command" || !command?.trim()) return definition;
             return {
               ...definition,
               ...wrapAntigravityHook({
-                hook: { command, timeout, failClosed },
+                hook: { command, args, timeout, failClosed },
                 toolEvent,
                 projectScope,
               }),
@@ -450,6 +466,109 @@ function withAdaptedSharedHooks({
           });
   }
   return { ...config, hooks };
+}
+
+/**
+ * Leave out the hooks with an argument list that do not go through the adapter.
+ * Antigravity has no `args`, and the bare command would be another one: `bash`
+ * without its script argument runs the payload on stdin as a script.
+ */
+function withoutNativeArgsHooks({
+  config,
+  overrideKey,
+  logger,
+}: {
+  config: HooksConfig;
+  overrideKey: AntigravityOverrideKey;
+  logger?: Logger;
+}): HooksConfig {
+  const skipped: string[] = [];
+  const withoutArgs = (
+    hooks: HooksConfig["hooks"],
+    isAdapted: (eventName: string) => boolean,
+  ): HooksConfig["hooks"] =>
+    Object.fromEntries(
+      Object.entries(hooks).map(([eventName, definitions]) => [
+        eventName,
+        isAdapted(eventName) || !Array.isArray(definitions)
+          ? definitions
+          : definitions.filter((definition) => {
+              if (definition.args === undefined) return true;
+              if (
+                Object.hasOwn(CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES, eventName) ||
+                Object.hasOwn(ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES, eventName)
+              ) {
+                skipped.push(eventName);
+              }
+              return false;
+            }),
+      ]),
+    );
+  const override = config[overrideKey];
+  const result: HooksConfig = {
+    ...config,
+    hooks: withoutArgs(config.hooks, (eventName) => ADAPTED_EVENTS.has(eventName)),
+    ...(override?.hooks && {
+      [overrideKey]: { ...override, hooks: withoutArgs(override.hooks, () => false) },
+    }),
+  };
+  if (skipped.length > 0) {
+    logger?.warn(
+      `Skipped hook(s) with "args" on ${[...new Set(skipped)].join(", ")}: Antigravity hooks take ` +
+        `no argument list, and only shared ${[...ADAPTED_EVENTS].join(", ")} hooks run through the ` +
+        `adapter that passes one on. Write the arguments into "command".`,
+    );
+  }
+  return result;
+}
+
+/**
+ * Warn about an adapted project hook that names a file found only below the
+ * hooks directory: that is where Antigravity runs a native hook, so the path was
+ * written for one, but the adapter runs the hook from the project root.
+ */
+async function warnHooksDirOnlyPaths({
+  eventMap,
+  outputRoot,
+  hooksDirPath,
+  overrideKey,
+  logger,
+}: {
+  eventMap: Record<string, unknown[]>;
+  outputRoot: string;
+  hooksDirPath: string;
+  overrideKey: string;
+  logger?: Logger;
+}): Promise<void> {
+  const isFile = async (path: string): Promise<boolean> =>
+    (await fileExists(path)) && !(await directoryExists(path));
+  const found = new Set<string>();
+  for (const command of Object.values(eventMap).flatMap(commandsOf)) {
+    const adapted = unwrapAntigravityHook(command);
+    if (adapted === undefined || climbsToParentDirectory(adapted)) continue;
+    const words =
+      adapted.args === undefined
+        ? splitShellWords(adapted.command)
+        : [adapted.command, ...adapted.args];
+    for (const word of words) {
+      const path = relativeValueOf(word.replace(/[;&|)]+$/, ""));
+      if (
+        path !== undefined &&
+        (await isFile(join(outputRoot, hooksDirPath, path))) &&
+        !(await fileExists(join(outputRoot, path)))
+      ) {
+        found.add(path);
+      }
+    }
+  }
+  if (found.size === 0) return;
+  const paths = [...found].map((path) => quoteValueForWarning(path)).join(", ");
+  logger?.warn(
+    `Shared hooks run from the project root, but ${paths} exists only below ` +
+      `"${toPosixPath(hooksDirPath)}", so the hook will fail, and a preToolUse hook that fails ` +
+      `blocks the call. Write the path from the project root, or move a hook written for ` +
+      `Antigravity to the "${overrideKey}" override block, where it runs as is.`,
+  );
 }
 
 /** Warn about the shared hooks the adapter cannot make work, or not everywhere. */
@@ -502,38 +621,88 @@ function warnUnadaptedAntigravityHooks({
 }
 
 /**
- * {@link ANTIGRAVITY_CONVERTER_CONFIG} for import, where the `failClosed` the
- * adapter's command line carries is read back. Antigravity has no such field,
- * so generate does not write one.
+ * {@link ANTIGRAVITY_CONVERTER_CONFIG} for import, where the `args` and
+ * `failClosed` the adapter's command line carries are read back. Antigravity
+ * has no such fields, so generate does not write them.
  */
 const ANTIGRAVITY_IMPORT_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   ...ANTIGRAVITY_CONVERTER_CONFIG,
   booleanPassthroughFields: [{ canonical: "failClosed", tool: "failClosed" }],
+  arrayPassthroughFields: [{ canonical: "args", tool: "args" }],
 };
 
-/** Reverse of {@link withAdaptedSharedHooks} on a map of matcher groups. */
-function withoutHookAdapter(eventMap: Record<string, unknown>): Record<string, unknown> {
-  const restore = (handler: unknown): unknown => {
-    if (!isPlainObject(handler)) return handler;
-    const { failClosed: _failClosed, ...rest } = handler;
-    const adapted =
-      typeof rest.command === "string" ? unwrapAntigravityHook(rest.command) : undefined;
-    if (adapted === undefined) return rest;
-    const { timeout: _timeout, ...others } = rest;
-    return { ...others, ...adapted };
-  };
+/**
+ * The handlers of a map of matcher groups, each replaced by what `convert`
+ * makes of it, or left out where it returns nothing. `convert` gets the hook an
+ * adapter command was made from, when the handler is one.
+ */
+function mapHandlers(
+  eventMap: Record<string, unknown>,
+  convert: (params: {
+    event: string;
+    handler: Record<string, unknown>;
+    adapted: AdaptedHook | undefined;
+  }) => Record<string, unknown> | undefined,
+): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(eventMap).map(([event, groups]) => [
       event,
       Array.isArray(groups)
-        ? groups.map((group: unknown) =>
-            isPlainObject(group) && Array.isArray(group.hooks)
-              ? { ...group, hooks: group.hooks.map(restore) }
-              : group,
-          )
+        ? groups.flatMap((group: unknown) => {
+            if (!isPlainObject(group) || !Array.isArray(group.hooks)) return [group];
+            const hooks = group.hooks.flatMap((handler: unknown) => {
+              if (!isPlainObject(handler)) return [];
+              // Fields Antigravity ignores mean nothing in a file of its own.
+              const { failClosed: _failClosed, args: _args, ...rest } = handler;
+              const adapted =
+                typeof rest.command === "string" ? unwrapAntigravityHook(rest.command) : undefined;
+              return convert({ event, handler: rest, adapted }) ?? [];
+            });
+            return hooks.length > 0 ? [{ ...group, hooks }] : [];
+          })
         : groups,
     ]),
   );
+}
+
+/** Reverse of {@link withAdaptedSharedHooks} for one handler. */
+function restoreHandler({
+  handler,
+  adapted,
+}: {
+  handler: Record<string, unknown>;
+  adapted: AdaptedHook | undefined;
+}): Record<string, unknown> {
+  if (adapted === undefined) return handler;
+  const { timeout: _timeout, ...rest } = handler;
+  return { ...rest, ...adapted };
+}
+
+/**
+ * Split an imported event map into the hooks that ran through the adapter, which
+ * are shared hooks, and those written for Antigravity, which belong in the
+ * override block: from the shared block, the next generate would put them
+ * behind the adapter. An override replaces the shared hooks of its event, so an
+ * event with both kinds is put there whole, its adapter commands as they are.
+ */
+function splitImportedHooks({
+  eventMap,
+  forConversion,
+}: {
+  eventMap: Record<string, unknown>;
+  forConversion: boolean;
+}): { shared: Record<string, unknown>; native: Record<string, unknown> } {
+  const nativeEvents = new Set<string>();
+  const shared = mapHandlers(eventMap, ({ event, handler, adapted }) => {
+    if (adapted === undefined) nativeEvents.add(event);
+    return adapted === undefined && !forConversion
+      ? undefined
+      : restoreHandler({ handler, adapted });
+  });
+  const native = mapHandlers(eventMap, ({ event, handler }) =>
+    nativeEvents.has(event) ? handler : undefined,
+  );
+  return { shared, native };
 }
 
 const ADAPTER_FILE_NAMES = [ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME, ANTIGRAVITY_HOOK_DENY_FILE_NAME];
@@ -616,6 +785,15 @@ class AntigravityHooks extends ToolHooks {
     throw new Error("Please implement this method in the subclass.");
   }
 
+  /**
+   * The override blocks an imported native hook goes to: the IDE and the CLI
+   * read and write one file, so a hook in only one of the blocks would be gone
+   * once the other target generates.
+   */
+  protected static getImportOverrideKeys(): readonly AntigravityOverrideKey[] {
+    return ["antigravity-cli", "antigravity-ide"];
+  }
+
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolHooksSettablePaths {
     if (global) {
       // Shared global hooks location for both the IDE and the CLI.
@@ -648,21 +826,28 @@ class AntigravityHooks extends ToolHooks {
     const paths = this.getSettablePaths({ global });
     // hooks.json is dedicated to hooks, so any existing content is fully
     // replaced; the write happens later in `writeAiFiles`.
-    const config = rulesyncHooks.getJson();
     const overrideKey = this.getOverrideKey();
+    const config = withoutNativeArgsHooks({ config: rulesyncHooks.getJson(), overrideKey, logger });
+    const projectScope = paths.relativeDirPath === ANTIGRAVITY_DIR;
     const overrideHooks = config[overrideKey]?.hooks;
     const eventMap = toAntigravityEventMap(
       canonicalToToolHooks({
-        config: withAdaptedSharedHooks({
-          config,
-          projectScope: paths.relativeDirPath === ANTIGRAVITY_DIR,
-        }),
+        config: withAdaptedSharedHooks({ config, projectScope }),
         toolOverrideHooks: overrideHooks,
         converterConfig: ANTIGRAVITY_CONVERTER_CONFIG,
         logger,
       }),
     );
     warnUnadaptedAntigravityHooks({ config, eventMap, overrideHooks, overrideKey, logger });
+    if (projectScope) {
+      await warnHooksDirOnlyPaths({
+        eventMap,
+        outputRoot,
+        hooksDirPath: paths.relativeDirPath,
+        overrideKey,
+        logger,
+      });
+    }
     // Only the project scope is warned about: a global hook has no
     // project to be relative to.
     if (!global) {
@@ -761,24 +946,39 @@ class AntigravityHooks extends ToolHooks {
     return files;
   }
 
-  toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
+  toRulesyncHooks({
+    logger,
+    forConversion = false,
+  }: { logger?: Logger; forConversion?: boolean } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "Antigravity",
       parse: (fileContent) => JSON.parse(fileContent),
     });
-    const hooks = toolHooksToCanonical({
-      hooks: withoutHookAdapter(toMatcherGroupEventMap(flattenAntigravityHooks(parsed))),
+    const { shared, native } = splitImportedHooks({
+      eventMap: toMatcherGroupEventMap(flattenAntigravityHooks(parsed)),
+      forConversion,
+    });
+    const nativeHooks = toolHooksToCanonical({
+      hooks: native,
       converterConfig: ANTIGRAVITY_IMPORT_CONVERTER_CONFIG,
-      logger,
+      // A conversion reads the same hooks for the shared block below.
+      ...(!forConversion && { logger }),
     });
-    const overrideKey = (this.constructor as typeof AntigravityHooks).getOverrideKey();
-    return this.toRulesyncHooksDefault({
-      fileContent: JSON.stringify(
-        buildImportedHooksConfig({ logger, hooks, overrideKey }),
-        null,
-        2,
-      ),
-    });
+    const { getOverrideKey, getImportOverrideKeys } = this.constructor as typeof AntigravityHooks;
+    const config = {
+      ...buildImportedHooksConfig({
+        logger,
+        hooks: toolHooksToCanonical({
+          hooks: shared,
+          converterConfig: ANTIGRAVITY_IMPORT_CONVERTER_CONFIG,
+          logger,
+        }),
+        overrideKey: getOverrideKey(),
+      }),
+      ...(Object.keys(nativeHooks).length > 0 &&
+        Object.fromEntries(getImportOverrideKeys().map((key) => [key, { hooks: nativeHooks }]))),
+    };
+    return this.toRulesyncHooksDefault({ fileContent: JSON.stringify(config, null, 2) });
   }
 }
 
