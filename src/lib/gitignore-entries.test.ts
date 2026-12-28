@@ -340,6 +340,9 @@ describe("registry derivation", () => {
       // AmpPermissions.getAuxiliaryFiles, outside getSettablePaths (which names
       // the shared settings file). Only the rulesync-owned plugin is ignored.
       "amp::permissions::**/.amp/plugins/rulesync-permissions.ts",
+      // Pi's opt-in `.pi/extensions/rulesync-permissions.ts` extension is
+      // written by PiPermissions.getAuxiliaryFiles, outside getSettablePaths.
+      "pi::permissions::**/.pi/extensions/rulesync-permissions.ts",
       // Shared trees and global-scope outputs (emitted under the home dir).
       "rovodev::skills::**/.agents/skills/",
       "rovodev::commands::**/.rovodev/prompts.yml",

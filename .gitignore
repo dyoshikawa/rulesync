@@ -299,6 +299,7 @@ rulesync.local.jsonc
 **/.roomodes
 **/.codexignore
 **/.amp/plugins/rulesync-permissions.ts
+**/.pi/extensions/rulesync-permissions.ts
 **/.codex/rules/rulesync.rules
 **/AGENTS.md
 **/.agents/memories/

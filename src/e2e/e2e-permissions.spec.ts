@@ -2042,6 +2042,28 @@ web_search_request = true
     expect(parsed.defaultModel).toBe("sonnet");
   });
 
+  it("should generate the pi deny extension under pi.enforceDeny and delete it without", async () => {
+    const testDir = getTestDir();
+    const extensionPath = join(testDir, ".pi", "extensions", "rulesync-permissions.ts");
+    const hooksPath = join(testDir, ".pi", "extensions", "rulesync-hooks.ts");
+    const writeSource = (pi: Record<string, unknown>) =>
+      writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({ permission: { read: { ".env": "deny" } }, pi }, null, 2),
+      );
+    await writeFileContent(hooksPath, "export default function () {}\n");
+
+    await writeSource({ enforceDeny: true });
+    await runGenerate({ target: "pi", features: "permissions", deleteFiles: true });
+    expect(await readFileContent(extensionPath)).toContain('"read: \\".env\\""');
+    await runGenerate({ target: "pi", features: "permissions", deleteFiles: true, check: true });
+
+    await writeSource({});
+    await runGenerate({ target: "pi", features: "permissions", deleteFiles: true });
+    expect(await fileExists(extensionPath)).toBe(false);
+    expect(await fileExists(hooksPath)).toBe(true);
+  });
+
   it("should generate grokbuild permissions into .grok/config.toml and preserve MCP config", async () => {
     const testDir = getTestDir();
 

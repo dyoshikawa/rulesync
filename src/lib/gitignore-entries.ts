@@ -23,6 +23,7 @@ import {
   FACTORYDROID_SETTINGS_LOCAL_FILE_NAME,
 } from "../constants/factorydroid-paths.js";
 import { LETTACODE_DIR, LETTACODE_SETTINGS_LOCAL_FILE_NAME } from "../constants/lettacode-paths.js";
+import { PI_DIR, PI_PERMISSIONS_EXTENSION_FILE_NAME } from "../constants/pi-paths.js";
 import { QWENCODE_DIR, QWENCODE_LOCAL_RULE_FILE_NAME } from "../constants/qwencode-paths.js";
 import { REASONIX_LOCAL_RULE_FILE_NAME } from "../constants/reasonix-paths.js";
 import {
@@ -350,6 +351,15 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
     target: "amp",
     feature: "permissions",
     entry: `**/${AMP_DIR}/plugins/${AMP_PERMISSIONS_PLUGIN_FILE_NAME}`,
+  },
+
+  // Pi's `rulesync-permissions.ts` extension (`pi.enforceDeny`) is produced via
+  // `PiPermissions.getAuxiliaryFiles` for the same reason. Hand-written
+  // extensions beside it stay tracked.
+  {
+    target: "pi",
+    feature: "permissions",
+    entry: `**/${PI_DIR}/extensions/${PI_PERMISSIONS_EXTENSION_FILE_NAME}`,
   },
 
   // Codex CLI's `rulesync.rules` bash-permission file is produced by
