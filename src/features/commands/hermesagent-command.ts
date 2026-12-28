@@ -33,6 +33,7 @@ import {
   getHermesagentRulesyncOutputRoot,
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { getPreviewWrite, recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import * as v from "../../utils/valibot.js";
 import {
@@ -524,7 +525,7 @@ export class HermesagentCommand extends ToolCommand {
 
   validate(): ValidationResult {
     try {
-      const result = v.safeParse(HermesCommandSpecSchema, JSON.parse(this.fileContent));
+      const result = v.safeParse(HermesCommandSpecSchema, JSON.parse(blankBom(this.fileContent)));
       if (result.success) return { success: true, error: null };
       return { success: false, error: result.error };
     } catch (error) {
@@ -533,7 +534,7 @@ export class HermesagentCommand extends ToolCommand {
   }
 
   toRulesyncCommand(): RulesyncCommand {
-    const spec = v.parse(HermesCommandSpecSchema, JSON.parse(this.fileContent));
+    const spec = v.parse(HermesCommandSpecSchema, JSON.parse(blankBom(this.fileContent)));
     return new RulesyncCommand({
       relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
       relativeFilePath: `${spec.slug}.md`,

@@ -9,6 +9,7 @@ import {
 import { McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import {
@@ -513,7 +514,7 @@ export class GooseMcp extends ToolMcp {
 
   private parsePluginManifest(fileContent: string): Record<string, unknown> {
     try {
-      const parsed: unknown = JSON.parse(fileContent);
+      const parsed: unknown = JSON.parse(blankBom(fileContent));
       return isRecord(parsed) ? parsed : {};
     } catch (error) {
       throw new Error(

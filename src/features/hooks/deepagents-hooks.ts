@@ -13,6 +13,7 @@ import {
   getDeepagentsRulesyncOutputRoot,
 } from "../../utils/deepagents.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -309,7 +310,7 @@ export class DeepagentsHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "deepagents",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
 
     const rawHooks = isRecord(parsed) ? parsed.hooks : undefined;
