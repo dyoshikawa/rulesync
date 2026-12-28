@@ -9,6 +9,7 @@ import {
   readFileContent,
   writeFileContent,
 } from "../utils/file.js";
+import { blankBom } from "../utils/jsonc.js";
 import type { Logger } from "../utils/logger.js";
 import * as v from "../utils/valibot.js";
 import { sourceHasCredentials, stripSourceCredentials } from "./source-credentials.js";
@@ -141,7 +142,7 @@ export async function readLockFile(params: {
 
   try {
     const content = await readFileContent(lockPath);
-    const data = JSON.parse(content);
+    const data = JSON.parse(blankBom(content));
 
     // Try current schema first
     const result = v.safeParse(SourcesLockSchema, data);

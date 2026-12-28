@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import { blankBom } from "../utils/jsonc.js";
 import type { Logger } from "../utils/logger.js";
 import * as v from "../utils/valibot.js";
 import { stripSourceCredentials, stripSourceQueryAndFragment } from "./source-credentials.js";
@@ -89,7 +90,7 @@ export async function readNpmLockFile(params: {
 
   try {
     const content = await readFileContent(lockPath);
-    const result = v.safeParse(NpmSourcesLockSchema, JSON.parse(content));
+    const result = v.safeParse(NpmSourcesLockSchema, JSON.parse(blankBom(content)));
     if (result.success) {
       return result.data;
     }

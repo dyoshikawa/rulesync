@@ -165,6 +165,27 @@ describe("sources-lock", () => {
       });
     });
 
+    it("should keep the pinned ref when the lockfile starts with a UTF-8 BOM", async () => {
+      const lock = setLockedSource(createEmptyLock(), "org/repo", {
+        resolvedRef: VALID_SHA,
+        skills: {},
+      });
+      const lockPath = join(testDir, RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH);
+      await writeFileContent(lockPath, `\uFEFF${JSON.stringify(lock)}`);
+
+      expect(await readLockFile({ logger, projectRoot: testDir })).toEqual(lock);
+    });
+
+    it("should still reject comments after a BOM", async () => {
+      await writeFileContent(
+        join(testDir, RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH),
+        '\uFEFF// comment\n{"lockfileVersion":1,"sources":{}}',
+      );
+
+      expect(await readLockFile({ logger, projectRoot: testDir })).toEqual(createEmptyLock());
+      expect(logger.warn).toHaveBeenCalled();
+    });
+
     it("should return empty lock for invalid JSON", async () => {
       await writeFileContent(join(testDir, RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH), "not-json");
 
