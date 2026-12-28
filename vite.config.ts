@@ -8,7 +8,11 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   // `vp pack` (tsdown): the published `dist/` (see package.json `exports`/`bin`).
   pack: {
-    entry: ["src/cli/index.ts", "src/cli/program.ts", "src/index.ts"],
+    entry: {
+      "cli/index": "src/cli/npm.ts",
+      "cli/program": "src/cli/program.ts",
+      index: "src/index.ts",
+    },
     format: ["cjs", "esm"],
     dts: true,
     clean: true,
@@ -98,7 +102,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["src/cli/index.ts"],
+        files: ["src/cli/run.ts"],
         rules: {
           "no-console": "off",
         },

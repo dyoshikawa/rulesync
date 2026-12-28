@@ -2,11 +2,13 @@ import { type KnipConfig } from "knip";
 
 const config: KnipConfig = {
   entry: [
-    // The `vp pack` entries (`pack.entry` in vite.config.ts): `src/cli/index.ts`
+    // The `vp pack` entries (`pack.entry` in vite.config.ts): `src/cli/npm.ts`
     // (package.json `bin`) and `src/index.ts` (package.json `exports`/`main`/
     // `module`). Knip has no plugin that reads `pack`, so they are listed here.
-    "src/cli/index.ts",
+    "src/cli/npm.ts",
     "src/index.ts",
+    // The entry of the standalone executables, compiled by `bun compile`.
+    "src/cli/index.ts",
     // The test files are kept explicit because they are not covered by an
     // enabled plugin's defaults.
     "src/**/*.test.ts",
@@ -39,7 +41,7 @@ const config: KnipConfig = {
     duplicates: "off",
   },
   // `includeEntryExports` is intentionally left at its default (false). Entry files
-  // (the library `src/index.ts`, the CLI `src/cli/index.ts`, `scripts/**`, and test
+  // (the library `src/index.ts`, the CLI's `src/cli/*.ts` above, `scripts/**`, and test
   // files) expose exports that form their public surface — e.g. the library re-exports
   // `Feature`/`ToolTarget` for consumers — and must not be reported as unused. Unused
   // exports inside the rest of `src/**` are still reported because those files are not

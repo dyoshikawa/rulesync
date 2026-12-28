@@ -41,7 +41,7 @@ const REFRESH_GROWTH = 1.05;
  * package. `undefined` where nothing is to be cached.
  */
 function findCacheDir(entryPath: string): string | undefined {
-  // Not for the sources, nor for a compiled binary, which has nothing to compile.
+  // Not for the sources, nor on Bun, whose engine is not V8.
   // The variable is the one that turns off the cache of Node.js.
   if (
     !entryPath.endsWith(".js") ||
