@@ -34,8 +34,9 @@ function normalizeCategoryName(name: string): string {
 }
 
 /**
- * The categories whose patterns are known not to be shell commands: MCP, URL,
- * search and file tools, by canonical and by native tool name, whatever their
+ * The categories whose patterns are known not to be shell commands: the plain
+ * `mcp` category, whose patterns are server and tool names, and URL, search and
+ * file tools, by canonical and by native tool name, whatever their
  * case and separators.
  */
 const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set(
@@ -68,13 +69,12 @@ const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set(
  * `createShadowingRestrictionsTest`. Only what is known to hold something else
  * is ruled out: a tool's own name for its shell, the all-tools `*` category, a
  * tool-name wildcard and any unknown name count as commands, which can only
- * withhold more allows.
+ * withhold more allows. So does `mcp__<server>__<tool>`: its patterns are the
+ * tool's arguments, and an MCP tool may run commands.
  */
 export function mayCompareCommands(...categories: string[]): boolean {
   return categories.some(
-    (category) =>
-      !category.startsWith(MCP_CATEGORY_PREFIX) &&
-      !NON_COMMAND_CATEGORIES.has(normalizeCategoryName(category)),
+    (category) => !NON_COMMAND_CATEGORIES.has(normalizeCategoryName(category)),
   );
 }
 
@@ -416,7 +416,7 @@ function widenForOverlap({
  *
  * `comparesCommands` says whether the patterns are shell commands, where a
  * trailing `:*` is the legacy spelling of ` *` and so also covers the bare
- * command. Pass `false` for any other category: the `:*` of an MCP
+ * command. Pass `false` for patterns that cannot be: the `:*` of an MCP
  * `server:*`, of a URL port or of a path is literal, and reading it as a prefix
  * would let `github:*` withhold `github-enterprise:*`. Where the category is
  * not fixed, ask `mayCompareCommands`. A restriction from the

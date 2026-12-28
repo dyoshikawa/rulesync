@@ -617,9 +617,11 @@ describe("translators never leave an allow that covers a restriction they cannot
       ["Pool", "shell", "shell", PoolPermissions],
       ["Cursor CLI", "bash", "Shell", CursorPermissions],
       ["Cursor CLI", "*", "*", CursorPermissions],
+      ["Cursor CLI", "mcp__sh__run", "mcp__sh__run", CursorPermissions],
       ["Vibe", "bash", "bash", VibePermissions],
       ["Vibe", "git_bash", "git_bash", VibePermissions],
       ["Vibe", "powershell", "powershell", VibePermissions],
+      ["Vibe", "mcp__sh__run", "mcp__sh__run", VibePermissions],
       ["Kiro", "bash", "bash", KiroPermissions],
     ] as const)(
       "%s: a '%s' ask withholds the bare command allowed under '%s'",
@@ -703,6 +705,7 @@ describe("translators never leave an allow that covers a restriction they cannot
         (await generate({ generator: DeepcodePermissions, permission })).includes('"allow"');
       expect(await allows({ bash: { "*:*": "ask", foo: "allow" } })).toBe(false);
       expect(await allows({ "*": { "*:*": "ask" }, read: { foo: "allow" } })).toBe(false);
+      expect(await allows({ mcp__sh__run: { "*:*": "ask", foo: "allow" } })).toBe(false);
       expect(await allows({ read: { "*:*": "ask", foo: "allow" } })).toBe(true);
     });
   });

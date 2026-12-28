@@ -738,15 +738,22 @@ describe("createShadowingRestrictionsTest with trailing :*", () => {
 });
 
 describe("mayCompareCommands", () => {
-  it.each(["bash", "shell", "Shell", "git_bash", "powershell", "*", "read*", "anything_else"])(
-    "counts %s as commands",
-    (category) => {
-      expect(mayCompareCommands(category)).toBe(true);
-      expect(mayCompareCommands("read", category)).toBe(true);
-    },
-  );
+  it.each([
+    "bash",
+    "shell",
+    "Shell",
+    "git_bash",
+    "powershell",
+    "*",
+    "read*",
+    "mcp__sh__run",
+    "anything_else",
+  ])("counts %s as commands", (category) => {
+    expect(mayCompareCommands(category)).toBe(true);
+    expect(mayCompareCommands("read", category)).toBe(true);
+  });
 
-  it.each(["mcp", "mcp__github", "webfetch", "WebFetch", "web_fetch", "read_file", "edit", "grep"])(
+  it.each(["mcp", "webfetch", "WebFetch", "web_fetch", "read_file", "edit", "grep"])(
     "knows %s holds no commands",
     (category) => {
       expect(mayCompareCommands(category)).toBe(false);
