@@ -1646,13 +1646,20 @@ const AmpPermissionsOverrideSchema = v.looseObject({
  * outrank the setting, and a project array **replaces** the global one rather
  * than merging with it.
  *
+ * `enforceDeny` is rulesync's own opt-in, never written to Pi's settings: when
+ * `true`, the canonical `deny` rules are enforced by a generated Pi extension,
+ * `rulesync-permissions.ts` in `.pi/extensions/` (project) or
+ * `~/.pi/agent/extensions/` (global). `ask` rules are not enforced.
+ *
  * @example
- * { "defaultTools": ["bash", "edit", "write"] }
+ * { "defaultTools": ["bash", "edit", "write"], "enforceDeny": true }
  * @see https://pi.dev/docs/latest/settings
  */
 const PiPermissionsOverrideSchema = v.looseObject({
   permission: v.optional(ToolScopedPermissionSchema),
   defaultTools: v.optional(v.array(v.string())),
+  // @see https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#tool_call
+  enforceDeny: v.optional(v.boolean()),
 });
 
 /**

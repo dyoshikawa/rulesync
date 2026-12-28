@@ -12,6 +12,7 @@ export const PI_RULE_FILE_NAME = "AGENTS.md";
 export const PI_RULE_OVERRIDE_FILE_NAME = "AGENTS.override.md";
 export const PI_APPEND_SYSTEM_FILE_NAME = "APPEND_SYSTEM.md";
 export const PI_HOOKS_FILE_NAME = "rulesync-hooks.ts";
+export const PI_PERMISSIONS_EXTENSION_FILE_NAME = "rulesync-permissions.ts";
 // Pi's settings file: `.pi/settings.json` (project) and
 // `~/.pi/agent/settings.json` (global). It is hand-edited and holds many
 // unrelated keys (`theme`, `defaultModel`, `packages`, `sessionDir`, ...), so

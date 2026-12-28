@@ -97,6 +97,14 @@ type ToolPermissionsFactory = {
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
     /**
+     * The companion files rulesync alone owns that exist on disk, which
+     * `--delete` removes when the run does not generate them.
+     */
+    getDeletableAuxiliaryFiles?(params: {
+      outputRoot: string;
+      global: boolean;
+    }): Promise<ToolFile[]>;
+    /**
      * What this tool alone cannot generate from the source, e.g. a Copilot CLI
      * sandbox key Rulesync does not know. The target then writes nothing and
      * the run fails, while every other target is still generated.
@@ -583,6 +591,9 @@ export const toolPermissionsFactories = new Map<
         // `.pi/settings.json` (project) and `~/.pi/agent/settings.json`
         // (global); Pi layers a project `defaultTools` array on the global one
         // itself (plain names replace it, `+name` / `-name` entries adjust it).
+        // Under `pi.enforceDeny`, `deny` rules go to the generated
+        // `rulesync-permissions.ts` extension (`.pi/extensions/` /
+        // `~/.pi/agent/extensions/`).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -919,8 +930,16 @@ export class PermissionsProcessor extends FeatureProcessor {
       if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);
 
       // Permission settings live in shared config files that are never
-      // deleted outright (see `ToolPermissions.isDeletable`).
-      if (forDeletion) return [];
+      // deleted outright (see `ToolPermissions.isDeletable`); only a companion
+      // file of the tool's own can be.
+      if (forDeletion) {
+        return (
+          (await factory.class.getDeletableAuxiliaryFiles?.({
+            outputRoot: this.outputRoot,
+            global: this.global,
+          })) ?? []
+        );
+      }
 
       const toolPermissions = await factory.class.fromFile({
         outputRoot: this.outputRoot,

@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -6,6 +6,7 @@ import {
   RULESYNC_PERMISSIONS_FILE_NAME,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { PiPermissions } from "./pi-permissions.js";
@@ -150,5 +151,61 @@ describe("PiPermissions", () => {
     // are never combined; each is written from the same authored list.
     expect(permissions.getRelativeDirPath()).toBe(join(".pi", "agent"));
     expect(JSON.parse(permissions.getFileContent())).toEqual({ defaultTools: ["bash"] });
+  });
+
+  describe("enforceDeny", () => {
+    const permission = { read: { ".env": "deny" } };
+
+    function auxiliaryFiles(config: Record<string, unknown>, global = false) {
+      return PiPermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: rulesyncPermissionsFrom(config).getJson(),
+        global,
+        logger: createMockLogger(),
+      });
+    }
+
+    it("should write the extension only under the opt-in", () => {
+      expect(auxiliaryFiles({ permission })).toEqual([]);
+      expect(auxiliaryFiles({ permission, pi: { enforceDeny: false } })).toEqual([]);
+
+      const config = { permission, pi: { enforceDeny: true } };
+      expect(auxiliaryFiles(config).map((file) => file.getFilePath())).toEqual([
+        join(testDir, ".pi", "extensions", "rulesync-permissions.ts"),
+      ]);
+      expect(auxiliaryFiles(config, true).map((file) => file.getFilePath())).toEqual([
+        join(testDir, ".pi", "agent", "extensions", "rulesync-permissions.ts"),
+      ]);
+    });
+
+    it("should not write the opt-in to settings.json, and keep it on import", async () => {
+      const permissions = await PiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission, pi: { enforceDeny: true } }),
+      });
+      expect(JSON.parse(permissions.getFileContent())).toEqual({});
+      expect(
+        permissions.getOverrideValuesNotRead({ existingBlock: { enforceDeny: true } }),
+      ).toEqual({ enforceDeny: true });
+      expect(permissions.getOverrideValuesNotRead({ existingBlock: {} })).toEqual({});
+    });
+
+    it.each([false, true])(
+      "should list only a generated extension for deletion (global: %s)",
+      async (global) => {
+        const list = () =>
+          PiPermissions.getDeletableAuxiliaryFiles({ outputRoot: testDir, global });
+        expect(await list()).toEqual([]);
+
+        const [file] = auxiliaryFiles({ permission, pi: { enforceDeny: true } }, global);
+        const path = file?.getFilePath() ?? "";
+        await ensureDir(dirname(path));
+        await writeFileContent(path, "export default function () {}\n");
+        expect(await list()).toEqual([]);
+
+        await writeFileContent(path, file?.getFileContent() ?? "");
+        expect((await list()).map((found) => found.getFilePath())).toEqual([path]);
+      },
+    );
   });
 });
