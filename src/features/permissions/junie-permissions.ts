@@ -9,6 +9,7 @@ import {
 } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -232,7 +233,7 @@ export class JuniePermissions extends ToolPermissions {
 
     let existing: JunieAllowlist;
     try {
-      const parsed: unknown = JSON.parse(existingContent);
+      const parsed: unknown = JSON.parse(blankBom(existingContent));
       existing =
         parsed && typeof parsed === "object" && !Array.isArray(parsed)
           ? (parsed as JunieAllowlist)
@@ -295,7 +296,7 @@ export class JuniePermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let allowlist: JunieAllowlist;
     try {
-      const parsed: unknown = JSON.parse(this.getFileContent());
+      const parsed: unknown = JSON.parse(blankBom(this.getFileContent()));
       allowlist =
         parsed && typeof parsed === "object" && !Array.isArray(parsed)
           ? (parsed as JunieAllowlist)

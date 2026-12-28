@@ -12,6 +12,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import type { Logger } from "../../utils/logger.js";
 import { omitPrototypePollutionKeysDeep } from "../../utils/prototype-pollution.js";
@@ -194,7 +195,7 @@ function parseSandbox({
 }): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent.trim() === "" ? "{}" : fileContent);
+    parsed = JSON.parse(blankBom(fileContent.trim() === "" ? "{}" : fileContent));
   } catch (error) {
     throw new Error(`Failed to parse Kiro sandbox config at ${filePath}: ${formatError(error)}`, {
       cause: error,

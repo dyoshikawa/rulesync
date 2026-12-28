@@ -15,6 +15,7 @@ import {
   HookDefinitionSchema,
 } from "../../types/hooks.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -391,7 +392,7 @@ export class CopilotHooks extends ToolHooks {
   toRulesyncHooks(options?: { logger?: Logger }): RulesyncHooks {
     const parsed: { version?: number; hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Copilot",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = copilotHooksToCanonical(parsed.hooks, options?.logger);
     return this.toRulesyncHooksDefault({

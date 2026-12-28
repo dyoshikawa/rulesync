@@ -17,6 +17,7 @@ import {
   safeString,
 } from "../../types/hooks.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -616,7 +617,7 @@ export class KiroIdeHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: v.InferOutput<typeof KiroIdeHooksFileSchema> = this.parseFileContentOrThrow({
       displayName: "Kiro IDE",
-      parse: (fileContent) => v.parse(KiroIdeHooksFileSchema, JSON.parse(fileContent)),
+      parse: (fileContent) => v.parse(KiroIdeHooksFileSchema, JSON.parse(blankBom(fileContent))),
     });
     const entries = parseKiroIdeHookEntries({
       entries: parsed.hooks ?? [],

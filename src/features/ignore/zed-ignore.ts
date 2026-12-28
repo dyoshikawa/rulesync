@@ -38,6 +38,7 @@ export class ZedIgnore extends ToolIgnore {
     const jsonValue = parseSharedConfigFile({
       fileKey: sharedConfigFileKey(ZedIgnore.getSettablePaths()),
       fileContent: this.fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
     }) as SettingsJsonValue;
     this.patterns = jsonValue.private_files ?? [];
   }

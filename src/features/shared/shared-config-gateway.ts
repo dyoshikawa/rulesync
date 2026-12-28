@@ -210,7 +210,8 @@ function sanitizeSharedConfigValueBounded(value: unknown, walk: BoundedWalk): un
  * Parse a shared config file into a plain document: an empty/whitespace file
  * is `{}`, prototype-pollution keys are dropped recursively, and a non-mapping
  * root follows `invalidRootPolicy`. Syntax errors are wrapped with the file
- * path when one is given.
+ * path when one is given. A leading byte order mark is accepted in every format;
+ * whether it stays in the file is up to {@link serializeSharedConfig}.
  */
 export function parseSharedConfig({
   format,
@@ -237,12 +238,12 @@ export function parseSharedConfig({
     } else if (format === "toml") {
       parsed = parseToml(fileContent);
     } else if (format === "json") {
-      parsed = JSON.parse(fileContent);
+      parsed = JSON.parse(blankBom(fileContent));
     } else if (format === "json5") {
       parsed = parseJson5(fileContent);
     } else if (jsoncParseErrors === "error") {
       const errors: JsoncParseError[] = [];
-      parsed = parseJsonc(fileContent, errors, { allowTrailingComma: true });
+      parsed = parseJsonc(blankBom(fileContent), errors, { allowTrailingComma: true });
       if (errors.length > 0) {
         const details = errors
           .map((error) => `${printParseErrorCode(error.error)} at offset ${error.offset}`)
@@ -250,7 +251,7 @@ export function parseSharedConfig({
         throw new Error(details);
       }
     } else {
-      parsed = parseJsonc(fileContent);
+      parsed = parseJsonc(blankBom(fileContent));
     }
   } catch (error) {
     throw new Error(`Failed to parse shared config${at}: ${formatError(error)}`, { cause: error });
@@ -317,7 +318,9 @@ export function stringifySharedConfig({
  * every one of them, along with the author's blank lines and key order. So a
  * JSONC document is written back as a set of edits against the existing text:
  * regions the merge did not change stay byte-identical, and a regeneration
- * that changes nothing leaves the file untouched.
+ * that changes nothing leaves the file untouched. That includes a leading byte
+ * order mark, which stays in a file edited in place; a file written whole is
+ * written without one.
  *
  * The whole-document writer is still used when there is nothing to preserve or
  * nothing to edit against:

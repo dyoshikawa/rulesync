@@ -1,5 +1,6 @@
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { isShellCatchAll } from "./codewhale-project-config.js";
@@ -380,7 +381,7 @@ export function parseCodewhaleConstitution({
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(
       `Failed to parse existing Codewhale constitution at ${filePath}: ${formatError(error)}`,
