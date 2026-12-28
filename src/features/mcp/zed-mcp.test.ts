@@ -484,5 +484,22 @@ describe("ZedMcp", () => {
         context_servers: { local: { command: "node" } },
       });
     });
+
+    it("should refuse a malformed settings.json instead of writing back what it could read", async () => {
+      await ensureDir(join(testDir, ".zed"));
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        '{ "theme": "One Dark", "context_servers": {',
+      );
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+      });
+
+      await expect(ZedMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp })).rejects.toThrow(
+        /Failed to parse shared config at .*settings\.json/,
+      );
+    });
   });
 });

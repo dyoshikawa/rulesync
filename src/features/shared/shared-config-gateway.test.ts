@@ -78,6 +78,33 @@ describe("parseSharedConfig", () => {
     });
   });
 
+  it.each(["yaml", "json", "jsonc", "json5", "toml"] as const)(
+    "skips a leading byte order mark in %s",
+    (format) => {
+      const fileContent = `\uFEFF${stringifySharedConfig({ format, document: { a: 1, b: { c: 2 } } })}`;
+      const policies = { invalidRootPolicy: "error", jsoncParseErrors: "error" } as const;
+
+      expect(parseSharedConfig({ format, fileContent })).toEqual({ a: 1, b: { c: 2 } });
+      expect(parseSharedConfig({ format, fileContent, ...policies })).toEqual({
+        a: 1,
+        b: { c: 2 },
+      });
+    },
+  );
+
+  it("still refuses a malformed file that starts with a byte order mark", () => {
+    expect(() => parseSharedConfig({ format: "json", fileContent: '\uFEFF{"a": 1' })).toThrow(
+      "Failed to parse shared config",
+    );
+    expect(() =>
+      parseSharedConfig({
+        format: "jsonc",
+        fileContent: '\uFEFF{"a": 1',
+        jsoncParseErrors: "error",
+      }),
+    ).toThrow("CloseBraceExpected");
+  });
+
   it("coerces a non-mapping root to an empty document by default", () => {
     expect(parseSharedConfig({ format: "yaml", fileContent: "- item" })).toEqual({});
     expect(parseSharedConfig({ format: "jsonc", fileContent: "[1, 2]" })).toEqual({});
@@ -486,6 +513,29 @@ describe("serializeSharedConfig", () => {
         added: true,
       });
       expect(wholeRewriteWarnings(logger)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["a one-line file", '\uFEFF{"a": 1}', '\uFEFF{"a": 2}'],
+    [
+      "a comment right after the mark",
+      '\uFEFF// Mine.\n{\n  "a": 1\n}\n',
+      '\uFEFF// Mine.\n{\n  "a": 2\n}\n',
+    ],
+    ["nothing but the mark", "\uFEFF", '{\n  "a": 2\n}'],
+    ["an array root", "\uFEFF[1]", '{\n  "a": 2\n}'],
+  ])(
+    "writes over a JSONC file with a byte order mark and %s",
+    (_label, existingContent, result) => {
+      expect(
+        serializeSharedConfig({
+          format: "jsonc",
+          document: { a: 2 },
+          existingContent,
+          logger: createMockLogger(),
+        }),
+      ).toBe(result);
     },
   );
 

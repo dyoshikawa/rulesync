@@ -11,6 +11,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 
 export type ClaudecodeLanguageSettingsPaths = {
@@ -98,7 +99,7 @@ export class ClaudecodeLanguageSettings extends ToolFile {
 
   validate(): ValidationResult {
     try {
-      JSON.parse(this.fileContent);
+      JSON.parse(blankBom(this.fileContent));
       return { success: true, error: null };
     } catch (error) {
       return {

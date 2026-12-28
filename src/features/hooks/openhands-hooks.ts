@@ -12,6 +12,7 @@ import {
 } from "../../types/hooks.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { fileExists, getHomeDirectory, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -565,7 +566,9 @@ export class OpenhandsHooks extends ToolHooks {
           // existing file in that shape with OpenHands' alternate spellings
           // folded, so a hand-written `PreToolUse` group meets the generated
           // `pre_tool_use` one.
-          existingContent = JSON.stringify({ hooks: normalizeOpenhandsHooks(JSON.parse(raw)) });
+          existingContent = JSON.stringify({
+            hooks: normalizeOpenhandsHooks(JSON.parse(blankBom(raw))),
+          });
         } catch {
           // Left as read: the merge reports the file as malformed.
         }
@@ -628,7 +631,7 @@ export class OpenhandsHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "OpenHands",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const nativeHooks = prepareNonToolEventMatchers({
       hooks: normalizeOpenhandsHooks(parsed),

@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { addTrailingNewline, displayPath, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
@@ -51,7 +52,7 @@ async function readManifest(
     return null;
   }
   try {
-    const parsed: unknown = JSON.parse(content);
+    const parsed: unknown = JSON.parse(blankBom(content));
     return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;

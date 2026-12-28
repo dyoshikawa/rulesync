@@ -15,6 +15,7 @@ import { formatError } from "../../utils/error.js";
 import { readFactorydroidHooksFileSwitches } from "../../utils/factorydroid-hook-switches.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -133,7 +134,7 @@ export class FactorydroidPermissions extends ToolPermissions {
 
     let settings: FactorydroidSettingsJson;
     try {
-      settings = JSON.parse(existingContent);
+      settings = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Factory Droid settings at ${filePath}: ${formatError(error)}`,
@@ -175,7 +176,7 @@ export class FactorydroidPermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: FactorydroidSettingsJson;
     try {
-      settings = JSON.parse(this.getFileContent());
+      settings = JSON.parse(blankBom(this.getFileContent()));
     } catch (error) {
       throw new Error(
         `Failed to parse Factory Droid permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

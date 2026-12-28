@@ -4,6 +4,7 @@ import {
   GOOSE_HOOK_EVENTS,
   GOOSE_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -104,7 +105,7 @@ export class GooseHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Goose",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     // Event keys with no canonical mapping (e.g. Goose's `PreToolUseResult`)
     // keep their native name and land in the `goose.hooks` override block via

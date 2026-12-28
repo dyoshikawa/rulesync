@@ -18,6 +18,7 @@ import {
   splitPathSegments,
   toPosixPath,
 } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isRecord, isStringArray } from "../../utils/type-guards.js";
@@ -45,7 +46,7 @@ function parseRovodevMcpJson(
   const configPath = join(relativeDirPath, relativeFilePath);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(
       `Failed to parse ${configErrorName} MCP config at ${configPath}: ${formatError(error)}`,
@@ -1008,7 +1009,7 @@ async function describeDisplacedGlobalServers({
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch {
     return cannotRuleOut("exists but cannot be parsed");
   }

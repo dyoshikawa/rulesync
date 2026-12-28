@@ -12,6 +12,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { hasWindowsFoldableName } from "../../utils/remote-name.js";
 import * as v from "../../utils/valibot.js";
 import { slugifyCheckName } from "./check-slug.js";
@@ -220,7 +221,7 @@ export class HermesagentCheck extends ToolCheck {
 
   validate(): ValidationResult {
     try {
-      const result = v.safeParse(HermesCheckSpecSchema, JSON.parse(this.fileContent));
+      const result = v.safeParse(HermesCheckSpecSchema, JSON.parse(blankBom(this.fileContent)));
       return result.success
         ? { success: true, error: null }
         : { success: false, error: result.error };
@@ -264,7 +265,10 @@ export class HermesagentCheck extends ToolCheck {
   }
 
   toRulesyncCheck(): RulesyncCheck {
-    const spec: HermesCheckSpec = v.parse(HermesCheckSpecSchema, JSON.parse(this.fileContent));
+    const spec: HermesCheckSpec = v.parse(
+      HermesCheckSpecSchema,
+      JSON.parse(blankBom(this.fileContent)),
+    );
     return new RulesyncCheck({
       outputRoot: ".",
       relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
