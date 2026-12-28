@@ -28,32 +28,39 @@ export const MCP_CATEGORY_PREFIX = "mcp__";
 /** The canonical catch-all pattern: a rule about the whole tool or category. */
 export const CATCH_ALL_PATTERN = "*";
 
+/** A category or tool name lowercased and without `_` and `-` (`WebFetch` is `web_fetch`). */
+function normalizeCategoryName(name: string): string {
+  return name.toLowerCase().replaceAll(/[-_]/g, "");
+}
+
 /**
  * The categories whose patterns are known not to be shell commands: MCP, URL,
- * search and file tools, by canonical and by native tool name, lowercased and
- * without `_` and `-`.
+ * search and file tools, by canonical and by native tool name, whatever their
+ * case and separators.
  */
-const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set([
-  "mcp",
-  "webfetch",
-  "websearch",
-  "readurl",
-  "read",
-  "readfile",
-  "edit",
-  "editfile",
-  "multiedit",
-  "applypatch",
-  "write",
-  "writefile",
-  "notebookedit",
-  "grep",
-  "grepfiles",
-  "glob",
-  "filesearch",
-  "list",
-  "listdir",
-]);
+const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set(
+  [
+    "mcp",
+    "webfetch",
+    "websearch",
+    "read_url",
+    "read",
+    "read_file",
+    "edit",
+    "edit_file",
+    "multi_edit",
+    "apply_patch",
+    "write",
+    "write_file",
+    "notebookedit",
+    "grep",
+    "grep_files",
+    "glob",
+    "file_search",
+    "list",
+    "list_dir",
+  ].map(normalizeCategoryName),
+);
 
 /**
  * Whether the patterns of any of the given categories (or native tool names)
@@ -67,7 +74,7 @@ export function mayCompareCommands(...categories: string[]): boolean {
   return categories.some(
     (category) =>
       !category.startsWith(MCP_CATEGORY_PREFIX) &&
-      !NON_COMMAND_CATEGORIES.has(category.toLowerCase().replaceAll(/[-_]/g, "")),
+      !NON_COMMAND_CATEGORIES.has(normalizeCategoryName(category)),
   );
 }
 
