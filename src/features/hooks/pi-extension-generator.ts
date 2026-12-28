@@ -857,6 +857,7 @@ function matcherToEmbeddedLiteral(matcher: string): string {
 
 type Handler = {
   command: string;
+  args?: string[];
   matcher?: string;
   /** What the matcher is tested against; a matcher without one is not tested. */
   matcherSubject?: MatcherSubject;
@@ -911,6 +912,7 @@ function addHandlers({
     if (!def.command) continue;
     handlers.push({
       command: def.command,
+      args: def.args,
       matcher: def.matcher ? def.matcher : undefined,
       ...(isToolEvent ? { matcherSubject: "tool" as const } : {}),
       onlyOnError: PI_ERROR_GATED_CANONICAL_EVENTS.has(canonicalEvent),
@@ -981,6 +983,7 @@ function buildCommandLines({
   const gated = conditions.length > 0;
   const indent = gated ? "      " : "    ";
   const options = [
+    ...(handler.args !== undefined ? [`args: ${JSON.stringify(handler.args)}`] : []),
     ...(handler.payload ? [`input: ${payloadAccessorName(handler.payload)}()`] : []),
     `seconds: ${handler.timeout}`,
   ];
@@ -1170,8 +1173,9 @@ function buildSubscriptionLines(
 /**
  * Generate the rulesync-owned Pi extension (a TypeScript module with a
  * default-export factory receiving Pi's ExtensionAPI) that subscribes to the
- * mapped lifecycle events and executes the configured hook commands via the
- * platform shell. Handlers observe events, except on `tool_call` — Pi's tool
+ * mapped lifecycle events and executes the configured hook commands (directly
+ * with `args`, otherwise through the shell). Handlers observe events, except on
+ * `tool_call` — Pi's tool
  * gate — where a hook command that exits non-zero denies the call with
  * `{ block: true, reason }`, and on `input` — Pi's prompt-submission gate —
  * where a non-zero exit cancels the prompt with the dialect's cancel result
