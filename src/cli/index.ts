@@ -1,15 +1,7 @@
 #!/usr/bin/env node
 
-import { loadProgramWithCodeCache } from "./code-cache.js";
+import { run } from "./run.js";
 
-async function main(): Promise<void> {
-  const { createProgram } =
-    loadProgramWithCodeCache({ entryPath: import.meta.filename }) ?? (await import("./program.js"));
-  createProgram().parse();
-}
-
-main().catch(async (error) => {
-  const { formatError } = await import("../utils/error.js");
-  console.error(formatError(error));
-  process.exit(1);
-});
+// The entry of the standalone executables and of `bun run dev`. The npm package
+// starts from `npm.ts` instead.
+void run({ loadProgram: () => import("./program.js") });

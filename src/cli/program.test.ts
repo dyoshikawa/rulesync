@@ -44,6 +44,17 @@ describe("createProgram", () => {
     ).toEqual([]);
   });
 
+  it("should keep the code cache of the npm package out of the standalone executables", () => {
+    const entriesWithCache = ["index.ts", "npm.ts"].filter((entry) =>
+      [
+        ...staticImportsOf(join(import.meta.dirname, entry)),
+        ...staticImportsOf(join(import.meta.dirname, "program.ts")),
+      ].includes(join(import.meta.dirname, "code-cache.ts")),
+    );
+
+    expect(entriesWithCache).toEqual(["npm.ts"]);
+  });
+
   beforeEach(() => {
     generateCommandMock.mockReset();
     generateCommandMock.mockResolvedValue(undefined);

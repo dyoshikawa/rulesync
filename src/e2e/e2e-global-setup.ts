@@ -69,7 +69,7 @@ async function bundle(outDir: string): Promise<string> {
     config: false,
     // Laid out as in the npm package, where the entry finds the program and
     // keeps its compiled code.
-    entry: { "cli/index": "src/cli/index.ts", "cli/program": "src/cli/program.ts" },
+    entry: { "cli/index": "src/cli/npm.ts", "cli/program": "src/cli/program.ts" },
     format: ["esm", "cjs"],
     outDir: join(outDir, "dist"),
     dts: false,
