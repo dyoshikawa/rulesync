@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { load } from "js-yaml";
 import * as smolToml from "smol-toml";
@@ -359,21 +359,34 @@ describe("E2E: hooks", () => {
         expect(parsed.hooks.stop[0].command).toBe(".rulesync/hooks/audit.sh");
       } else if (target in hooksKeyedEventNames) {
         assertHooksKeyedEvents({ target, parsed });
-      } else if (
-        target === "antigravity-ide" ||
-        target === "antigravity-cli" ||
-        target === "antigravity-plugin"
-      ) {
+      } else if (target.startsWith("antigravity-")) {
         // Antigravity nests the event map under a generated `rulesync` hook
         // name (see ANTIGRAVITY_HOOK_EVENTS in src/types/hooks.ts).
         // `SessionStart` and `Stop` are matcher-less, so their handlers sit
         // directly under the event key instead of in a `{ hooks: [...] }` group.
+        // The commands run through the adapter written next to `hooks.json`,
+        // from the project root (a plugin's from the plugin root).
+        const scope = target === "antigravity-plugin" ? "-" : "project";
+        const adapter = "node ./rulesync-antigravity-hook.mjs";
         expect(parsed.rulesync.SessionStart).toEqual([
-          { type: "command", command: ".rulesync/hooks/session-start.sh" },
+          {
+            type: "command",
+            command: `${adapter} SessionStart ${scope} - - shell .rulesync/hooks/session-start.sh`,
+            timeout: 35,
+          },
         ]);
         expect(parsed.rulesync.Stop).toEqual([
-          { type: "command", command: ".rulesync/hooks/audit.sh" },
+          {
+            type: "command",
+            command: `${adapter} Stop ${scope} - - shell .rulesync/hooks/audit.sh`,
+            timeout: 35,
+          },
         ]);
+        expect(
+          await readFileContent(
+            join(testDir, dirname(outputPath), "rulesync-antigravity-hook.mjs"),
+          ),
+        ).toContain("rulesync-owned: antigravity-hooks");
       } else if (target === "kiro-ide" || target === "kiro-cli") {
         // Kiro's standalone hooks format, shared by the IDE and by CLI 3.0:
         // a `{ version: "v1", hooks: [...] }` envelope with one entry per hook.

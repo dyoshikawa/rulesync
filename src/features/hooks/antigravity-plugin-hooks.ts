@@ -19,6 +19,11 @@ export const ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE =
   "Antigravity runs a prompt-submit hook (UserPromptSubmit) only from the portable hooks.json of an Agent Plugins 1.1.0 plugin (App 2.39.0+, CLI 1.6.1+), a plugin-wide format Rulesync does not write; antigravity-plugin writes the native hooks.json, which has no such event.";
 
 export class AntigravityPluginHooks extends AntigravityIdeHooks {
+  /** A plugin's hooks.json is its own, so only the block generate reads is filled. */
+  protected static override getImportOverrideKeys(): readonly ["antigravity-ide"] {
+    return ["antigravity-ide"];
+  }
+
   static override getSettablePaths(): ToolHooksSettablePaths {
     return {
       relativeDirPath: ".",

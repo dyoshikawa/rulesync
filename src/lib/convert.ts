@@ -569,6 +569,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
         refuseNonBooleanFailClosed: true,
+        forConversion: true,
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
