@@ -275,6 +275,18 @@ type ToolSubagentFactory = {
      */
     committedOutput?: boolean;
     /**
+     * How the tool's subagent format departs from the usual "a subagent may use
+     * every tool unless its file limits them". Read by `rulesync doctor`, which
+     * reports tool limits a subagent sets for one target only:
+     *
+     * - `"unsupported"`: the format has no field that limits a subagent's tools
+     *   (or rulesync cannot write one), so no limit can be set for the target.
+     * - `"opt-in"`: a subagent gets no tools unless its file lists them, so a
+     *   file without a list is not wider than the others, and a list is no sign
+     *   that the author meant to limit the subagent.
+     */
+    toolLimits?: "unsupported" | "opt-in";
+    /**
      * The most subagents the tool loads before it refuses to start. When a run
      * targets more than this, the processor warns; every file is still written.
      */
@@ -454,6 +466,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // `<plugin>/agents/*.md`. https://docs.augmentcode.com/cli/plugins
       class: AugmentcodePluginSubagent,
       meta: {
+        // Auggie ignores `tools` and `disabled_tools` in a plugin agent.
+        // https://docs.augmentcode.com/cli/plugins
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
@@ -674,6 +689,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // one level and match the per-agent AGENTS.md file.
       // https://github.com/langchain-ai/deepagents/blob/main/libs/code/deepagents_code/subagents.py
       meta: {
+        // The loader reads only `name`, `description` and `model`.
+        // https://github.com/langchain-ai/deepagents/blob/main/libs/code/deepagents_code/subagents.py
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         // dcode discovers user-level subagents in `~/.deepagents/<agent_name>/agents/`.
@@ -763,6 +781,8 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://docs.gitlab.com/user/duo_agent_platform/customize/workspace_subagents/
       class: GitlabduoSubagent,
       meta: {
+        // GitLab Duo gives a subagent without `tools` no tools.
+        toolLimits: "opt-in",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
@@ -779,6 +799,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // ~/.config/goose/agents/ (global); the old sub-recipe YAML surface was
       // never read by Goose's agent discovery.
       meta: {
+        // The frontmatter holds only `name`, `description` and `model`.
+        // https://goose-docs.ai/docs/guides/context-engineering/custom-agents/
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
@@ -791,6 +814,8 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     {
       class: HermesagentSubagent,
       meta: {
+        // The generated spec holds only the prompt and its slash command.
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsGlobal: true,
         supportsSimulated: false,
@@ -1033,6 +1058,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://docs.poolside.ai/subagents
       class: PoolSubagent,
       meta: {
+        // An agent entry has no tool field; the session's permissions apply.
+        // https://docs.poolside.ai/subagents
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
@@ -1182,6 +1210,8 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     {
       class: TaktSubagent,
       meta: {
+        // A persona file is the prompt alone, without frontmatter.
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
@@ -1201,6 +1231,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://theia-ide.org/docs/user_ai/#custom-agents
       class: TheiaSubagent,
       meta: {
+        // `agent.md` holds no tool list.
+        // https://github.com/eclipse-theia/theia/blob/master/packages/ai-core/src/browser/frontend-prompt-customization-service.ts
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
@@ -1267,6 +1300,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://docs.warp.dev/factories/factory-as-code/
       class: WarpfactorySubagent,
       meta: {
+        // The worker schema has no tool field and rejects unknown keys.
+        // https://app.warp.dev/api/v1/factory-files/schemas/v1alpha1
+        toolLimits: "unsupported",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
@@ -1311,6 +1347,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://docs.openhands.dev/sdk/guides/agent-file-based
       class: OpenhandsSubagent,
       meta: {
+        // `tools` defaults to an empty list.
+        // https://docs.openhands.dev/sdk/guides/agent-file-based
+        toolLimits: "opt-in",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
