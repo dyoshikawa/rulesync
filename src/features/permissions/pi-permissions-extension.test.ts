@@ -224,7 +224,7 @@ describe("pi permissions extension", () => {
       const cwd = join(root, "work", "app");
       await mkdir(join(cwd, "src"), { recursive: true });
       await symlink(cwd, join(root, "alias"));
-      const guard = await load({ read: { work: "deny", "**/app/**": "deny" } }, cwd);
+      const guard = await load({ read: { work: "deny", "**/app": "deny" } }, cwd);
       for (const path of ["src/a.ts", ".", join(cwd, "a.ts")]) {
         expect(await guard.call("read", { path }), path).toBeUndefined();
       }
@@ -234,6 +234,22 @@ describe("pi permissions extension", () => {
       const aliased = await load({ read: { work: "deny" } }, join(root, "alias"));
       expect(await aliased.call("read", { path: "src/a.ts" })).toBeUndefined();
       expect(await aliased.call("read", { path: join(cwd, "src/a.ts") })).toBeUndefined();
+    });
+
+    it("should deny a file named through a parent of the working directory", async () => {
+      const cwd = join(testDir, "p", "secrets");
+      await mkdir(cwd, { recursive: true });
+      const guard = await load({ read: { "**/secrets/id": "deny" } }, cwd);
+      for (const path of ["id", "../secrets/id", join(cwd, "id"), "id/x", "../../q/secrets/id"]) {
+        expect(await guard.call("read", { path }), path).toBeDefined();
+      }
+      for (const path of ["other", "sub/id", "."]) {
+        expect(await guard.call("read", { path }), path).toBeUndefined();
+      }
+      // A pattern for the contents of a directory means them wherever Pi starts.
+      const contents = await load({ read: { "**/secrets/**": "deny" } }, cwd);
+      expect(await contents.call("read", { path: "other" })).toBeDefined();
+      expect(await contents.call("ls", {})).toBeDefined();
     });
 
     describe("grep results", () => {
@@ -278,6 +294,15 @@ describe("pi permissions extension", () => {
         expect(await guard.grepResult(line)).toBeUndefined();
         const result = await guard.grepResult(`${line}\n.env:3: ${"x".repeat(300)}:4: y`);
         expect(result.content[0].text).toBe(line);
+      });
+
+      it("should not judge a line by a file its text names", async () => {
+        const guard = await load(permission);
+        const line = "b.ts:5: see app/.env:1: KEY";
+        expect(await guard.grepResult(line)).toBeUndefined();
+        // Both names exist now, so either could be the file.
+        await put(join(testDir, "b.ts:5: see app", ".env"));
+        expect((await guard.grepResult(line)).content[0].text).toBe("No matches found");
       });
 
       it("should drop only the line whose file cannot be checked", async () => {
@@ -360,6 +385,23 @@ describe("pi permissions extension", () => {
       expect(await guard.call("powershell", { command: "git branch -d merged" })).toBeDefined();
     });
 
+    it("should read wrapper names in any case, and .exe on Windows", async () => {
+      const rules: Permission = { bash: { "rm -R *": "deny" } };
+      vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+      const mac = await load(rules);
+      for (const command of ["SUDO rm -R x", "ls && TIMEOUT 5 /bin/RM -R x", "'Env' A=1 rm -R x"]) {
+        expect(await mac.call("bash", { command }), command).toBeDefined();
+      }
+      expect(await mac.call("bash", { command: "SUDO rm -r x" })).toBeUndefined();
+      expect(await mac.call("bash", { command: "rm.exe -R x" })).toBeUndefined();
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      const windows = await load(rules);
+      for (const command of ["rm.exe -R x", "/usr/bin/RM.EXE -R x", "sudo.exe rm.exe -R x"]) {
+        expect(await windows.call("bash", { command }), command).toBeDefined();
+      }
+      expect(await windows.call("bash", { command: "rm.exe -r x" })).toBeUndefined();
+    });
+
     it("should find the commands nested in a PowerShell line", async () => {
       const guard = await load({ bash: { "rm *": "deny" } });
       for (const command of [
@@ -377,6 +419,12 @@ describe("pi permissions extension", () => {
         "function f { return rm x }",
         "C:\\bin\\rm.exe x",
         "RM x",
+        '& "C:\\Program Files (x86)\\Tools\\rm.exe" x',
+        "& '/opt/my tools/rm' x",
+        "$a[0]=rm y",
+        "$a.b[0].c = rm y",
+        "$a,$b=rm y",
+        "[int]$a[1], [int]$b = rm y",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeDefined();
       }
@@ -495,13 +543,45 @@ describe("pi permissions extension", () => {
     expect(await guard.call("read", { path: "a/".repeat(500) })).toBeUndefined();
     expect(await guard.call("bash", { command: "a".repeat(9000) })).toBeUndefined();
     const nested = Array.from({ length: 1200 }, (_, index) => `{a${index}}`).join("");
-    expect(await guard.call("powershell", { command: nested })).toBeUndefined();
+    for (const command of [
+      nested,
+      "[".repeat(9000),
+      "$a[1],".repeat(1500),
+      `$a${" ".repeat(9000)}`,
+      '&"'.repeat(4500),
+    ]) {
+      expect(await guard.call("powershell", { command })).toBeUndefined();
+    }
     expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("should write an empty extension when no rule is left", async () => {
     const guard = await load({ read: { "*": "allow" } });
     expect(guard.events).toEqual([]);
+  });
+
+  it("should warn about MCP rules that miss a shortened name", () => {
+    const logger = createMockLogger();
+    createPiPermissionsExtensionFile({
+      config: {
+        permission: {
+          mcp: {
+            "srv__*_delete_everything": "deny",
+            "a__get_*": "deny",
+            "b*": "deny",
+            "*": "deny",
+          },
+          "mcp__c__*": { "*": "deny" },
+        },
+      },
+      global: false,
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(
+      'mcp: "srv__*_delete_everything" only for tool names of up to 64',
+    );
   });
 
   it("should report the rules it does not enforce", () => {

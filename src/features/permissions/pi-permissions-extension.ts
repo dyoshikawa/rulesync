@@ -115,6 +115,14 @@ function mcpToolNames(name: string): string[] {
   return [sanitized, `${sanitized.slice(0, MCP_TOOL_NAME_KEPT_LENGTH)}_${hash}`];
 }
 
+/**
+ * Whether a tool-name glob has text after a `*`, which the end Pi cuts off a
+ * long name may have held (the `__` before a server's tools aside).
+ */
+function missesCutNames(names: string[]): boolean {
+  return names.some((name) => /\*(?!__\*$)[^*]/.test(name));
+}
+
 /** The path globs a pattern stands for, or why it cannot be enforced. */
 function toPathPatterns(pattern: string): string[] | string {
   if (pattern.startsWith("!")) return "a negated path pattern has no meaning in a deny rule";
@@ -158,16 +166,25 @@ export function collectPiDenyRules(permission: PermissionsConfig["permission"]):
   rules: PiDenyRules;
   askRules: string[];
   unenforced: { rule: string; reason: string }[];
+  /** Rules on MCP tool names that miss a name Pi shortened. */
+  missingLongNames: string[];
 } {
   const rules: PiDenyRules = { tools: [], paths: [], commands: [] };
   const askRules: string[] = [];
   const unenforced: { rule: string; reason: string }[] = [];
+  const missingLongNames: string[] = [];
+
+  const denyMcpTools = (rule: string, name: string): void => {
+    const tools = mcpToolNames(name);
+    rules.tools.push({ rule, tools });
+    if (missesCutNames(tools)) missingLongNames.push(rule);
+  };
 
   const collectDeny = (category: string, pattern: string): void => {
     const rule = formatRule(category, pattern);
     const whole = pattern === CATCH_ALL_PATTERN;
     if (category === MCP_CATEGORY) {
-      rules.tools.push({ rule, tools: mcpToolNames(pattern) });
+      denyMcpTools(rule, pattern);
       return;
     }
     const known = lookupOwn({ record: CATEGORY_TOOLS, key: category });
@@ -177,8 +194,7 @@ export function collectPiDenyRules(permission: PermissionsConfig["permission"]):
       } else if (!whole) {
         unenforced.push({ rule, reason: "only a whole tool of this name can be denied" });
       } else if (category.startsWith(MCP_CATEGORY_PREFIX)) {
-        const name = category.slice(MCP_CATEGORY_PREFIX.length);
-        rules.tools.push({ rule, tools: mcpToolNames(name) });
+        denyMcpTools(rule, category.slice(MCP_CATEGORY_PREFIX.length));
       } else {
         // Any other category is the name of a tool an extension registers.
         rules.tools.push({ rule, tools: [category] });
@@ -206,7 +222,7 @@ export function collectPiDenyRules(permission: PermissionsConfig["permission"]):
       else if (action === "deny") collectDeny(category, pattern);
     }
   }
-  return { rules, askRules, unenforced };
+  return { rules, askRules, unenforced, missingLongNames };
 }
 
 /**
@@ -453,9 +469,11 @@ function globMatches(steps: Step[], name: string): boolean {
   return step === steps.length;
 }
 
-// Whether the glob matches the path or a directory it is in. All positions the
-// glob can have reached are kept at once, so nothing is tried twice.
-function pathMatches(globs: NameGlob[], names: string[]): boolean {
+// How many names of the path the glob matches: all of them, or those of a
+// directory the path is in. The most it can match, or -1 when it matches none
+// of these. All positions the glob can have reached are kept at once, so
+// nothing is tried twice.
+function pathMatches(globs: NameGlob[], names: string[]): number {
   let positions = [0];
   for (const glob of globs) {
     const next: number[] = [];
@@ -467,10 +485,10 @@ function pathMatches(globs: NameGlob[], names: string[]): boolean {
         if (name !== undefined && globMatches(glob, name)) next.push(index + 1);
       }
     }
-    if (next.length === 0) return false;
+    if (next.length === 0) return -1;
     positions = next;
   }
-  return true;
+  return positions[positions.length - 1] ?? -1;
 }
 
 function literalName(name: string): NameGlob {
@@ -485,7 +503,12 @@ function literalName(name: string): NameGlob {
 // - "//x" and, on Windows, "C:/x" are absolute;
 // - anything else is relative to cwd.
 // The names before the first wildcard are also resolved through symbolic links.
-type Readings = { anchored: NameGlob[][]; floating: NameGlob[][] };
+type Readings = {
+  anchored: NameGlob[][];
+  floating: NameGlob[][];
+  // Whether the pattern ends in "**", so that it names everything below.
+  contents: boolean;
+};
 
 function readPattern(pattern: string, cwd: string): Readings {
   const text = fold(WINDOWS ? pattern.replace(/\\/g, "/") : pattern);
@@ -493,7 +516,11 @@ function readPattern(pattern: string, cwd: string): Readings {
     .split("/")
     .filter((name) => name !== "");
   const bases: { base: string; names: string[] }[] = [];
-  const readings: Readings = { anchored: [], floating: [] };
+  const readings: Readings = {
+    anchored: [],
+    floating: [],
+    contents: /^\*{2,}$/.test(written[written.length - 1] ?? ""),
+  };
   if (written[0] === "~" && pattern.startsWith("~")) {
     bases.push({ base: homedir(), names: written.slice(1) });
   } else if (WINDOWS && /^[a-z]:$/.test(text.split("/")[0] ?? "")) {
@@ -529,7 +556,11 @@ function readPattern(pattern: string, cwd: string): Readings {
     while (length > 0 && reading[length - 1] === null) length -= 1;
     return reading.slice(0, length);
   };
-  return { anchored: readings.anchored.map(trim), floating: readings.floating.map(trim) };
+  return {
+    ...readings,
+    anchored: readings.anchored.map(trim),
+    floating: readings.floating.map(trim),
+  };
 }
 
 // The checks of one call: the rule that denies a resolved path, or null. written
@@ -550,16 +581,18 @@ function pathCheck(tool: string, cwd: string): PathCheck {
   const written = (place: string) => {
     if (place.length > MAX_PATH_LENGTH) throw new Error("the path is too long");
     const names = namesOf(place);
-    // Inside cwd a floating pattern is about the names below it, so that "work"
-    // does not deny a whole project in a directory of that name. Outside, every
-    // name of the path counts.
-    const root = roots.find((parts) => parts.every((part, index) => part === names[index]));
-    const below = root === undefined ? names : names.slice(root.length);
+    // Inside cwd the match of a floating pattern must end below it, so that
+    // "work" does not deny a whole project in a directory of that name, while
+    // "**/work/key" and "**/work/**" still do when Pi starts in "work".
+    // Outside, every directory of the path counts.
+    const inside = roots.filter((parts) => parts.every((part, index) => part === names[index]));
+    const root = Math.min(...inside.map((parts) => parts.length));
+    const least = inside.length === 0 ? 0 : root + 1;
     const denied = rules.find(({ readings }) =>
       readings.some(
-        ({ anchored, floating }) =>
-          anchored.some((reading) => pathMatches(reading, names)) ||
-          floating.some((reading) => pathMatches(reading, below)),
+        ({ anchored, floating, contents }) =>
+          anchored.some((reading) => pathMatches(reading, names) !== -1) ||
+          floating.some((reading) => pathMatches(reading, names) >= (contents ? 0 : least)),
       ),
     );
     return denied?.rule ?? null;
@@ -608,11 +641,39 @@ function commandMatches(pattern: string, form: string, tool: string): boolean {
   return [...globs].some((glob) => textMatches(glob, name));
 }
 
+// A command without the directory and the ".exe" of its name.
+function bareName(command: string): string {
+  return command.replace(/^(?:\S*[\\/])?(\S+?)(?:\.exe)?(?=\s|$)/i, "$1");
+}
+
+// The names of the wrappers commandCandidates reads past, in any case.
+const WRAPPER_WORD = new RegExp(
+  "(?<![^\\s;&|()\\x60'\"/\\\\])(" +
+    Object.keys(WRAPPER_VALUE_OPTIONS).join("|") +
+    ")(?:\\.exe)?(?=['\"\\s])",
+  "gi",
+);
+
+// The forms of a command, with what the file system adds to them: names of
+// wrappers in any case ("SUDO rm x") and, on Windows, ".exe".
+function shellCandidates(command: string): string[] {
+  const forms = new Set(commandCandidates(command));
+  if (IGNORE_CASE) {
+    const plain = command.replace(WRAPPER_WORD, (_word, name: string) => name.toLowerCase());
+    if (plain !== command) for (const form of commandCandidates(plain)) forms.add(form);
+  }
+  if (WINDOWS) for (const form of [...forms]) forms.add(bareName(form));
+  return [...forms];
+}
+
 // What can stand before a PowerShell command in a statement: the "&" and "."
-// call operators, "return", and an assignment ("$x =", "[int]$x +=", or the
-// "=" left when a braced name before it was split off).
+// call operators, "return", and an assignment ("$x =", "[int]$x +=",
+// "$a[0], $b =", or the "=" left when a braced name before it was split off).
 const POWERSHELL_PREFIX =
-  /^(?:&\s*|\.(?=[\s'"])\s*|return\s+|(?:\[[^\]]*\]\s*)*(?:\$[\w:.]+\s*)?(?:[-+*\/%]|\?\?)?=\s*)/i;
+  /^(?:&\s*|\.(?=[\s'"])\s*|return\s+|(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*(?:,\s*)?)*(?:[-+*\/%]|\?\?)?=\s*)/i;
+
+// A quoted name after a call operator, which may hold blanks and parentheses.
+const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 
 // The commands of a PowerShell line, added to those the shell reading finds:
 // split also at the braces of a script block, without the escaping backticks
@@ -621,7 +682,13 @@ const POWERSHELL_PREFIX =
 function powershellCandidates(command: string): string[] {
   const forms = new Set<string>();
   const joined = command.replace(/\x60\r?\n/g, " ").replace(/\x60/g, "");
-  for (const segment of new Set(joined.split(/[;|&{}()\r\n]/))) {
+  const named = joined.replace(
+    POWERSHELL_QUOTED_NAME,
+    (_match, operator: string, double?: string, single?: string) =>
+      operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
+  );
+  const segments = [joined, named].flatMap((line) => line.split(/[;|&{}()\r\n]/));
+  for (const segment of new Set(segments)) {
     let text = segment.trim();
     for (;;) {
       const rest = text.replace(POWERSHELL_PREFIX, "");
@@ -630,9 +697,9 @@ function powershellCandidates(command: string): string[] {
       text = /^['"]/.test(rest) && !/^[&.]/.test(text) ? "" : rest;
     }
     if (text === "") continue;
-    for (const form of commandCandidates(text)) {
+    for (const form of shellCandidates(text)) {
       forms.add(form);
-      forms.add(form.replace(/^(?:\S*[\\/])?(\S+?)(?:\.exe)?(?=\s|$)/i, "$1"));
+      forms.add(bareName(form));
     }
   }
   return [...forms];
@@ -645,7 +712,7 @@ function deniedCommand(tool: string, command: unknown): string | null {
   if (command.trim().length > MAX_VALUE_LENGTH) {
     throw new Error("the command is longer than " + MAX_VALUE_LENGTH + " characters");
   }
-  const forms = new Set(commandCandidates(command));
+  const forms = new Set(shellCandidates(command));
   if (tool === "powershell") for (const form of powershellCandidates(command)) forms.add(form);
   for (const form of forms) {
     if (form.length > MAX_VALUE_LENGTH) {
@@ -692,6 +759,20 @@ function entryOf(path: string): Stats | null {
   }
 }
 
+// Whether nothing of this name exists, as opposed to not being known.
+function isAbsent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENAMETOOLONG") {
+      return path.split("/").some((name) => Buffer.byteLength(name) > 255);
+    }
+    return code === "ENOENT" || code === "ENOTDIR" || code === "ERR_INVALID_ARG_VALUE";
+  }
+}
+
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
@@ -704,7 +785,8 @@ function isDirectory(path: string): boolean {
 // of denied files. A line is "<file>:<number>: <text>", or "<file>-<number>-
 // <text>" for context, with the file relative to the searched directory. Either
 // mark can also be part of the name or the text, so every place that could end
-// the name is checked. Pi prints only the last name of a file whose relative
+// the name is checked. When all but one of these names are known not to exist,
+// that one is the file, and the others are only text. Pi prints only the last name of a file whose relative
 // path starts with "..", such as one in a directory "..data": a line whose file
 // is not there is left out, and so is one with a bare name when the searched
 // directory holds such a directory.
@@ -714,7 +796,7 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       (entry) => entry.isDirectory() && entry.name.startsWith(".."),
     ),
   );
-  const files = new Map<string, { denied: boolean; found: boolean }>();
+  const files = new Map<string, { denied: boolean; found: boolean; absent: boolean }>();
   const look = (file: string) => {
     let result = files.get(file);
     if (result === undefined) {
@@ -724,6 +806,7 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
         found:
           (bareNames || file.includes("/")) &&
           paths.some((path) => entryOf(path)?.isDirectory() === false),
+        absent: paths.every(isAbsent),
       };
       files.set(file, result);
     }
@@ -733,21 +816,20 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
     let left = false;
     let kept = false;
     const lines = text.split("\n").filter((line) => {
-      let marks = 0;
-      let found = false;
-      for (const mark of line.matchAll(/[:-]\d+[:-] /g)) {
-        marks += 1;
-        const file = marks > MAX_GREP_MARKS ? null : look(line.slice(0, mark.index));
-        if (file === null || file.denied) {
-          left = true;
-          return false;
-        }
-        if (file.found) found = true;
-      }
-      if (marks === 0) return true;
-      if (found) kept = true;
+      const marks = [...line.matchAll(/[:-]\d+[:-] /g)];
+      if (marks.length === 0) return true;
+      const names = marks
+        .slice(0, MAX_GREP_MARKS)
+        .map((mark) => look(line.slice(0, mark.index)));
+      const present = names.filter((name) => !name.absent);
+      const possible = bareNames && present.length === 1 ? present : names;
+      const allowed =
+        marks.length <= MAX_GREP_MARKS &&
+        possible.some((name) => name.found) &&
+        !possible.some((name) => name.denied);
+      if (allowed) kept = true;
       else left = true;
-      return found;
+      return allowed;
     });
     if (!left) return text;
     return kept ? lines.join("\n") : NO_MATCHES;
@@ -878,7 +960,7 @@ export function createPiPermissionsExtensionFile({
   global: boolean;
   logger?: Logger;
 }): PiPermissionsExtensionFile {
-  const { rules, askRules, unenforced } = collectPiDenyRules(config.permission);
+  const { rules, askRules, unenforced, missingLongNames } = collectPiDenyRules(config.permission);
   if (askRules.length > 0) {
     logger?.warn(
       `The Pi permissions extension enforces deny rules only, so these ask rules have no effect in Pi: ${askRules.join(", ")}.`,
@@ -886,6 +968,11 @@ export function createPiPermissionsExtensionFile({
   }
   for (const { rule, reason } of unenforced) {
     logger?.warn(`The Pi permissions extension cannot enforce the deny rule ${rule}: ${reason}.`);
+  }
+  for (const rule of missingLongNames) {
+    logger?.warn(
+      `The Pi permissions extension enforces the deny rule ${rule} only for tool names of up to ${MCP_TOOL_NAME_MAX_LENGTH} characters: Pi cuts the end off longer ones, and the rule has text after a "*".`,
+    );
   }
   return new PiPermissionsExtensionFile({
     outputRoot,
