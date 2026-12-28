@@ -29,6 +29,7 @@ import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import { parseJson5 } from "../utils/json5.js";
 import {
   assertGenerateMatrixCoversTargets,
+  execFileAsync,
   runGenerate,
   runImport,
   rulesyncArgs,
@@ -1876,6 +1877,35 @@ describe("E2E: mcp (global mode)", () => {
     );
     expect(imported.mcpServers.remote).toEqual({ type: "http", url: "https://example.com/mcp" });
     expect(imported.dsh.mcpServers.remote).toMatchObject({ toolCallTimeoutMs: 90000 });
+  });
+
+  it("should write dsh MCP servers as the rows that targets.dsh.mcp.rowKind names", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const patchPath = join(homeDir, ".dsh", "cordis.patch.yml");
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { local: { command: "run" } } }),
+    );
+    // `--targets` would drop the options, so the target comes from the config.
+    const generateWith = async (mcp: unknown) => {
+      await writeFileContent(
+        join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ global: true, targets: { dsh: { mcp } } }),
+      );
+      await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+        env: { ...process.env, HOME_DIR: homeDir },
+      });
+      return readFileContent(patchPath);
+    };
+
+    const serverRows = await generateWith({ rowKind: "server" });
+    expect(serverRows).toContain("name: '@deepseek-ai/dsh-mcp-manager/server'");
+    expect(serverRows).not.toContain("dsh-mcp-client");
+
+    const clientRows = await generateWith(true);
+    expect(clientRows).toContain("name: '@deepseek-ai/dsh-mcp-client'");
+    expect(clientRows).not.toContain("dsh-mcp-manager");
   });
 
   it("should not create ~/.dsh/cordis.patch.yml when there are no dsh MCP servers", async () => {

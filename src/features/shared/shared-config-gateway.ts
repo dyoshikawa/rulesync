@@ -1184,7 +1184,9 @@ export const SHARED_MARKDOWN_OWNERSHIP: Readonly<
 
 const DSH_CORDIS_PATCH_DECLARATION = {
   features: {
-    mcp: "the `@deepseek-ai/dsh-mcp-client` rows",
+    mcp:
+      "the `@deepseek-ai/dsh-mcp-client` rows, and the `@deepseek-ai/dsh-mcp-manager/server` " +
+      "rows whose id is `rulesync-mcp-<server name>`",
     hooks: "the row that mounts the generated hooks plugin",
   },
 } as const;
