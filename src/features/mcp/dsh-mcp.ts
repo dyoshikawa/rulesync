@@ -4,6 +4,7 @@ import {
   DSH_CORDIS_PATCH_FILE_NAME,
   DSH_MCP_CLIENT_PLUGIN_NAME,
   DSH_MCP_MANAGER_PLUGIN_NAME,
+  DSH_MCP_MANAGER_ROW_ID,
   DSH_MCP_SERVER_PLUGIN_NAME,
   DSH_MCP_SERVER_ROW_ID_PREFIX,
 } from "../../constants/dsh-paths.js";
@@ -207,6 +208,68 @@ function getRowServerName(row: Record<string, unknown>): string | undefined {
   return isPlainObject(config) && typeof config.serverName === "string"
     ? config.serverName
     : undefined;
+}
+
+/**
+ * Every `insert` row with the `disabled` that later entries of the file patch
+ * onto it (`- id: <row>`), in the order dsh applies them, and for the MCP
+ * manager also the `config`. An entry that asserts another plugin name does not
+ * apply. The rows are copies.
+ *
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/apps/cli/reference/README.md#profile-boot
+ */
+function collectPatchedRows(entries: unknown[]): Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const entry of entries) {
+    if (!isPlainObject(entry)) continue;
+    if (entry.insert !== undefined) {
+      for (const inserted of collectInsertRows([entry])) {
+        const row = { ...inserted };
+        rows.push(row);
+        if (typeof row.id === "string") byId.set(row.id, row);
+      }
+      continue;
+    }
+    const target = typeof entry.id === "string" ? byId.get(entry.id) : undefined;
+    if (target === undefined || (entry.name !== undefined && entry.name !== target.name)) continue;
+    if (Object.hasOwn(entry, "disabled")) target.disabled = entry.disabled;
+    if (target.name === DSH_MCP_MANAGER_PLUGIN_NAME && Object.hasOwn(entry, "config")) {
+      target.config = entry.config;
+    }
+  }
+  return rows;
+}
+
+/**
+ * The entries of the MCP manager's own `servers` map this file declares, in a
+ * manager row or in an entry that targets the row of the shipped profiles. They
+ * share one namespace of names and OAuth credential keys with server rows.
+ */
+function collectManagerServers(entries: unknown[]): Map<string, Record<string, unknown>> {
+  const rows = collectPatchedRows(entries);
+  const configs = rows
+    .filter((row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME && row.disabled !== true)
+    .map((row) => row.config);
+  if (!rows.some((row) => row.id === DSH_MCP_MANAGER_ROW_ID)) {
+    // Each patch replaces the whole config, so only the last one counts.
+    const patch = entries.findLast(
+      (entry) =>
+        isPlainObject(entry) &&
+        entry.insert === undefined &&
+        entry.id === DSH_MCP_MANAGER_ROW_ID &&
+        Object.hasOwn(entry, "config"),
+    );
+    if (isPlainObject(patch)) configs.push(patch.config);
+  }
+  const servers = new Map<string, Record<string, unknown>>();
+  for (const config of configs) {
+    if (!isPlainObject(config) || !isPlainObject(config.servers)) continue;
+    for (const [name, server] of Object.entries(config.servers)) {
+      if (isPlainObject(server)) servers.set(name, server);
+    }
+  }
+  return servers;
 }
 
 /**
@@ -571,15 +634,17 @@ function getCredentialKey(row: Record<string, unknown>): unknown {
 /**
  * Why a server row could not do the same as the client row `draft`, or
  * `undefined` when it can. A credential key in `usedCredentialKeys` belongs to
- * another server row, and the manager refuses a second one.
+ * another server of the manager, which refuses a second one.
  */
 function findServerRowObstacle({
   draft,
   entries,
+  managerServers,
   usedCredentialKeys,
 }: {
   draft: DshMcpRowDraft;
   entries: unknown[];
+  managerServers: ReadonlyMap<string, unknown>;
   usedCredentialKeys: ReadonlySet<unknown>;
 }): string | undefined {
   const { config } = draft;
@@ -597,8 +662,11 @@ function findServerRowObstacle({
       "(set expandTemplates to true if it is one)"
     );
   }
+  if (draft.disabled !== true && managerServers.has(config.serverName)) {
+    return "the manager's `servers` map holds its name, switched off";
+  }
   if (draft.disabled !== true && usedCredentialKeys.has(getCredentialKey(draft))) {
-    return "its dshOauth.credentialKey belongs to another server row";
+    return "its dshOauth.credentialKey belongs to another server of the manager";
   }
   for (const entry of entries) {
     if (!isPlainObject(entry) || !Array.isArray(entry.insert)) continue;
@@ -632,14 +700,19 @@ function toServerRows({
   entries: unknown[];
   logger?: Logger;
 }): DshMcpRowDraft[] {
+  const managerServers = collectManagerServers(entries);
   const usedCredentialKeys = new Set<unknown>(
-    collectInsertRows(entries)
-      .filter((row) => isMcpServerRow(row) && !isOwnServerRow(row) && row.disabled !== true)
+    [
+      ...collectPatchedRows(entries).filter(
+        (row) => isMcpServerRow(row) && !isOwnServerRow(row) && row.disabled !== true,
+      ),
+      ...[...managerServers.values()].map((config) => ({ config })),
+    ]
       .map(getCredentialKey)
       .filter((key) => key !== undefined),
   );
   return drafts.map((draft) => {
-    const obstacle = findServerRowObstacle({ draft, entries, usedCredentialKeys });
+    const obstacle = findServerRowObstacle({ draft, entries, managerServers, usedCredentialKeys });
     if (obstacle !== undefined) {
       warnWithFallback(
         logger,
@@ -661,10 +734,15 @@ function toServerRows({
 }
 
 /**
- * `drafts` without the servers a server row the user wrote already declares:
- * dsh refuses the second row of a name, and that one is not rulesync's to
- * replace. A disabled row does not claim the name of an enabled server. With
- * client rows, a server that already has one keeps it, as it always did.
+ * `drafts` without the servers the user declares in the same file, in a server
+ * row Rulesync did not write or in the manager's `servers` map: dsh refuses the
+ * second declaration of a name, and that one is not rulesync's to replace. A
+ * disabled row does not claim the name of an enabled server.
+ *
+ * With client rows, a server that already has one keeps it, and one that only
+ * the manager declares is written, as always. A client row that is disabled
+ * stays so: it may have been switched off in favor of the user's row, whose
+ * settings an import brings in as an enabled server.
  */
 function withoutUserDeclaredServers({
   drafts,
@@ -678,27 +756,39 @@ function withoutUserDeclaredServers({
   logger?: Logger;
 }): DshMcpRowDraft[] {
   const rows = collectInsertRows(entries);
-  return drafts.filter((draft) => {
+  const userRows = collectPatchedRows(entries).filter(
+    (row) => isMcpServerRow(row) && !isOwnServerRow(row),
+  );
+  const managerServers = collectManagerServers(entries);
+  return drafts.flatMap((draft) => {
     const { serverName } = draft.config;
-    const userRow = rows.find(
+    const userRow = userRows.find(
       (row) =>
-        isMcpServerRow(row) &&
-        !isOwnServerRow(row) &&
-        getRowServerName(row) === serverName &&
-        (row.disabled !== true || draft.disabled === true),
+        getRowServerName(row) === serverName && (row.disabled !== true || draft.disabled === true),
     );
-    if (userRow === undefined) return true;
-    const keep =
-      rowKind === "client" &&
-      rows.some((row) => isMcpClientRow(row) && getRowServerName(row) === serverName);
+    // An entry the manager has switched off is left to `findServerRowObstacle`.
+    const managerServer = managerServers.get(serverName);
+    const inManager =
+      draft.disabled !== true && managerServer !== undefined && managerServer.enabled !== false;
+    if (userRow === undefined && !inManager) return [draft];
+    const clientRow = rows.find(
+      (row) => isMcpClientRow(row) && getRowServerName(row) === serverName,
+    );
+    const keep = rowKind === "client" && (userRow === undefined || clientRow !== undefined);
+    const declaration =
+      userRow === undefined
+        ? `the \`servers\` map of ${DSH_MCP_MANAGER_PLUGIN_NAME}`
+        : `the ${DSH_MCP_SERVER_PLUGIN_NAME} row ${quoteValueForWarning(userRow.id)}, which Rulesync did not write,`;
     warnWithFallback(
       logger,
       `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: ` +
-        `${keep ? "dsh refuses a second row of this name, and" : "not writing it, because"} the ` +
-        `${DSH_MCP_SERVER_PLUGIN_NAME} row ${quoteValueForWarning(userRow.id)}, which Rulesync did ` +
-        `not write, already declares it. Remove that row to let Rulesync manage the server.`,
+        `${keep ? "dsh refuses a second declaration of this name, and" : "not writing it, because"} ` +
+        `${declaration} already declares it. Remove that one to let Rulesync manage the server.`,
     );
-    return keep;
+    if (!keep) return [];
+    if (userRow === undefined || clientRow?.disabled !== true) return [draft];
+    const { name, ...rest } = draft;
+    return [{ name, disabled: true as const, ...rest }];
   });
 }
 
@@ -718,7 +808,13 @@ function warnServerRowsNeedManager({
   logger?: Logger;
 }): void {
   const existing = collectInsertRows(entries);
-  if (existing.some((row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME)) return;
+  if (
+    collectPatchedRows(entries).some(
+      (row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME && row.disabled !== true,
+    )
+  ) {
+    return;
+  }
   const known = new Set(existing.filter(isOwnServerRow).map(getRowServerName));
   if (
     !rows.some(
@@ -810,10 +906,11 @@ function toClientConfig(config: Record<string, unknown>): Record<string, unknown
 
 /**
  * The rows of both kinds to import. Of a server declared by both, only one row
- * can run: the client row counts unless it alone is disabled.
+ * can run: the client row counts unless it alone is disabled, in the row or by
+ * a patch entry that targets it.
  */
 function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
-  const rows = collectInsertRows(entries);
+  const rows = collectPatchedRows(entries);
   const clientRows = new Map(
     rows.filter(isMcpClientRow).map((row) => [getRowServerName(row), row] as const),
   );

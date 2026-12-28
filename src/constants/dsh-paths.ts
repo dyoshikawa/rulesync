@@ -74,6 +74,9 @@ export const DSH_MCP_SERVER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager/server";
 /** The MCP manager, which the web, desktop and sdk profiles load, once per host. */
 export const DSH_MCP_MANAGER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager";
 
+/** The `id` of the manager row in the shipped profiles, which a home patch entry targets. */
+export const DSH_MCP_MANAGER_ROW_ID = "mcp-manager";
+
 /**
  * Prefix of the `id` of the server rows rulesync writes, followed by the server
  * name. The id is what tells them from the server rows a user wrote.

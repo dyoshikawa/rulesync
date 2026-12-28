@@ -1187,6 +1187,104 @@ describe("DshMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("targets its row by id"));
     });
 
+    it("keep a disabled client row disabled after importing the user's enabled row", async () => {
+      const off = { id: "mcp-foo", name: CLIENT, disabled: true, config: stdio("foo") };
+      const theirs = { id: "mine", name: SERVER, config: stdio("foo") };
+      await writeEntries([{ insert: [off, theirs] }]);
+      const { mcpServers } = await importServers();
+      expect(mcpServers).toEqual({ foo: { type: "stdio", command: "run" } });
+      expect(rowsOf(await generate({ servers: mcpServers }))).toEqual([off, theirs]);
+      expect(rowsOf(await generate({ servers: mcpServers }))).toEqual([off, theirs]);
+      expect(rowsOf(await generate({ servers: mcpServers, rowKind: "server" }))).toEqual([theirs]);
+    });
+
+    it("count a row that a patch entry disables as disabled", async () => {
+      const theirs = { id: "mine", name: SERVER, config: stdio("a") };
+      const client = { id: "mcp-b", name: CLIENT, config: stdio("b") };
+      const patches = [
+        { id: "mine", disabled: true },
+        { id: "mcp-b", name: CLIENT, disabled: true },
+        { id: "mcp-b", name: "@example/other", disabled: false },
+      ];
+      await writeEntries([{ insert: [theirs, client] }, ...patches]);
+      expect((await importServers()).mcpServers).toEqual({
+        a: { type: "stdio", command: "run", disabled: true },
+        b: { type: "stdio", command: "run", disabled: true },
+      });
+      // The row never runs, so the server is written beside it.
+      const content = await generate({ servers: { a: { command: "run" } }, rowKind: "server" });
+      expect(load(content)).toEqual([
+        { insert: [theirs, { id: "rulesync-mcp-a", name: SERVER, config: stdio("a") }] },
+        ...patches,
+      ]);
+    });
+
+    it("follow the order of patch entries, which can enable a row again", async () => {
+      await writeEntries([
+        { id: "mine", disabled: true },
+        { insert: [{ id: "mine", name: SERVER, disabled: true, config: stdio("a") }] },
+        { id: "mine", disabled: false },
+      ]);
+      expect((await importServers()).mcpServers).toEqual({ a: { type: "stdio", command: "run" } });
+    });
+
+    describe.each([
+      [
+        "a manager row",
+        (servers: unknown) => [
+          { insert: [{ id: "m", name: "@deepseek-ai/dsh-mcp-manager", config: { servers } }] },
+        ],
+      ],
+      [
+        "a patch of the profile's manager row",
+        (servers: unknown) => [{ id: "mcp-manager", config: { servers } }],
+      ],
+    ])("with servers in %s", (_label, toEntries) => {
+      const remote = (key: string) => ({
+        type: "http",
+        url: "https://example.com/mcp",
+        dshOauth: { credentialKey: key },
+      });
+
+      it("do not repeat a name or a credential key of that map", async () => {
+        const entries = toEntries({
+          on: { transport: "stdio", command: "x" },
+          off: { transport: "stdio", command: "x", enabled: false },
+          web: {
+            transport: "streamable-http",
+            url: "https://e.com",
+            oauth: { credentialKey: "mcp-client/k" },
+          },
+        });
+        await writeEntries(entries);
+        const servers = {
+          on: { command: "run" },
+          off: { command: "run" },
+          b: remote("mcp-client/k"),
+          c: remote("mcp-client/other"),
+        };
+        const logger = createMockLogger();
+        const rows = rowsOf(await generate({ servers, rowKind: "server", logger }));
+        expect(rows.slice(-3).map((row) => [row.name, row.config.serverName])).toEqual([
+          [CLIENT, "off"],
+          [CLIENT, "b"],
+          [SERVER, "c"],
+        ]);
+        expect(rows.some((row) => row.config.serverName === "on")).toBe(false);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/"on": not writing it, because the `servers` map/),
+        );
+      });
+
+      it("still write every client row by default", async () => {
+        await writeEntries(toEntries({ on: { transport: "stdio", command: "x" } }));
+        const logger = createMockLogger();
+        const rows = rowsOf(await generate({ servers: { on: { command: "run" } }, logger }));
+        expect(rows.at(-1)).toEqual({ id: "mcp-on", name: CLIENT, config: stdio("on") });
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it("replace a client row that has no id", async () => {
       await writeEntries([{ insert: [{ name: CLIENT, config: stdio("a") }] }]);
       const servers = { a: { command: "run" } };
