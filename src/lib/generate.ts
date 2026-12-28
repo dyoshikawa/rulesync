@@ -1694,7 +1694,12 @@ async function loadConfigFileSkills({
     if (!config.getConfigFileFeatures(toolTarget).includes("skills")) continue;
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
       const processor = new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global: config.getGlobal() }),
+        outputRoot: resolveToolOutputRoot({
+          outputRoot,
+          toolTarget,
+          feature: "skills",
+          global: config.getGlobal(),
+        }),
         inputRoots: config.getInputRoots(),
         toolTarget,
         global: config.getGlobal(),
@@ -1855,6 +1860,7 @@ async function generateRulesCore(params: {
       outputRoot: resolveToolOutputRoot({
         outputRoot,
         toolTarget,
+        feature: "rules",
         global: config.getGlobal(),
       }),
       inputRoots: config.getInputRoots(),
@@ -2040,7 +2046,7 @@ async function generateIgnoreCore(params: {
           // to pass the same `outputRoot` value the other processors receive.
           // `resolveToolOutputRoot` redirects a global ignore target with a home
           // override — today only `kiro-cli` through `KIRO_HOME`.
-          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "ignore", global }),
           inputRoots: config.getInputRoots(),
           toolTarget,
           global,
@@ -2140,6 +2146,7 @@ async function generateFileFeatureCore(params: {
         outputRoot: resolveToolOutputRoot({
           outputRoot,
           toolTarget,
+          feature: featureName,
           global: config.getGlobal(),
         }),
         inputRoots: config.getInputRoots(),
@@ -2242,13 +2249,15 @@ function getCommandsRunToolTargets({
   return intersection(config.getTargets(), supportedTargets).filter(
     (toolTarget) =>
       config.getFeatures(toolTarget).includes("commands") &&
-      config
-        .getOutputRoots(toolTarget)
-        .some(
-          (root) =>
-            resolveToolOutputRoot({ outputRoot: root, toolTarget, global: config.getGlobal() }) ===
-            outputRoot,
-        ),
+      config.getOutputRoots(toolTarget).some(
+        (root) =>
+          resolveToolOutputRoot({
+            outputRoot: root,
+            toolTarget,
+            feature: "commands",
+            global: config.getGlobal(),
+          }) === outputRoot,
+      ),
   );
 }
 
@@ -2337,6 +2346,7 @@ async function generateSkillsCore(params: {
         outputRoot: resolveToolOutputRoot({
           outputRoot,
           toolTarget,
+          feature: "skills",
           global: config.getGlobal(),
         }),
         inputRoots: config.getInputRoots(),
@@ -2426,6 +2436,7 @@ async function generatePermissionsCore(params: {
           outputRoot: resolveToolOutputRoot({
             outputRoot,
             toolTarget,
+            feature: "permissions",
             global: config.getGlobal(),
           }),
           inputRoots: config.getInputRoots(),

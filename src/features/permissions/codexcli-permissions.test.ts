@@ -1954,6 +1954,26 @@ enabled = true
       expect(warnings).toEqual([]);
     });
 
+    it("reads the user config from CODEX_HOME, where Codex reads it", async () => {
+      const codexHome = join(testDir, "codex-home");
+      vi.stubEnv("CODEX_HOME", codexHome);
+      try {
+        const options = {
+          webfetch: { "api.example.com": "allow" },
+          // Not read by Codex while CODEX_HOME is set.
+          userConfig: "[features]\nnetwork_proxy = true\n",
+        };
+        const warnings = await generate(options);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain(`(or in ${join(codexHome, "config.toml")})`);
+
+        await writeFileContent(join(codexHome, "config.toml"), options.userConfig);
+        expect(await generate({ webfetch: options.webfetch })).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("lets the user config decide when the project table does not set enabled", async () => {
       const warnings = await generate({
         webfetch: { "api.example.com": "allow" },

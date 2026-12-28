@@ -2,7 +2,7 @@ import { sharedConfigFileKey } from "../features/shared/shared-config-gateway.js
 import type { Feature } from "../types/features.js";
 import { PROCESSOR_REGISTRY } from "../types/processor-registry.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { withCanonicalClaudecodePaths } from "../utils/claudecode-config-dir.js";
+import { withCanonicalToolPaths } from "../utils/canonical-tool-paths.js";
 
 export type SharedWritePath = {
   readonly relativeDirPath: string;
@@ -160,10 +160,11 @@ const collectFactoryPaths = (factory: { class: FactoryClass }): SharedWritePath[
 export const deriveSharedFileWriters = ({
   minWriters = 2,
 }: { minWriters?: number } = {}): SharedFileWriter[] =>
-  // Derived with `CLAUDE_CONFIG_DIR` switched off, so the keys always take the
-  // canonical `.claude/...` form the ownership declarations use, whatever the
-  // environment of the process that loads this module.
-  withCanonicalClaudecodePaths(() =>
+  // Derived with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` switched off, so the keys
+  // always take the canonical `.claude/...` and `.codex/...` form the ownership
+  // declarations use, whatever the environment of the process that loads this
+  // module.
+  withCanonicalToolPaths(() =>
     withoutStackTraces(() => deriveSharedFileWritersFromRegistry({ minWriters })),
   );
 

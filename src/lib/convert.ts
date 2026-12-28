@@ -180,6 +180,7 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
     outputRoot: resolveToolOutputRoot({
       outputRoot: getOutputRoot(config),
       toolTarget: fromTool,
+      feature,
       global,
     }),
     global,
@@ -259,7 +260,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new RulesProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "rules", global }),
         toolTarget,
         global,
         dryRun,
@@ -296,7 +297,7 @@ function buildIgnoreStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new IgnoreProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "ignore", global }),
         toolTarget,
         global,
         dryRun,
@@ -326,7 +327,7 @@ function buildMcpStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new McpProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "mcp", global }),
         toolTarget,
         global,
         dryRun,
@@ -359,7 +360,7 @@ function buildModelsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new ModelsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "models", global }),
         toolTarget,
         global,
         dryRun,
@@ -382,7 +383,7 @@ function buildCommandsStrategy(ctx: ConvertContext) {
   const outputRoot = getOutputRoot(config);
   const allTargets = CommandsProcessor.getToolTargets({ global, includeSimulated: false });
   const resolvedRoot = (toolTarget: ToolTarget) =>
-    resolveToolOutputRoot({ outputRoot, toolTarget, global });
+    resolveToolOutputRoot({ outputRoot, toolTarget, feature: "commands", global });
 
   return {
     feature: "commands" as const,
@@ -439,7 +440,7 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SubagentsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "subagents", global }),
         toolTarget,
         global,
         dryRun,
@@ -492,7 +493,7 @@ function buildSkillsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "skills", global }),
         toolTarget,
         global,
         dryRun,
@@ -527,7 +528,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new HooksProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "hooks", global }),
         toolTarget,
         global,
         dryRun,
@@ -560,7 +561,12 @@ function buildPermissionsStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new PermissionsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({
+          outputRoot,
+          toolTarget,
+          feature: "permissions",
+          global,
+        }),
         toolTarget,
         global,
         dryRun,
@@ -589,7 +595,7 @@ function buildChecksStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new ChecksProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "checks", global }),
         toolTarget,
         global,
         dryRun,
@@ -618,7 +624,7 @@ function buildWorkflowsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new WorkflowsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "workflows", global }),
         toolTarget,
         global,
         dryRun,

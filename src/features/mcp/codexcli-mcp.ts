@@ -5,6 +5,7 @@ import * as smolToml from "smol-toml";
 
 import { CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME } from "../../constants/codexcli-paths.js";
 import { isCodexcliToolConfig, isEnvVarEntryArray, McpServers } from "../../types/mcp.js";
+import { getCodexcliRelativeDirPath } from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { warnWithFallback } from "../../utils/logger.js";
@@ -13,7 +14,10 @@ import {
   PROTOTYPE_POLLUTION_KEYS,
 } from "../../utils/prototype-pollution.js";
 import { isPlainObject, isRecord, isStringArray } from "../../utils/type-guards.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  CODEXCLI_CONFIG_SHARED_FILE_KEY,
+} from "../shared/shared-config-gateway.js";
 import {
   type McpServerConfig,
   resolveLocalMcpCommand,
@@ -1015,11 +1019,12 @@ export class CodexcliMcp extends ToolMcp {
     return this.toml;
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolMcpSettablePaths {
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolMcpSettablePaths {
     // Both global (~/.codex/config.toml) and local (.codex/config.toml) use the same
     // relative path. The difference is resolved by the outputRoot passed to the processor.
+    // `CODEX_HOME` relocates the global one.
     return {
-      relativeDirPath: CODEXCLI_DIR,
+      relativeDirPath: getCodexcliRelativeDirPath({ global, relativeDirPath: CODEXCLI_DIR }),
       relativeFilePath: CODEXCLI_MCP_FILE_NAME,
     };
   }
@@ -1180,7 +1185,7 @@ export class CodexcliMcp extends ToolMcp {
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(paths),
+        fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
         feature: "mcp",
         existingContent: configTomlFileContent,
         // With no server left the key is retracted rather than left as an

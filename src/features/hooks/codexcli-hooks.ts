@@ -16,12 +16,16 @@ import {
   CANONICAL_TO_CODEXCLI_EVENT_NAMES,
 } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { getCodexcliRelativeDirPath } from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  CODEXCLI_CONFIG_SHARED_FILE_KEY,
+} from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -411,13 +415,27 @@ function getInlineConfigTomlHooks(configToml: unknown): Record<string, unknown[]
 }
 
 /**
+ * The Codex configuration directory below the output root: `.codex`, or `.` in
+ * global scope when `CODEX_HOME` names it.
+ */
+function getCodexConfigDirPath(global: boolean | undefined): string {
+  return getCodexcliRelativeDirPath({ global, relativeDirPath: CODEXCLI_DIR });
+}
+
+/**
  * Read the inline `[hooks]` events of `.codex/config.toml`, or an empty object
  * when the file is missing or is not valid TOML (the features that own the
  * rest of that file report a parse error themselves).
  */
-async function readInlineConfigTomlHooks(outputRoot: string): Promise<Record<string, unknown[]>> {
+async function readInlineConfigTomlHooks({
+  outputRoot,
+  global,
+}: {
+  outputRoot: string;
+  global: boolean | undefined;
+}): Promise<Record<string, unknown[]>> {
   const content = await readFileContentOrNull(
-    join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME),
+    join(outputRoot, getCodexConfigDirPath(global), CODEXCLI_MCP_FILE_NAME),
   );
   if (content === null) {
     return {};
@@ -442,12 +460,15 @@ async function readInlineConfigTomlHooks(outputRoot: string): Promise<Record<str
  */
 async function buildCodexConfigTomlContent({
   outputRoot,
+  global,
   logger,
 }: {
   outputRoot: string;
+  global: boolean;
   logger?: Logger;
 }): Promise<string> {
-  const configPath = join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME);
+  const configDirPath = getCodexConfigDirPath(global);
+  const configPath = join(outputRoot, configDirPath, CODEXCLI_MCP_FILE_NAME);
   const existingContent = (await readFileContentOrNull(configPath)) ?? "";
   let configToml: smolToml.TomlPrimitive;
   try {
@@ -469,7 +490,7 @@ async function buildCodexConfigTomlContent({
   const inlineEvents = Object.keys(getInlineConfigTomlHooks(configToml));
   if (inlineEvents.length > 0) {
     logger?.warn(
-      `${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} declares hooks inline under [hooks] (${inlineEvents.join(", ")}). Codex loads them together with the generated ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, warns at startup, and runs a hook declared in both places twice. Move them into .rulesync/hooks.json ("rulesync import" reads them) and remove the inline [hooks] events.`,
+      `${join(configDirPath, CODEXCLI_MCP_FILE_NAME)} declares hooks inline under [hooks] (${inlineEvents.join(", ")}). Codex loads them together with the generated ${join(configDirPath, CODEXCLI_HOOKS_FILE_NAME)}, warns at startup, and runs a hook declared in both places twice. Move them into .rulesync/hooks.json ("rulesync import" reads them) and remove the inline [hooks] events.`,
     );
   }
 
@@ -480,10 +501,7 @@ async function buildCodexConfigTomlContent({
   }
 
   return applySharedConfigPatch({
-    fileKey: sharedConfigFileKey({
-      relativeDirPath: CODEXCLI_DIR,
-      relativeFilePath: CODEXCLI_MCP_FILE_NAME,
-    }),
+    fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
     feature: "hooks",
     existingContent,
     patch: { features },
@@ -502,15 +520,17 @@ export class CodexcliConfigToml extends ToolFile {
 
   static async fromOutputRoot({
     outputRoot,
+    global = false,
     logger,
   }: {
     outputRoot: string;
+    global?: boolean;
     logger?: Logger;
   }): Promise<CodexcliConfigToml> {
-    const fileContent = await buildCodexConfigTomlContent({ outputRoot, logger });
+    const fileContent = await buildCodexConfigTomlContent({ outputRoot, global, logger });
     return new CodexcliConfigToml({
       outputRoot,
-      relativeDirPath: CODEXCLI_DIR,
+      relativeDirPath: getCodexConfigDirPath(global),
       relativeFilePath: CODEXCLI_MCP_FILE_NAME,
       fileContent,
     });
@@ -518,14 +538,21 @@ export class CodexcliConfigToml extends ToolFile {
 }
 
 export class CodexcliHooks extends ToolHooks {
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
-    return { relativeDirPath: CODEXCLI_DIR, relativeFilePath: CODEXCLI_HOOKS_FILE_NAME };
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolHooksSettablePaths {
+    return {
+      relativeDirPath: getCodexConfigDirPath(global),
+      relativeFilePath: CODEXCLI_HOOKS_FILE_NAME,
+    };
   }
 
   // Codex CLI enables hooks by also writing `.codex/config.toml`, a file the MCP
   // and permissions features share. Declared here because it is not a settable path.
-  static getExtraSharedWritePaths(): SharedWritePath[] {
-    return [{ relativeDirPath: CODEXCLI_DIR, relativeFilePath: CODEXCLI_MCP_FILE_NAME }];
+  static getExtraSharedWritePaths({
+    global = false,
+  }: { global?: boolean } = {}): SharedWritePath[] {
+    return [
+      { relativeDirPath: getCodexConfigDirPath(global), relativeFilePath: CODEXCLI_MCP_FILE_NAME },
+    ];
   }
 
   static async fromRulesyncHooks({
@@ -574,7 +601,7 @@ export class CodexcliHooks extends ToolHooks {
   static override async fromFile(params: ToolHooksFromFileParams): Promise<ToolHooks> {
     const toolHooks = await super.fromFile(params);
     const { outputRoot = process.cwd(), validate = true, logger } = params;
-    const inlineHooks = await readInlineConfigTomlHooks(outputRoot);
+    const inlineHooks = await readInlineConfigTomlHooks({ outputRoot, global: params.global });
     const inlineEvents = Object.keys(inlineHooks);
     if (inlineEvents.length === 0) {
       return toolHooks;
@@ -596,10 +623,10 @@ export class CodexcliHooks extends ToolHooks {
       const existing = mergedHooks[eventName];
       mergedHooks[eventName] = [...(Array.isArray(existing) ? existing : []), ...groups];
     }
-    logger?.info(
-      `Imported the hooks declared inline under [hooks] in ${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} (${inlineEvents.join(", ")}) together with ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}. "rulesync generate" writes them to ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, so remove the inline [hooks] events afterwards or Codex runs them twice.`,
-    );
     const paths = this.getSettablePaths({ global: params.global });
+    logger?.info(
+      `Imported the hooks declared inline under [hooks] in ${join(paths.relativeDirPath, CODEXCLI_MCP_FILE_NAME)} (${inlineEvents.join(", ")}) together with ${join(paths.relativeDirPath, CODEXCLI_HOOKS_FILE_NAME)}. "rulesync generate" writes them to ${join(paths.relativeDirPath, CODEXCLI_HOOKS_FILE_NAME)}, so remove the inline [hooks] events afterwards or Codex runs them twice.`,
+    );
     return this.instantiate({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -636,9 +663,9 @@ export class CodexcliHooks extends ToolHooks {
       logger?: Logger;
     } = {},
   ): Promise<ToolFile[]> {
-    const { outputRoot = process.cwd(), logger } = params;
+    const { outputRoot = process.cwd(), global = false, logger } = params;
     return [
-      await CodexcliConfigToml.fromOutputRoot({ outputRoot, logger }),
+      await CodexcliConfigToml.fromOutputRoot({ outputRoot, global, logger }),
       ...(await super.getAuxiliaryFiles(params)),
     ];
   }

@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveToolOutputRoot } from "./tool-output-root.js";
 
@@ -37,15 +37,25 @@ describe("resolveToolOutputRoot", () => {
     process.env.CLAUDE_CONFIG_DIR = "/xcode/ClaudeAgentConfig";
 
     for (const toolTarget of ["claudecode", "claudecode-legacy"] as const) {
-      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget, global: true })).toBe(
-        resolve("/xcode/ClaudeAgentConfig"),
-      );
-      expect(resolveToolOutputRoot({ outputRoot: "/project", toolTarget, global: false })).toBe(
-        "/project",
-      );
+      expect(
+        resolveToolOutputRoot({ outputRoot: "/home", toolTarget, feature: "rules", global: true }),
+      ).toBe(resolve("/xcode/ClaudeAgentConfig"));
+      expect(
+        resolveToolOutputRoot({
+          outputRoot: "/project",
+          toolTarget,
+          feature: "rules",
+          global: false,
+        }),
+      ).toBe("/project");
     }
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "codexcli", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "codexcli",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
   });
 
@@ -53,22 +63,78 @@ describe("resolveToolOutputRoot", () => {
     process.env.CLAUDE_CONFIG_DIR = "/";
 
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "claudecode", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "claudecode",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow(/CLAUDE_CONFIG_DIR/);
+  });
+
+  it("substitutes CODEX_HOME for codexcli in global scope, except for skills and commands", () => {
+    vi.stubEnv("CODEX_HOME", "/xcode/codex");
+    try {
+      for (const feature of ["rules", "mcp", "subagents", "hooks", "permissions"] as const) {
+        expect(
+          resolveToolOutputRoot({
+            outputRoot: "/home",
+            toolTarget: "codexcli",
+            feature,
+            global: true,
+          }),
+        ).toBe(resolve("/xcode/codex"));
+      }
+      for (const feature of ["skills", "commands"] as const) {
+        expect(
+          resolveToolOutputRoot({
+            outputRoot: "/home",
+            toolTarget: "codexcli",
+            feature,
+            global: true,
+          }),
+        ).toBe("/home");
+      }
+      expect(
+        resolveToolOutputRoot({
+          outputRoot: "/project",
+          toolTarget: "codexcli",
+          feature: "rules",
+          global: false,
+        }),
+      ).toBe("/project");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("substitutes KIRO_HOME for kiro-cli in global scope only", () => {
     process.env.KIRO_HOME = "/kiro-profile";
 
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-cli", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "kiro-cli",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe(resolve("/kiro-profile"));
     expect(
-      resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "kiro-cli", global: false }),
+      resolveToolOutputRoot({
+        outputRoot: "/project",
+        toolTarget: "kiro-cli",
+        feature: "rules",
+        global: false,
+      }),
     ).toBe("/project");
     // Kiro documents KIRO_HOME for the CLI only.
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-ide", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "kiro-ide",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
   });
 
@@ -78,7 +144,12 @@ describe("resolveToolOutputRoot", () => {
     for (const ignored of ["relative/kiro", "~/kiro", "/", "/rulesync-home", ""]) {
       process.env.KIRO_HOME = ignored;
       expect(
-        resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-cli", global: true }),
+        resolveToolOutputRoot({
+          outputRoot: "/home",
+          toolTarget: "kiro-cli",
+          feature: "rules",
+          global: true,
+        }),
       ).toBe("/home");
     }
   });
@@ -87,10 +158,20 @@ describe("resolveToolOutputRoot", () => {
     process.env.HERMES_HOME = "/hermes-profile";
 
     expect(
-      resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "hermesagent", global: false }),
+      resolveToolOutputRoot({
+        outputRoot: "/project",
+        toolTarget: "hermesagent",
+        feature: "rules",
+        global: false,
+      }),
     ).toBe("/project");
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "claudecode", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "claudecode",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
   });
 
@@ -100,13 +181,28 @@ describe("resolveToolOutputRoot", () => {
     process.env.DEEPAGENTS_HOME = "/deepagents-profile";
 
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "hermesagent", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "hermesagent",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe(resolve("/hermes-profile"));
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kimi-code", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "kimi-code",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe(resolve("/kimi-profile"));
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "deepagents",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe(resolve("/deepagents-profile"));
   });
 
@@ -116,13 +212,28 @@ describe("resolveToolOutputRoot", () => {
     delete process.env.DEEPAGENTS_HOME;
 
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "hermesagent", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "hermesagent",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kimi-code", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "kimi-code",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "deepagents",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home");
   });
 
@@ -131,30 +242,55 @@ describe("resolveToolOutputRoot", () => {
     // became the output root verbatim.
     process.env.HERMES_HOME = "/";
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "hermesagent", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "hermesagent",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow("HERMES_HOME is not a usable output root");
 
     process.env.KIMI_CODE_HOME = "/";
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kimi-code", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "kimi-code",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow("KIMI_CODE_HOME is not a usable output root");
 
     process.env.DEEPAGENTS_HOME = "/";
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "deepagents",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow("DEEPAGENTS_HOME is not a usable output root");
   });
 
   it("surfaces a DEEPAGENTS_HOME spelling dcode itself rejects", () => {
     process.env.DEEPAGENTS_HOME = "relative/profile";
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "deepagents",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow("Invalid DEEPAGENTS_HOME");
 
     process.env.HOME_DIR = "/home";
     process.env.DEEPAGENTS_HOME = "~/";
     expect(() =>
-      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home",
+        toolTarget: "deepagents",
+        feature: "rules",
+        global: true,
+      }),
     ).toThrow("the home directory itself cannot be a profile");
   });
 
@@ -175,29 +311,54 @@ describe("resolveToolOutputRoot", () => {
     });
 
     it("substitutes the relocated agent directory in global scope only", () => {
-      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
-        "/home",
-      );
+      expect(
+        resolveToolOutputRoot({
+          outputRoot: "/home",
+          toolTarget: "omp",
+          feature: "rules",
+          global: true,
+        }),
+      ).toBe("/home");
 
       process.env.OMP_PROFILE = "work";
-      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
-        join("/rulesync-home", ".omp", "profiles", "work", "agent"),
-      );
       expect(
-        resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "omp", global: false }),
+        resolveToolOutputRoot({
+          outputRoot: "/home",
+          toolTarget: "omp",
+          feature: "rules",
+          global: true,
+        }),
+      ).toBe(join("/rulesync-home", ".omp", "profiles", "work", "agent"));
+      expect(
+        resolveToolOutputRoot({
+          outputRoot: "/project",
+          toolTarget: "omp",
+          feature: "rules",
+          global: false,
+        }),
       ).toBe("/project");
 
       delete process.env.OMP_PROFILE;
       process.env.PI_CODING_AGENT_DIR = resolve("/custom-agent");
-      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
-        resolve("/custom-agent"),
-      );
+      expect(
+        resolveToolOutputRoot({
+          outputRoot: "/home",
+          toolTarget: "omp",
+          feature: "rules",
+          global: true,
+        }),
+      ).toBe(resolve("/custom-agent"));
     });
 
     it("rejects an agent directory at the filesystem root, naming the variables", () => {
       process.env.PI_CODING_AGENT_DIR = "/";
       expect(() =>
-        resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true }),
+        resolveToolOutputRoot({
+          outputRoot: "/home",
+          toolTarget: "omp",
+          feature: "rules",
+          global: true,
+        }),
       ).toThrow("PI_CODING_AGENT_DIR / PI_CONFIG_DIR is not a usable output root");
     });
   });

@@ -96,7 +96,7 @@ async function loadToolSkillNames({
       // Only the tool's own skill directory, by name: a skill found only in an
       // import-only or configured extra root may not be one the tool loads.
       const dirNames = await new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "skills", global }),
         inputRoots: config.getInputRoots(),
         toolTarget,
         global,
