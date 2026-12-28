@@ -24,6 +24,7 @@ import { structuredValuesEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { parseJson5 } from "../../utils/json5.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -403,8 +404,10 @@ export function serializeSharedConfig({
     // and a second sanitizer deciding what the document says, and the two
     // silently drifting apart would make the diff below miss a change
     // rulesync means to write.
+    // A leading byte order mark is read as a space, which keeps every offset, so
+    // the edits below still apply to the original text and leave the mark in it.
     const errors: JsoncParseError[] = [];
-    const root = parseTree(existingContent, errors, { allowTrailingComma: true });
+    const root = parseTree(blankBom(existingContent), errors, { allowTrailingComma: true });
     if (root === undefined || errors.length > 0) {
       // A JSON5 file that parsed (the caller read it) but not as JSONC uses
       // JSON5-only syntax — unquoted keys, single quotes, hex numbers, ...
