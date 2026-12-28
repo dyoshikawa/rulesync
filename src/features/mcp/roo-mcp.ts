@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ROO_DIR, ROO_MCP_FILE_NAME } from "../../constants/roo-paths.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
@@ -237,7 +238,7 @@ export class RooMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
   }
 
   getJson(): Record<string, unknown> {

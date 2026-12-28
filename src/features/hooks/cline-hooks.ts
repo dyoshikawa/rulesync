@@ -9,6 +9,7 @@ import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { CANONICAL_TO_CLINE_EVENT_NAMES, type HooksConfig } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
 import {
@@ -42,7 +43,7 @@ const MANAGED_EVENT_NAMES = new Set(Object.values(CANONICAL_TO_CLINE_EVENT_NAMES
  */
 function parseManifest(fileContent: string): ClineHooksManifest | null {
   try {
-    const parsed: unknown = JSON.parse(fileContent);
+    const parsed: unknown = JSON.parse(blankBom(fileContent));
     if (!isRecord(parsed) || !isStringArray(parsed.events)) return null;
     return {
       generatedBy: "rulesync",

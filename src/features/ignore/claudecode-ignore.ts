@@ -10,6 +10,7 @@ import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import { FeatureOptions } from "../../types/features.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import * as v from "../../utils/valibot.js";
 import {
   applyIgnoreReadDenies,
@@ -81,7 +82,7 @@ export class ClaudecodeIgnore extends ToolIgnore {
   constructor(params: ClaudecodeIgnoreParams) {
     super(params);
 
-    const jsonValue: ClaudeSettingsJson = JSON.parse(this.fileContent);
+    const jsonValue: ClaudeSettingsJson = JSON.parse(blankBom(this.fileContent));
     this.patterns = jsonValue.permissions?.deny ?? [];
   }
 
@@ -161,7 +162,7 @@ export class ClaudecodeIgnore extends ToolIgnore {
     const existingFileContent = exists ? await readFileContent(filePath) : "{}";
     let existingJsonValue: ClaudeSettingsJson;
     try {
-      existingJsonValue = JSON.parse(existingFileContent);
+      existingJsonValue = JSON.parse(blankBom(existingFileContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Claude settings at ${filePath}: ${formatError(error)}`,

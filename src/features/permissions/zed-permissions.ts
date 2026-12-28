@@ -586,6 +586,14 @@ function extractZedOverride(agent: Record<string, unknown>): Record<string, unkn
 }
 
 /**
+ * The bare reason a shared config file did not parse, which `parseSharedConfig`
+ * carries as `cause`, so that the messages here name the file once.
+ */
+function parseReasonOf(error: unknown): unknown {
+  return error instanceof Error && error.cause instanceof Error ? error.cause : error;
+}
+
+/**
  * Permissions generator for the Zed editor.
  *
  * Zed maps tool permissions onto `agent.tool_permissions` inside its user
@@ -673,7 +681,7 @@ export class ZedPermissions extends ToolPermissions {
       });
     } catch (error) {
       throw new Error(
-        `Failed to parse existing Zed settings at ${filePath}: ${formatError(error)}`,
+        `Failed to parse existing Zed settings at ${filePath}: ${formatError(parseReasonOf(error))}`,
         {
           cause: error,
         },
@@ -783,7 +791,7 @@ export class ZedPermissions extends ToolPermissions {
       });
     } catch (error) {
       throw new Error(
-        `Failed to parse Zed permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
+        `Failed to parse Zed permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(parseReasonOf(error))}`,
         { cause: error },
       );
     }

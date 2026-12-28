@@ -10,6 +10,7 @@ import {
 } from "../../types/hooks.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -847,7 +848,7 @@ function splitExistingQwencodeConfigFields(existingContent: string): {
   const none = { disabledList: undefined, otherFields: {}, eventsContent: existingContent };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(existingContent);
+    parsed = JSON.parse(blankBom(existingContent));
   } catch {
     return none;
   }
@@ -1194,7 +1195,7 @@ export class QwencodeHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const settings: { hooks?: unknown; disableAllHooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Qwen Code",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = qwencodeHooksToCanonical({ qwencodeHooks: settings.hooks, logger });
     const hooksDisabled = readQwencodeDisabledList({

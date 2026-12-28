@@ -361,6 +361,12 @@ describe("fileContentIsNonEmptyDocument", () => {
     expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: "{}" })).toBe(false);
     expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: "{" })).toBe(false);
     expect(fileContentIsNonEmptyDocument({ filePath: "a.md", content: "text" })).toBe(false);
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: '\uFEFF{"a":1}' })).toBe(
+      true,
+    );
+    expect(fileContentIsNonEmptyDocument({ filePath: "a.yaml", content: "\uFEFFa: 1\nb: 2" })).toBe(
+      true,
+    );
   });
 });
 

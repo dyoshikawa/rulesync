@@ -8,6 +8,7 @@ import {
 } from "../../constants/plugin-paths.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, resolvedPathEscapesRoot } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -81,7 +82,7 @@ async function readManifestHookPaths({
   if (content === null) return none;
   let manifest: unknown;
   try {
-    manifest = JSON.parse(content);
+    manifest = JSON.parse(blankBom(content));
   } catch {
     logger?.warn(
       `The Devin plugin manifest ${MANIFEST_PATH} is not valid JSON, so its "hooks" field was not read.`,
@@ -170,7 +171,7 @@ function parseHookFile({
 }): unknown {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch (error) {
     if (file !== DEVIN_PLUGIN_HOOKS_FILE_NAME) {
       logger?.warn(
