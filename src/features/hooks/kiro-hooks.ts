@@ -10,6 +10,7 @@ import {
   safeString,
 } from "../../types/hooks.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import * as v from "../../utils/valibot.js";
@@ -311,7 +312,7 @@ export class KiroHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const agentConfig: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Kiro",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = kiroHooksToCanonical(agentConfig.hooks);
     return this.toRulesyncHooksDefault({

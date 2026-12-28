@@ -8,6 +8,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -94,7 +95,7 @@ function omitDefaults(
 function parseConfig(fileContent: string, path: string): AiderdeskSubagentConfig {
   let json: unknown;
   try {
-    json = JSON.parse(fileContent);
+    json = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(`Invalid JSON in ${path}: ${formatError(error)}`, { cause: error });
   }

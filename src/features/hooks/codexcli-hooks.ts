@@ -19,6 +19,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { getCodexcliRelativeDirPath } from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -608,7 +609,7 @@ export class CodexcliHooks extends ToolHooks {
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(toolHooks.getFileContent());
+      parsed = JSON.parse(blankBom(toolHooks.getFileContent()));
     } catch {
       // Left for toRulesyncHooks to report with the file name.
       return toolHooks;
@@ -639,7 +640,7 @@ export class CodexcliHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Codex CLI",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     return this.toRulesyncHooksDefault({
       fileContent: codexStyleHooksToRulesyncContent({

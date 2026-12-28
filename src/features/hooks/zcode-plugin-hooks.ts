@@ -5,6 +5,7 @@ import {
   ZCODE_PLUGIN_HOOKS_FILE_NAME,
 } from "../../constants/plugin-paths.js";
 import { formatError } from "../../utils/error.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -37,7 +38,7 @@ export const ZCODE_PLUGIN_CONVERTER_CONFIG: ToolHooksConverterConfig = {
 function parseHooksFile(fileContent: string, filePath: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(`Failed to parse ZCode plugin hooks in ${filePath}: ${formatError(error)}`, {
       cause: error,

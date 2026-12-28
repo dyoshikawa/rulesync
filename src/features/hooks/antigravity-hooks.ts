@@ -9,6 +9,7 @@ import {
   CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES,
 } from "../../types/hooks.js";
 import { toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -523,7 +524,7 @@ class AntigravityHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "Antigravity",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = toolHooksToCanonical({
       hooks: toMatcherGroupEventMap(flattenAntigravityHooks(parsed)),

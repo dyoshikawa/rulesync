@@ -16,7 +16,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
-import { parseJsonc } from "../../utils/jsonc.js";
+import { blankBom, parseJsonc } from "../../utils/jsonc.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -1127,7 +1127,7 @@ export class CopilotcliMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
   }
 
   getJson(): CopilotcliMcpConfig {
@@ -1175,7 +1175,7 @@ export class CopilotcliMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? '{"mcpServers":{}}';
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
     const newJson = {
       ...json,
       mcpServers: await overlayDisabledServers({
@@ -1209,7 +1209,7 @@ export class CopilotcliMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
 
     // The off-switch for a disabled server lives in the settings file (written
     // by `getAuxiliaryFiles`). When that file exists but cannot be parsed, or

@@ -5,6 +5,7 @@ import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -113,7 +114,7 @@ function parseExistingKiroMcpConfig(
 ): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(`Failed to parse Kiro MCP config at ${configPath}: ${formatError(error)}`, {
       cause: error,
@@ -130,7 +131,7 @@ export class KiroMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = JSON.parse(blankBom(this.fileContent || "{}"));
   }
 
   getJson(): Record<string, unknown> {

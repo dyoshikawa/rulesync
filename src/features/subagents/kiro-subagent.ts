@@ -5,6 +5,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
@@ -68,7 +69,7 @@ export class KiroSubagent extends ToolSubagent {
   constructor({ body, ...rest }: KiroSubagentParams) {
     if (rest.validate !== false) {
       try {
-        const parsed = JSON.parse(body);
+        const parsed = JSON.parse(blankBom(body));
         v.parse(KiroCliSubagentJsonSchema, parsed);
       } catch (error) {
         throw new Error(
@@ -112,7 +113,7 @@ export class KiroSubagent extends ToolSubagent {
   toRulesyncSubagent(): RulesyncSubagent {
     let parsed: KiroCliSubagentJson;
     try {
-      parsed = JSON.parse(this.body);
+      parsed = JSON.parse(blankBom(this.body));
     } catch (error) {
       throw new Error(
         `Failed to parse JSON in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -189,7 +190,7 @@ export class KiroSubagent extends ToolSubagent {
 
   validate(): ValidationResult {
     try {
-      const parsed = JSON.parse(this.body);
+      const parsed = JSON.parse(blankBom(this.body));
       v.parse(KiroCliSubagentJsonSchema, parsed);
       return { success: true, error: null };
     } catch (error) {

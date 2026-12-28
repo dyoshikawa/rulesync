@@ -7,6 +7,7 @@ import {
 } from "../../constants/claudecode-paths.js";
 import { getClaudecodeConfigDir } from "../../utils/claudecode-config-dir.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -23,7 +24,7 @@ export class ClaudecodeMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = JSON.parse(blankBom(this.fileContent || "{}"));
   }
 
   getJson(): Record<string, unknown> {
@@ -84,7 +85,7 @@ export class ClaudecodeMcp extends ToolMcp {
     // Try the recommended path first.
     if (await fileExists(recommendedPath)) {
       const fileContent = await readFileContent(recommendedPath);
-      const json = JSON.parse(fileContent);
+      const json = JSON.parse(blankBom(fileContent));
       const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
       return new ClaudecodeMcp({
         outputRoot,
@@ -112,7 +113,7 @@ export class ClaudecodeMcp extends ToolMcp {
           `Warning: using deprecated path "${legacyPath}". Please migrate to "${recommendedPath}"`,
         );
         const fileContent = await readFileContent(legacyPath);
-        const json = JSON.parse(fileContent);
+        const json = JSON.parse(blankBom(fileContent));
         const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
         // Reflect the legacy path so callers see where data came from;
         // `fromRulesyncMcp` always writes to the recommended path.
@@ -152,7 +153,7 @@ export class ClaudecodeMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
 
     // Claude Code types `command` as a string and skips a server whose
     // `command` is an array, so the canonical array form is split.

@@ -4,6 +4,7 @@ import { CLINE_MCP_DIR_PATH, CLINE_MCP_FILE_NAME } from "../../constants/cline-p
 import { isMcpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -26,7 +27,7 @@ function parseClineSettings(
   const configPath = join(relativeDirPath, relativeFilePath);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(`Failed to parse Cline MCP settings at ${configPath}: ${formatError(error)}`, {
       cause: error,

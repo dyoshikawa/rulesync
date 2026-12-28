@@ -8,6 +8,7 @@ import type { AiFileParams } from "../../types/ai-file.js";
 import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import {
@@ -135,7 +136,7 @@ export class AntigravityIdePermissions extends ToolPermissions {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: AntigravityIdeSettingsJson;
     try {
-      settings = JSON.parse(existingContent);
+      settings = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Antigravity IDE settings at ${filePath}: ${formatError(error)}`,
@@ -192,7 +193,7 @@ export class AntigravityIdePermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: AntigravityIdeSettingsJson;
     try {
-      settings = JSON.parse(this.getFileContent());
+      settings = JSON.parse(blankBom(this.getFileContent()));
     } catch (error) {
       throw new Error(
         `Failed to parse Antigravity IDE permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

@@ -6,6 +6,7 @@ import {
 } from "../../constants/factorydroid-paths.js";
 import type { McpServer, McpServers } from "../../types/mcp.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -167,7 +168,7 @@ export class FactorydroidMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
   }
 
   getJson(): Record<string, unknown> {

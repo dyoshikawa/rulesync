@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { GITLABDUO_DIR, GITLABDUO_MCP_FILE_NAME } from "../../constants/gitlabduo-paths.js";
 import type { McpServers } from "../../types/mcp.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
@@ -242,7 +243,7 @@ export class GitlabduoMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
   }
 
   getJson(): Record<string, unknown> {

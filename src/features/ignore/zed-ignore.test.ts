@@ -405,6 +405,25 @@ describe("ZedIgnore", () => {
       expect(jsonValue.private_files).toEqual(["*.log", ".env"]);
     });
 
+    it("should refuse a malformed settings.json instead of writing back what it could read", async () => {
+      await ensureDir(join(testDir, ".zed"));
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        '{ "theme": "One Dark", "private_files": [',
+      );
+
+      await expect(
+        ZedIgnore.fromRulesyncIgnore({
+          outputRoot: testDir,
+          rulesyncIgnore: new RulesyncIgnore({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+            fileContent: "*.log",
+          }),
+        }),
+      ).rejects.toThrow(/Failed to parse shared config at .*settings\.json/);
+    });
+
     it("should remove private_files entirely when no patterns remain", async () => {
       const zedDir = join(testDir, ".zed");
       await ensureDir(zedDir);
@@ -668,7 +687,7 @@ describe("ZedIgnore", () => {
           relativeFilePath: "settings.json",
           fileContent: "{ invalid json }",
         });
-      }).toThrow();
+      }).toThrow(`Failed to parse shared config at ${join(".zed", "settings.json")}: `);
     });
 
     it("should handle patterns with special characters", () => {
