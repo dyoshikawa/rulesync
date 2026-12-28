@@ -14,6 +14,7 @@ import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/per
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -30,7 +31,12 @@ import {
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
 } from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
-import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
+import {
+  honorAllToolsOnBash,
+  MCP_CATEGORY_PREFIX,
+  warnAboutLegacyPrefixInToolBlock,
+  withOpencodeFamilyPrefixRestrictions,
+} from "./shell-command-categories.js";
 import {
   ToolPermissions,
   type ToolPermissionsFromFileParams,
@@ -91,7 +97,7 @@ function isSharedKiloCategory(key: string): boolean {
  */
 function parseKiloJsoncStrict(content: string, filePath: string): Record<string, unknown> {
   const errors: ParseError[] = [];
-  const parsed = parseJsonc(content, errors, { allowTrailingComma: true });
+  const parsed = parseJsonc(blankBom(content), errors, { allowTrailingComma: true });
   const first = errors[0];
   if (first) {
     throw new Error(
@@ -400,10 +406,23 @@ export class KiloPermissions extends ToolPermissions {
     // or restated into an override action) is collapsed to its strictest
     // action, as OpenCode 1.x does.
     const overridePermission = kiloOverride?.permission ?? {};
+    warnAboutLegacyPrefixInToolBlock({
+      permission: overridePermission,
+      toolTarget: "kilo",
+      logger,
+    });
+    // Kilo matches with OpenCode's wildcard function, so it takes the colon of
+    // a legacy `git push:*` literally too.
+    // https://github.com/Kilo-Org/kilocode/blob/v7.11.3/packages/core/src/util/wildcard.ts
+    const commandPermission = withOpencodeFamilyPrefixRestrictions({
+      permission: rulesyncJson.permission,
+      toolLabel: "Kilo Code",
+      logger,
+    });
     const incomingPermission: Record<string, unknown> = Object.fromEntries(
       Object.entries(
         orderLastMatchPermission({
-          sharedPermission: honorAllToolsOnBash(rulesyncJson.permission, {
+          sharedPermission: honorAllToolsOnBash(commandPermission, {
             allToolsOverride: Object.hasOwn(overridePermission, "*")
               ? overridePermission["*"]
               : undefined,

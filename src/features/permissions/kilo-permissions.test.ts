@@ -9,7 +9,10 @@ import {
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { KiloMcp } from "../mcp/kilo-mcp.js";
+import { RulesyncMcp } from "../mcp/rulesync-mcp.js";
 import { KiloPermissions } from "./kilo-permissions.js";
+import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
 const withSandbox = (sandbox: Record<string, unknown>): RulesyncPermissions =>
@@ -38,6 +41,59 @@ describe("KiloPermissions", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("should write a trailing :* deny or ask with a space too, so Kilo enforces it", async () => {
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: {
+            "*": { "curl:*": "deny" },
+            bash: { "*": "allow", "rm:*": "deny", "git push:*": "ask", "ls:*": "allow" },
+          },
+        }),
+      }),
+    });
+
+    const { bash } = instance.getJson().permission ?? {};
+    const effectOf = (command: string) =>
+      Object.entries(bash ?? {}).findLast(([pattern]) =>
+        toOpencodeWildcardRegExp(pattern).test(command),
+      )?.[1];
+    expect(effectOf("rm -rf build")).toBe("deny");
+    expect(effectOf("rm")).toBe("deny");
+    expect(effectOf("curl example.com")).toBe("deny");
+    expect(effectOf("git push origin")).toBe("ask");
+    expect(bash).not.toHaveProperty("ls *");
+  });
+
+  it("should let a trailing :* ask decide over the catch-all deny before it, as OpenCode does", async () => {
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({ permission: { bash: { "*": "deny", "git push:*": "ask" } } }),
+      }),
+    });
+    expect(Object.entries(instance.getJson().permission?.bash ?? {})).toEqual([
+      ["*", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+    ]);
+  });
+
+  it("should warn about a trailing :* restriction in the kilo block", async () => {
+    const logger = createMockLogger();
+    await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: withKiloPermission({ bash: { "git push:*": "deny" } }),
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("kilo.permission.bash"));
   });
 
   it("should resolve project and global settable paths", () => {
@@ -92,6 +148,35 @@ describe("KiloPermissions", () => {
 
     expect(json.model).toBe("x");
     expect(json.permission.bash["git *"]).toBe("allow");
+  });
+
+  it("should write the permissions after MCP kept a byte order mark in kilo.jsonc", async () => {
+    const filePath = join(testDir, "kilo.jsonc");
+    await writeFileContent(
+      filePath,
+      '\uFEFF// Mine.\n{ "model": "x", "permission": { "read": { ".env": "deny" } } }\n',
+    );
+    const mcp = await KiloMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.jsonc",
+        fileContent: JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+      }),
+    });
+    expect(mcp.getFileContent().startsWith("\uFEFF")).toBe(true);
+    await writeFileContent(filePath, mcp.getFileContent());
+
+    const permissions = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: withKiloPermission({ bash: { "rm *": "deny" } }),
+    });
+
+    expect(JSON.parse(permissions.getFileContent())).toMatchObject({
+      model: "x",
+      mcp: { local: { command: ["node"] } },
+      permission: { read: { ".env": "deny" }, bash: { "rm *": "deny" } },
+    });
   });
 
   it("should order the all-tools rules allow, ask, deny with a warning", async () => {

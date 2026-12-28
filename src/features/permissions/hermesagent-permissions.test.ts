@@ -3,9 +3,130 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { parseSharedConfig } from "../shared/shared-config-gateway.js";
+import type { Logger } from "../../utils/logger.js";
+import { parseSharedConfig, stringifySharedConfig } from "../shared/shared-config-gateway.js";
 import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
+
+function generateBash(
+  bash: Record<string, string>,
+  { logger = createMockLogger(), hermes }: { logger?: Logger; hermes?: unknown } = {},
+): HermesagentPermissions {
+  return HermesagentPermissions.fromRulesyncPermissions({
+    outputRoot: "/tmp/home",
+    global: true,
+    logger,
+    rulesyncPermissions: new RulesyncPermissions({
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "permissions.json",
+      fileContent: JSON.stringify({
+        permission: { bash },
+        ...(hermes !== undefined && { hermes }),
+      }),
+    }),
+  });
+}
+
+/** The `bash` rules imported after `edit` changed `approvals.deny` of a generated config. */
+function importBash(
+  generated: HermesagentPermissions,
+  edit: (deny: string[]) => string[] = (deny) => deny,
+): Record<string, string> | undefined {
+  const document = parseSharedConfig({ format: "yaml", fileContent: generated.getFileContent() });
+  const approvals = document.approvals as { deny: string[] };
+  document.approvals = { ...approvals, deny: edit(approvals.deny) };
+  return new HermesagentPermissions({
+    outputRoot: "/tmp/home",
+    global: true,
+    fileContent: stringifySharedConfig({ format: "yaml", document }),
+  })
+    .toRulesyncPermissions()
+    .getJson().permission.bash;
+}
+
+describe("HermesagentPermissions bash prefixes", () => {
+  const configOf = (generated: HermesagentPermissions) =>
+    parseSharedConfig({ format: "yaml", fileContent: generated.getFileContent() });
+
+  it("stops the bare command of a trailing space-star deny, which fnmatch misses", () => {
+    const config = configOf(generateBash({ "git *": "allow", "git push *": "deny" }));
+    expect(config.approvals).toEqual({ deny: ["git push *", "git push"] });
+    expect(config.command_allowlist).toEqual(["git *"]);
+  });
+
+  it("adds no bare command where the trailing star is not the only wildcard", () => {
+    const config = configOf(
+      generateBash({ "*:*": "deny", "docker run *:*": "deny", "* --help *": "deny" }),
+    );
+    expect(config.approvals).toEqual({
+      deny: ["*:*", "* *", "docker run *:*", "docker run * *", "* --help *"],
+    });
+  });
+
+  it.each(["git push:*", "git push *"])("reports the allow a %s deny overwrites", (pattern) => {
+    const logger = createMockLogger();
+    const generated = generateBash({ [pattern]: "deny", "git push": "allow" }, { logger });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("was not given the allow rule(s) for git push "),
+    );
+    expect(importBash(generated)).toEqual({ [pattern]: "deny", "git push": "allow" });
+  });
+
+  it("withholds the bare allow beside a trailing :* ask", () => {
+    const logger = createMockLogger();
+    const config = configOf(generateBash({ "git push:*": "ask", "git push": "allow" }, { logger }));
+    expect(config.command_allowlist).toBeUndefined();
+    expect(config.approvals).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("for git push "));
+  });
+
+  it("imports only the rule the added denies come from", () => {
+    const generated = generateBash({ "git push:*": "deny", "rm *": "deny", rm: "ask" });
+    expect(importBash(generated)).toEqual({ "git push:*": "deny", "rm *": "deny", rm: "ask" });
+  });
+
+  it("imports a deny that the source has itself or that the user added", () => {
+    const generated = generateBash({ "git push:*": "deny", "git push": "deny" });
+    expect(importBash(generated, (deny) => [...deny, "curl"])).toEqual({
+      "git push:*": "deny",
+      "git push": "deny",
+      curl: "deny",
+    });
+  });
+
+  it("imports an added deny once the rule it comes from is gone from approvals.deny", () => {
+    const generated = generateBash({ "git push:*": "deny" });
+    expect(importBash(generated, (deny) => deny.filter((entry) => entry !== "git push:*"))).toEqual(
+      { "git push *": "deny", "git push": "deny" },
+    );
+  });
+
+  it("imports every deny of a config without the record, as an older version wrote it", () => {
+    const generated = generateBash({ "git push *": "deny" });
+    const document = configOf(generated);
+    const { rulesync } = document.permissions as { rulesync: Record<string, unknown> };
+    expect(rulesync.approvals_deny_added).toEqual(["git push"]);
+    delete rulesync.approvals_deny_added;
+    const imported = new HermesagentPermissions({
+      outputRoot: "/tmp/home",
+      global: true,
+      fileContent: stringifySharedConfig({ format: "yaml", document }),
+    }).toRulesyncPermissions();
+    expect(imported.getJson().permission.bash).toEqual({
+      "git push *": "deny",
+      "git push": "deny",
+    });
+  });
+
+  it("records nothing when the hermes override replaces the deny list", () => {
+    const generated = generateBash(
+      { "git push *": "deny" },
+      { hermes: { approvals: { deny: ["git push *", "git push"] } } },
+    );
+    expect(importBash(generated)).toEqual({ "git push *": "deny", "git push": "deny" });
+  });
+});
 
 describe("HermesagentPermissions", () => {
   it("keeps allowed command patterns in command_allowlist", async () => {
@@ -87,7 +208,7 @@ describe("HermesagentPermissions", () => {
     // every tool, so `npm publish` must not be auto-approved. The `*` deny
     // itself stays out of approvals.deny, which carries `bash` denies only.
     expect(config.command_allowlist).toEqual(["git *"]);
-    expect(config.approvals).toEqual({ deny: ["rm -rf *"] });
+    expect(config.approvals).toEqual({ deny: ["rm -rf *", "rm -rf"] });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("was not given the allow rule(s) for npm publish"),
     );
@@ -227,7 +348,7 @@ security:
 
     const config = parseSharedConfig({ format: "yaml", fileContent: permissions.getFileContent() });
     // The generated approvals.deny and the hand-edited approvals.mode coexist.
-    expect(config.approvals).toEqual({ mode: "smart", deny: ["rm -rf *"] });
+    expect(config.approvals).toEqual({ mode: "smart", deny: ["rm -rf *", "rm -rf"] });
     expect(config.security).toEqual({ allow_private_urls: false });
   });
 
@@ -322,8 +443,6 @@ security:
       "git push origin": "allow",
       "ls:*": "allow",
       "rm:*": "deny",
-      "rm *": "deny",
-      rm: "deny",
     });
   });
 
@@ -418,7 +537,7 @@ security:
     });
 
     const config = parseSharedConfig({ format: "yaml", fileContent: permissions.getFileContent() });
-    expect(config.approvals).toEqual({ deny: ["rm -rf *", "curl *"] });
+    expect(config.approvals).toEqual({ deny: ["rm -rf *", "rm -rf", "curl *", "curl"] });
     expect(config.command_allowlist).toEqual(["git *"]);
   });
 
@@ -470,7 +589,7 @@ security:
 
     const config = parseSharedConfig({ format: "yaml", fileContent: permissions.getFileContent() });
     // The override's `approvals.mode` coexists with the deny-derived `approvals.deny`.
-    expect(config.approvals).toEqual({ deny: ["rm -rf *"], mode: "smart" });
+    expect(config.approvals).toEqual({ deny: ["rm -rf *", "rm -rf"], mode: "smart" });
     expect(config.security).toEqual({ allow_private_urls: false });
     expect(config.skills).toEqual({ write_approval: true });
   });

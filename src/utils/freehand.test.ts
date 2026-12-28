@@ -75,13 +75,28 @@ describe("Freehand home paths", () => {
   it("substitutes FREEHAND_HOME for the global output root of the freehand target", () => {
     process.env.FREEHAND_HOME = "/custom-freehand";
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home/user", toolTarget: "freehand", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home/user",
+        toolTarget: "freehand",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe(resolve("/custom-freehand"));
     expect(
-      resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "freehand", global: false }),
+      resolveToolOutputRoot({
+        outputRoot: "/project",
+        toolTarget: "freehand",
+        feature: "rules",
+        global: false,
+      }),
     ).toBe("/project");
     expect(
-      resolveToolOutputRoot({ outputRoot: "/home/user", toolTarget: "fx", global: true }),
+      resolveToolOutputRoot({
+        outputRoot: "/home/user",
+        toolTarget: "fx",
+        feature: "rules",
+        global: true,
+      }),
     ).toBe("/home/user");
   });
 });

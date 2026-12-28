@@ -8,6 +8,7 @@ import {
   CANONICAL_TO_CURSOR_EVENT_NAMES,
 } from "../../types/hooks.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { joinUnmatchableNameList } from "./hook-matcher-tool-names.js";
@@ -158,7 +159,9 @@ export class CursorHooks extends ToolHooks {
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const content = this.getFileContent();
-    const parsed: { version?: number; hooks?: HooksConfig["hooks"] } = JSON.parse(content);
+    const parsed: { version?: number; hooks?: HooksConfig["hooks"] } = JSON.parse(
+      blankBom(content),
+    );
     const cursorHooks = parsed.hooks ?? {};
     // Map Cursor event names back to canonical event names.
     // Currently identity but kept explicit for forward compatibility

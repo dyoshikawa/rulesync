@@ -2,7 +2,7 @@
 
 You can use global mode via Rulesync by enabling `--global` option. It can also be called as user scope mode.
 
-In global mode, Rulesync reads the sources in the current directory (or the configured input roots) and writes the generated files under your home directory (for example `~/.claude/CLAUDE.md`, `~/.claude/skills/`, `~/.codex/AGENTS.md`, `~/.agents/skills/`) instead of the project.
+In global mode, Rulesync reads the sources in the current directory (or the configured input roots) and writes the generated files under your home directory (for example `~/.claude/CLAUDE.md`, `~/.claude/skills/`, `~/.codex/AGENTS.md`, `~/.agents/skills/`) instead of the project. A tool whose home is relocated by an environment variable, such as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, gets its files there instead; see [Tool home overrides](../reference/cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope).
 
 Every feature can be generated and imported in global mode — `rules`, `ignore`, `mcp`, `commands`, `subagents`, `skills`, `hooks`, `permissions`, `checks`, and `workflows` — for each tool that has a user-scope location for it. Which tool supports which feature globally is marked with 🌏 in the [Supported Tools](../reference/supported-tools.md) table. On `generate`, a target or feature without global support is skipped with a warning; on `import`, it is skipped and nothing is imported, except for packaging targets such as `claudecode-plugin`, whose import fails in global mode.
 

@@ -7,6 +7,7 @@ import {
   getDeepagentsRulesyncOutputRoot,
 } from "../../utils/deepagents.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -474,7 +475,7 @@ export class DeepagentsMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = JSON.parse(blankBom(this.fileContent || "{}"));
   }
 
   getJson(): Record<string, unknown> {
@@ -504,7 +505,7 @@ export class DeepagentsMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? '{"mcpServers":{}}';
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
     const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
 
     return new DeepagentsMcp({
@@ -530,7 +531,7 @@ export class DeepagentsMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
 
     const mcpServers: Record<string, unknown> = {};
     for (const [name, server] of Object.entries(rulesyncMcp.getMcpServers())) {

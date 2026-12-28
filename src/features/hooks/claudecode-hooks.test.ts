@@ -1162,7 +1162,10 @@ describe("ClaudecodeHooks", () => {
       expect(commands).toEqual(["echo start", "other-tool-hook claude-hook"]);
     });
 
-    it("should retract its own hook that the sources no longer define", async () => {
+    it.each([
+      ["", ""],
+      [" (lock file with a byte order mark)", "\uFEFF"],
+    ])("should retract its own hook that the sources no longer define%s", async (_label, bom) => {
       await ensureDir(join(testDir, ".claude"));
       await writeFileContent(
         join(testDir, ".claude", "settings.json"),
@@ -1181,9 +1184,10 @@ describe("ClaudecodeHooks", () => {
       );
       await writeFileContent(
         join(testDir, ".claude", HOOKS_OWNERSHIP_LOCK_FILE_NAME),
-        serializeHooksOwnershipLock([
-          { event: "SessionStart", matcher: "", identity: "command:echo start" },
-        ]),
+        bom +
+          serializeHooksOwnershipLock([
+            { event: "SessionStart", matcher: "", identity: "command:echo start" },
+          ]),
       );
 
       const rulesyncHooks = new RulesyncHooks({

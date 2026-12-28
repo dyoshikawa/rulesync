@@ -551,7 +551,10 @@ describe("ZedPermissions", () => {
 
       await expect(
         ZedPermissions.fromRulesyncPermissions({ outputRoot: testDir, rulesyncPermissions }),
-      ).rejects.toThrow(/Failed to parse existing Zed settings/);
+      ).rejects.toThrow(
+        // The path and the reason once each, not repeated by a nested prefix.
+        /^Failed to parse existing Zed settings at \S+settings\.json: (?!.*Failed to parse).+ at offset \d+/,
+      );
     });
   });
 
@@ -562,7 +565,7 @@ describe("ZedPermissions", () => {
       const permissions = await ZedPermissions.fromFile({ outputRoot: testDir });
 
       expect(() => permissions.toRulesyncPermissions()).toThrow(
-        /Failed to parse Zed permissions content/,
+        /^Failed to parse Zed permissions content in \S+settings\.json: (?!.*Failed to parse).+ at offset \d+/,
       );
     });
 
@@ -1230,6 +1233,41 @@ describe("ZedPermissions", () => {
       expect(generated.toRulesyncPermissions().getJson().permission).toEqual({
         bash: { "*": "deny" },
       });
+    });
+
+    it("should keep comments beside the rewritten key in the global settings", async () => {
+      const paths = ZedPermissions.getSettablePaths({ global: true });
+      const filePath = join(testDir, paths.relativeDirPath, paths.relativeFilePath);
+      const lines = (action: string) => [
+        "{",
+        '  "agent": {',
+        "    // My model.",
+        '    "default_model": { "provider": "zed.dev", "model": "x" }, // pinned',
+        '    "tool_permissions": {',
+        '      "tools": {',
+        `        "terminal": { "default": "${action}" }`,
+        "      }",
+        "    },",
+        "    // My profile.",
+        '    "default_profile": "write",',
+        "  },",
+        "}",
+      ];
+      await writeFileContent(filePath, lines("confirm").join("\n"));
+
+      const imported = await ZedPermissions.fromFile({ outputRoot: testDir, global: true });
+      expect(imported.toRulesyncPermissions().getJson().permission).toEqual({
+        bash: { "*": "ask" },
+      });
+
+      const generated = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "*": "deny" } }),
+        global: true,
+      });
+
+      expect(generated.getRelativeDirPath()).toBe(paths.relativeDirPath);
+      expect(generated.getFileContent()).toBe(lines("deny").join("\n"));
     });
   });
 });

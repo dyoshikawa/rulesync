@@ -234,6 +234,37 @@ current run, so files written to `~/.claude` before you set `CLAUDE_CONFIG_DIR`,
 or to an earlier value, are invisible to it and must be removed by hand once you
 are sure Claude Code no longer reads them.
 
+## Codex CLI home (`CODEX_HOME`) and Xcode
+
+The `codexcli` target honors `CODEX_HOME`, which Codex reads to relocate its
+[user configuration directory](https://learn.chatgpt.com/docs/config-file/environment-variables).
+In global scope these files are read and written directly under it, without the
+`.codex` segment, and it takes precedence over `--output-roots`: `AGENTS.md`,
+`config.toml`, `hooks.json`, `rules/rulesync.rules` and `agents/*.toml`. Skills and
+commands stay in `~/.agents/skills/`, which Codex always resolves from the home
+directory.
+
+If you already have `CODEX_HOME` set, `generate --global` writes there and no longer
+to `~/.codex`. The directory must exist, as Codex requires. The home directory, its
+ancestors and a directory that overlaps the `.rulesync/` sources are refused. See
+[Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
+for the full rules, and for what the first run replaces in a directory that already has
+hand-written `mcp_servers`, hooks or an `AGENTS.md`: back it up or import it first.
+
+Apple documents `~/Library/Developer/Xcode/CodingAssistant/codex` as the folder for
+Codex configuration in Xcode, used only by agents launched from Xcode
+([Apple docs](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents)).
+Apple's page neither lists the files nor names the variable, so this assumes the
+folder is an ordinary Codex home; it has not been checked against an Xcode install:
+
+```bash
+CODEX_HOME="$HOME/Library/Developer/Xcode/CodingAssistant/codex" \
+  rulesync generate --global --targets codexcli
+```
+
+As with the other home overrides, files written to `~/.codex` before you set
+`CODEX_HOME`, or to an earlier value, are left there and must be removed by hand.
+
 ## AugmentCode (Auggie 1.x) compatibility
 
 Auggie 1.x, a rewrite documented at [docs.augmentcode.com/cli](https://docs.augmentcode.com/cli/whats-new),

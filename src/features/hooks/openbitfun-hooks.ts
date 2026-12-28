@@ -8,6 +8,7 @@ import {
   OPENBITFUN_HOOK_EVENTS,
   OPENBITFUN_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOpenbitfunXdgOverride } from "../../utils/openbitfun.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -290,7 +291,7 @@ export class OpenbitfunHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "OpenBitFun",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     return this.toRulesyncHooksDefault({
       fileContent: codexStyleHooksToRulesyncContent({

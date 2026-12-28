@@ -5,6 +5,7 @@ import {
   AIASSISTANT_MCP_FILE_NAME,
 } from "../../constants/aiassistant-paths.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -25,7 +26,7 @@ export class AiassistantMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
   }
 
   getJson(): Record<string, unknown> {

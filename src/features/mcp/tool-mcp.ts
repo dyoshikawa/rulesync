@@ -6,6 +6,7 @@ import {
 import { AiFileFromFileParams, AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { FeatureOptions } from "../../types/features.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
@@ -98,7 +99,7 @@ export abstract class ToolMcp extends ToolFile {
     outputRoot?: string;
   } = {}): RulesyncMcp {
     const content = fileContent ?? this.fileContent;
-    const { $schema: _, ...json } = JSON.parse(content);
+    const { $schema: _, ...json } = JSON.parse(blankBom(content));
     const withSchema = {
       $schema: RULESYNC_MCP_SCHEMA_URL,
       ...json,

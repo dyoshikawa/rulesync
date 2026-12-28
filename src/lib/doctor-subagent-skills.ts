@@ -96,7 +96,7 @@ async function loadToolSkillNames({
       // Only the tool's own skill directory, by name: a skill found only in an
       // import-only or configured extra root may not be one the tool loads.
       const dirNames = await new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "skills", global }),
         inputRoots: config.getInputRoots(),
         toolTarget,
         global,
@@ -124,14 +124,7 @@ async function loadRulesyncSources({
 }): Promise<{ subagents: RulesyncSubagent[]; skills: RulesyncSkill[] } | undefined> {
   const global = config.getGlobal();
   try {
-    const subagents = (
-      await new SubagentsProcessor({
-        inputRoots: config.getInputRoots(),
-        toolTarget: subagentTarget,
-        global,
-        logger,
-      }).loadRulesyncFiles()
-    ).filter((file): file is RulesyncSubagent => file instanceof RulesyncSubagent);
+    const subagents = await loadRulesyncSubagents({ config, subagentTarget, logger });
     if (subagents.length === 0) return undefined;
 
     // Loading rulesync skills does not depend on the target; any target the
@@ -179,6 +172,64 @@ function indexSkillsByName(skills: RulesyncSkill[]): Map<string, RulesyncSkill> 
 }
 
 /**
+ * The targets `generate` writes subagents for, with the same scope and
+ * simulated-target rules it uses.
+ */
+export function configuredSubagentTargets(config: Config): ToolTarget[] {
+  const supported = new Set(
+    SubagentsProcessor.getToolTargets({
+      global: config.getGlobal(),
+      includeSimulated: config.getSimulateSubagents(),
+    }),
+  );
+  return config
+    .getTargets()
+    .filter((target) => supported.has(target) && config.getFeatures(target).includes("subagents"));
+}
+
+/**
+ * Whether `generate` writes the subagent for the target: its `targets` include
+ * it, and the target reads the subagent's (possibly nested) path.
+ */
+export function isSubagentReadByTarget({
+  target,
+  subagent,
+}: {
+  target: ToolTarget;
+  subagent: RulesyncSubagent;
+}): boolean {
+  const factory = SubagentsProcessor.getFactory(target);
+  return (
+    factory !== undefined &&
+    factory.class.isTargetedByRulesyncSubagent(subagent) &&
+    SubagentsProcessor.getPathSkipWarning({
+      toolTarget: target,
+      meta: factory.meta,
+      relativeFilePath: subagent.getRelativeFilePath(),
+    }) === undefined
+  );
+}
+
+/** The project's rulesync subagents; which target loads them makes no difference. */
+export async function loadRulesyncSubagents({
+  config,
+  subagentTarget,
+  logger,
+}: {
+  config: Config;
+  subagentTarget: ToolTarget;
+  logger: ConsoleLogger;
+}): Promise<RulesyncSubagent[]> {
+  const files = await new SubagentsProcessor({
+    inputRoots: config.getInputRoots(),
+    toolTarget: subagentTarget,
+    global: config.getGlobal(),
+    logger,
+  }).loadRulesyncFiles();
+  return files.filter((file): file is RulesyncSubagent => file instanceof RulesyncSubagent);
+}
+
+/**
  * The `skills` value the subagent file `generate` writes for `target` carries
  * (`{ value: undefined }` when the file has no `skills` key), or `undefined`
  * when the file cannot be checked.
@@ -203,17 +254,7 @@ function generatedSkillsValue({
 }): { value: unknown } | undefined {
   const factory = SubagentsProcessor.getFactory(target);
   if (factory === undefined || factory.class.fromRulesyncSubagents !== undefined) return undefined;
-  if (!factory.class.isTargetedByRulesyncSubagent(subagent)) return undefined;
-  // A nested subagent the target does not read is not generated for it.
-  if (
-    SubagentsProcessor.getPathSkipWarning({
-      toolTarget: target,
-      meta: factory.meta,
-      relativeFilePath: subagent.getRelativeFilePath(),
-    }) !== undefined
-  ) {
-    return undefined;
-  }
+  if (!isSubagentReadByTarget({ target, subagent })) return undefined;
   let toolSubagent: unknown;
   try {
     toolSubagent = factory.class.fromRulesyncSubagent({
@@ -422,20 +463,7 @@ export async function checkSubagentSkillReferences({
   const quietLogger = new ConsoleLogger({ silent: true });
 
   const global = config.getGlobal();
-  // The targets `generate` writes subagents for, with the same scope and
-  // simulated-target rules.
-  const supportedSubagentTargets = new Set(
-    SubagentsProcessor.getToolTargets({
-      global,
-      includeSimulated: config.getSimulateSubagents(),
-    }),
-  );
-  const subagentTargets = config
-    .getTargets()
-    .filter(
-      (target) =>
-        supportedSubagentTargets.has(target) && config.getFeatures(target).includes("subagents"),
-    );
+  const subagentTargets = configuredSubagentTargets(config);
   const [firstSubagentTarget] = subagentTargets;
   if (firstSubagentTarget === undefined) return [];
 

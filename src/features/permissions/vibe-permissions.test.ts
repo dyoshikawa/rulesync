@@ -309,6 +309,30 @@ describe("VibePermissions", () => {
     expect(parsed.disabled_tools).toEqual(["read_file"]);
   });
 
+  it.each([
+    ["git_bash", []],
+    ["bash", []],
+    ["read", ["git push"]],
+  ])("should compare the %s allowlist on disk with a trailing :* deny", async (tool, kept) => {
+    await ensureDir(join(testDir, ".vibe"));
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      [`[tools.${tool}]`, 'allowlist = ["git push"]'].join("\n"),
+    );
+
+    const vibePermissions = await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({ permission: { [tool]: { "git push:*": "deny" } } }),
+      }),
+    });
+    const parsed = smolToml.parse(vibePermissions.getFileContent()) as any;
+    expect(parsed.tools[tool].allowlist ?? []).toEqual(kept);
+  });
+
   it("should migrate legacy allow/deny keys to allowlist/denylist", async () => {
     await ensureDir(join(testDir, ".vibe"));
     await writeFileContent(
