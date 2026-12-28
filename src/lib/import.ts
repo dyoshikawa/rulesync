@@ -29,6 +29,7 @@ import type { PermissionAction } from "../types/permissions.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
 import type { ToolFile } from "../types/tool-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import { fileExists, isSameOrAncestorIncludingLinks, readFileContent } from "../utils/file.js";
@@ -85,10 +86,19 @@ function getConfiguredOutputRoot({ config, tool }: { config: Config; tool: ToolT
   return config.getOutputRoots(tool)[0] ?? ".";
 }
 
-function getToolOutputRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
+function getToolOutputRoot({
+  config,
+  tool,
+  feature,
+}: {
+  config: Config;
+  tool: ToolTarget;
+  feature: Feature;
+}): string {
   return resolveToolOutputRoot({
     outputRoot: getConfiguredOutputRoot({ config, tool }),
     toolTarget: tool,
+    feature,
     global: config.getGlobal(),
   });
 }
@@ -208,9 +218,16 @@ export async function importFromTool(params: {
     throw new Error(formatPackagingTargetGlobalMessage(tool));
   }
 
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets: [tool],
+    getFeatures: () => config.getFeatures(tool),
+    logger,
+  });
+
   await assertPluginRootSafe({
     toolTarget: tool,
-    outputRoot: getToolOutputRoot({ config, tool }),
+    outputRoot: getConfiguredOutputRoot({ config, tool }),
   });
 
   const rulesCount = await importRulesCore({ config, tool, logger });
@@ -299,7 +316,7 @@ async function importRulesCore(params: {
     return 0;
   }
 
-  const outputRoot = getToolOutputRoot({ config, tool });
+  const outputRoot = getToolOutputRoot({ config, tool, feature: "rules" });
   const baseParams = {
     outputRoot,
     toolTarget: tool,
@@ -389,7 +406,7 @@ async function importSkillsCore(params: {
     return 0;
   }
 
-  const outputRoot = getToolOutputRoot({ config, tool });
+  const outputRoot = getToolOutputRoot({ config, tool, feature: "skills" });
   const skillsProcessor = new SkillsProcessor({
     outputRoot,
     // Read to tell a skill directory a command generated from a skill: the
@@ -711,7 +728,9 @@ async function runFeatureImport({
   const processor = strategy.createProcessor({ config, tool, global, logger });
 
   const toolFiles = await loadInsideOutputRoot({
-    outputRoot: (strategy.getOutputRoot ?? getToolOutputRoot)({ config, tool }),
+    outputRoot: strategy.getOutputRoot
+      ? strategy.getOutputRoot({ config, tool })
+      : getToolOutputRoot({ config, tool, feature: strategy.feature }),
     global,
     operation: "import",
     logger,
@@ -751,7 +770,7 @@ const IGNORE_IMPORT_STRATEGY: ImportStrategy = {
   getToolTargets: (global) => IgnoreProcessor.getToolTargets({ global }),
   createProcessor: ({ config, tool, global, logger }) =>
     new IgnoreProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "ignore" }),
       toolTarget: tool,
       global,
       logger,
@@ -768,7 +787,7 @@ const MCP_IMPORT_STRATEGY: ImportStrategy = {
   getToolTargets: (global) => McpProcessor.getToolTargets({ global }),
   createProcessor: ({ config, tool, global, logger }) =>
     new McpProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "mcp" }),
       toolTarget: tool,
       global,
       logger,
@@ -788,7 +807,7 @@ const MODELS_IMPORT_STRATEGY: ImportStrategy = {
   getToolTargets: (global) => ModelsProcessor.getToolTargets({ global }),
   createProcessor: ({ config, tool, global, logger }) =>
     new ModelsProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "models" }),
       toolTarget: tool,
       global,
       logger,
@@ -802,7 +821,7 @@ const COMMANDS_IMPORT_STRATEGY: ImportStrategy = {
   getToolTargets: (global) => CommandsProcessor.getToolTargets({ global, includeSimulated: false }),
   createProcessor: ({ config, tool, global, logger }) =>
     new CommandsProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "commands" }),
       toolTarget: tool,
       global,
       logger,
@@ -823,7 +842,7 @@ const SUBAGENTS_IMPORT_STRATEGY: ImportStrategy = {
   },
   createProcessor: ({ config, tool, global, logger }) =>
     new SubagentsProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "subagents" }),
       toolTarget: tool,
       global,
       logger,
@@ -841,7 +860,7 @@ const HOOKS_IMPORT_STRATEGY: ImportStrategy = {
   },
   createProcessor: ({ config, tool, global, logger }) =>
     new HooksProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "hooks" }),
       toolTarget: tool,
       global,
       logger,
@@ -866,7 +885,7 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
   },
   createProcessor: ({ config, tool, global, logger }) =>
     new PermissionsProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "permissions" }),
       toolTarget: tool,
       global,
       logger,
@@ -931,7 +950,7 @@ const WORKFLOWS_IMPORT_STRATEGY: ImportStrategy = {
   getToolTargets: (global) => WorkflowsProcessor.getToolTargets({ global }),
   createProcessor: ({ config, tool, global, logger }) =>
     new WorkflowsProcessor({
-      outputRoot: getToolOutputRoot({ config, tool }),
+      outputRoot: getToolOutputRoot({ config, tool, feature: "workflows" }),
       toolTarget: tool,
       global,
       logger,

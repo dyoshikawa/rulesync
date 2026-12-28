@@ -5,6 +5,7 @@ import * as smolToml from "smol-toml";
 import { CODEXCLI_AGENTS_DIR_PATH } from "../../constants/codexcli-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { getCodexcliRelativeDirPath } from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import * as v from "../../utils/valibot.js";
@@ -72,9 +73,15 @@ export class CodexCliSubagent extends ToolSubagent {
     this.body = body;
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
+  static getSettablePaths({
+    global = false,
+  }: { global?: boolean } = {}): ToolSubagentSettablePaths {
     return {
-      relativeDirPath: CODEXCLI_AGENTS_DIR_PATH,
+      // `CODEX_HOME` relocates `~/.codex/agents/` in global scope.
+      relativeDirPath: getCodexcliRelativeDirPath({
+        global,
+        relativeDirPath: CODEXCLI_AGENTS_DIR_PATH,
+      }),
     };
   }
 
