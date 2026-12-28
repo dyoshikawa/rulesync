@@ -7,6 +7,7 @@ import {
   collectShellCommandRules,
   collectUnenforcedAllToolsPatterns,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   honorAllToolsOnBash,
   partitionCommandRules,
   resolveShellCommandLists,
@@ -734,4 +735,21 @@ describe("createShadowingRestrictionsTest with trailing :*", () => {
     expect(shadowing("C:/x")).toEqual(["C:/**"]);
     expect(shadowing("Cargo build")).toEqual([]);
   });
+});
+
+describe("mayCompareCommands", () => {
+  it.each(["bash", "shell", "Shell", "git_bash", "powershell", "*", "read*", "anything_else"])(
+    "counts %s as commands",
+    (category) => {
+      expect(mayCompareCommands(category)).toBe(true);
+      expect(mayCompareCommands("read", category)).toBe(true);
+    },
+  );
+
+  it.each(["mcp", "mcp__github", "webfetch", "WebFetch", "web_fetch", "read_file", "edit", "grep"])(
+    "knows %s holds no commands",
+    (category) => {
+      expect(mayCompareCommands(category)).toBe(false);
+    },
+  );
 });

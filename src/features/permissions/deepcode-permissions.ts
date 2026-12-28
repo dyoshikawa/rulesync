@@ -25,6 +25,7 @@ import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import { isStricterAction, PERMISSION_ACTION_PRIORITY } from "./single-action-collapse.js";
 import {
@@ -105,12 +106,13 @@ function patternsOverlap({
   );
 }
 
-/** Whether the patterns of any of the DeepCode tool keys are matched against shell commands. */
-function matchesCommands(...toolKeys: string[]): boolean {
-  return toolKeys.some((key) => key === SHELL_TOOL || key === ALL_TOOLS_PERMISSION_CATEGORY);
-}
-
-type KeyRule = { pattern: string; action: PermissionAction; restated: boolean };
+type KeyRule = {
+  pattern: string;
+  action: PermissionAction;
+  restated: boolean;
+  /** See `mayCompareCommands`; a restated rule keeps this from the key it comes from. */
+  mayBeCommand: boolean;
+};
 
 /**
  * Order rules the way DeepCode evaluates them (specificity ascending), with
@@ -133,15 +135,7 @@ function orderForDeepcode(rules: KeyRule[]): KeyRule[] {
  * carves out of (`{"*": "ask", "git *": "allow"}`), so an authored rule
  * beating it is intended.
  */
-function beats({
-  looser,
-  stricter,
-  toolKey,
-}: {
-  looser: KeyRule;
-  stricter: KeyRule;
-  toolKey: string;
-}): boolean {
+function beats({ looser, stricter }: { looser: KeyRule; stricter: KeyRule }): boolean {
   if (stricter.pattern === CATCH_ALL_PATTERN && !looser.restated) {
     return false;
   }
@@ -150,7 +144,7 @@ function beats({
     patternsOverlap({
       left: looser.pattern,
       right: stricter.pattern,
-      comparesCommands: matchesCommands(toolKey),
+      comparesCommands: looser.mayBeCommand || stricter.mayBeCommand,
     })
   );
 }
@@ -179,16 +173,14 @@ function resolveKeyRules({
   const denies = rules.filter((rule) => rule.action === "deny");
   const afterRaise = rules.map((rule) => {
     if (rule.action !== "ask") return rule;
-    if (!denies.some((deny) => beats({ looser: rule, stricter: deny, toolKey }))) return rule;
+    if (!denies.some((deny) => beats({ looser: rule, stricter: deny }))) return rule;
     raised.push(describeRule(toolKey, rule.pattern));
     return { ...rule, action: "deny" as const };
   });
   const restrictions = afterRaise.filter((rule) => rule.action !== "allow");
   const kept = afterRaise.filter((rule) => {
     if (rule.action !== "allow") return true;
-    if (
-      !restrictions.some((restriction) => beats({ looser: rule, stricter: restriction, toolKey }))
-    ) {
+    if (!restrictions.some((restriction) => beats({ looser: rule, stricter: restriction }))) {
       return true;
     }
     withheld.push(describeRule(toolKey, rule.pattern));
@@ -299,6 +291,7 @@ export function convertToDeepcodePermissions({
       pattern,
       action,
       restated: false,
+      mayBeCommand: mayCompareCommands(toolKey),
     }));
     for (const broad of orderedKeys.slice(0, index)) {
       if (!toolKeyCovers({ broad, narrow: toolKey })) continue;
@@ -308,7 +301,7 @@ export function convertToDeepcodePermissions({
       rules = restateBroaderRestrictions({
         rules,
         restrictions,
-        comparesCommands: matchesCommands(toolKey, broad),
+        mayBeCommand: mayCompareCommands(toolKey, broad),
       });
     }
     const resolved = resolveKeyRules({ rules, toolKey, raised, withheld });
@@ -811,30 +804,35 @@ function groupByDeepcodeTool({
 function restateBroaderRestrictions({
   rules,
   restrictions,
-  comparesCommands,
+  mayBeCommand,
 }: {
   rules: KeyRule[];
   restrictions: Array<[string, PermissionAction]>;
-  comparesCommands: boolean;
+  mayBeCommand: boolean;
 }): KeyRule[] {
   const result = [...rules];
   for (const [pattern, action] of restrictions) {
     const index = result.findIndex((rule) => rule.pattern === pattern);
     const existing = index === -1 ? undefined : result[index];
     if (existing) {
-      if (isStricterAction({ action, existing: existing.action })) {
-        result[index] = { pattern, action, restated: true };
-      }
+      const merged = { ...existing, mayBeCommand: existing.mayBeCommand || mayBeCommand };
+      result[index] = isStricterAction({ action, existing: existing.action })
+        ? { ...merged, action, restated: true }
+        : merged;
       continue;
     }
     if (pattern === CATCH_ALL_PATTERN) continue;
     const overlapsLooser = result.some(
       (rule) =>
         isStricterAction({ action, existing: rule.action }) &&
-        patternsOverlap({ left: pattern, right: rule.pattern, comparesCommands }),
+        patternsOverlap({
+          left: pattern,
+          right: rule.pattern,
+          comparesCommands: mayBeCommand || rule.mayBeCommand,
+        }),
     );
     if (overlapsLooser) {
-      result.push({ pattern, action, restated: true });
+      result.push({ pattern, action, restated: true, mayBeCommand });
     }
   }
   return result;
@@ -1006,7 +1004,7 @@ export function convertFromDeepcodePermissions({
           rules,
           pattern,
           action,
-          comparesCommands: matchesCommands(toolKey, laterKey),
+          comparesCommands: mayCompareCommands(toolKey, laterKey),
         });
       }
       if (sharedWildcard && !rulesEqual(before, rules)) {

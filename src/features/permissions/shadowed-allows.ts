@@ -8,6 +8,7 @@ import {
   bashRulesHonoringAllTools,
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   SHELL_PERMISSION_CATEGORY,
 } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
@@ -210,7 +211,7 @@ function createCategoryShadowTest({
       restrictions.some(({ pattern }) => urlPatternsOverlap(pattern, allowPattern));
   }
   const asWritten = createShadowingRestrictionsTest(restrictions, {
-    comparesCommands: category === SHELL_PERMISSION_CATEGORY,
+    comparesCommands: mayCompareCommands(category),
   });
   return (allowPattern) => asWritten(allowPattern).length > 0;
 }

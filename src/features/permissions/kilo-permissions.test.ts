@@ -68,6 +68,22 @@ describe("KiloPermissions", () => {
     expect(bash).not.toHaveProperty("ls *");
   });
 
+  it("should let a trailing :* ask decide over the catch-all deny before it, as OpenCode does", async () => {
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({ permission: { bash: { "*": "deny", "git push:*": "ask" } } }),
+      }),
+    });
+    expect(Object.entries(instance.getJson().permission?.bash ?? {})).toEqual([
+      ["*", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+    ]);
+  });
+
   it("should warn about a trailing :* restriction in the kilo block", async () => {
     const logger = createMockLogger();
     await KiloPermissions.fromRulesyncPermissions({

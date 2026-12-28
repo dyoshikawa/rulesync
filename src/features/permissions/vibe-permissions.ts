@@ -35,6 +35,7 @@ import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   MCP_CATEGORY_PREFIX,
 } from "./shell-command-categories.js";
 import {
@@ -1826,7 +1827,7 @@ function retireWithheldAllows({
       ...allToolsRestrictions.map(([pattern]) => ({ pattern, fromAllToolsCategory: true })),
     ];
     const globShadowed = createShadowingRestrictionsTest(restrictions, {
-      comparesCommands: category === VIBE_SHELL_CATEGORY,
+      comparesCommands: mayCompareCommands(category),
     });
     // `webfetch` patterns are URLs or domains, so they are compared as URLs
     // (`evil.com` covers an on-disk `https://evil.com/x` allowlist entry).

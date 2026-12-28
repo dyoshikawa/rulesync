@@ -22,7 +22,7 @@ import {
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
-  SHELL_PERMISSION_CATEGORY,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import { parseToolPatternEntry } from "./tool-pattern-entry.js";
 
@@ -754,7 +754,7 @@ export function convertRulesyncToAntigravityPermissions({
         }));
       const asGlobs = createShadowingRestrictionsTest(
         [...readings(skipped, false), ...readings(allToolsRestrictions, true)],
-        { comparesCommands: group === toAction(SHELL_PERMISSION_CATEGORY) },
+        { comparesCommands: mayCompareCommands(group) },
       );
       test = (allowPattern) =>
         asGlobs(allowPattern).length > 0 || asGlobs(normalizeUrlPattern(allowPattern)).length > 0;

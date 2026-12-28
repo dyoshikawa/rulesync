@@ -29,7 +29,7 @@ import {
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
-  SHELL_PERMISSION_CATEGORY,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import {
   ToolPermissions,
@@ -396,7 +396,7 @@ function convertToolCategory({
 }): PoolToolLists {
   const lists: PoolToolLists = { allow: [], deny: [] };
   const shadowingRestrictions = createShadowingRestrictionsTest(asRestrictions(restrictions), {
-    comparesCommands: category === SHELL_PERMISSION_CATEGORY,
+    comparesCommands: mayCompareCommands(toolName),
   });
 
   for (const [rawPattern, action] of Object.entries(rules)) {

@@ -28,6 +28,49 @@ export const MCP_CATEGORY_PREFIX = "mcp__";
 /** The canonical catch-all pattern: a rule about the whole tool or category. */
 export const CATCH_ALL_PATTERN = "*";
 
+/**
+ * The categories whose patterns are known not to be shell commands: MCP, URL,
+ * search and file tools, by canonical and by native tool name, lowercased and
+ * without `_` and `-`.
+ */
+const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set([
+  "mcp",
+  "webfetch",
+  "websearch",
+  "readurl",
+  "read",
+  "readfile",
+  "edit",
+  "editfile",
+  "multiedit",
+  "applypatch",
+  "write",
+  "writefile",
+  "notebookedit",
+  "grep",
+  "grepfiles",
+  "glob",
+  "filesearch",
+  "list",
+  "listdir",
+]);
+
+/**
+ * Whether the patterns of any of the given categories (or native tool names)
+ * may be shell commands, for the `comparesCommands` of
+ * `createShadowingRestrictionsTest`. Only what is known to hold something else
+ * is ruled out: a tool's own name for its shell, the all-tools `*` category, a
+ * tool-name wildcard and any unknown name count as commands, which can only
+ * withhold more allows.
+ */
+export function mayCompareCommands(...categories: string[]): boolean {
+  return categories.some(
+    (category) =>
+      !category.startsWith(MCP_CATEGORY_PREFIX) &&
+      !NON_COMMAND_CATEGORIES.has(category.toLowerCase().replaceAll(/[-_]/g, "")),
+  );
+}
+
 /** Whether a pattern ends in `:*`, Claude Code's legacy spelling of a trailing ` *`. */
 function hasLegacyPrefixSuffix(pattern: string): boolean {
   return /\S:\*$/.test(pattern);
@@ -368,7 +411,8 @@ function widenForOverlap({
  * trailing `:*` is the legacy spelling of ` *` and so also covers the bare
  * command. Pass `false` for any other category: the `:*` of an MCP
  * `server:*`, of a URL port or of a path is literal, and reading it as a prefix
- * would let `github:*` withhold `github-enterprise:*`. A restriction from the
+ * would let `github:*` withhold `github-enterprise:*`. Where the category is
+ * not fixed, ask `mayCompareCommands`. A restriction from the
  * all-tools category may name a command, so it is read both ways regardless.
  */
 export function createShadowingRestrictionsTest(

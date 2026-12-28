@@ -14,6 +14,7 @@ import { AntigravityCliPermissions } from "./antigravity-cli-permissions.js";
 import { AntigravityIdePermissions } from "./antigravity-ide-permissions.js";
 import { AugmentcodePermissions } from "./augmentcode-permissions.js";
 import { CodebuddyPermissions } from "./codebuddy-permissions.js";
+import { CodewhalePermissions } from "./codewhale-permissions.js";
 import { CodexcliPermissions } from "./codexcli-permissions.js";
 import { CommandcodePermissions } from "./commandcode-permissions.js";
 import { ContinuePermissions } from "./continue-permissions.js";
@@ -21,12 +22,14 @@ import { CopilotPermissions } from "./copilot-permissions.js";
 import { CopilotcliPermissions } from "./copilotcli-permissions.js";
 import { CrushPermissions } from "./crush-permissions.js";
 import { CursorPermissions } from "./cursor-permissions.js";
+import { DeepcodePermissions } from "./deepcode-permissions.js";
 import { DevinPermissions } from "./devin-permissions.js";
 import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { KiroCapabilityPermissions } from "./kiro-capability-permissions.js";
+import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
 import { OpencodePermissions } from "./opencode-permissions.js";
 import { PoolPermissions } from "./pool-permissions.js";
@@ -576,6 +579,131 @@ describe("translators never leave an allow that covers a restriction they cannot
         global: true,
       });
       expect(content).not.toContain("allowedUrls");
+    });
+  });
+
+  describe("a trailing :* is a prefix in commands and literal elsewhere", () => {
+    /** Whether the output of `permission` is that of the same rules without the allow. */
+    const isAllowWithheld = async ({
+      generator,
+      category,
+      restriction,
+      allow,
+      allowCategory = category,
+      global = false,
+    }: {
+      generator: Generator;
+      category: string;
+      restriction: string;
+      allow: string;
+      allowCategory?: string;
+      global?: boolean;
+    }): Promise<boolean> => {
+      const outputOf = (rules: PermissionsConfig["permission"]) =>
+        generate({ generator, permission: rules, global });
+      const restricted = { [category]: { [restriction]: "ask" as const } };
+      const withAllow =
+        category === allowCategory
+          ? { [category]: { [restriction]: "ask" as const, [allow]: "allow" as const } }
+          : { ...restricted, [allowCategory]: { [allow]: "allow" as const } };
+      // Beside a withheld allow, an empty category may still be written.
+      const allowsIn = (content: string) => content.split(allow).length;
+      return allowsIn(await outputOf(withAllow)) === allowsIn(await outputOf(restricted));
+    };
+
+    it.each([
+      ["Pool", "bash", "bash", PoolPermissions],
+      ["Pool", "bash", "shell", PoolPermissions],
+      ["Pool", "shell", "shell", PoolPermissions],
+      ["Cursor CLI", "bash", "Shell", CursorPermissions],
+      ["Cursor CLI", "*", "*", CursorPermissions],
+      ["Vibe", "bash", "bash", VibePermissions],
+      ["Vibe", "git_bash", "git_bash", VibePermissions],
+      ["Vibe", "powershell", "powershell", VibePermissions],
+      ["Kiro", "bash", "bash", KiroPermissions],
+    ] as const)(
+      "%s: a '%s' ask withholds the bare command allowed under '%s'",
+      async (_, category, allowCategory, generator) => {
+        expect(
+          await isAllowWithheld({
+            generator,
+            category,
+            allowCategory,
+            restriction: "zz push:*",
+            allow: "zz push",
+          }),
+        ).toBe(true);
+      },
+    );
+
+    it.each([
+      ["Pool", "grep", PoolPermissions],
+      ["Pool paths", "read", PoolPermissions],
+      ["Cursor CLI", "read", CursorPermissions],
+      ["Vibe", "read", VibePermissions],
+      ["Kiro", "read", KiroPermissions],
+      ["DeepCode", "read", DeepcodePermissions],
+      ["Antigravity CLI", "read", AntigravityCliPermissions],
+    ] as const)("%s keeps a '%s' allow the ask does not name", async (_, category, generator) => {
+      expect(
+        await isAllowWithheld({
+          generator,
+          category,
+          restriction: "zz:*",
+          allow: "zz-other",
+          global: generator === AntigravityCliPermissions,
+        }),
+      ).toBe(false);
+    });
+
+    it("Cursor CLI compares an allow under '*' as a command", async () => {
+      const sources: PermissionsConfig["permission"][] = [
+        { "*": { "git push:*": "ask", "git push": "allow" } },
+        { "*": { "git push *": "ask", "git:*": "allow" } },
+      ];
+      for (const permission of sources) {
+        const content = await generate({ generator: CursorPermissions, permission });
+        expect(JSON.parse(content).permissions.allow).toEqual([]);
+      }
+    });
+
+    it("Antigravity compares an allow under '*' as a command", async () => {
+      const content = await generate({
+        generator: AntigravityCliPermissions,
+        permission: { "*": { "git push": "ask", "git push:*": "allow" } },
+        global: true,
+      });
+      expect(JSON.parse(content).permissions.allow ?? []).toEqual([]);
+    });
+
+    it("Codewhale compares paths literally, but not with an all-tools rule", async () => {
+      const readAllow = 'path = "zz"';
+      const own = await generate({
+        generator: CodewhalePermissions,
+        permission: { read: { "zz:*": "deny", zz: "allow" } },
+        global: true,
+      });
+      expect(own).toContain(readAllow);
+      const allTools = await generate({
+        generator: CodewhalePermissions,
+        permission: { "*": { "zz:*": "deny" }, read: { zz: "allow" } },
+        global: true,
+      });
+      expect(allTools).not.toContain(readAllow);
+      const command = await generate({
+        generator: CodewhalePermissions,
+        permission: { bash: { "* zz:*": "ask", "git zz": "allow" } },
+        global: true,
+      });
+      expect(command).not.toContain('action = "allow"');
+    });
+
+    it("DeepCode reads a rule restated from '*' the same way when it orders the key", async () => {
+      const allows = async (permission: PermissionsConfig["permission"]) =>
+        (await generate({ generator: DeepcodePermissions, permission })).includes('"allow"');
+      expect(await allows({ bash: { "*:*": "ask", foo: "allow" } })).toBe(false);
+      expect(await allows({ "*": { "*:*": "ask" }, read: { foo: "allow" } })).toBe(false);
+      expect(await allows({ read: { "*:*": "ask", foo: "allow" } })).toBe(true);
     });
   });
 
