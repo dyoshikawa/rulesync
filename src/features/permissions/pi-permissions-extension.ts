@@ -87,7 +87,7 @@ const MCP_TOOL_NAME_HASH_LENGTH = 8;
 const MCP_TOOL_NAME_KEPT_LENGTH = MCP_TOOL_NAME_MAX_LENGTH - MCP_TOOL_NAME_HASH_LENGTH - 1;
 
 /**
- * The tool-name globs for `<server>` or `<server>__<tool>`, either with `*`
+ * The tool-name globs for `<server>` or `<server>__<tool>`, either with
  * wildcards. Pi replaces every character other than letters, digits and `_` by
  * `_`, and cuts a name that is too long, or that two tools would share, to make
  * room for a hash, so both names of a single tool are given.
@@ -97,8 +97,9 @@ const MCP_TOOL_NAME_KEPT_LENGTH = MCP_TOOL_NAME_MAX_LENGTH - MCP_TOOL_NAME_HASH_
 function mcpToolNames(name: string): string[] {
   const separator = name.indexOf("__");
   const full = `${MCP_CATEGORY_PREFIX}${name}${separator === -1 ? "__*" : ""}`;
-  const sanitized = full.replace(/[^A-Za-z0-9_*]/g, "_");
-  const wildcard = sanitized.indexOf("*");
+  // A `[...]` class becomes `?`, which can only match more.
+  const sanitized = full.replace(/\[[^\]]+\]/g, "?").replace(/[^A-Za-z0-9_*?]/g, "_");
+  const wildcard = sanitized.search(/[*?]/);
   if (wildcard !== -1) {
     // A literal start longer than what a cut name keeps would miss every cut name.
     return [
@@ -222,7 +223,8 @@ export function collectPiDenyRules(permission: PermissionsConfig["permission"]):
  * - Globs are walked, never turned into regular expressions, so no pattern can
  *   make a check take exponential time.
  * - A `grep` over a directory cannot be judged from its input, so the lines it
- *   prints from denied files are taken out of its result.
+ *   prints from denied files are taken out of its result. Nothing says so in the
+ *   result: a note would tell a caller whether a pattern matches a denied file.
  *
  * @see https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/extensions.md#tool_call
  * @see https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/src/core/tools/path-utils.ts
@@ -245,6 +247,9 @@ const MAX_LINKS = 40;
 // How many places of a grep line are read as the end of its file name; a line
 // with more of them is left out.
 const MAX_GREP_MARKS = 16;
+
+// What Pi's grep answers when nothing matches.
+const NO_MATCHES = "No matches found";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -357,7 +362,11 @@ type Step =
 // One name of a path glob; null stands for "**".
 type NameGlob = Step[] | null;
 
-function parseClass(chars: string[], open: number): { step: Step; next: number } | null {
+function parseClass(
+  chars: string[],
+  open: number,
+  escapes: boolean,
+): { step: Step; next: number } | null {
   let index = open + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
@@ -365,7 +374,7 @@ function parseClass(chars: string[], open: number): { step: Step; next: number }
   for (let first = true; index < chars.length; first = false) {
     let char = chars[index] ?? "";
     if (char === "]" && !first) return { step: { kind: "class", negated, ranges }, next: index + 1 };
-    if (char === "\\" && index + 1 < chars.length) {
+    if (escapes && char === "\\" && index + 1 < chars.length) {
       index += 1;
       char = chars[index] ?? "";
     }
@@ -381,16 +390,16 @@ function parseClass(chars: string[], open: number): { step: Step; next: number }
   return null;
 }
 
-// classes is false for the reading in which "[" is a character of the name, so
-// that "[id].ts" also denies the file of that name.
-function parseName(glob: string, classes: boolean): NameGlob {
-  if (/^\*{2,}$/.test(glob)) return null;
+// classes is false for the reading in which "[" is an ordinary character, so
+// that "[id].ts" also denies the file of that name. escapes says whether a
+// backslash escapes the next character, as in a path but not in a command.
+function parseGlob(glob: string, classes: boolean, escapes: boolean): Step[] {
   const chars = [...glob];
   const steps: Step[] = [];
   let index = 0;
   while (index < chars.length) {
     const char = chars[index] ?? "";
-    const parsed = char === "[" && classes ? parseClass(chars, index) : null;
+    const parsed = char === "[" && classes ? parseClass(chars, index, escapes) : null;
     if (parsed !== null) {
       steps.push(parsed.step);
       index = parsed.next;
@@ -398,7 +407,7 @@ function parseName(glob: string, classes: boolean): NameGlob {
     }
     if (char === "*") steps.push({ kind: "many" });
     else if (char === "?") steps.push({ kind: "one" });
-    else if (char === "\\" && index + 1 < chars.length) {
+    else if (escapes && char === "\\" && index + 1 < chars.length) {
       index += 1;
       steps.push({ kind: "text", text: chars[index] ?? "" });
     } else steps.push({ kind: "text", text: char });
@@ -407,15 +416,19 @@ function parseName(glob: string, classes: boolean): NameGlob {
   return steps;
 }
 
+function parseName(glob: string, classes: boolean): NameGlob {
+  return /^\*{2,}$/.test(glob) ? null : parseGlob(glob, classes, true);
+}
+
 function stepMatches(step: Step, char: string): boolean {
   if (step.kind === "text") return step.text === char;
   if (step.kind !== "class") return true;
   return step.ranges.some(([from, to]) => from <= char && char <= to) !== step.negated;
 }
 
-// Whether a name matches in full. Only the last "*" is ever returned to, so
+// Whether a text matches in full. Only the last "*" is ever returned to, so
 // the cost is at most the product of the two lengths.
-function nameMatches(steps: Step[], name: string): boolean {
+function globMatches(steps: Step[], name: string): boolean {
   const chars = [...name];
   let step = 0;
   let index = 0;
@@ -451,7 +464,7 @@ function pathMatches(globs: NameGlob[], names: string[]): boolean {
     } else {
       for (const index of positions) {
         const name = names[index];
-        if (name !== undefined && nameMatches(glob, name)) next.push(index + 1);
+        if (name !== undefined && globMatches(glob, name)) next.push(index + 1);
       }
     }
     if (next.length === 0) return false;
@@ -464,20 +477,23 @@ function literalName(name: string): NameGlob {
   return [...name].map((text): Step => ({ kind: "text", text }));
 }
 
-// Every reading of a path pattern as the names of an absolute path:
+// The readings of a path pattern: anchored ones as the names of an absolute
+// path, floating ones as names that match at any depth.
 // - a single name (".env") matches at any depth, and in cwd through a link;
 // - "**/x" matches at any depth, "~/x" under the home directory;
 // - "/x" is read both from cwd, as a gitignore pattern, and from the root;
 // - "//x" and, on Windows, "C:/x" are absolute;
 // - anything else is relative to cwd.
 // The names before the first wildcard are also resolved through symbolic links.
-function readPattern(pattern: string, cwd: string): NameGlob[][] {
+type Readings = { anchored: NameGlob[][]; floating: NameGlob[][] };
+
+function readPattern(pattern: string, cwd: string): Readings {
   const text = fold(WINDOWS ? pattern.replace(/\\/g, "/") : pattern);
   const written = (WINDOWS ? pattern.replace(/\\/g, "/") : pattern)
     .split("/")
     .filter((name) => name !== "");
   const bases: { base: string; names: string[] }[] = [];
-  const readings: NameGlob[][] = [];
+  const readings: Readings = { anchored: [], floating: [] };
   if (written[0] === "~" && pattern.startsWith("~")) {
     bases.push({ base: homedir(), names: written.slice(1) });
   } else if (WINDOWS && /^[a-z]:$/.test(text.split("/")[0] ?? "")) {
@@ -493,7 +509,7 @@ function readPattern(pattern: string, cwd: string): NameGlob[][] {
   const single = written.length === 1 && !text.startsWith("/") && !/^(?:\.\.?|~)$/.test(text);
   for (const classes of text.includes("[") ? [true, false] : [true]) {
     const parse = (name: string) => parseName(fold(name), classes);
-    if (single || anywhere) readings.push([null, ...written.map(parse)]);
+    if (single || anywhere) readings.floating.push([null, ...written.map(parse)]);
     for (const { base, names } of bases) {
       let wildcard = names.findIndex((name) => /[*?[\\]/.test(name));
       if (wildcard === -1) wildcard = names.length;
@@ -503,40 +519,52 @@ function readPattern(pattern: string, cwd: string): NameGlob[][] {
         .filter((name) => name !== ".")
         .map(parse);
       for (const start of new Set([place, realPathOrSame(place)])) {
-        readings.push([...namesOf(start).map(literalName), ...rest]);
+        readings.anchored.push([...namesOf(start).map(literalName), ...rest]);
       }
     }
   }
-  return readings.map((reading) => {
-    // A trailing "**" also names the directory itself.
+  // A trailing "**" also names the directory itself.
+  const trim = (reading: NameGlob[]) => {
     let length = reading.length;
     while (length > 0 && reading[length - 1] === null) length -= 1;
     return reading.slice(0, length);
-  });
+  };
+  return { anchored: readings.anchored.map(trim), floating: readings.floating.map(trim) };
 }
 
-type PathCheck = (place: string) => string | null;
+// The checks of one call: the rule that denies a resolved path, or null. written
+// compares the path as it is, any also with its symbolic links resolved.
+type PathCheck = {
+  written: (place: string) => string | null;
+  any: (place: string) => string | null;
+};
 
-// The check of one call: the rule that denies a resolved path, or null.
 function pathCheck(tool: string, cwd: string): PathCheck {
   const rules = RULES.paths
     .filter((rule) => rule.tools.includes(tool))
     .map(({ rule, patterns }) => ({
       rule,
-      readings: patterns.flatMap((pattern) => readPattern(pattern, cwd)),
+      readings: patterns.map((pattern) => readPattern(pattern, cwd)),
     }));
-  return (place) => {
-    if (rules.length === 0) return null;
+  const roots = [...new Set([resolve(cwd), realPathOrSame(resolve(cwd))])].map(namesOf);
+  const written = (place: string) => {
     if (place.length > MAX_PATH_LENGTH) throw new Error("the path is too long");
-    for (const path of new Set([place, realPath(place)])) {
-      const names = namesOf(path);
-      const denied = rules.find(({ readings }) =>
-        readings.some((reading) => pathMatches(reading, names)),
-      );
-      if (denied) return denied.rule;
-    }
-    return null;
+    const names = namesOf(place);
+    // Inside cwd a floating pattern is about the names below it, so that "work"
+    // does not deny a whole project in a directory of that name. Outside, every
+    // name of the path counts.
+    const root = roots.find((parts) => parts.every((part, index) => part === names[index]));
+    const below = root === undefined ? names : names.slice(root.length);
+    const denied = rules.find(({ readings }) =>
+      readings.some(
+        ({ anchored, floating }) =>
+          anchored.some((reading) => pathMatches(reading, names)) ||
+          floating.some((reading) => pathMatches(reading, below)),
+      ),
+    );
+    return denied?.rule ?? null;
   };
+  return { written, any: (place) => written(place) ?? written(realPath(place)) };
 }
 
 // The places a file tool may work on. The search tools default to cwd.
@@ -550,88 +578,190 @@ function placesOf(tool: string, input: Record<string, unknown>, cwd: string): st
   return spellings(path).map((spelling) => placeOf(spelling, cwd));
 }
 
-// Whether a "*" glob matches the whole value. Each part between two "*" is
-// looked for once, from left to right.
-function starMatches(glob: string, value: string): boolean {
-  const parts = glob.split("*");
-  const first = parts[0] ?? "";
-  if (parts.length === 1) return value === glob;
-  const last = parts[parts.length - 1] ?? "";
-  if (value.length < first.length + last.length) return false;
-  if (!value.startsWith(first) || !value.endsWith(last)) return false;
-  const end = value.length - last.length;
-  let index = first.length;
-  for (const part of parts.slice(1, -1)) {
-    const found = value.indexOf(part, index);
-    if (found === -1 || found + part.length > end) return false;
-    index = found + part.length;
+// Whether a glob matches the whole text, with "[" also read literally.
+function textMatches(glob: string, text: string): boolean {
+  return (glob.includes("[") ? [true, false] : [true]).some((classes) =>
+    globMatches(parseGlob(glob, classes, false), text),
+  );
+}
+
+// The command's name in lower case, up to the first blank. The case of
+// everything after it counts: "git branch -D" is not "git branch -d".
+function foldName(command: string): string {
+  return command.replace(/^\S+/, (name) => name.toLowerCase());
+}
+
+// Whether a command pattern matches one form of a command. Where the file
+// system ignores case, "RM x" runs rm, so the name is compared without it. A
+// "*" in the name of a pattern can reach past the name of the command, so the
+// name is also read as ending there.
+function commandMatches(pattern: string, form: string, tool: string): boolean {
+  // PowerShell ignores the case of commands and parameters alike.
+  if (tool === "powershell") return textMatches(pattern.toLowerCase(), form.toLowerCase());
+  if (textMatches(pattern, form)) return true;
+  if (!IGNORE_CASE) return false;
+  const name = foldName(form);
+  const globs = new Set([
+    foldName(pattern),
+    pattern.replace(/^[^\s*]+/, (start) => start.toLowerCase()),
+  ]);
+  return [...globs].some((glob) => textMatches(glob, name));
+}
+
+// What can stand before a PowerShell command in a statement: the "&" and "."
+// call operators, "return", and an assignment ("$x =", "[int]$x +=", or the
+// "=" left when a braced name before it was split off).
+const POWERSHELL_PREFIX =
+  /^(?:&\s*|\.(?=[\s'"])\s*|return\s+|(?:\[[^\]]*\]\s*)*(?:\$[\w:.]+\s*)?(?:[-+*\/%]|\?\?)?=\s*)/i;
+
+// The commands of a PowerShell line, added to those the shell reading finds:
+// split also at the braces of a script block, without the escaping backticks
+// (one that ends a line joins it to the next), and each without what stands
+// before it, its directory and its ".exe".
+function powershellCandidates(command: string): string[] {
+  const forms = new Set<string>();
+  const joined = command.replace(/\x60\r?\n/g, " ").replace(/\x60/g, "");
+  for (const segment of new Set(joined.split(/[;|&{}()\r\n]/))) {
+    let text = segment.trim();
+    for (;;) {
+      const rest = text.replace(POWERSHELL_PREFIX, "");
+      if (rest === text) break;
+      // Only a call operator runs a quoted name; elsewhere it is a string.
+      text = /^['"]/.test(rest) && !/^[&.]/.test(text) ? "" : rest;
+    }
+    if (text === "") continue;
+    for (const form of commandCandidates(text)) {
+      forms.add(form);
+      forms.add(form.replace(/^(?:\S*[\\/])?(\S+?)(?:\.exe)?(?=\s|$)/i, "$1"));
+    }
   }
-  return true;
+  return [...forms];
 }
 
 function deniedCommand(tool: string, command: unknown): string | null {
   const rules = RULES.commands.filter((rule) => rule.tools.includes(tool));
   if (rules.length === 0) return null;
   if (typeof command !== "string") throw new Error("the command is not a string");
-  const foldCase = (text: string) =>
-    IGNORE_CASE || tool === "powershell" ? text.toLowerCase() : text;
-  const forms = commandCandidates(command).map(foldCase);
-  if (forms.some((form) => form.length > MAX_VALUE_LENGTH)) {
+  if (command.trim().length > MAX_VALUE_LENGTH) {
     throw new Error("the command is longer than " + MAX_VALUE_LENGTH + " characters");
   }
+  const forms = new Set(commandCandidates(command));
+  if (tool === "powershell") for (const form of powershellCandidates(command)) forms.add(form);
+  for (const form of forms) {
+    if (form.length > MAX_VALUE_LENGTH) {
+      throw new Error("a reading of the command is longer than " + MAX_VALUE_LENGTH + " characters");
+    }
+  }
   const denied = rules.find(({ patterns }) =>
-    patterns.some((pattern) => {
-      const glob = foldCase(pattern);
-      return forms.some((form) => starMatches(glob, form));
-    }),
+    patterns.some((pattern) => [...forms].some((form) => commandMatches(pattern, form, tool))),
   );
   return denied?.rule ?? null;
 }
 
 // The rule that denies a call, or null.
 function deniedCall(tool: string, input: Record<string, unknown>, cwd: string): string | null {
-  const whole = RULES.tools.find(({ tools }) => tools.some((name) => starMatches(name, tool)));
+  const whole = RULES.tools.find(({ tools }) => tools.some((name) => textMatches(name, tool)));
   if (whole) return whole.rule;
   if (SHELL_TOOLS.has(tool)) return deniedCommand(tool, input.command);
   if (!FILE_TOOLS.has(tool) || !RULES.paths.some((rule) => rule.tools.includes(tool))) return null;
   const check = pathCheck(tool, cwd);
   for (const place of placesOf(tool, input, cwd)) {
-    const rule = check(place);
+    const rule = check.any(place);
     if (rule !== null) return rule;
   }
   return null;
 }
 
-// The lines of a grep result that do not come from a denied file. A line is
-// "<file>:<number>: <text>", or "<file>-<number>- <text>" for context, with the
-// file relative to the searched directory. Either mark can also be part of the
-// name or the text, so every place that could end the name is checked.
-function allowedLines(text: string, places: string[], check: PathCheck): string {
-  const denied = new Map<string, boolean>();
-  const isDenied = (file: string) => {
-    let result = denied.get(file);
+// Whether a file of a grep result is denied. A candidate that cannot be a name
+// (too long, or with a NUL) is only text of the line: it has no links to follow.
+function deniedFile(path: string, check: PathCheck): boolean {
+  try {
+    return check.any(path) !== null;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== "ENAMETOOLONG" && code !== "ERR_INVALID_ARG_VALUE") return true;
+    return check.written(path) !== null;
+  }
+}
+
+function entryOf(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// A filter for the text of a grep over directories, which leaves out the lines
+// of denied files. A line is "<file>:<number>: <text>", or "<file>-<number>-
+// <text>" for context, with the file relative to the searched directory. Either
+// mark can also be part of the name or the text, so every place that could end
+// the name is checked. Pi prints only the last name of a file whose relative
+// path starts with "..", such as one in a directory "..data": a line whose file
+// is not there is left out, and so is one with a bare name when the searched
+// directory holds such a directory.
+function grepFilter(directories: string[], check: PathCheck): (text: string) => string {
+  const bareNames = !directories.some((directory) =>
+    readdirSync(directory, { withFileTypes: true }).some(
+      (entry) => entry.isDirectory() && entry.name.startsWith(".."),
+    ),
+  );
+  const files = new Map<string, { denied: boolean; found: boolean }>();
+  const look = (file: string) => {
+    let result = files.get(file);
     if (result === undefined) {
-      result = places.some((place) => check(resolve(place, file)) !== null);
-      denied.set(file, result);
+      const paths = directories.map((directory) => resolve(directory, file));
+      result = {
+        denied: paths.some((path) => deniedFile(path, check)),
+        found:
+          (bareNames || file.includes("/")) &&
+          paths.some((path) => entryOf(path)?.isDirectory() === false),
+      };
+      files.set(file, result);
     }
     return result;
   };
-  let left = 0;
-  const lines = text.split("\n").filter((line) => {
-    let marks = 0;
-    for (const mark of line.matchAll(/[:-]\d+[:-] /g)) {
-      marks += 1;
-      if (marks > MAX_GREP_MARKS || isDenied(line.slice(0, mark.index))) {
-        left += 1;
-        return false;
+  return (text) => {
+    let left = false;
+    let kept = false;
+    const lines = text.split("\n").filter((line) => {
+      let marks = 0;
+      let found = false;
+      for (const mark of line.matchAll(/[:-]\d+[:-] /g)) {
+        marks += 1;
+        const file = marks > MAX_GREP_MARKS ? null : look(line.slice(0, mark.index));
+        if (file === null || file.denied) {
+          left = true;
+          return false;
+        }
+        if (file.found) found = true;
       }
-    }
-    return true;
-  });
-  if (left === 0) return text;
-  return (
-    lines.join("\n") + "\n\n[" + left + " line(s) left out: their files are denied by rulesync rules]"
-  );
+      if (marks === 0) return true;
+      if (found) kept = true;
+      else left = true;
+      return found;
+    });
+    if (!left) return text;
+    return kept ? lines.join("\n") : NO_MATCHES;
+  };
+}
+
+// The details of a grep result with the text they repeat filtered too.
+function filterDetails(details: unknown, filter: (text: string) => string): object {
+  if (typeof details !== "object" || details === null) return {};
+  const truncation = "truncation" in details ? details.truncation : undefined;
+  if (typeof truncation !== "object" || truncation === null) return details;
+  const content = "content" in truncation ? truncation.content : undefined;
+  if (typeof content !== "string") return details;
+  return { ...details, truncation: { ...truncation, content: filter(content) } };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -655,22 +785,32 @@ export default function (pi: ExtensionAPI) {
 
   if (!RULES.paths.some((rule) => rule.tools.includes("grep"))) return;
   pi.on("tool_result", async (event, ctx) => {
-    if (event.toolName !== "grep") return undefined;
+    // An error holds no lines of a file.
+    if (event.toolName !== "grep" || event.isError) return undefined;
     try {
-      const check = pathCheck("grep", ctx.cwd);
       const places = placesOf("grep", event.input, ctx.cwd);
+      const directories = places.filter(isDirectory);
+      // A single file was checked before the call.
+      if (directories.length === 0 && places.some((place) => entryOf(place) !== null)) {
+        return undefined;
+      }
+      if (directories.length === 0) throw new Error("the searched directory is gone");
+      const filter = grepFilter(directories, pathCheck("grep", ctx.cwd));
       let changed = false;
+      let empty = true;
       const content = event.content.map((part) => {
         if (part.type !== "text") return part;
-        const text = allowedLines(part.text, places, check);
+        const text = filter(part.text);
+        if (text !== NO_MATCHES) empty = false;
         if (text === part.text) return part;
         changed = true;
         return { ...part, text };
       });
-      return changed ? { content } : undefined;
+      if (!changed) return undefined;
+      return { content, details: empty ? {} : filterDetails(event.details, filter) };
     } catch {
       const text = "The rulesync deny rules could not be checked against this result, so it is withheld.";
-      return { content: [{ type: "text" as const, text }], isError: true };
+      return { content: [{ type: "text" as const, text }], details: {}, isError: true };
     }
   });
 }
@@ -687,7 +827,7 @@ export function generatePiPermissionsExtensionCode(rules: PiDenyRules): string {
   return [
     `${GENERATED_HEADER}\n`,
     "// A guard for the deny rules of .rulesync/permissions.jsonc, not a sandbox.\n",
-    'import { readlinkSync, realpathSync } from "node:fs";\n',
+    'import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";\n',
     'import { homedir } from "node:os";\n',
     'import { basename, dirname, join, resolve } from "node:path";\n',
     'import { fileURLToPath } from "node:url";\n',

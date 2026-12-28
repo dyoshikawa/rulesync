@@ -156,26 +156,44 @@ describe("PiPermissions", () => {
   describe("enforceDeny", () => {
     const permission = { read: { ".env": "deny" } };
 
-    function auxiliaryFiles(config: Record<string, unknown>, global = false) {
+    function auxiliaryFiles(
+      config: Record<string, unknown>,
+      global = false,
+      logger = createMockLogger(),
+    ) {
       return PiPermissions.getAuxiliaryFiles({
         outputRoot: testDir,
         config: rulesyncPermissionsFrom(config).getJson(),
         global,
-        logger: createMockLogger(),
+        logger,
       });
     }
 
-    it("should write the extension only under the opt-in", () => {
-      expect(auxiliaryFiles({ permission })).toEqual([]);
-      expect(auxiliaryFiles({ permission, pi: { enforceDeny: false } })).toEqual([]);
+    it("should write the extension only under the opt-in", async () => {
+      expect(await auxiliaryFiles({ permission })).toEqual([]);
+      expect(await auxiliaryFiles({ permission, pi: { enforceDeny: false } })).toEqual([]);
 
       const config = { permission, pi: { enforceDeny: true } };
-      expect(auxiliaryFiles(config).map((file) => file.getFilePath())).toEqual([
+      expect((await auxiliaryFiles(config)).map((file) => file.getFilePath())).toEqual([
         join(testDir, ".pi", "extensions", "rulesync-permissions.ts"),
       ]);
-      expect(auxiliaryFiles(config, true).map((file) => file.getFilePath())).toEqual([
+      expect((await auxiliaryFiles(config, true)).map((file) => file.getFilePath())).toEqual([
         join(testDir, ".pi", "agent", "extensions", "rulesync-permissions.ts"),
       ]);
+    });
+
+    it("should keep a hand-written file of that name and warn", async () => {
+      const config = { permission, pi: { enforceDeny: true } };
+      const [file] = await auxiliaryFiles(config);
+      const path = file?.getFilePath() ?? "";
+      await ensureDir(dirname(path));
+      await writeFileContent(path, "export default function () {}\n");
+      const logger = createMockLogger();
+      expect(await auxiliaryFiles(config, false, logger)).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("NOT enforced"));
+
+      await writeFileContent(path, file?.getFileContent() ?? "");
+      expect(await auxiliaryFiles(config)).toHaveLength(1);
     });
 
     it("should not write the opt-in to settings.json, and keep it on import", async () => {
@@ -197,7 +215,7 @@ describe("PiPermissions", () => {
           PiPermissions.getDeletableAuxiliaryFiles({ outputRoot: testDir, global });
         expect(await list()).toEqual([]);
 
-        const [file] = auxiliaryFiles({ permission, pi: { enforceDeny: true } }, global);
+        const [file] = await auxiliaryFiles({ permission, pi: { enforceDeny: true } }, global);
         const path = file?.getFilePath() ?? "";
         await ensureDir(dirname(path));
         await writeFileContent(path, "export default function () {}\n");

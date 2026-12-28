@@ -17,7 +17,11 @@ type Handler = (event: unknown, ctx: { cwd: string }) => Promise<any>;
 type Guard = {
   /** The refusal of a call, or `undefined` when it may run. */
   call: (toolName: string, input: unknown) => Promise<string | undefined>;
-  grepResult: (text: string, input?: Record<string, unknown>) => Promise<any>;
+  /** What the result handler returns, or `undefined` for a result left as it is. */
+  grepResult: (
+    text: string,
+    options?: { input?: Record<string, unknown>; details?: unknown; isError?: boolean },
+  ) => Promise<any>;
   events: string[];
 };
 
@@ -61,9 +65,9 @@ describe("pi permissions extension", () => {
         expect(result.block).toBe(true);
         return result.reason;
       },
-      grepResult: async (text, input = { pattern: "x" }) =>
+      grepResult: async (text, { input = { pattern: "x" }, details, isError = false } = {}) =>
         handlers.get("tool_result")?.(
-          { toolName: "grep", input, content: [{ type: "text", text }], isError: false },
+          { toolName: "grep", input, content: [{ type: "text", text }], details, isError },
           { cwd },
         ),
     };
@@ -216,20 +220,88 @@ describe("pi permissions extension", () => {
       expect(await other.call("ls", {})).toBeUndefined();
     });
 
-    it("should leave lines of denied files out of a grep result", async () => {
-      const guard = await load({ read: { ".env": "deny", "secrets/**": "deny" } });
-      const kept = "src/a.ts:3: KEY\nsrc/a.ts-4- see .env:1: x";
-      const result = await guard.grepResult(
-        `.env:1: KEY=1\n${kept}\napp/.env-2- B=2\nsecrets/k:12: KEY`,
-      );
-      expect(result.content[0].text).toBe(
-        `${kept}\n\n[3 line(s) left out: their files are denied by rulesync rules]`,
-      );
-      expect(await guard.grepResult(kept)).toBeUndefined();
-      // A search below the denied directory prints names relative to it.
-      expect((await guard.grepResult(".env:1: K", { path: "src" })).content[0].text).not.toContain(
-        "K",
-      );
+    it("should read a floating pattern below the working directory only", async () => {
+      const cwd = join(root, "work", "app");
+      await mkdir(join(cwd, "src"), { recursive: true });
+      await symlink(cwd, join(root, "alias"));
+      const guard = await load({ read: { work: "deny", "**/app/**": "deny" } }, cwd);
+      for (const path of ["src/a.ts", ".", join(cwd, "a.ts")]) {
+        expect(await guard.call("read", { path }), path).toBeUndefined();
+      }
+      for (const path of ["work/a.ts", "src/app/a.ts", "../b.ts", "/x/work/a.ts"]) {
+        expect(await guard.call("read", { path }), path).toBeDefined();
+      }
+      const aliased = await load({ read: { work: "deny" } }, join(root, "alias"));
+      expect(await aliased.call("read", { path: "src/a.ts" })).toBeUndefined();
+      expect(await aliased.call("read", { path: join(cwd, "src/a.ts") })).toBeUndefined();
+    });
+
+    describe("grep results", () => {
+      const permission: Permission = { read: { ".env": "deny", "secrets/**": "deny" } };
+
+      beforeEach(async () => {
+        for (const file of [".env", "app/.env", "secrets/k", "src/a.ts", "src/.env", "b.ts"]) {
+          await put(join(testDir, file));
+        }
+      });
+
+      it("should leave lines of denied files out without saying so", async () => {
+        const guard = await load(permission);
+        const kept = "src/a.ts:3: KEY\nsrc/a.ts-4- see .env:1: x\nb.ts:1: KEY";
+        const denied = ".env:1: KEY=1\napp/.env-2- B=2\nsecrets/k:12: KEY\n";
+        const details = { matchLimitReached: 3, truncation: { content: denied + kept, x: 1 } };
+        const result = await guard.grepResult(`${denied}${kept}\n\n[notice]`, { details });
+        expect(result.content[0].text).toBe(`${kept}\n\n[notice]`);
+        expect(result.details).toEqual({
+          matchLimitReached: 3,
+          truncation: { content: kept, x: 1 },
+        });
+        expect(await guard.grepResult(kept, { details })).toBeUndefined();
+        expect(await guard.grepResult("No matches found")).toBeUndefined();
+      });
+
+      it("should look like a search without a match when nothing is left", async () => {
+        const guard = await load(permission);
+        const result = await guard.grepResult(".env:1: KEY=1\n\n[1 matches limit reached]", {
+          input: { pattern: "K", path: "src" },
+          details: { truncation: { content: ".env:1: KEY=1" }, matchLimitReached: 1 },
+        });
+        expect(result).toEqual({
+          content: [{ type: "text", text: "No matches found" }],
+          details: {},
+        });
+      });
+
+      it("should judge a line with long text by its file", async () => {
+        const guard = await load(permission);
+        const line = `src/a.ts:3: ${"x".repeat(300)}:4: \0 y:5: z`;
+        expect(await guard.grepResult(line)).toBeUndefined();
+        const result = await guard.grepResult(`${line}\n.env:3: ${"x".repeat(300)}:4: y`);
+        expect(result.content[0].text).toBe(line);
+      });
+
+      it("should drop only the line whose file cannot be checked", async () => {
+        await symlink("loop", join(testDir, "loop"));
+        const guard = await load(permission);
+        const result = await guard.grepResult("loop/x:1: a\nsrc/a.ts:1: b");
+        expect(result.content[0].text).toBe("src/a.ts:1: b");
+      });
+
+      it("should drop a bare name that may come from a directory starting with ..", async () => {
+        const guard = await load({ read: { "..data/**": "deny" } });
+        const text = "key:1: a\nb.ts:1: b\nsrc/a.ts:1: c";
+        expect((await guard.grepResult(text)).content[0].text).toBe("b.ts:1: b\nsrc/a.ts:1: c");
+        await put(join(testDir, "..data", "b.ts"));
+        expect((await guard.grepResult(text)).content[0].text).toBe("src/a.ts:1: c");
+      });
+
+      it("should leave errors and the search of a single file alone", async () => {
+        const guard = await load(permission);
+        expect(await guard.grepResult("x:1: y", { isError: true })).toBeUndefined();
+        expect(
+          await guard.grepResult("a.ts:1: y", { input: { pattern: "y", path: "src/a.ts" } }),
+        ).toBeUndefined();
+      });
     });
   });
 
@@ -255,6 +327,62 @@ describe("pi permissions extension", () => {
         expect(await guard.call("bash", { command }), command).toBeUndefined();
       }
       expect(guard.events).toEqual(["tool_call"]);
+    });
+
+    it("should read ? and [...] as wildcards, and [ literally as well", async () => {
+      const guard = await load({
+        bash: { "rm ?": "deny", "mkfs.[ex]*": "deny", "test [ab] *": "deny", "a\\b *": "deny" },
+        mcp: { "jira__get_?": "deny" },
+      });
+      for (const command of ["rm a", "ls; rm b", "mkfs.ext4 /dev/sda", "test a x", "test [ab] x"]) {
+        expect(await guard.call("bash", { command }), command).toBeDefined();
+      }
+      expect(await guard.call("bash", { command: "a\\b c" })).toBeDefined();
+      for (const command of ["rm ab", "mkfs.btrfs /dev/sda", "test c x"]) {
+        expect(await guard.call("bash", { command }), command).toBeUndefined();
+      }
+      expect(await guard.call("mcp__jira__get_a", {})).toBeDefined();
+      expect(await guard.call("mcp__jira__get_ab", {})).toBeUndefined();
+    });
+
+    it("should fold only the command name where the file system ignores case", async () => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+      const guard = await load({ bash: { "git branch -D *": "deny", "RM*-X": "deny" } });
+      for (const command of [
+        "git branch -D x",
+        "GIT branch -D x",
+        "ls && Git branch -D x",
+        "rm -X",
+      ]) {
+        expect(await guard.call("bash", { command }), command).toBeDefined();
+      }
+      expect(await guard.call("bash", { command: "git branch -d merged" })).toBeUndefined();
+      expect(await guard.call("powershell", { command: "git branch -d merged" })).toBeDefined();
+    });
+
+    it("should find the commands nested in a PowerShell line", async () => {
+      const guard = await load({ bash: { "rm *": "deny" } });
+      for (const command of [
+        "if(1){rm x}",
+        "1|%{rm x}",
+        "{rm x}",
+        "r`m x",
+        "rm `\n x",
+        ". rm x",
+        "& 'rm' x",
+        "$x=rm y",
+        "$env:A = rm y",
+        "[string]$x += rm y",
+        "${x} = rm y",
+        "function f { return rm x }",
+        "C:\\bin\\rm.exe x",
+        "RM x",
+      ]) {
+        expect(await guard.call("powershell", { command }), command).toBeDefined();
+      }
+      for (const command of ["if(1){ls x}", "$x = 'rm'", ".\\rmdir.ps1 x", "$rm = 1"]) {
+        expect(await guard.call("powershell", { command }), command).toBeUndefined();
+      }
     });
 
     it("should apply an all-tools pattern to commands as well", async () => {
@@ -328,7 +456,7 @@ describe("pi permissions extension", () => {
     ] as const) {
       expect(await guard.call(tool, input)).toContain("could not be checked");
     }
-    const result = await guard.grepResult("a:1: K", { path: 1 as unknown as string });
+    const result = await guard.grepResult("a:1: K", { input: { path: 1 } });
     expect(result).toMatchObject({ isError: true });
     expect(result.content[0].text).toContain("withheld");
   });
@@ -366,6 +494,8 @@ describe("pi permissions extension", () => {
     expect(await guard.call("read", { path: "a".repeat(250) })).toBeUndefined();
     expect(await guard.call("read", { path: "a/".repeat(500) })).toBeUndefined();
     expect(await guard.call("bash", { command: "a".repeat(9000) })).toBeUndefined();
+    const nested = Array.from({ length: 1200 }, (_, index) => `{a${index}}`).join("");
+    expect(await guard.call("powershell", { command: nested })).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(5000);
   });
 
