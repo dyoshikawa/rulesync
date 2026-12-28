@@ -553,7 +553,7 @@ describe("ZedPermissions", () => {
         ZedPermissions.fromRulesyncPermissions({ outputRoot: testDir, rulesyncPermissions }),
       ).rejects.toThrow(
         // The path and the reason once each, not repeated by a nested prefix.
-        /^Failed to parse existing Zed settings at \S+settings\.json: (?!Failed to parse).+ at offset \d+/,
+        /^Failed to parse existing Zed settings at \S+settings\.json: (?!.*Failed to parse).+ at offset \d+/,
       );
     });
   });
@@ -565,7 +565,7 @@ describe("ZedPermissions", () => {
       const permissions = await ZedPermissions.fromFile({ outputRoot: testDir });
 
       expect(() => permissions.toRulesyncPermissions()).toThrow(
-        /^Failed to parse Zed permissions content in \S+settings\.json: (?!Failed to parse).+ at offset \d+/,
+        /^Failed to parse Zed permissions content in \S+settings\.json: (?!.*Failed to parse).+ at offset \d+/,
       );
     });
 
