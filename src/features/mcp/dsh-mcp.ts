@@ -3,9 +3,13 @@ import { join } from "node:path";
 import {
   DSH_CORDIS_PATCH_FILE_NAME,
   DSH_MCP_CLIENT_PLUGIN_NAME,
+  DSH_MCP_MANAGER_PLUGIN_NAME,
+  DSH_MCP_SERVER_PLUGIN_NAME,
+  DSH_MCP_SERVER_ROW_ID_PREFIX,
 } from "../../constants/dsh-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import type { FeatureOptions } from "../../types/features.js";
 import type { McpServer, McpServers } from "../../types/mcp.js";
 import { getDshCordisPatchWritePaths, getDshRelativeDirPath } from "../../utils/dsh.js";
 import { readFileContentOrNull } from "../../utils/file.js";
@@ -16,6 +20,7 @@ import {
 } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
+import * as v from "../../utils/valibot.js";
 import {
   collectInsertRows,
   DshJsExpression,
@@ -122,23 +127,79 @@ const DSH_CREDENTIALS_SERVICE = "credentials";
  */
 const DSH_OAUTH_CANONICAL_KEY = "dshOauth";
 
+/**
+ * Client config keys a server row does not have: the manager fixes them for
+ * every server it connects (`expandTemplates` to `true`, the rest to dsh's
+ * defaults) and ignores them on the row.
+ */
+const DSH_CLIENT_ONLY_FIELDS = [
+  "expandTemplates",
+  "failOnStartupError",
+  "maxInstructionBytes",
+  "catalogDescriptionMaxLength",
+] as const;
+
+/** What dsh reads as a template, well-formed or not, where templates are expanded. */
+const DSH_TEMPLATE_PATTERN = /\$\{[^}]*\}/;
+
+/**
+ * Which plugin the generated rows name, selected by the `rowKind` option:
+ * `client` rows connect a server by themselves, `server` rows register it with
+ * the MCP manager, which lists it on the Connectors page.
+ */
+type DshMcpRowKind = "client" | "server";
+
+const DshMcpFeatureOptionsSchema = v.looseObject({
+  rowKind: v.optional(v.picklist(["client", "server"])),
+});
+
+function resolveRowKind(options?: FeatureOptions): DshMcpRowKind {
+  const parsed = v.safeParse(DshMcpFeatureOptionsSchema, options ?? {});
+  if (!parsed.success) {
+    throw new Error(
+      'Invalid options for the dsh mcp feature: `rowKind` must be either "client" or "server".',
+    );
+  }
+  return parsed.data.rowKind ?? "client";
+}
+
 type DshTransport = "stdio" | "streamable-http";
 
 type DshMcpRow = {
   id: string;
-  name: typeof DSH_MCP_CLIENT_PLUGIN_NAME;
+  name: typeof DSH_MCP_CLIENT_PLUGIN_NAME | typeof DSH_MCP_SERVER_PLUGIN_NAME;
   disabled?: true;
   inject?: unknown;
   config: { serverName: string } & Record<string, unknown>;
 };
 
+/** A row that has no `id` yet. */
+type DshMcpRowDraft = Omit<DshMcpRow, "id">;
+
 function isMcpClientRow(row: unknown): row is Record<string, unknown> {
   return isPlainObject(row) && row.name === DSH_MCP_CLIENT_PLUGIN_NAME;
 }
 
-/** Every `@deepseek-ai/dsh-mcp-client` row across the file's `insert` entries. */
-function collectMcpClientRows(entries: unknown[]): Record<string, unknown>[] {
-  return collectInsertRows(entries).filter(isMcpClientRow);
+function isMcpServerRow(row: unknown): row is Record<string, unknown> {
+  return isPlainObject(row) && row.name === DSH_MCP_SERVER_PLUGIN_NAME;
+}
+
+/** Whether `id` is one rulesync gives the server row of `serverName`, suffixed or not. */
+function isRulesyncServerRowId({ id, serverName }: { id: unknown; serverName: string }): boolean {
+  const base = `${DSH_MCP_SERVER_ROW_ID_PREFIX}${serverName}`;
+  return typeof id === "string" && id.startsWith(base) && /^(?:-\d+)?$/.test(id.slice(base.length));
+}
+
+/** A server row rulesync wrote. Any other one is the user's and is never changed. */
+function isOwnServerRow(row: unknown): boolean {
+  if (!isMcpServerRow(row)) return false;
+  const serverName = getRowServerName(row);
+  return serverName !== undefined && isRulesyncServerRowId({ id: row.id, serverName });
+}
+
+/** The rows rulesync owns: every client row, and the server rows it wrote. */
+function isOwnedRow(row: unknown): boolean {
+  return isMcpClientRow(row) || isOwnServerRow(row);
 }
 
 function getRowServerName(row: Record<string, unknown>): string | undefined {
@@ -195,7 +256,7 @@ function withExistingInject({
 }
 
 /**
- * Replace every `@deepseek-ai/dsh-mcp-client` row with `rows`, leaving all
+ * Replace every row rulesync owns, of either kind, with `rows`, leaving all
  * other patch entries and rows untouched. A server that already had a row is
  * written where that row stood, so it stays in the same entry (an `insert`
  * into a group keeps inserting into that group) and any later patch that
@@ -204,21 +265,17 @@ function withExistingInject({
  * only if `insert` was its sole key. New servers are appended to the first
  * plain top-level `insert` entry, or to a new one at the end of the file.
  */
-function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[], logger?: Logger): unknown[] {
+function replaceOwnedRows(entries: unknown[], rows: DshMcpRow[], logger?: Logger): unknown[] {
   const pending = new Map(rows.map((row) => [row.config.serverName, row]));
   const result: unknown[] = [];
   for (const entry of entries) {
-    if (
-      !isPlainObject(entry) ||
-      !Array.isArray(entry.insert) ||
-      !entry.insert.some(isMcpClientRow)
-    ) {
+    if (!isPlainObject(entry) || !Array.isArray(entry.insert) || !entry.insert.some(isOwnedRow)) {
       result.push(entry);
       continue;
     }
     const insert: unknown[] = [];
     for (const row of entry.insert) {
-      if (!isMcpClientRow(row)) {
+      if (!isPlainObject(row) || !isOwnedRow(row)) {
         insert.push(row);
         continue;
       }
@@ -255,28 +312,35 @@ function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[], logger?: Lo
  * Assign each server a row `id`: the id of its existing row when there is one
  * (other patch layers target rows by `id`), otherwise `mcp-<name>`, suffixed
  * when that would collide with an id already in the file.
+ *
+ * A server row is `rulesync-mcp-<name>` instead, the id that marks it as
+ * rulesync's, so it reuses an existing id only when that is one already.
  */
 function assignRowIds({
   serverNames,
+  serverRowNames,
   entries,
 }: {
   serverNames: string[];
+  /** The servers written as server rows. */
+  serverRowNames: ReadonlySet<string>;
   entries: unknown[];
 }): Map<string, string> {
   // Ids of other plugins' rows are never taken over.
   const usedIds = new Set<string>();
   for (const row of collectInsertRows(entries)) {
-    if (row.name !== DSH_MCP_CLIENT_PLUGIN_NAME && typeof row.id === "string") usedIds.add(row.id);
+    if (!isOwnedRow(row) && typeof row.id === "string") usedIds.add(row.id);
   }
   const existingIds = new Map<string, string>();
-  for (const row of collectMcpClientRows(entries)) {
+  for (const row of collectInsertRows(entries).filter(isOwnedRow)) {
     const serverName = getRowServerName(row);
     if (
       serverName === undefined ||
       !serverNames.includes(serverName) ||
       existingIds.has(serverName) ||
       typeof row.id !== "string" ||
-      usedIds.has(row.id)
+      usedIds.has(row.id) ||
+      (serverRowNames.has(serverName) && !isRulesyncServerRowId({ id: row.id, serverName }))
     ) {
       continue;
     }
@@ -292,7 +356,8 @@ function assignRowIds({
   const ids = new Map(existingIds);
   for (const serverName of serverNames) {
     if (ids.has(serverName)) continue;
-    const base = `mcp-${serverName}`;
+    const prefix = serverRowNames.has(serverName) ? DSH_MCP_SERVER_ROW_ID_PREFIX : "mcp-";
+    const base = `${prefix}${serverName}`;
     let id = base;
     for (let suffix = 2; usedIds.has(id); suffix++) id = `${base}-${suffix}`;
     usedIds.add(id);
@@ -431,16 +496,14 @@ function convertServerToDshRow({
   name,
   server,
   rawServer,
-  id,
   logger,
 }: {
   name: string;
   server: McpServer;
   /** The server as authored, which still carries the stripped `dshOauth`. */
   rawServer: unknown;
-  id: string;
   logger?: Logger;
-}): DshMcpRow | null {
+}): DshMcpRowDraft | null {
   const skip = (reason: string): null => {
     warnWithFallback(
       logger,
@@ -480,7 +543,6 @@ function convertServerToDshRow({
   if (oauth !== undefined) config.oauth = oauth;
 
   return {
-    id,
     name: DSH_MCP_CLIENT_PLUGIN_NAME,
     ...(server.disabled === true && { disabled: true }),
     // dsh resolves OAuth grants and credential templates through the
@@ -490,6 +552,187 @@ function convertServerToDshRow({
     }),
     config,
   };
+}
+
+/** Whether a string dsh reads templates from holds one. */
+function hasTemplate(config: Record<string, unknown>): boolean {
+  const { command, args, env, cwd, url, headers } = config;
+  return [command, args, env, cwd, url, headers]
+    .flatMap((value) => (isPlainObject(value) ? Object.values(value) : value))
+    .some((value) => typeof value === "string" && DSH_TEMPLATE_PATTERN.test(value));
+}
+
+function getCredentialKey(row: Record<string, unknown>): unknown {
+  return isPlainObject(row.config) && isPlainObject(row.config.oauth)
+    ? row.config.oauth.credentialKey
+    : undefined;
+}
+
+/**
+ * Why a server row could not do the same as the client row `draft`, or
+ * `undefined` when it can. A credential key in `usedCredentialKeys` belongs to
+ * another server row, and the manager refuses a second one.
+ */
+function findServerRowObstacle({
+  draft,
+  entries,
+  usedCredentialKeys,
+}: {
+  draft: DshMcpRowDraft;
+  entries: unknown[];
+  usedCredentialKeys: ReadonlySet<unknown>;
+}): string | undefined {
+  const { config } = draft;
+  // The manager always starts a server without failing on a startup error.
+  const field = DSH_CLIENT_ONLY_FIELDS.find(
+    (name) =>
+      name !== "expandTemplates" &&
+      config[name] !== undefined &&
+      !(name === "failOnStartupError" && config[name] === false),
+  );
+  if (field !== undefined) return `a server row has no ${field}`;
+  if (config.expandTemplates !== true && hasTemplate(config)) {
+    return (
+      "it holds a ${...} that a server row would read as a credential template " +
+      "(set expandTemplates to true if it is one)"
+    );
+  }
+  if (draft.disabled !== true && usedCredentialKeys.has(getCredentialKey(draft))) {
+    return "its dshOauth.credentialKey belongs to another server row";
+  }
+  for (const entry of entries) {
+    if (!isPlainObject(entry) || !Array.isArray(entry.insert)) continue;
+    const existing = entry.insert.find(
+      (row) => isMcpClientRow(row) && getRowServerName(row) === config.serverName,
+    );
+    if (existing === undefined) continue;
+    // The manager serves the whole host, a client row only the group it is in.
+    if (entry.id !== undefined) return "its row is inserted into a group";
+    if (
+      typeof existing.id === "string" &&
+      !isRulesyncServerRowId({ id: existing.id, serverName: config.serverName }) &&
+      entries.some((other) => isPlainObject(other) && other.id === existing.id)
+    ) {
+      return "another patch entry targets its row by id, which a server row would not keep";
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `drafts` as server rows, except those a server row could not do the same as:
+ * they stay client rows, with a warning, rather than lose a setting.
+ */
+function toServerRows({
+  drafts,
+  entries,
+  logger,
+}: {
+  drafts: DshMcpRowDraft[];
+  entries: unknown[];
+  logger?: Logger;
+}): DshMcpRowDraft[] {
+  const usedCredentialKeys = new Set<unknown>(
+    collectInsertRows(entries)
+      .filter((row) => isMcpServerRow(row) && !isOwnServerRow(row) && row.disabled !== true)
+      .map(getCredentialKey)
+      .filter((key) => key !== undefined),
+  );
+  return drafts.map((draft) => {
+    const obstacle = findServerRowObstacle({ draft, entries, usedCredentialKeys });
+    if (obstacle !== undefined) {
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP server ${quoteValueForWarning(draft.config.serverName)}: writing a ` +
+          `${DSH_MCP_CLIENT_PLUGIN_NAME} row despite \`rowKind: "server"\`, because ${obstacle}.`,
+      );
+      return draft;
+    }
+    const credentialKey = getCredentialKey(draft);
+    if (credentialKey !== undefined && draft.disabled !== true) {
+      usedCredentialKeys.add(credentialKey);
+    }
+    // The manager resolves credentials itself, so the row needs no `inject`.
+    const { inject: _inject, config, ...head } = draft;
+    const serverConfig: DshMcpRow["config"] = { ...config };
+    for (const field of DSH_CLIENT_ONLY_FIELDS) delete serverConfig[field];
+    return { ...head, name: DSH_MCP_SERVER_PLUGIN_NAME, config: serverConfig };
+  });
+}
+
+/**
+ * `drafts` without the servers a server row the user wrote already declares:
+ * dsh refuses the second row of a name, and that one is not rulesync's to
+ * replace. A disabled row does not claim the name of an enabled server. With
+ * client rows, a server that already has one keeps it, as it always did.
+ */
+function withoutUserDeclaredServers({
+  drafts,
+  entries,
+  rowKind,
+  logger,
+}: {
+  drafts: DshMcpRowDraft[];
+  entries: unknown[];
+  rowKind: DshMcpRowKind;
+  logger?: Logger;
+}): DshMcpRowDraft[] {
+  const rows = collectInsertRows(entries);
+  return drafts.filter((draft) => {
+    const { serverName } = draft.config;
+    const userRow = rows.find(
+      (row) =>
+        isMcpServerRow(row) &&
+        !isOwnServerRow(row) &&
+        getRowServerName(row) === serverName &&
+        (row.disabled !== true || draft.disabled === true),
+    );
+    if (userRow === undefined) return true;
+    const keep =
+      rowKind === "client" &&
+      rows.some((row) => isMcpClientRow(row) && getRowServerName(row) === serverName);
+    warnWithFallback(
+      logger,
+      `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: ` +
+        `${keep ? "dsh refuses a second row of this name, and" : "not writing it, because"} the ` +
+        `${DSH_MCP_SERVER_PLUGIN_NAME} row ${quoteValueForWarning(userRow.id)}, which Rulesync did ` +
+        `not write, already declares it. Remove that row to let Rulesync manage the server.`,
+    );
+    return keep;
+  });
+}
+
+/**
+ * Say that server rows need the MCP manager, when this run adds one. The
+ * manager row is not added: the home patch layer applies to every profile, and
+ * in those that load the manager already a second row would replace theirs,
+ * with the servers configured in it, or load a second manager.
+ */
+function warnServerRowsNeedManager({
+  rows,
+  entries,
+  logger,
+}: {
+  rows: DshMcpRow[];
+  entries: unknown[];
+  logger?: Logger;
+}): void {
+  const existing = collectInsertRows(entries);
+  if (existing.some((row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME)) return;
+  const known = new Set(existing.filter(isOwnServerRow).map(getRowServerName));
+  if (
+    !rows.some(
+      (row) => row.name === DSH_MCP_SERVER_PLUGIN_NAME && !known.has(row.config.serverName),
+    )
+  ) {
+    return;
+  }
+  warnWithFallback(
+    logger,
+    `DeepSeek Harness MCP: ${DSH_MCP_SERVER_PLUGIN_NAME} rows connect only in a profile that loads ` +
+      `${DSH_MCP_MANAGER_PLUGIN_NAME}. The web, desktop and sdk profiles do; in any other, such as ` +
+      `acp or headless, add that row to the profile's own cordis.patch.yml, or the servers stay pending.`,
+  );
 }
 
 /** String-valued map entries only: a `!!js` expression has no canonical form. */
@@ -531,6 +774,64 @@ function containsJsExpression(value: unknown): boolean {
   return isPlainObject(value) && Object.values(value).some(containsJsExpression);
 }
 
+/** What cannot be imported and why, or `undefined` for a row that can or that declares no server. */
+function findImportObstacle(row: Record<string, unknown>): string | undefined {
+  const config = row.config;
+  const because = (label: unknown, reason: string) =>
+    `${quoteValueForWarning(label)} because ${reason}, which has no rulesync equivalent`;
+  if (config instanceof DshJsExpression) {
+    return `the row ${because(row.id, "its `config` is a !!js expression")}`;
+  }
+  if (!isPlainObject(config)) return undefined;
+  if (config.serverName instanceof DshJsExpression) {
+    return `the row ${because(row.id, "its `serverName` is a !!js expression")}`;
+  }
+  const name = getRowServerName(row);
+  if (name === undefined || PROTOTYPE_POLLUTION_KEYS.has(name)) return undefined;
+  const jsField = findJsExpressionField(row);
+  if (jsField !== undefined) return because(name, `its \`${jsField}\` holds a !!js expression`);
+  // dsh does not start such a row, so importing it would switch the server on.
+  if (isMcpServerRow(row) && config.enabled !== undefined) {
+    return because(name, "it is a server row that sets `enabled`");
+  }
+  return undefined;
+}
+
+/**
+ * A server row's config as the client reads it: without the fields the manager
+ * ignores, and with `expandTemplates` where its expansion makes a difference.
+ */
+function toClientConfig(config: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...config };
+  for (const field of DSH_CLIENT_ONLY_FIELDS) delete result[field];
+  if (hasTemplate(config)) result.expandTemplates = true;
+  return result;
+}
+
+/**
+ * The rows of both kinds to import. Of a server declared by both, only one row
+ * can run: the client row counts unless it alone is disabled.
+ */
+function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
+  const rows = collectInsertRows(entries);
+  const clientRows = new Map(
+    rows.filter(isMcpClientRow).map((row) => [getRowServerName(row), row] as const),
+  );
+  const serverRows = new Map(
+    rows
+      .filter((row) => isMcpServerRow(row) && getRowServerName(row) !== undefined)
+      .map((row) => [getRowServerName(row), row] as const),
+  );
+  return rows.filter((row) => {
+    if (!isMcpClientRow(row) && !isMcpServerRow(row)) return false;
+    const clientRow = clientRows.get(getRowServerName(row));
+    const serverRow = serverRows.get(getRowServerName(row));
+    if (clientRow === undefined || serverRow === undefined) return true;
+    const importsServerRow = clientRow.disabled === true && serverRow.disabled !== true;
+    return isMcpServerRow(row) === importsServerRow;
+  });
+}
+
 function convertRowsFromDsh(
   rows: Record<string, unknown>[],
   logger?: Logger,
@@ -540,29 +841,21 @@ function convertRowsFromDsh(
 } {
   const mcpServers: McpServers = {};
   const dshOverrides: McpServers = {};
-  const skip = (label: string, reason: string) =>
-    warnWithFallback(
-      logger,
-      `DeepSeek Harness MCP: not importing ${label} because ${reason}, which has no rulesync ` +
-        `equivalent. Define it in .rulesync/mcp.jsonc, or the next generate will remove the row.`,
-    );
   for (const row of rows) {
+    const obstacle = findImportObstacle(row);
+    if (obstacle !== undefined) {
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP: not importing ${obstacle}. ` +
+          (isOwnedRow(row)
+            ? "Define it in .rulesync/mcp.jsonc, or the next generate will remove the row."
+            : "The row stays as it is."),
+      );
+      continue;
+    }
     const config = row.config;
-    if (config instanceof DshJsExpression) {
-      skip(`the row ${quoteValueForWarning(row.id)}`, "its `config` is a !!js expression");
-      continue;
-    }
-    if (isPlainObject(config) && config.serverName instanceof DshJsExpression) {
-      skip(`the row ${quoteValueForWarning(row.id)}`, "its `serverName` is a !!js expression");
-      continue;
-    }
     const name = getRowServerName(row);
     if (!isPlainObject(config) || name === undefined || PROTOTYPE_POLLUTION_KEYS.has(name)) {
-      continue;
-    }
-    const jsField = findJsExpressionField(row);
-    if (jsField !== undefined) {
-      skip(quoteValueForWarning(name), `its \`${jsField}\` holds a !!js expression`);
       continue;
     }
     const server: Record<string, unknown> = {};
@@ -584,7 +877,7 @@ function convertRowsFromDsh(
     mcpServers[name] = server;
     const dshServer: Record<string, unknown> = { ...server };
     let hasDshOnlyFields = copyPassthroughFields({
-      source: config,
+      source: isMcpServerRow(row) ? toClientConfig(config) : config,
       target: dshServer,
       serverName: name,
       logger,
@@ -613,6 +906,11 @@ function convertRowsFromDsh(
  * `@deepseek-ai/dsh-mcp-client` rows here: they are rewritten as a whole, every
  * other entry is preserved (the row of the hooks feature and `!!js` expressions
  * included), and the file is never deleted.
+ *
+ * With the `rowKind: "server"` option the servers are written as
+ * `@deepseek-ai/dsh-mcp-manager/server` rows instead. Rulesync owns those whose
+ * id is `rulesync-mcp-<name>`, whichever way the option is set, so changing it
+ * replaces the rows of the other kind; other server rows are the user's.
  *
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.md
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md
@@ -676,31 +974,49 @@ export class DshMcp extends ToolMcp {
     validate = true,
     global = false,
     logger,
+    featureOptions,
   }: ToolMcpFromRulesyncMcpParams): Promise<DshMcp> {
     if (!global) {
       throw new Error(DSH_GLOBAL_ONLY_MESSAGE);
     }
+    const rowKind = resolveRowKind(featureOptions);
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     const entries = parseCordisPatchList(existingContent);
-    const hasMcpRows = collectMcpClientRows(entries).length > 0;
+    const hasMcpRows = collectInsertRows(entries).some(isOwnedRow);
 
     const servers = Object.entries(rulesyncMcp.getMcpServers()).filter(
       ([name]) => !PROTOTYPE_POLLUTION_KEYS.has(name),
     );
-    const ids = assignRowIds({ serverNames: servers.map(([name]) => name), entries });
-    const rows = servers
+    const converted = servers
       .map(([name, server]) =>
         convertServerToDshRow({
           name,
           server,
           rawServer: rulesyncMcp.getRawMcpServer(name),
-          id: ids.get(name) ?? `mcp-${name}`,
           logger,
         }),
       )
       .filter((row) => row !== null);
+    const clientDrafts = withoutUserDeclaredServers({
+      drafts: converted,
+      entries,
+      rowKind,
+      logger,
+    });
+    const drafts =
+      rowKind === "server" ? toServerRows({ drafts: clientDrafts, entries, logger }) : clientDrafts;
+    const ids = assignRowIds({
+      serverNames: servers.map(([name]) => name),
+      serverRowNames: new Set(drafts.filter(isMcpServerRow).map(({ config }) => config.serverName)),
+      entries,
+    });
+    const rows = drafts.map((draft) => ({
+      id: ids.get(draft.config.serverName) ?? `mcp-${draft.config.serverName}`,
+      ...draft,
+    }));
+    warnServerRowsNeedManager({ rows, entries, logger });
 
     return new DshMcp({
       outputRoot,
@@ -711,7 +1027,7 @@ export class DshMcp extends ToolMcp {
       fileContent:
         !hasMcpRows && rows.length === 0 && existingContent !== ""
           ? existingContent
-          : stringifyCordisPatchList(replaceMcpClientRows(entries, rows, logger)),
+          : stringifyCordisPatchList(replaceOwnedRows(entries, rows, logger)),
       validate,
       global,
     });
@@ -719,7 +1035,7 @@ export class DshMcp extends ToolMcp {
 
   toRulesyncMcp(): RulesyncMcp {
     const { mcpServers, dshOverrides } = convertRowsFromDsh(
-      collectMcpClientRows(parseCordisPatchList(this.fileContent)),
+      collectImportRows(parseCordisPatchList(this.fileContent)),
       this.importLogger,
     );
     return this.toRulesyncMcpDefault({

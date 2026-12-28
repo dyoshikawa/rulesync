@@ -923,6 +923,329 @@ describe("DshMcp", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`oauth`"));
   });
 
+  describe("server rows", () => {
+    const CLIENT = "@deepseek-ai/dsh-mcp-client";
+    const SERVER = "@deepseek-ai/dsh-mcp-manager/server";
+
+    type Row = { id: string; name: string; config: Record<string, unknown> } & Record<
+      string,
+      unknown
+    >;
+
+    const stdio = (serverName: string, extra: Record<string, unknown> = {}) => ({
+      serverName,
+      transport: "stdio",
+      command: "run",
+      ...extra,
+    });
+
+    const generate = async ({
+      servers,
+      rowKind,
+      logger = createMockLogger(),
+    }: {
+      servers: Record<string, unknown>;
+      rowKind?: string;
+      logger?: ReturnType<typeof createMockLogger>;
+    }) => {
+      const dshMcp = await DshMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: createRulesyncMcp(testDir, servers),
+        global: true,
+        logger,
+        ...(rowKind !== undefined && { featureOptions: { rowKind } }),
+      });
+      const content = dshMcp.getFileContent();
+      await writeFileContent(join(testDir, ...PATCH_PATH), content);
+      return content;
+    };
+
+    const writeEntries = (entries: unknown[]) =>
+      writeFileContent(join(testDir, ...PATCH_PATH), JSON.stringify(entries));
+
+    const rowsOf = (content: string) =>
+      (load(content) as { insert?: Row[] }[]).flatMap((entry) => entry.insert ?? []);
+
+    const importServers = async (logger = createMockLogger()) => {
+      const dshMcp = await DshMcp.fromFile({ outputRoot: testDir, global: true, logger });
+      return JSON.parse(dshMcp.toRulesyncMcp().getFileContent());
+    };
+
+    const SERVERS = {
+      local: {
+        type: "stdio",
+        command: "run",
+        args: ["-y"],
+        env: { TOKEN: "${credential:LOCAL_TOKEN}" },
+        cwd: "/work",
+        expandTemplates: true,
+        disabled: true,
+        toolLoading: "on-demand",
+      },
+      remote: {
+        type: "http",
+        url: "https://example.com/mcp",
+        headers: { "X-Team": "a" },
+        dshOauth: { credentialKey: "mcp-client/remote", scope: "read" },
+        reconnect: { enabled: false },
+        failOnStartupError: false,
+      },
+    };
+
+    it("are written for rowKind server, with the settings of a client row", async () => {
+      const logger = createMockLogger();
+      const content = await generate({ servers: SERVERS, rowKind: "server", logger });
+      expect(load(content)).toEqual([
+        {
+          insert: [
+            {
+              id: "rulesync-mcp-local",
+              name: SERVER,
+              disabled: true,
+              config: {
+                serverName: "local",
+                transport: "stdio",
+                command: "run",
+                args: ["-y"],
+                env: { TOKEN: "${credential:LOCAL_TOKEN}" },
+                cwd: "/work",
+                toolLoading: "on-demand",
+              },
+            },
+            {
+              id: "rulesync-mcp-remote",
+              name: SERVER,
+              config: {
+                serverName: "remote",
+                transport: "streamable-http",
+                url: "https://example.com/mcp",
+                headers: { "X-Team": "a" },
+                reconnect: { enabled: false },
+                oauth: { credentialKey: "mcp-client/remote", scope: "read" },
+              },
+            },
+          ],
+        },
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("only in a profile that loads @deepseek-ai/dsh-mcp-manager"),
+      );
+
+      // Nothing new to say, and nothing to change, the second time.
+      const again = createMockLogger();
+      expect(await generate({ servers: SERVERS, rowKind: "server", logger: again })).toBe(content);
+      expect(again.warn).not.toHaveBeenCalled();
+    });
+
+    it("do not ask for a manager row the file has, and leave it alone", async () => {
+      const manager = {
+        id: "mcp-manager",
+        name: "@deepseek-ai/dsh-mcp-manager",
+        inject: ["credentials"],
+      };
+      await writeEntries([{ insert: [manager] }]);
+      const logger = createMockLogger();
+      await generate({ servers: { a: { command: "run" } }, rowKind: "server", logger });
+      expect(logger.warn).not.toHaveBeenCalled();
+      const content = await generate({ servers: {} });
+      expect(rowsOf(content)).toEqual([manager]);
+    });
+
+    it("rejects an unknown rowKind", async () => {
+      await expect(generate({ servers: {}, rowKind: "both" })).rejects.toThrow(
+        /`rowKind` must be either "client" or "server"/,
+      );
+    });
+
+    it("replace client rows where they stand, and are replaced again, without leftovers", async () => {
+      const other = { id: "other", name: "@example/other" };
+      const theirs = { id: "mcp-server-theirs", name: SERVER, config: stdio("theirs") };
+      await writeEntries([
+        {
+          insert: [
+            { id: "my-id", name: CLIENT, inject: ["timer"], config: stdio("a") },
+            other,
+            { id: "mcp-gone", name: CLIENT, config: stdio("gone") },
+            theirs,
+          ],
+        },
+      ]);
+      const servers = { a: { command: "run" }, b: { command: "run" } };
+
+      const toServer = rowsOf(await generate({ servers, rowKind: "server" }));
+      expect(toServer).toEqual([
+        { id: "rulesync-mcp-a", name: SERVER, inject: ["timer"], config: stdio("a") },
+        other,
+        theirs,
+        { id: "rulesync-mcp-b", name: SERVER, config: stdio("b") },
+      ]);
+
+      const toClient = rowsOf(await generate({ servers }));
+      expect(toClient.map((row) => [row.name, row.config?.serverName])).toEqual([
+        [CLIENT, "a"],
+        ["@example/other", undefined],
+        [SERVER, "theirs"],
+        [CLIENT, "b"],
+      ]);
+      expect(toClient[2]).toEqual(theirs);
+
+      expect(rowsOf(await generate({ servers, rowKind: "server" }))).toEqual(toServer);
+
+      // Servers that are gone lose their row under either setting.
+      expect(rowsOf(await generate({ servers: {} }))).toEqual([other, theirs]);
+    });
+
+    it("keep the client row's own settings when switching back", async () => {
+      const first = await generate({ servers: SERVERS });
+      await generate({ servers: SERVERS, rowKind: "server" });
+      const configs = (content: string) => rowsOf(content).map(({ id: _id, ...row }) => row);
+      expect(configs(await generate({ servers: SERVERS }))).toEqual(configs(first));
+    });
+
+    it("leave a server to the row the user wrote for it", async () => {
+      const theirs = { id: "mcp-server-a", name: SERVER, config: stdio("a", { command: "mine" }) };
+      await writeEntries([{ insert: [theirs] }]);
+      for (const rowKind of ["server", "client"]) {
+        const logger = createMockLogger();
+        const content = await generate({ servers: { a: { command: "run" } }, rowKind, logger });
+        expect(rowsOf(content)).toEqual([theirs]);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"mcp-server-a"'));
+      }
+    });
+
+    it("keep the client row beside the user's server row by default, as before", async () => {
+      const theirs = { id: "mcp-server-a", name: SERVER, config: stdio("a") };
+      const ours = { id: "mcp-a", name: CLIENT, config: stdio("a") };
+      await writeEntries([{ insert: [theirs, ours] }]);
+      expect(rowsOf(await generate({ servers: { a: { command: "run" } } }))).toEqual([
+        theirs,
+        ours,
+      ]);
+      expect(
+        rowsOf(await generate({ servers: { a: { command: "run" } }, rowKind: "server" })),
+      ).toEqual([theirs]);
+    });
+
+    it("do not count a disabled row of the user as the enabled server", async () => {
+      const theirs = { id: "x", name: SERVER, disabled: true, config: stdio("a") };
+      await writeEntries([{ insert: [theirs] }]);
+      expect(
+        rowsOf(await generate({ servers: { a: { command: "run" } }, rowKind: "server" })),
+      ).toEqual([theirs, { id: "rulesync-mcp-a", name: SERVER, config: stdio("a") }]);
+    });
+
+    it.each([
+      ["maxInstructionBytes", { command: "run", maxInstructionBytes: 10 }, "maxInstructionBytes"],
+      ["a strict startup", { command: "run", failOnStartupError: true }, "failOnStartupError"],
+      [
+        "a literal ${...}",
+        { command: "run", env: { A: "private-${HOME}" } },
+        "credential template",
+      ],
+      [
+        "an unexpanded template",
+        { type: "http", url: "https://e.com", headers: { A: "${credential:X}" } },
+        "credential template",
+      ],
+    ])("are not used for a server with %s", async (_label, server, reason) => {
+      const logger = createMockLogger();
+      const content = await generate({ servers: { a: server }, rowKind: "server", logger });
+      expect(content).toBe(await generate({ servers: { a: server } }));
+      expect(rowsOf(content)[0]).toMatchObject({ id: "mcp-a", name: CLIENT });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("private-"));
+    });
+
+    it("are not used for a second enabled server with the same credential key", async () => {
+      const server = {
+        type: "http",
+        url: "https://example.com/mcp",
+        dshOauth: { credentialKey: "mcp-client/shared" },
+      };
+      const rows = rowsOf(
+        await generate({
+          servers: { off: { ...server, disabled: true }, a: server, b: server },
+          rowKind: "server",
+        }),
+      );
+      expect(rows.map((row) => row.name)).toEqual([SERVER, SERVER, CLIENT]);
+    });
+
+    it("are not used where the client row is in a group or targeted by id", async () => {
+      const entries = [
+        { id: "agent-group", insert: [{ id: "mcp-a", name: CLIENT, config: stdio("a") }] },
+        { insert: [{ id: "mcp-b", name: CLIENT, config: stdio("b") }] },
+        { id: "mcp-b", disabled: true },
+      ];
+      await writeEntries(entries);
+      const logger = createMockLogger();
+      const servers = { a: { command: "run" }, b: { command: "run" } };
+      expect(load(await generate({ servers, rowKind: "server", logger }))).toEqual(entries);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("inserted into a group"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("targets its row by id"));
+    });
+
+    it("replace a client row that has no id", async () => {
+      await writeEntries([{ insert: [{ name: CLIENT, config: stdio("a") }] }]);
+      const servers = { a: { command: "run" } };
+      expect(rowsOf(await generate({ servers, rowKind: "server" }))).toEqual([
+        { id: "rulesync-mcp-a", name: SERVER, config: stdio("a") },
+      ]);
+    });
+
+    it("are imported like client rows, and written back the same", async () => {
+      const content = await generate({ servers: SERVERS, rowKind: "server" });
+      const imported = await importServers();
+      expect(imported.mcpServers).toEqual({
+        local: {
+          type: "stdio",
+          command: "run",
+          args: ["-y"],
+          env: { TOKEN: "${credential:LOCAL_TOKEN}" },
+          cwd: "/work",
+          disabled: true,
+        },
+        remote: { type: "http", url: "https://example.com/mcp", headers: { "X-Team": "a" } },
+      });
+      expect(imported.dsh.mcpServers).toEqual({
+        local: { ...imported.mcpServers.local, toolLoading: "on-demand", expandTemplates: true },
+        remote: {
+          ...imported.mcpServers.remote,
+          reconnect: { enabled: false },
+          dshOauth: { credentialKey: "mcp-client/remote", scope: "read" },
+        },
+      });
+      expect(await generate({ servers: imported.dsh.mcpServers, rowKind: "server" })).toBe(content);
+    });
+
+    it("are imported whoever wrote them, skipping one dsh refuses", async () => {
+      await writeEntries([
+        {
+          insert: [
+            { id: "mcp-server-a", name: SERVER, config: stdio("a") },
+            { id: "mcp-server-b", name: SERVER, config: stdio("b", { enabled: false }) },
+            { id: "mcp-c", name: CLIENT, config: stdio("c", { command: "client" }) },
+            { id: "mcp-server-c", name: SERVER, disabled: true, config: stdio("c") },
+            { id: "mcp-d", name: CLIENT, disabled: true, config: stdio("d") },
+            { id: "mcp-server-d", name: SERVER, config: stdio("d", { command: "server" }) },
+          ],
+        },
+      ]);
+      const logger = createMockLogger();
+      expect((await importServers(logger)).mcpServers).toEqual({
+        a: { type: "stdio", command: "run" },
+        c: { type: "stdio", command: "client" },
+        d: { type: "stdio", command: "server" },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/"b" because it is a server row that sets `enabled`.*stays as it is/),
+      );
+    });
+  });
+
   it("is never deleted", () => {
     const dshMcp = DshMcp.forDeletion({
       outputRoot: testDir,

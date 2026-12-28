@@ -63,6 +63,24 @@ export const DSH_CORDIS_PATCH_FILE_NAME = "cordis.patch.yml";
 export const DSH_MCP_CLIENT_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-client";
 
 /**
+ * The plugin that registers one MCP server per `insert` row with the MCP
+ * manager, which connects it. The row waits until the profile also loads
+ * {@link DSH_MCP_MANAGER_PLUGIN_NAME}.
+ *
+ * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/mcp/mcp-manager/README.md#declaring-a-server-as-its-own-row
+ */
+export const DSH_MCP_SERVER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager/server";
+
+/** The MCP manager, which the web, desktop and sdk profiles load, once per host. */
+export const DSH_MCP_MANAGER_PLUGIN_NAME = "@deepseek-ai/dsh-mcp-manager";
+
+/**
+ * Prefix of the `id` of the server rows rulesync writes, followed by the server
+ * name. The id is what tells them from the server rows a user wrote.
+ */
+export const DSH_MCP_SERVER_ROW_ID_PREFIX = "rulesync-mcp-";
+
+/**
  * Directory of the harness home that holds the plugin module generated for the
  * hooks feature. dsh loads nothing from it by itself: the module is mounted by
  * a row in the home `cordis.patch.yml`.
