@@ -40,6 +40,7 @@ import { isRecord } from "../utils/type-guards.js";
 import * as v from "../utils/valibot.js";
 import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
 import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
+import { checkSubagentToolLimits } from "./doctor-subagent-tool-limits.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   DEFAULT_NPM_REGISTRY_URL,
@@ -1109,6 +1110,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
     await options.pathGuard?.checkConfig(config);
     diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
     diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
+    diagnostics.push(...(await checkSubagentToolLimits({ config, toDisplayPath })));
     diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));
   }
 
