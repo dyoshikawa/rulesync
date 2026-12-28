@@ -15,7 +15,8 @@ import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js
 import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { checkCodexHomeForRun } from "../utils/codex-home.js";
+import { assertClaudecodeConfigDirOutsideInputRoots } from "../utils/claudecode-config-dir.js";
+import { assertCodexHomeOutsideInputRoots, checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
@@ -73,6 +74,27 @@ type ConvertStrategy<TProcessor, TSourceItem, TRulesyncItem> = {
 };
 
 /**
+ * Refuse a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that overlaps an input root, for
+ * every tool of the conversion. Resolving the configuration checks this only
+ * for its own targets, and the JS API resolves it for the source tool alone.
+ */
+function assertHomesOutsideInputRoots({
+  config,
+  toolTargets,
+}: {
+  config: Config;
+  toolTargets: readonly ToolTarget[];
+}): void {
+  if (!config.getGlobal()) return;
+  if (toolTargets.includes("codexcli")) {
+    assertCodexHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+  if (toolTargets.includes("claudecode") || toolTargets.includes("claudecode-legacy")) {
+    assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+}
+
+/**
  * Convert configuration files between AI tools without writing intermediate
  * `.rulesync/` files to disk. Rulesync file instances live in memory only.
  */
@@ -96,9 +118,11 @@ export async function convertFromTool(params: {
   }
 
   const { config, fromTool, toTools, logger } = params;
+  const toolTargets = [fromTool, ...toTools];
+  assertHomesOutsideInputRoots({ config, toolTargets });
   checkCodexHomeForRun({
     global: config.getGlobal(),
-    toolTargets: [fromTool, ...toTools],
+    toolTargets,
     // The source tool's features decide what is converted.
     getFeatures: () => config.getFeatures(fromTool),
     logger,
