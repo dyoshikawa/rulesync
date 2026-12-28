@@ -433,6 +433,16 @@ describe("pi permissions extension", () => {
       }
     });
 
+    it("should read a long run of indexed PowerShell variables in linear time", async () => {
+      const guard = await load({ bash: { "rm *": "deny" } });
+      for (const run of ["$a[0]", "[int]$a", "$a[0],", "[0]"]) {
+        const command = run.repeat(Math.floor(9000 / run.length));
+        const started = performance.now();
+        await guard.call("powershell", { command: `${command} x` });
+        expect(performance.now() - started, run).toBeLessThan(2000);
+      }
+    });
+
     it("should apply an all-tools pattern to commands as well", async () => {
       const guard = await load({ "*": { "rm *": "deny" } });
       expect(await guard.call("bash", { command: "rm x" })).toBeDefined();
