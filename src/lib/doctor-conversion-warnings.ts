@@ -179,7 +179,12 @@ async function collectSourceConversionWarnings({
 }): Promise<string[]> {
   let realRoot: string;
   try {
-    realRoot = resolveToolOutputRoot({ outputRoot, toolTarget, global: config.getGlobal() });
+    realRoot = resolveToolOutputRoot({
+      outputRoot,
+      toolTarget,
+      feature,
+      global: config.getGlobal(),
+    });
   } catch {
     // An unusable home override (such as a bad `HERMES_HOME`) fails
     // `generate` for this target, which names it.

@@ -31,6 +31,7 @@ import {
   isDeprecatedToolTargetAlias,
 } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
@@ -40,6 +41,7 @@ import { isRecord } from "../utils/type-guards.js";
 import * as v from "../utils/valibot.js";
 import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
 import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
+import { checkSubagentToolLimits } from "./doctor-subagent-tool-limits.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   DEFAULT_NPM_REGISTRY_URL,
@@ -929,12 +931,17 @@ async function resolveConfigQuietly(
   configPath: string | undefined,
 ): Promise<{ config: Config } | { error: unknown }> {
   try {
-    return {
-      config: await ConfigResolver.resolve(
-        { ...(configPath === undefined ? {} : { configPath }), silent: true },
-        { logger: new ConsoleLogger({ silent: true }) },
-      ),
-    };
+    const config = await ConfigResolver.resolve(
+      { ...(configPath === undefined ? {} : { configPath }), silent: true },
+      { logger: new ConsoleLogger({ silent: true }) },
+    );
+    // `generate` refuses it right after resolving the configuration.
+    checkCodexHomeForRun({
+      global: config.getGlobal(),
+      toolTargets: config.getTargets(),
+      getFeatures: () => config.getFeatures("codexcli"),
+    });
+    return { config };
   } catch (error) {
     return { error };
   }
@@ -1109,6 +1116,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
     await options.pathGuard?.checkConfig(config);
     diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
     diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
+    diagnostics.push(...(await checkSubagentToolLimits({ config, toDisplayPath })));
     diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));
   }
 

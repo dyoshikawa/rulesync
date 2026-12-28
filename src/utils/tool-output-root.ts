@@ -1,8 +1,10 @@
 import { DSH_HOME_ENV } from "../constants/dsh-paths.js";
 import { FREEHAND_HOME_ENV } from "../constants/freehand-paths.js";
 import { KIMCHI_AGENT_DIR_ENV } from "../constants/kimchi-paths.js";
+import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { CLAUDE_CONFIG_DIR_ENV, getClaudecodeConfigDir } from "./claudecode-config-dir.js";
+import { CODEX_HOME_ENV, followsCodexHome, getCodexHome } from "./codex-home.js";
 import { getDeepagentsHome } from "./deepagents.js";
 import { getDshHome } from "./dsh.js";
 import { formatError } from "./error.js";
@@ -18,6 +20,7 @@ import { getOmpAgentDir, OMP_AGENT_DIR_ENV_VARS } from "./omp.js";
 const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
   claudecode: CLAUDE_CONFIG_DIR_ENV,
   "claudecode-legacy": CLAUDE_CONFIG_DIR_ENV,
+  codexcli: CODEX_HOME_ENV,
   deepagents: "DEEPAGENTS_HOME",
   dsh: DSH_HOME_ENV,
   freehand: FREEHAND_HOME_ENV,
@@ -32,6 +35,7 @@ const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
 const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>> = {
   claudecode: getClaudecodeConfigDir,
   "claudecode-legacy": getClaudecodeConfigDir,
+  codexcli: getCodexHome,
   deepagents: getDeepagentsHome,
   dsh: getDshHome,
   freehand: getFreehandHome,
@@ -45,8 +49,11 @@ const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>>
  * Substitute a tool's home override (`DEEPAGENTS_HOME`, `DSH_HOME`, `FREEHAND_HOME`, `HERMES_HOME`,
  * `KIMI_CODE_HOME`, Kimchi's `KIMCHI_CODING_AGENT_DIR`, oh-my-pi's agent directory from `OMP_PROFILE` /
  * `PI_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`, the Kiro CLI's
- * `KIRO_HOME`, Claude Code's `CLAUDE_CONFIG_DIR`) for the output root in
- * global scope.
+ * `KIRO_HOME`, Claude Code's `CLAUDE_CONFIG_DIR`, Codex CLI's `CODEX_HOME`) for
+ * the output root in global scope.
+ *
+ * `feature` matters for Codex CLI alone: its skills, and the commands emitted
+ * as skills, stay in `~/.agents/skills/`, which does not follow `CODEX_HOME`.
  *
  * The override wins over `--output-roots`: it names where the tool itself reads
  * its profile, so writing anywhere else would produce files the tool ignores.
@@ -59,13 +66,16 @@ const TOOL_HOME_RESOLVERS: Partial<Record<ToolTarget, () => string | undefined>>
 export function resolveToolOutputRoot({
   outputRoot,
   toolTarget,
+  feature,
   global,
 }: {
   outputRoot: string;
   toolTarget: ToolTarget;
+  feature: Feature;
   global: boolean;
 }): string {
   if (!global) return outputRoot;
+  if (toolTarget === "codexcli" && !followsCodexHome(feature)) return outputRoot;
   const resolved =
     toolTarget === "hermesagent"
       ? resolveHermesagentOutputRoot({ outputRoot, global })

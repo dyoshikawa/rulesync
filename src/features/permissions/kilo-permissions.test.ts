@@ -9,6 +9,8 @@ import {
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { KiloMcp } from "../mcp/kilo-mcp.js";
+import { RulesyncMcp } from "../mcp/rulesync-mcp.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -146,6 +148,35 @@ describe("KiloPermissions", () => {
 
     expect(json.model).toBe("x");
     expect(json.permission.bash["git *"]).toBe("allow");
+  });
+
+  it("should write the permissions after MCP kept a byte order mark in kilo.jsonc", async () => {
+    const filePath = join(testDir, "kilo.jsonc");
+    await writeFileContent(
+      filePath,
+      '\uFEFF// Mine.\n{ "model": "x", "permission": { "read": { ".env": "deny" } } }\n',
+    );
+    const mcp = await KiloMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.jsonc",
+        fileContent: JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+      }),
+    });
+    expect(mcp.getFileContent().startsWith("\uFEFF")).toBe(true);
+    await writeFileContent(filePath, mcp.getFileContent());
+
+    const permissions = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: withKiloPermission({ bash: { "rm *": "deny" } }),
+    });
+
+    expect(JSON.parse(permissions.getFileContent())).toMatchObject({
+      model: "x",
+      mcp: { local: { command: ["node"] } },
+      permission: { read: { ".env": "deny" }, bash: { "rm *": "deny" } },
+    });
   });
 
   it("should order the all-tools rules allow, ask, deny with a warning", async () => {

@@ -37,7 +37,7 @@ export function pickFactorydroidHookSwitches(value: unknown): FactorydroidHookSw
 /** A Droid file as an object, or `undefined` when it does not parse to one. */
 function parseObject(content: string): Record<string, unknown> | undefined {
   try {
-    const parsed = parseJsonc(content.replace(/^\uFEFF/, ""));
+    const parsed = parseJsonc(content);
     return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;

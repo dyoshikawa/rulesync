@@ -23,6 +23,7 @@ import {
 } from "../../utils/factorydroid-hook-switches.js";
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { invertRecord } from "../../utils/own-lookup.js";
@@ -245,7 +246,7 @@ function factorydroidToCanonicalMatcher(
 function declaresHooksKey(fileContent: string): boolean {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileContent);
+    parsed = JSON.parse(blankBom(fileContent));
   } catch {
     return true;
   }
@@ -275,7 +276,7 @@ function withHookSwitches({
 }): string {
   let settings: unknown;
   try {
-    settings = JSON.parse(settingsContent);
+    settings = JSON.parse(blankBom(settingsContent));
   } catch {
     // Reported when the content is imported.
     return settingsContent;
@@ -305,8 +306,8 @@ async function warnOnSwitchLeftInSettings({
   let settings: unknown;
   let hooksFile: unknown;
   try {
-    settings = JSON.parse(settingsContent);
-    hooksFile = JSON.parse(hooksFileContent);
+    settings = JSON.parse(blankBom(settingsContent));
+    hooksFile = JSON.parse(blankBom(hooksFileContent));
   } catch {
     // The feature that reads the file reports it.
     return;
@@ -646,7 +647,7 @@ export class FactorydroidHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: Record<string, unknown> = this.parseFileContentOrThrow({
       displayName: "Factory Droid",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     // Both shapes are read: a standalone `hooks.json` keyed by event name, and
     // the `hooks`-wrapped `settings.json` that `fromFile` falls back to. The

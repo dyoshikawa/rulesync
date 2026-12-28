@@ -16,6 +16,7 @@ import {
 import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -264,7 +265,7 @@ export class DevinPermissions extends ToolPermissions {
 
     let settings: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(existingContent);
+      const parsed: unknown = JSON.parse(blankBom(existingContent));
       settings = toRecord(parsed);
     } catch (error) {
       throw new Error(
@@ -403,7 +404,7 @@ export class DevinPermissions extends ToolPermissions {
   toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
     let settings: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(this.getFileContent());
+      const parsed: unknown = JSON.parse(blankBom(this.getFileContent()));
       settings = toRecord(parsed);
     } catch (error) {
       throw new Error(

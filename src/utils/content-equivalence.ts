@@ -281,7 +281,8 @@ export function fileContentIsEmptyPayload({
 /**
  * Whether content parses as its extension's structured format and carries
  * something — the opposite of {@link fileContentIsEmptyPayload} for content
- * that parses, and `false` for content that does not.
+ * that parses, and `false` for content that does not. A leading byte order mark
+ * is skipped, as it is when the file is read.
  */
 export function fileContentIsNonEmptyDocument({
   filePath,
@@ -290,7 +291,7 @@ export function fileContentIsNonEmptyDocument({
   filePath: string;
   content: string;
 }): boolean {
-  const parsed = tryParseStructured({ filePath, content });
+  const parsed = tryParseStructured({ filePath, content: content.replace(/^\uFEFF/, "") });
   return parsed.ok && !isEmptyStructuredValue({ value: parsed.value });
 }
 
@@ -313,6 +314,10 @@ export function fileContentIsBlankDocument(content: string): boolean {
  * `orderedKeyPaths` (see `AiFile.getOrderedKeyPaths`; in a Markdown file, paths into its
  * frontmatter) must also list their keys in the same order: there the same entries in
  * another order decide differently.
+ *
+ * A JSON or JSONC file that only one side starts with a byte order mark is not equivalent,
+ * although Rulesync reads both: a strict JSON parser refuses the mark, so a file Rulesync
+ * writes whole must be written again without it.
  */
 export function fileContentsEquivalent({
   filePath,

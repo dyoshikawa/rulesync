@@ -14,6 +14,7 @@ import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/per
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -96,7 +97,7 @@ function isSharedKiloCategory(key: string): boolean {
  */
 function parseKiloJsoncStrict(content: string, filePath: string): Record<string, unknown> {
   const errors: ParseError[] = [];
-  const parsed = parseJsonc(content, errors, { allowTrailingComma: true });
+  const parsed = parseJsonc(blankBom(content), errors, { allowTrailingComma: true });
   const first = errors[0];
   if (first) {
     throw new Error(

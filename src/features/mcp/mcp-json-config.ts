@@ -1,5 +1,6 @@
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   omitPrototypePollutionKeys,
@@ -13,7 +14,8 @@ import { isPlainObject, isRecord } from "../../utils/type-guards.js";
  * that names the tool (`label`) and the file. The root is not checked: this is
  * the historical behavior of the writers that read their file with a bare
  * `JSON.parse`, and the return type matches what they assumed of it. Prefer
- * {@link parseMcpJsonObjectOrThrow}, which also refuses a non-object root.
+ * {@link parseMcpJsonObjectOrThrow}, which also refuses a non-object root. A
+ * leading byte order mark is skipped whatever `parse` is given.
  */
 export function parseMcpJsonOrThrow({
   fileContent,
@@ -27,7 +29,7 @@ export function parseMcpJsonOrThrow({
   parse?: (content: string) => unknown;
 }): Record<string, unknown> {
   try {
-    return parse(fileContent) as Record<string, unknown>;
+    return parse(blankBom(fileContent)) as Record<string, unknown>;
   } catch (error) {
     throw new Error(
       `Failed to parse ${label} MCP config at ${relativePath}: ${formatError(error)}`,

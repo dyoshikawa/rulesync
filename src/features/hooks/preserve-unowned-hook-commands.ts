@@ -1,4 +1,5 @@
 import { quoteForLog } from "../../utils/control-characters.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   isPrototypePollutionKey,
@@ -38,7 +39,7 @@ function parseExistingHooksValue(existingContent: string): {
     return { hooks: undefined, malformed: false };
   }
   try {
-    const parsed: unknown = JSON.parse(existingContent);
+    const parsed: unknown = JSON.parse(blankBom(existingContent));
     return { hooks: isPlainObject(parsed) ? parsed.hooks : undefined, malformed: false };
   } catch {
     return { hooks: undefined, malformed: true };

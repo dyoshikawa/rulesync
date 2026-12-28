@@ -4,6 +4,7 @@ import type { McpServer, McpServers } from "../../types/mcp.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -589,7 +590,7 @@ export class AgentPluginsToolMcp extends ToolMcp {
     const { tool } = (this.constructor as typeof AgentPluginsToolMcp).getDialect();
     let parsed: unknown;
     try {
-      parsed = JSON.parse(this.fileContent || "{}");
+      parsed = JSON.parse(blankBom(this.fileContent || "{}"));
     } catch (error) {
       throw new Error(
         `Failed to parse ${tool} plugin MCP config in ${filePath}: ${formatError(error)}`,
