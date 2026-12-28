@@ -281,9 +281,10 @@ type ToolSubagentFactory = {
      *
      * - `"unsupported"`: the format has no field that limits a subagent's tools
      *   (or rulesync cannot write one), so no limit can be set for the target.
-     * - `"opt-in"`: a subagent gets no tools unless its file lists them, so a
-     *   file without a list is not wider than the others, and a list is no sign
-     *   that the author meant to limit the subagent.
+     * - `"opt-in"`: a subagent gets no tools or read-only ones by default, and
+     *   more only when its file lists them. A file without a list is therefore
+     *   not wider than the others, and a list is no sign that the author meant
+     *   to limit the subagent.
      */
     toolLimits?: "unsupported" | "opt-in";
     /**
@@ -1231,9 +1232,10 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://theia-ide.org/docs/user_ai/#custom-agents
       class: TheiaSubagent,
       meta: {
-        // `agent.md` holds no tool list.
-        // https://github.com/eclipse-theia/theia/blob/master/packages/ai-core/src/browser/frontend-prompt-customization-service.ts
-        toolLimits: "unsupported",
+        // A custom agent gets only the tools its prompt or the user's message
+        // references (`~{tool}`).
+        // https://github.com/eclipse-theia/theia/blob/master/packages/ai-chat/src/common/chat-agents.ts
+        toolLimits: "opt-in",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: false,
@@ -1331,6 +1333,8 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://github.com/openBitFun/OpenBitFun/blob/main/src/crates/execution/agent-runtime/src/custom_agent.rs
       class: OpenbitfunSubagent,
       meta: {
+        // A subagent defaults to `readonly: true` and LS, Read, Glob and Grep.
+        toolLimits: "opt-in",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
@@ -1398,6 +1402,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // https://github.com/Twigpine/zero/blob/main/docs/SPECIALISTS.md
       class: ZeroSubagent,
       meta: {
+        // Without `tools` a specialist gets the `read-only` category.
+        // https://github.com/Twigpine/zero/blob/main/internal/specialist/manifest.go
+        toolLimits: "opt-in",
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,

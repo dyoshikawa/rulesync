@@ -1,6 +1,7 @@
 import * as smolToml from "smol-toml";
 
 import type { Config } from "../config/config.js";
+import { AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS } from "../features/subagents/antigravity-shared-subagent.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
@@ -25,7 +26,7 @@ import type { DoctorDiagnostic } from "./doctor.js";
  */
 type Access = "limit" | "choice" | undefined;
 
-const ALLOWLIST_KEYS = new Set(["tools", "allowed-tools", "enabled_tools"]);
+const ALLOWLIST_KEYS = new Set(["tools", "allowed-tools", "enabled_tools", "tool_allowlist"]);
 
 const DENYLIST_KEYS = new Set([
   "disallowedTools",
@@ -67,10 +68,17 @@ const NEUTRAL_MODES = new Set([
   "auto",
 ]);
 
+/** Fields that limit the tools with one value; any other value is a choice. */
+const LIMITING_VALUES: ReadonlyMap<string, unknown> = new Map<string, unknown>([
+  ["readonly", true],
+  ["read-only", true],
+  // Codex's built-in read-only profile; a custom one may allow anything.
+  ["default_permissions", ":read-only"],
+]);
+
 /** Fields that choose the access in terms doctor does not interpret. */
 const CHOICE_KEYS = new Set([
   "approval_policy",
-  "default_permissions",
   "base_role",
   "role_hint",
   "commandExecutionPolicy",
@@ -171,7 +179,8 @@ function fieldAccess(key: string, value: unknown): Access {
   if (DENYLIST_KEYS.has(key)) return listEntries(value).length > 0 ? "limit" : undefined;
   if (MODE_KEYS.has(key)) return modeAccess(value);
   if (key === "permission" || key === "permissions") return ruleTableAccess(value);
-  if (key === "readonly") return value === true ? "limit" : "choice";
+  const limitingValue = LIMITING_VALUES.get(key);
+  if (limitingValue !== undefined) return value === limitingValue ? "limit" : "choice";
   if (key === "groups") return groupsAccess(value);
   if (key === "usePowerTools") return value === false ? "limit" : undefined;
   // Xum agents take their tools from the agent they build on; rulesync writes
@@ -179,6 +188,32 @@ function fieldAccess(key: string, value: unknown): Access {
   if (key === "base") return value === "exec" ? undefined : "choice";
   if (CHOICE_KEYS.has(key)) return isEmptyValue(value) ? undefined : "choice";
   return undefined;
+}
+
+/**
+ * The sections the targets that do not read a section of their own take their
+ * fields from. The own section of such a target has no effect.
+ */
+const SECTIONS_READ: Partial<Record<ToolTarget, readonly ToolTarget[]>> = {
+  agentsmd: AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS,
+  "claudecode-legacy": ["claudecode"],
+  "claudecode-plugin": ["claudecode"],
+  "copilotcli-plugin": ["copilotcli"],
+  "devin-plugin": ["devin"],
+  "kimi-code-plugin": ["kimi-code"],
+  "kiro-cli": ["kiro"],
+  qodercn: ["qoder"],
+  rovo: ["rovodev"],
+  "vibe-plugin": ["vibe"],
+  "zcode-plugin": ["zcode"],
+  zoocode: ["roo"],
+};
+
+/** Whether a subagent has no tools, or read-only ones, unless its file lists more. */
+function isOptIn(target: ToolTarget, fields: Record<string, unknown>): boolean {
+  // OpenBitFun's modes, unlike its subagents, default to a writable tool set.
+  if (target === "openbitfun" && fields.kind === "mode") return false;
+  return SubagentsProcessor.getFactory(target)?.meta.toolLimits === "opt-in";
 }
 
 /** The fields of a tool section that limit the subagent's tools. */
@@ -189,26 +224,19 @@ function limitingFields({
   section: Record<string, unknown>;
   sectionKey: ToolTarget;
 }): string[] {
-  const toolLimits = SubagentsProcessor.getFactory(sectionKey)?.meta.toolLimits;
-  if (toolLimits === "unsupported") return [];
+  if (SECTIONS_READ[sectionKey] !== undefined) return [];
+  if (SubagentsProcessor.getFactory(sectionKey)?.meta.toolLimits === "unsupported") return [];
+  const optIn = isOptIn(sectionKey, section);
   return Object.keys(section).filter(
-    (key) =>
-      fieldAccess(key, section[key]) === "limit" &&
-      !(toolLimits === "opt-in" && ALLOWLIST_KEYS.has(key)),
+    (key) => fieldAccess(key, section[key]) === "limit" && !(optIn && ALLOWLIST_KEYS.has(key)),
   );
 }
 
 /**
- * The section the targets that gather every subagent into one file read their
- * tool access from. Their output is not one subagent's data, so the section is
- * read instead.
+ * The targets that gather every subagent into one file. Their output is not one
+ * subagent's data, so the section they read is checked instead.
  */
-const AGGREGATED_SECTION_KEYS: Partial<Record<ToolTarget, ToolTarget>> = {
-  amp: "amp",
-  bob: "bob",
-  roo: "roo",
-  zoocode: "roo",
-};
+const AGGREGATING_TARGETS: ReadonlySet<ToolTarget> = new Set(["amp", "bob", "roo", "zoocode"]);
 
 /**
  * The fields of the subagent `generate` writes for `target`, or `undefined`
@@ -249,8 +277,10 @@ async function generatedFields({
     // skipped by `generate`.
     if (files.length === 0) return undefined;
     if (factory.meta.toolLimits === "unsupported") return {};
-    const sectionKey = AGGREGATED_SECTION_KEYS[target];
-    if (sectionKey !== undefined) return toRecord(subagent.getFrontmatter()[sectionKey]);
+    if (AGGREGATING_TARGETS.has(target)) {
+      const [sectionKey = target] = SECTIONS_READ[target] ?? [];
+      return toRecord(subagent.getFrontmatter()[sectionKey]);
+    }
     for (const file of files) {
       if ("getFrontmatter" in file && typeof file.getFrontmatter === "function") {
         return toRecord(file.getFrontmatter());
@@ -306,14 +336,14 @@ export async function checkSubagentToolLimits({
 
     const diagnostics: DoctorDiagnostic[] = [];
     for (const target of targets) {
-      const toolLimits = SubagentsProcessor.getFactory(target)?.meta.toolLimits;
-      if (toolLimits === "opt-in") continue;
       const fields = await generatedFields({ config, target, subagent, logger });
-      if (fields === undefined) continue;
+      if (fields === undefined || isOptIn(target, fields)) continue;
       if (Object.entries(fields).some(([key, value]) => fieldAccess(key, value) !== undefined)) {
         continue;
       }
-      const isUnsupported = toolLimits === "unsupported";
+      const isUnsupported =
+        SubagentsProcessor.getFactory(target)?.meta.toolLimits === "unsupported";
+      const sections = quoteList(SECTIONS_READ[target] ?? [target]).replaceAll(", ", " or ");
       const gap = isUnsupported
         ? `the subagent format rulesync writes for '${target}' cannot hold a tool limit`
         : `the subagent rulesync generates for '${target}' carries none`;
@@ -324,7 +354,7 @@ export async function checkSubagentToolLimits({
         message: `Subagent '${stripControlCharacters(frontmatter.name)}' sets tool limits for ${limits.join(", ")}, but ${gap}, so on '${target}' it runs with the tool access that target gives any subagent.`,
         hint: isUnsupported
           ? `Leave '${target}' out of the subagent's 'targets', or enforce the limit outside the subagent file (the tool's own permission settings, a sandbox).`
-          : `rulesync does not translate tool limits between targets. Set one for '${target}' in the section it reads, or leave '${target}' out of the subagent's 'targets'. If full access is intended there, say so with that tool's own value, such as a '*' tool list.`,
+          : `rulesync does not translate tool limits between targets. Set one for '${target}' in the ${sections} section of the subagent, or leave '${target}' out of the subagent's 'targets'. If full access is intended there, say so with that tool's own value, such as a '*' tool list.`,
       });
     }
     return diagnostics;

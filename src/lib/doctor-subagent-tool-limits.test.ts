@@ -27,6 +27,7 @@ describe("checkSubagentToolLimits", () => {
 
   afterEach(async () => {
     await cleanup();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -102,6 +103,11 @@ describe("checkSubagentToolLimits", () => {
     ["codewhale", { permissions: { allow_shell: false } }],
     ["roo", { groups: ["read"] }],
     ["fx", { tools: ["*", "!shell"] }],
+    ["reasonix", { "read-only": true }],
+    ["mimocode", { tool_allowlist: ["read"] }],
+    ["codexcli", { default_permissions: ":read-only" }],
+    ["openbitfun", { readonly: true }],
+    ["openbitfun", { kind: "mode", tools: ["Read"] }],
   ])("sees a limit in the %s section: %j", async (section, value) => {
     await writeConfig({ targets: ["qwencode"] });
     await writeSubagent({ [section]: value });
@@ -118,12 +124,19 @@ describe("checkSubagentToolLimits", () => {
     ["claudecode", { permissionMode: "acceptEdits" }],
     ["codexcli", { sandbox_mode: "workspace-write" }],
     ["cursor", { readonly: false }],
+    ["reasonix", { "read-only": false }],
+    ["codexcli", { default_permissions: ":workspace" }],
     ["opencode", { permission: { bash: { "git diff": "allow" } } }],
     ["roo", { groups: ["read", "edit", "command", "mcp"] }],
     ["kiro", { allowedTools: ["read"] }],
-    // A subagent has no tools there unless it lists them.
+    // A subagent has no tools, or read-only ones, there unless it lists more.
     ["gitlabduo", { tools: ["read_file"] }],
     ["openhands", { tools: ["terminal"] }],
+    ["zero", { tools: ["read-only", "edit"] }],
+    ["openbitfun", { tools: ["Read", "Write"] }],
+    // These targets read another section.
+    ["agentsmd", { tools: ["read"] }],
+    ["claudecode-plugin", { tools: ["Read"] }],
     // The format ignores the key.
     ["goose", { tools: ["read"] }],
   ])("reports nothing when the %s section restricts nothing: %j", async (section, value) => {
@@ -149,7 +162,9 @@ describe("checkSubagentToolLimits", () => {
     ["kimchi", { disallowed_tools: ["bash"] }],
     ["kiro-cli", undefined],
     ["lettacode", { sandbox: "read-only" }],
+    ["mimocode", { tool_allowlist: ["read"] }],
     ["opencode", { permission: { edit: "deny" } }],
+    ["reasonix", { "read-only": true }],
     ["qwencode", { approvalMode: "plan" }],
     ["roo", { groups: ["read", ["edit", { fileRegex: "\\.md$" }]] }],
     ["vibe", { tools: { bash: { permission: "never" } } }],
@@ -169,6 +184,8 @@ describe("checkSubagentToolLimits", () => {
     ["qwencode", { tools: ["*"] }],
     ["cursor", { readonly: false }],
     ["codexcli", { sandbox_mode: "danger-full-access" }],
+    ["reasonix", { "read-only": false }],
+    ["mimocode", { permission: "allow" }],
     ["opencode", { permission: "allow" }],
     ["opencodev1", { permission: { "*": "allow" } }],
     ["roo", { groups: ["read", "edit", "command", "mcp"] }],
@@ -237,10 +254,42 @@ describe("checkSubagentToolLimits", () => {
     expect(await check()).toEqual([]);
   });
 
-  it("skips targets that give a subagent no tools by default", async () => {
-    await writeConfig({ targets: ["gitlabduo", "openhands"] });
+  it("skips targets that give a subagent no tools or read-only ones by default", async () => {
+    await writeConfig({ targets: ["gitlabduo", "openhands", "openbitfun", "theia", "zero"] });
     await writeSubagent({ claudecode: { tools: ["Read"] } });
+    expect(await check()).toEqual([]);
 
+    // An OpenBitFun mode has writable tools by default.
+    await writeSubagent({ claudecode: { tools: ["Read"] }, openbitfun: { kind: "mode" } });
+    expect(await reportedTargets()).toEqual(["openbitfun"]);
+  });
+
+  it.each([
+    ["agentsmd", "antigravity-ide", { tools: ["read_file"] }],
+    ["agentsmd", "musecode", { disallowedTools: ["shell"] }],
+    ["claudecode-plugin", "claudecode", { disallowedTools: ["Write"] }],
+    ["copilotcli-plugin", "copilotcli", { tools: ["read"] }],
+    ["devin-plugin", "devin", { "allowed-tools": ["read"] }],
+    ["kimi-code-plugin", "kimi-code", { tools: ["Read"] }],
+    ["kiro-cli", "kiro", { tools: ["read"] }],
+    ["qodercn", "qoder", { tools: ["Read"] }],
+    ["rovo", "rovodev", { tools: ["open_files"] }],
+    ["vibe-plugin", "vibe", { disabled_tools: ["bash"] }],
+    ["zcode-plugin", "zcode", { tools: ["Read"] }],
+    ["zoocode", "roo", { groups: ["read"] }],
+  ])("names a section '%s' reads: '%s'", async (target, section, limit) => {
+    // Rovo CLI has global subagents only.
+    const global = target === "rovo";
+    vi.stubEnv("HOME_DIR", testDir);
+    await writeConfig({ targets: [target], simulateSubagents: true, global });
+    // The limit in the target's own section has no effect.
+    const source = { junie: { tools: ["Read"] }, [target]: limit };
+    await writeSubagent(source);
+    const [diagnostic] = await check();
+    expect(diagnostic?.hint).toMatch(new RegExp(`in the .*'${section}'.* section of the subagent`));
+    expect(diagnostic?.message).toContain("sets tool limits for 'junie' ('tools'), but");
+
+    await writeSubagent({ ...source, [section]: limit });
     expect(await check()).toEqual([]);
   });
 
