@@ -1,19 +1,34 @@
+import { join } from "node:path";
+
 import {
   ANTIGRAVITY_DIR,
   ANTIGRAVITY_GLOBAL_CONFIG_DIR_PATH,
   ANTIGRAVITY_HOOKS_FILE_NAME,
 } from "../../constants/antigravity-paths.js";
+import type { ValidationResult } from "../../types/ai-file.js";
 import {
   ANTIGRAVITY_HOOK_EVENTS,
   ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES,
+  type HooksConfig,
 } from "../../types/hooks.js";
-import { toPosixPath } from "../../utils/file.js";
+import { ToolFile } from "../../types/tool-file.js";
+import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import {
+  ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME,
+  ANTIGRAVITY_HOOK_DENY_FILE_CONTENT,
+  ANTIGRAVITY_HOOK_DENY_FILE_NAME,
+  climbsToParentDirectory,
+  generateAntigravityHookAdapter,
+  isGeneratedAntigravityHookFile,
+  unwrapAntigravityHook,
+  wrapAntigravityHook,
+} from "./antigravity-hook-adapter.js";
 import {
   capitalizedMatcherNames,
   normalizeExactNamesMatcher,
@@ -61,12 +76,11 @@ const ANTIGRAVITY_FLAT_HANDLER_EVENTS: ReadonlySet<string> = new Set(
 // payload (`toolCall.name`), and that name is lowercase. Observed on agy CLI
 // 1.5.1 (Windows): a PreToolUse hook fires with `write_file`, `edit_file`,
 // `read_file`, `run_command` and `search_web`, so a canonical `Edit|Write` or
-// `Bash` never matches. The hooks docs, which cover the App, the IDE and the
-// CLI, list other names for the file tools (`view_file`, `write_to_file`,
-// `replace_file_content`). Those did not fire on agy CLI 1.5.1, but the IDE
-// may send them, so the file tools are written as a non-capturing group that
-// covers both spellings. A group stays one regex unit, so an anchored matcher
-// such as `^Read$` still works.
+// `Bash` never matches. The hooks docs list the same names and call
+// `view_file`, `write_to_file` and `replace_file_content` retired, but an
+// older App or IDE may still send them, so the file tools are written as a
+// non-capturing group that covers both spellings. A group stays one regex unit,
+// so an anchored matcher such as `^Read$` still works.
 // https://antigravity.google/docs/hooks
 const CANONICAL_TO_ANTIGRAVITY_TOOL_NAMES: Readonly<Record<string, string>> = {
   Bash: "run_command",
@@ -303,36 +317,42 @@ function commandUsesRelativePath(command: string): boolean {
   return words.some(isRelativePathWord);
 }
 
-/** Every `command` string in an Antigravity event map, in order. */
-function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string[] {
-  const commands: string[] = [];
-  const addHandler = (handler: unknown): void => {
-    if (isPlainObject(handler) && typeof handler.command === "string") {
-      commands.push(handler.command);
-    }
-  };
-  for (const entries of Object.values(eventMap)) {
-    for (const entry of entries) {
-      if (isPlainObject(entry) && Array.isArray(entry.hooks)) {
-        entry.hooks.forEach(addHandler);
-      } else {
-        addHandler(entry);
-      }
-    }
-  }
-  return commands;
+/** Every `command` string among an Antigravity event's groups or handlers. */
+function commandsOf(entries: unknown[]): string[] {
+  return entries
+    .flatMap((entry) =>
+      isPlainObject(entry) && Array.isArray(entry.hooks) ? entry.hooks : [entry],
+    )
+    .flatMap((handler: unknown) =>
+      isPlainObject(handler) && typeof handler.command === "string" ? [handler.command] : [],
+    );
+}
+
+/**
+ * Every `command` in an Antigravity event map that runs from the directory of
+ * `hooks.json`, in order and as authored. Through the adapter, a project hook
+ * runs from the project root, unless it names a path through `..`.
+ */
+function collectHooksDirCommands(eventMap: Record<string, unknown[]>): string[] {
+  return Object.values(eventMap)
+    .flatMap(commandsOf)
+    .flatMap((command) => {
+      const adapted = unwrapAntigravityHook(command);
+      if (adapted === undefined) return [command];
+      return climbsToParentDirectory(adapted.command) ? [adapted.command] : [];
+    });
 }
 
 /**
  * Antigravity documents no project-directory variable for hook commands and
- * does not say which directory a hook runs in (its payload `cwd` is "not the
- * hook process's working directory"). agy CLI 1.5.21 was observed running
- * hooks from the directory of `hooks.json` (`.agents/`), so a relative path
- * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
- * cannot anchor such a path without a documented variable, so it warns once
- * per target on a project-scope generate, naming the commands its heuristic
- * flags. A command that starts with `cd` to a parent, absolute or
- * variable-based directory (`cd .. && node scripts/a.mjs`,
+ * runs a hook from the directory of `hooks.json` (`.agents/`), so a relative
+ * path such as `scripts/check.mjs` is looked up there. The hook adapter runs
+ * the shared commands from the project root instead. This warns, once per
+ * target on a project-scope generate, about the commands left that its
+ * heuristic flags: those of the events the adapter does not handle, and those
+ * that name a path through `..`, which the adapter leaves in `.agents/`. A
+ * command that starts with `cd` to a parent, absolute or variable-based
+ * directory (`cd .. && node scripts/a.mjs`,
  * `cd "$(git rev-parse --show-toplevel)" && ...`) sets its own working
  * directory, so it is not flagged.
  * https://antigravity.google/docs/hooks
@@ -364,7 +384,7 @@ function warnRelativeAntigravityCommands({
   );
   const relative = [
     ...new Set(
-      collectAntigravityCommands(eventMap).filter(
+      collectHooksDirCommands(eventMap).filter(
         (command) => !overrideCommands.has(command) && commandUsesRelativePath(command),
       ),
     ),
@@ -373,14 +393,156 @@ function warnRelativeAntigravityCommands({
     return;
   }
   logger?.warn(
-    `Antigravity documents no project-directory variable for hook commands, and agy CLI ` +
-      `runs hooks from the directory of the generated hooks.json ("${hooksDirPath}"), so ` +
-      `relative paths are resolved against that directory, not the project root, and these ` +
-      `hook commands will likely fail: ` +
+    `Antigravity documents no project-directory variable for hook commands and runs hooks ` +
+      `from the directory of the generated hooks.json ("${hooksDirPath}"), so the relative ` +
+      `paths in these hook commands are resolved against that directory, not the project ` +
+      `root, and the hooks will likely fail: ` +
       `${relative.map((command) => quoteValueForWarning(command)).join(", ")}. Use an ` +
       `absolute path, or a path relative to "${hooksDirPath}" in an "antigravity-cli" / ` +
       `"antigravity-ide" override block, which is not warned about.`,
   );
+}
+
+/**
+ * The shared events whose commands run through the hook adapter: those with a
+ * Claude Code event of the same meaning, so there is a payload and a reply
+ * format to translate.
+ */
+const ADAPTED_EVENTS: ReadonlySet<string> = new Set([
+  "sessionStart",
+  "preToolUse",
+  "postToolUse",
+  "stop",
+]);
+
+/** The longest command line `cmd.exe` takes, less what may be put around it. */
+const MAX_WINDOWS_COMMAND_LENGTH = 8000;
+
+/**
+ * The hooks config with every shared command of an {@link ADAPTED_EVENTS} event
+ * run through the hook adapter. The per-target override blocks are left alone:
+ * a hook written there is written for Antigravity, and gets its native payload.
+ */
+function withAdaptedSharedHooks({
+  config,
+  projectScope,
+}: {
+  config: HooksConfig;
+  projectScope: boolean;
+}): HooksConfig {
+  const hooks: HooksConfig["hooks"] = {};
+  for (const [eventName, definitions] of Object.entries(config.hooks)) {
+    const toolEvent = lookupOwn({ record: CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES, key: eventName });
+    hooks[eventName] =
+      toolEvent === undefined || !ADAPTED_EVENTS.has(eventName)
+        ? definitions
+        : definitions.map((definition) => {
+            const { command, timeout, failClosed } = definition;
+            if ((definition.type ?? "command") !== "command" || !command?.trim()) return definition;
+            return {
+              ...definition,
+              ...wrapAntigravityHook({
+                hook: { command, timeout, failClosed },
+                toolEvent,
+                projectScope,
+              }),
+            };
+          });
+  }
+  return { ...config, hooks };
+}
+
+/** Warn about the shared hooks the adapter cannot make work, or not everywhere. */
+function warnUnadaptedAntigravityHooks({
+  config,
+  eventMap,
+  overrideHooks,
+  overrideKey,
+  logger,
+}: {
+  config: HooksConfig;
+  eventMap: Record<string, unknown[]>;
+  overrideHooks: Record<string, unknown> | undefined;
+  overrideKey: string;
+  logger?: Logger;
+}): void {
+  const nativeEvents = Object.keys(config.hooks).filter((eventName) => {
+    const toolEvent = lookupOwn({ record: CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES, key: eventName });
+    return (
+      toolEvent !== undefined &&
+      !ADAPTED_EVENTS.has(eventName) &&
+      Object.hasOwn(eventMap, toolEvent) &&
+      !Object.hasOwn(overrideHooks ?? {}, eventName) &&
+      !Object.hasOwn(overrideHooks ?? {}, toolEvent)
+    );
+  });
+  if (nativeEvents.length > 0) {
+    logger?.warn(
+      `Claude Code has no event like ${nativeEvents.join(", ")}, so these hooks get ` +
+        `Antigravity's own payload on stdin and Antigravity reads only its own reply format ` +
+        `from them. Write them for Antigravity in the "${overrideKey}" override block to ` +
+        `silence this warning.`,
+    );
+  }
+  const tooLong = Object.entries(eventMap).flatMap(([event, entries]) =>
+    commandsOf(entries).some(
+      (command) =>
+        command.length > MAX_WINDOWS_COMMAND_LENGTH && unwrapAntigravityHook(command) !== undefined,
+    )
+      ? [event]
+      : [],
+  );
+  if (tooLong.length > 0) {
+    logger?.warn(
+      `A ${tooLong.join(", ")} hook command is longer than cmd.exe accepts once it runs ` +
+        `through the Rulesync hook adapter, so on Windows the hook does not run and blocks ` +
+        `nothing. Move the command into a script file.`,
+    );
+  }
+}
+
+/**
+ * {@link ANTIGRAVITY_CONVERTER_CONFIG} for import, where the `failClosed` the
+ * adapter's command line carries is read back. Antigravity has no such field,
+ * so generate does not write one.
+ */
+const ANTIGRAVITY_IMPORT_CONVERTER_CONFIG: ToolHooksConverterConfig = {
+  ...ANTIGRAVITY_CONVERTER_CONFIG,
+  booleanPassthroughFields: [{ canonical: "failClosed", tool: "failClosed" }],
+};
+
+/** Reverse of {@link withAdaptedSharedHooks} on a map of matcher groups. */
+function withoutHookAdapter(eventMap: Record<string, unknown>): Record<string, unknown> {
+  const restore = (handler: unknown): unknown => {
+    if (!isPlainObject(handler)) return handler;
+    const { failClosed: _failClosed, ...rest } = handler;
+    const adapted =
+      typeof rest.command === "string" ? unwrapAntigravityHook(rest.command) : undefined;
+    if (adapted === undefined) return rest;
+    const { timeout: _timeout, ...others } = rest;
+    return { ...others, ...adapted };
+  };
+  return Object.fromEntries(
+    Object.entries(eventMap).map(([event, groups]) => [
+      event,
+      Array.isArray(groups)
+        ? groups.map((group: unknown) =>
+            isPlainObject(group) && Array.isArray(group.hooks)
+              ? { ...group, hooks: group.hooks.map(restore) }
+              : group,
+          )
+        : groups,
+    ]),
+  );
+}
+
+const ADAPTER_FILE_NAMES = [ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME, ANTIGRAVITY_HOOK_DENY_FILE_NAME];
+
+/** A file the generated `hooks.json` commands need next to it. */
+class AntigravityHookAdapterFile extends ToolFile {
+  validate(): ValidationResult {
+    return { success: true, error: null };
+  }
 }
 
 /**
@@ -487,20 +649,26 @@ class AntigravityHooks extends ToolHooks {
     // hooks.json is dedicated to hooks, so any existing content is fully
     // replaced; the write happens later in `writeAiFiles`.
     const config = rulesyncHooks.getJson();
+    const overrideKey = this.getOverrideKey();
+    const overrideHooks = config[overrideKey]?.hooks;
     const eventMap = toAntigravityEventMap(
       canonicalToToolHooks({
-        config,
-        toolOverrideHooks: config[this.getOverrideKey()]?.hooks,
+        config: withAdaptedSharedHooks({
+          config,
+          projectScope: paths.relativeDirPath === ANTIGRAVITY_DIR,
+        }),
+        toolOverrideHooks: overrideHooks,
         converterConfig: ANTIGRAVITY_CONVERTER_CONFIG,
         logger,
       }),
     );
-    // Only the project scope is warned about: the directory a global hook
-    // (`~/.gemini/config/hooks.json`) runs in has not been observed.
+    warnUnadaptedAntigravityHooks({ config, eventMap, overrideHooks, overrideKey, logger });
+    // Only the project scope is warned about: a global hook has no
+    // project to be relative to.
     if (!global) {
       warnRelativeAntigravityCommands({
         eventMap,
-        overrideHooks: config[this.getOverrideKey()]?.hooks,
+        overrideHooks,
         hooksDirPath: toPosixPath(paths.relativeDirPath),
         logger,
       });
@@ -520,14 +688,87 @@ class AntigravityHooks extends ToolHooks {
     });
   }
 
+  /**
+   * The hook adapter and its fallback reply, when `hooks.json` runs a command
+   * through them. A file of the same name that Rulesync did not write is not
+   * replaced; the hooks would then run it instead of the adapter, so generate
+   * stops.
+   */
+  static override async getAuxiliaryFiles({
+    toolHooks,
+  }: {
+    toolHooks?: ToolHooks;
+  } = {}): Promise<ToolFile[]> {
+    if (
+      !(toolHooks instanceof AntigravityHooks) ||
+      !toolHooks.getFileContent().includes(ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME)
+    ) {
+      return [];
+    }
+    const location = {
+      outputRoot: toolHooks.getOutputRoot(),
+      relativeDirPath: toolHooks.getRelativeDirPath(),
+    };
+    for (const relativeFilePath of ADAPTER_FILE_NAMES) {
+      const path = join(location.relativeDirPath, relativeFilePath);
+      const existing = await readFileContentOrNull(join(location.outputRoot, path));
+      if (existing !== null && !isGeneratedAntigravityHookFile(existing)) {
+        throw new Error(
+          `${toPosixPath(path)} was not generated by rulesync, but the Antigravity hooks need that file name. Move or rename the file, then run generate again.`,
+        );
+      }
+    }
+    return [
+      new AntigravityHookAdapterFile({
+        ...location,
+        relativeFilePath: ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME,
+        fileContent: generateAntigravityHookAdapter({
+          toolNames: ANTIGRAVITY_TO_CANONICAL_TOOL_NAMES,
+        }),
+      }),
+      new AntigravityHookAdapterFile({
+        ...location,
+        relativeFilePath: ANTIGRAVITY_HOOK_DENY_FILE_NAME,
+        fileContent: ANTIGRAVITY_HOOK_DENY_FILE_CONTENT,
+      }),
+    ];
+  }
+
+  static override async getDeletableAuxiliaryFiles({
+    outputRoot = process.cwd(),
+    global = false,
+  }: {
+    outputRoot?: string;
+    global?: boolean;
+  }): Promise<ToolFile[]> {
+    const { relativeDirPath } = this.getSettablePaths({ global });
+    const files: ToolFile[] = [];
+    for (const relativeFilePath of ADAPTER_FILE_NAMES) {
+      const existing = await readFileContentOrNull(
+        join(outputRoot, relativeDirPath, relativeFilePath),
+      );
+      if (existing === null || !isGeneratedAntigravityHookFile(existing)) continue;
+      files.push(
+        new AntigravityHookAdapterFile({
+          outputRoot,
+          relativeDirPath,
+          relativeFilePath,
+          fileContent: "",
+          validate: false,
+        }),
+      );
+    }
+    return files;
+  }
+
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "Antigravity",
       parse: (fileContent) => JSON.parse(fileContent),
     });
     const hooks = toolHooksToCanonical({
-      hooks: toMatcherGroupEventMap(flattenAntigravityHooks(parsed)),
-      converterConfig: ANTIGRAVITY_CONVERTER_CONFIG,
+      hooks: withoutHookAdapter(toMatcherGroupEventMap(flattenAntigravityHooks(parsed))),
+      converterConfig: ANTIGRAVITY_IMPORT_CONVERTER_CONFIG,
       logger,
     });
     const overrideKey = (this.constructor as typeof AntigravityHooks).getOverrideKey();

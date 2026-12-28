@@ -296,6 +296,8 @@ rulesync.local.jsonc
 **/.clinerules/hooks/TaskStart.ps1
 **/.clinerules/hooks/UserPromptSubmit
 **/.clinerules/hooks/UserPromptSubmit.ps1
+**/.agents/rulesync-antigravity-hook.mjs
+**/.agents/rulesync-antigravity-hook-deny.json
 **/.roomodes
 **/.codexignore
 **/.amp/plugins/rulesync-permissions.ts

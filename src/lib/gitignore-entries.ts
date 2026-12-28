@@ -336,6 +336,35 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   { target: "cline", feature: "hooks", entry: "**/.clinerules/hooks/UserPromptSubmit" },
   { target: "cline", feature: "hooks", entry: "**/.clinerules/hooks/UserPromptSubmit.ps1" },
 
+  // The hook adapter of `AntigravityHooks.getAuxiliaryFiles`, written next to
+  // the hooks.json that getSettablePaths names.
+  {
+    target: "antigravity-ide",
+    feature: "hooks",
+    entry: "**/.agents/rulesync-antigravity-hook.mjs",
+  },
+  {
+    target: "antigravity-ide",
+    feature: "hooks",
+    entry: "**/.agents/rulesync-antigravity-hook-deny.json",
+  },
+  {
+    target: "antigravity-cli",
+    feature: "hooks",
+    entry: "**/.agents/rulesync-antigravity-hook.mjs",
+  },
+  {
+    target: "antigravity-cli",
+    feature: "hooks",
+    entry: "**/.agents/rulesync-antigravity-hook-deny.json",
+  },
+  { target: "antigravity-plugin", feature: "hooks", entry: "**/rulesync-antigravity-hook.mjs" },
+  {
+    target: "antigravity-plugin",
+    feature: "hooks",
+    entry: "**/rulesync-antigravity-hook-deny.json",
+  },
+
   // Roo aggregates subagents into a single `.roomodes` file (no settable path).
   { target: "roo", feature: "subagents", entry: "**/.roomodes" },
 

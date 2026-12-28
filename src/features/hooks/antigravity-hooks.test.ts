@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { wrapAntigravityHook } from "./antigravity-hook-adapter.js";
 import { AntigravityCliHooks, AntigravityIdeHooks } from "./antigravity-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
@@ -18,6 +19,12 @@ function createMockAiFileParams(
     ...override,
   };
 }
+
+/** What a shared project hook is written as. */
+const adapted = (toolEvent: string, command: string) => ({
+  type: "command",
+  ...wrapAntigravityHook({ hook: { command }, toolEvent, projectScope: true }),
+});
 
 // Both Antigravity subclasses share identical behavior except for which
 // per-target override key they read from the rulesync hooks config.
@@ -97,11 +104,9 @@ describe("AntigravityHooks", () => {
 
         // Tool events keep the matcher-group shape; SessionStart and Stop are
         // flat handler lists.
-        expect(hookEntry.PreToolUse).toEqual([
-          { hooks: [{ type: "command", command: "echo pre" }] },
-        ]);
-        expect(hookEntry.SessionStart).toEqual([{ type: "command", command: "echo start" }]);
-        expect(hookEntry.Stop).toEqual([{ type: "command", command: "echo stop" }]);
+        expect(hookEntry.PreToolUse).toEqual([{ hooks: [adapted("PreToolUse", "echo pre")] }]);
+        expect(hookEntry.SessionStart).toEqual([adapted("SessionStart", "echo start")]);
+        expect(hookEntry.Stop).toEqual([adapted("Stop", "echo stop")]);
 
         // The unsupported `sessionEnd` event is dropped entirely.
         expect(Object.keys(hookEntry).toSorted()).toEqual(["PreToolUse", "SessionStart", "Stop"]);
@@ -183,7 +188,6 @@ describe("AntigravityHooks", () => {
         global?: boolean;
       }) => {
         const logger = createMockLogger();
-        const warnSpy = vi.spyOn(logger, "warn");
         const hooks = await HooksClass.fromRulesyncHooks({
           outputRoot: testDir,
           rulesyncHooks: new RulesyncHooks(
@@ -193,6 +197,11 @@ describe("AntigravityHooks", () => {
           global,
           logger,
         });
+        // The model events also warn that they stay native.
+        const warnSpy = vi.fn();
+        for (const [message] of vi.mocked(logger.warn).mock.calls) {
+          if (!message.startsWith("Claude Code has no event like")) warnSpy(message);
+        }
         return { warnSpy, fileContent: hooks.getFileContent() };
       };
 
@@ -207,8 +216,8 @@ describe("AntigravityHooks", () => {
           config: {
             version: 1,
             hooks: {
-              preToolUse: [{ type: "command", command }],
-              stop: [{ type: "command", command }],
+              preModelInvocation: [{ type: "command", command }],
+              postModelInvocation: [{ type: "command", command }],
             },
           },
           global,
@@ -266,8 +275,8 @@ describe("AntigravityHooks", () => {
           config: {
             version: 1,
             hooks: {
-              preToolUse: [{ type: "command", command: "node scripts/a.mjs" }],
-              stop: [{ type: "command", command: "./hooks/b.sh" }],
+              preModelInvocation: [{ type: "command", command: "node scripts/a.mjs" }],
+              postModelInvocation: [{ type: "command", command: "./hooks/b.sh" }],
             },
           },
         });
@@ -281,7 +290,9 @@ describe("AntigravityHooks", () => {
         const { warnSpy, fileContent } = await generateFromConfig({
           config: {
             version: 1,
-            hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
+            hooks: {
+              preModelInvocation: [{ type: "command", command: "node scripts/check.mjs" }],
+            },
             [overrideKey]: {
               hooks: {
                 preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
@@ -328,6 +339,27 @@ describe("AntigravityHooks", () => {
         const hookEntry = JSON.parse(fileContent).rulesync;
         expect(hookEntry.PreToolUse[0].hooks[0].command).toBe("node ../scripts/override.mjs");
         expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it("should warn about an adapted hook only when it climbs to a parent directory", async () => {
+        const { warnSpy } = await generateFromConfig({
+          config: {
+            version: 1,
+            hooks: {
+              preToolUse: [
+                { type: "command", command: ".rulesync/hooks/a.sh" },
+                { type: "command", command: "node ../scripts/b.mjs" },
+              ],
+              stop: [{ type: "command", command: "cd .. && node scripts/c.mjs" }],
+            },
+          },
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const [message] = warnSpy.mock.calls[0] ?? [];
+        expect(message).toContain('"node ../scripts/b.mjs"');
+        expect(message).not.toContain("a.sh");
+        expect(message).not.toContain("c.mjs");
       });
 
       it("should not warn in global mode", async () => {
