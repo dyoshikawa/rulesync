@@ -23,6 +23,7 @@ import type { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { directoryExists, listFileNames, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -548,7 +549,7 @@ function parseExistingGooseProvider({
   if (existingContent === null || existingContent.trim() === "") return undefined;
   let existing: unknown;
   try {
-    existing = JSON.parse(existingContent);
+    existing = JSON.parse(blankBom(existingContent));
   } catch {
     logger?.warn(`Goose models: replacing ${relativePath}, which is not valid JSON.`);
     return undefined;
@@ -723,7 +724,7 @@ export class GooseModels extends ToolModels {
       const relativePath = join(GOOSE_CUSTOM_PROVIDERS_DIR_PATH, fileName);
       let raw: unknown;
       try {
-        raw = JSON.parse(content);
+        raw = JSON.parse(blankBom(content));
       } catch {
         // The parser's message quotes part of the input, which may hold a key.
         logger?.warn(`Goose models: skipping ${relativePath}: it is not valid JSON.`);

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import * as smolToml from "smol-toml";
 
 import { CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME } from "../../constants/codexcli-paths.js";
+import { getCodexcliRelativeDirPath } from "../../utils/codex-home.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { NestedAgentsmdRule, NestedAgentsmdRuleFamily } from "./nested-agentsmd-rule.js";
@@ -31,6 +32,24 @@ import { NestedAgentsmdRule, NestedAgentsmdRuleFamily } from "./nested-agentsmd-
 export class CodexcliRule extends NestedAgentsmdRule {
   protected static getFamily(): NestedAgentsmdRuleFamily {
     return { globalDir: CODEXCLI_DIR, toolTarget: "codexcli" };
+  }
+
+  static override getSettablePaths({
+    global = false,
+  }: {
+    global?: boolean;
+  } = {}): ReturnType<typeof NestedAgentsmdRule.getSettablePaths> {
+    const { root } = super.getSettablePaths({ global });
+    // `CODEX_HOME` relocates `~/.codex/AGENTS.md` in global scope.
+    return {
+      root: {
+        ...root,
+        relativeDirPath: getCodexcliRelativeDirPath({
+          global,
+          relativeDirPath: root.relativeDirPath,
+        }),
+      },
+    };
   }
 }
 

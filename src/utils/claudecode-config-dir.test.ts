@@ -4,12 +4,12 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { withCanonicalToolPaths } from "./canonical-tool-paths.js";
 import {
   assertClaudecodeConfigDirOutsideInputRoots,
   getClaudecodeConfigDir,
   getClaudecodeConfigDirWarning,
   getClaudecodeRelativeDirPath,
-  withCanonicalClaudecodePaths,
 } from "./claudecode-config-dir.js";
 
 describe("claudecode-config-dir", () => {
@@ -70,7 +70,7 @@ describe("claudecode-config-dir", () => {
 
     it("returns undefined while canonical paths are requested", () => {
       process.env.CLAUDE_CONFIG_DIR = join(homeDir, "claude-work");
-      expect(withCanonicalClaudecodePaths(() => getClaudecodeConfigDir())).toBeUndefined();
+      expect(withCanonicalToolPaths(() => getClaudecodeConfigDir())).toBeUndefined();
       expect(getClaudecodeConfigDir()).toBe(join(homeDir, "claude-work"));
     });
   });
@@ -127,7 +127,7 @@ describe("claudecode-config-dir", () => {
     it("keeps the canonical path while canonical paths are requested", () => {
       process.env.CLAUDE_CONFIG_DIR = join(homeDir, "claude-work");
       expect(
-        withCanonicalClaudecodePaths(() =>
+        withCanonicalToolPaths(() =>
           getClaudecodeRelativeDirPath({
             global: true,
             relativeDirPath: join(".claude", "skills"),
@@ -138,11 +138,11 @@ describe("claudecode-config-dir", () => {
 
     it("refuses a callback that returns a promise, after restoring the relocation", () => {
       process.env.CLAUDE_CONFIG_DIR = join(homeDir, "claude-work");
-      expect(() => withCanonicalClaudecodePaths(() => Promise.resolve(1))).toThrow(
+      expect(() => withCanonicalToolPaths(() => Promise.resolve(1))).toThrow(
         /synchronous callback only/,
       );
       expect(() =>
-        withCanonicalClaudecodePaths(async () => {
+        withCanonicalToolPaths(async () => {
           await Promise.resolve();
         }),
       ).toThrow(/synchronous callback only/);

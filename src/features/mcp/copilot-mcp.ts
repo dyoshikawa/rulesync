@@ -9,7 +9,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { isMcpServers, McpServers } from "../../types/mcp.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
-import { parseJsonc } from "../../utils/jsonc.js";
+import { blankBom, parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -162,7 +162,7 @@ async function warnAboutDroppedServers({
   if (existingContent === null) return;
   let existing: unknown;
   try {
-    existing = JSON.parse(existingContent);
+    existing = JSON.parse(blankBom(existingContent));
   } catch {
     return;
   }

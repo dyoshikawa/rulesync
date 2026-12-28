@@ -14,6 +14,7 @@ import {
   assertClaudecodeConfigDirOutsideInputRoots,
   getClaudecodeConfigDirWarning,
 } from "../utils/claudecode-config-dir.js";
+import { assertCodexHomeOutsideInputRoots } from "../utils/codex-home.js";
 import {
   fileExists,
   getHomeDirectory,
@@ -801,6 +802,9 @@ function assertToolHomesOutsideInputRoots({
     const configDirWarning = getClaudecodeConfigDirWarning();
     if (configDirWarning !== undefined) warnWithFallback(logger, configDirWarning);
     assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+  if ([...config.getTargets(), ...config.getConfigFileTargets()].includes("codexcli")) {
+    assertCodexHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
   }
 }
 

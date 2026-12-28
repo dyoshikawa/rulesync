@@ -612,6 +612,29 @@ describe("doctorCommand", () => {
     }
   });
 
+  it("reports a missing CODEX_HOME, which generate refuses", async () => {
+    const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+    vi.stubEnv("HOME_DIR", homeDir);
+    vi.stubEnv("CODEX_HOME", join(homeDir, "missing"));
+    try {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          $schema: RULESYNC_CONFIG_SCHEMA_URL,
+          targets: ["codexcli"],
+          features: ["rules"],
+          global: true,
+        }),
+      );
+
+      await expect(doctorCommand(mockLogger, {})).rejects.toThrow(CLIError);
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("CODEX_HOME"));
+    } finally {
+      vi.unstubAllEnvs();
+      await cleanupHome();
+    }
+  });
+
   it("throws a CLIError when the config contains errors", async () => {
     await writeFileContent(
       join(testDir, "rulesync.jsonc"),

@@ -8,6 +8,7 @@ import {
   bashRulesHonoringAllTools,
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   SHELL_PERMISSION_CATEGORY,
 } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
@@ -132,9 +133,9 @@ function wholeStringsOverlap(left: string, right: string): boolean {
     ]),
   ].some(
     ([restriction = "", allow = ""]) =>
-      createShadowingRestrictionsTest([{ pattern: restriction, fromAllToolsCategory: false }])(
-        allow,
-      ).length > 0,
+      createShadowingRestrictionsTest([{ pattern: restriction, fromAllToolsCategory: false }], {
+        comparesCommands: false,
+      })(allow).length > 0,
   );
 }
 
@@ -209,7 +210,9 @@ function createCategoryShadowTest({
     return (allowPattern) =>
       restrictions.some(({ pattern }) => urlPatternsOverlap(pattern, allowPattern));
   }
-  const asWritten = createShadowingRestrictionsTest(restrictions);
+  const asWritten = createShadowingRestrictionsTest(restrictions, {
+    comparesCommands: mayCompareCommands(category),
+  });
   return (allowPattern) => asWritten(allowPattern).length > 0;
 }
 

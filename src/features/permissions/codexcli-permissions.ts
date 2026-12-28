@@ -17,14 +17,22 @@ import {
   type PermissionsConfig,
 } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
+import {
+  getCodexcliRelativeDirPath,
+  getCodexUserConfigFile,
+  isCodexUserConfigFile,
+} from "../../utils/codex-home.js";
 import { formatError } from "../../utils/error.js";
-import { getHomeDirectory, readFileContentOrNull } from "../../utils/file.js";
+import { readFileContentOrNull } from "../../utils/file.js";
 import { matchesGlob, parseGlobPattern } from "../../utils/glob.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  CODEXCLI_CONFIG_SHARED_FILE_KEY,
+} from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   formatTrustAffectingEntries,
@@ -189,14 +197,18 @@ export class CodexcliPermissions extends ToolPermissions {
   static getAuxiliaryFiles({
     outputRoot,
     config,
+    global,
     logger,
   }: ToolPermissionsAuxiliaryFilesParams): ToolFile[] {
-    return [createCodexcliBashRulesFile({ outputRoot, config, logger })];
+    return [createCodexcliBashRulesFile({ outputRoot, config, global, logger })];
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
+  static getSettablePaths({
+    global = false,
+  }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
     return {
-      relativeDirPath: CODEXCLI_DIR,
+      // `CODEX_HOME` relocates `~/.codex/` in global scope.
+      relativeDirPath: getCodexcliRelativeDirPath({ global, relativeDirPath: CODEXCLI_DIR }),
       relativeFilePath: CODEXCLI_MCP_FILE_NAME,
     };
   }
@@ -287,7 +299,7 @@ export class CodexcliPermissions extends ToolPermissions {
         relativeDirPath: paths.relativeDirPath,
         relativeFilePath: paths.relativeFilePath,
         fileContent: applySharedConfigPatch({
-          fileKey: sharedConfigFileKey(paths),
+          fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
           feature: "permissions",
           existingContent,
           patch: {
@@ -324,8 +336,8 @@ export class CodexcliPermissions extends ToolPermissions {
       logger,
     });
     const profile = mergeWithExistingProfile({ newProfile, existingProfile });
-    await warnAboutUnenforcedNetworkDomains({ profile, existing, global, logger });
-    if (!global) await warnAboutGrantsFromUserConfig({ profile, logger });
+    await warnAboutUnenforcedNetworkDomains({ profile, existing, filePath, global, logger });
+    if (!global) await warnAboutGrantsFromUserConfig({ profile, filePath, logger });
     warnOnTrustAffectingEntries({
       toolLabel: "Codex CLI",
       entries: collectTrustAffectingProfileOptions(canonicalConfig.codexcli),
@@ -349,7 +361,7 @@ export class CodexcliPermissions extends ToolPermissions {
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(paths),
+        fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
         feature: "permissions",
         existingContent,
         patch: {
@@ -447,15 +459,20 @@ class CodexcliRulesFile extends ToolFile {
 export function createCodexcliBashRulesFile({
   outputRoot = process.cwd(),
   config,
+  global = false,
   logger,
 }: {
   outputRoot?: string;
   config: PermissionsConfig;
+  global?: boolean;
   logger?: Logger;
 }): CodexcliRulesFile {
   return new CodexcliRulesFile({
     outputRoot,
-    relativeDirPath: CODEXCLI_RULES_DIR_PATH,
+    relativeDirPath: getCodexcliRelativeDirPath({
+      global,
+      relativeDirPath: CODEXCLI_RULES_DIR_PATH,
+    }),
     relativeFilePath: CODEXCLI_BASH_RULES_FILE_NAME,
     fileContent: buildCodexBashRulesContent({ config, logger }),
   });
@@ -1371,12 +1388,12 @@ function readCodexNetworkProxySetting(config: UnknownTable): boolean | undefined
   return undefined;
 }
 
-// The user layer (`~/.codex/config.toml`) under a project config. A missing or
-// unparsable file sets nothing.
-async function readCodexUserConfig(): Promise<UnknownTable> {
-  const content = await readFileContentOrNull(
-    join(getHomeDirectory(), CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME),
-  );
+// The user layer (`~/.codex/config.toml`, or the one in `CODEX_HOME`) under a
+// project config. A missing or unparsable file sets nothing, and neither does
+// one that is the project config being written: Codex loads it once.
+async function readCodexUserConfig(projectConfigPath: string): Promise<UnknownTable> {
+  if (isCodexUserConfigFile(projectConfigPath)) return {};
+  const content = await readFileContentOrNull(getCodexUserConfigFile().path);
   if (content === null) return {};
   try {
     return toMutableTable(smolToml.parse(content));
@@ -1394,11 +1411,13 @@ async function readCodexUserConfig(): Promise<UnknownTable> {
 async function warnAboutUnenforcedNetworkDomains({
   profile,
   existing,
+  filePath,
   global,
   logger,
 }: {
   profile: CodexPermissionProfile;
   existing: UnknownTable;
+  filePath: string;
   global: boolean;
   logger?: Logger;
 }): Promise<void> {
@@ -1411,11 +1430,12 @@ async function warnAboutUnenforcedNetworkDomains({
   // only decides when the project does not set the feature.
   const proxyEnabled =
     readCodexNetworkProxySetting(existing) ??
-    (global ? undefined : readCodexNetworkProxySetting(await readCodexUserConfig()));
+    (global ? undefined : readCodexNetworkProxySetting(await readCodexUserConfig(filePath)));
   if (proxyEnabled === true) return;
-  const configFile = global ? "~/.codex/config.toml" : ".codex/config.toml";
+  const userConfigFile = getCodexUserConfigFile().displayPath;
+  const configFile = global ? userConfigFile : ".codex/config.toml";
   logger?.warn(
-    `Codex CLI enforces the network domain rules of the "${RULESYNC_PROFILE_NAME}" permission profile only while its network proxy runs, and "network.enabled = true" does not start it, so commands can still reach any domain. Set "features.network_proxy = true" in ${configFile}${global ? "" : " (or in ~/.codex/config.toml)"}, or have an administrator start the proxy through [experimental_network] in requirements.toml.`,
+    `Codex CLI enforces the network domain rules of the "${RULESYNC_PROFILE_NAME}" permission profile only while its network proxy runs, and "network.enabled = true" does not start it, so commands can still reach any domain. Set "features.network_proxy = true" in ${configFile}${global ? "" : ` (or in ${userConfigFile})`}, or have an administrator start the proxy through [experimental_network] in requirements.toml.`,
   );
 }
 
@@ -1462,14 +1482,17 @@ function listInheritedFilesystemGrants({
 // https://learn.chatgpt.com/docs/permissions
 async function warnAboutGrantsFromUserConfig({
   profile,
+  filePath,
   logger,
 }: {
   profile: CodexPermissionProfile;
+  filePath: string;
   logger?: Logger;
 }): Promise<void> {
   const isReadOnly = profile.extends === CODEX_READ_ONLY_BASELINE;
   if (profile.extends !== undefined && !isReadOnly) return;
-  const userPermissions = toMutableTable((await readCodexUserConfig()).permissions);
+  const userConfigFile = getCodexUserConfigFile().displayPath;
+  const userPermissions = toMutableTable((await readCodexUserConfig(filePath)).permissions);
   const { profile: userProfile } = toCodexProfile(userPermissions[RULESYNC_PROFILE_NAME]);
   const grants = listInheritedFilesystemGrants({
     user: userProfile?.filesystem ?? {},
@@ -1493,13 +1516,13 @@ async function warnAboutGrantsFromUserConfig({
         ? ` and ${grants.length - INHERITED_GRANT_WARNING_LIMIT} more`
         : "";
     logger?.warn(
-      `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${profile.extends ?? CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.${gitCarveOutHint}`,
+      `The "${RULESYNC_PROFILE_NAME}" permission profile in ${userConfigFile} grants ${listed}${more}, and Codex merges it with the project's profile of the same name, so ${grants.length === 1 ? "this grant stays" : "these grants stay"} in force in the project although "codexcli.base_permission_profile" is "${profile.extends ?? CODEX_NO_BASE_PERMISSION_PROFILE}". Remove ${grants.length === 1 ? "it" : "them"} from the user-level profile, or deny the same paths in the project.${gitCarveOutHint}`,
     );
   }
   // The project's own `extends` replaces the user-level one.
   if (isReadOnly || userProfile?.extends === undefined) return;
   logger?.warn(
-    `The "${RULESYNC_PROFILE_NAME}" permission profile in ~/.codex/config.toml extends ${quoteValueForWarning(userProfile.extends)}, and Codex merges it with the project's profile of the same name, so the project profile still gets that base although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove "extends" from the user-level profile, or generate it with the same setting.`,
+    `The "${RULESYNC_PROFILE_NAME}" permission profile in ${userConfigFile} extends ${quoteValueForWarning(userProfile.extends)}, and Codex merges it with the project's profile of the same name, so the project profile still gets that base although "codexcli.base_permission_profile" is "${CODEX_NO_BASE_PERMISSION_PROFILE}". Remove "extends" from the user-level profile, or generate it with the same setting.`,
   );
 }
 

@@ -22,6 +22,7 @@ import {
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import { parseToolPatternEntry } from "./tool-pattern-entry.js";
 
@@ -736,7 +737,8 @@ export function convertRulesyncToAntigravityPermissions({
   const shadowingTestOf = (group: string): ((allowPattern: string) => boolean) => {
     const cached = shadowingTests.get(group);
     if (cached !== undefined) return cached;
-    const patterns = [...(skippedRestrictionsByAction.get(group) ?? []), ...allToolsRestrictions];
+    const skipped = skippedRestrictionsByAction.get(group) ?? [];
+    const patterns = [...skipped, ...allToolsRestrictions];
     let test: (allowPattern: string) => boolean;
     if (URL_ACTIONS.has(group)) {
       // URL targets are compared as URLs, host by host and path by path.
@@ -745,11 +747,14 @@ export function convertRulesyncToAntigravityPermissions({
     } else {
       // Each restriction is also compared lowercased and without a scheme,
       // which can only add overlaps.
-      const asGlobs = createShadowingRestrictionsTest(
-        [...new Set([...patterns, ...patterns.map(normalizeUrlPattern)])].map((pattern) => ({
+      const readings = (sources: readonly string[], fromAllToolsCategory: boolean) =>
+        [...new Set([...sources, ...sources.map(normalizeUrlPattern)])].map((pattern) => ({
           pattern,
-          fromAllToolsCategory: false,
-        })),
+          fromAllToolsCategory,
+        }));
+      const asGlobs = createShadowingRestrictionsTest(
+        [...readings(skipped, false), ...readings(allToolsRestrictions, true)],
+        { comparesCommands: mayCompareCommands(group) },
       );
       test = (allowPattern) =>
         asGlobs(allowPattern).length > 0 || asGlobs(normalizeUrlPattern(allowPattern)).length > 0;

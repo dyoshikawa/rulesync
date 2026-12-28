@@ -4,6 +4,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
@@ -160,7 +161,7 @@ export class KimiCodePluginMcp extends ToolMcp {
   }
 
   toRulesyncMcp(): RulesyncMcp {
-    const json = JSON.parse(this.getFileContent() || "{}") as Record<string, unknown>;
+    const json = JSON.parse(blankBom(this.getFileContent() || "{}")) as Record<string, unknown>;
     const servers: McpServers = isMcpServers(json.mcpServers) ? json.mcpServers : {};
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers: fromKimiCodeServers({ servers }) }, null, 2),

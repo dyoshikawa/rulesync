@@ -4,6 +4,7 @@ import {
   GITLABDUO_HOOK_EVENTS,
   GITLABDUO_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -81,7 +82,7 @@ export class GitlabduoHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const settings: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "GitLab Duo CLI",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = toolHooksToCanonical({
       hooks: settings.hooks,

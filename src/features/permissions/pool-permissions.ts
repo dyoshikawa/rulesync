@@ -29,6 +29,7 @@ import {
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
   MCP_CATEGORY_PREFIX,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import {
   ToolPermissions,
@@ -394,7 +395,9 @@ function convertToolCategory({
   logger?: Logger;
 }): PoolToolLists {
   const lists: PoolToolLists = { allow: [], deny: [] };
-  const shadowingRestrictions = createShadowingRestrictionsTest(asRestrictions(restrictions));
+  const shadowingRestrictions = createShadowingRestrictionsTest(asRestrictions(restrictions), {
+    comparesCommands: mayCompareCommands(toolName),
+  });
 
   for (const [rawPattern, action] of Object.entries(rules)) {
     if (isPrototypePollutionKey(rawPattern) || action === "ask") continue;
@@ -592,9 +595,11 @@ function convertRulesyncToPoolPaths({
 
   const shadowingReadRestrictions = createShadowingRestrictionsTest(
     asRestrictions(readRestrictions),
+    { comparesCommands: false },
   );
   const shadowingWriteRestrictions = createShadowingRestrictionsTest(
     asRestrictions([...readRestrictions, ...writeRestrictions]),
+    { comparesCommands: false },
   );
 
   const allowByPath = new Map<string, PoolPathEntry>();

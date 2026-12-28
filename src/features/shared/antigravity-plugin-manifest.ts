@@ -7,6 +7,7 @@ import {
 import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { addTrailingNewline, displayPath, fileExists, readFileContent } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
@@ -123,7 +124,7 @@ async function findAntigravityPluginManifest(outputRoot: string): Promise<string
 /** The manifest's string `name`, or `undefined` when it is unreadable or absent. */
 async function readManifestName(manifestPath: string): Promise<string | undefined> {
   try {
-    const parsed: unknown = JSON.parse(await readFileContent(manifestPath));
+    const parsed: unknown = JSON.parse(blankBom(await readFileContent(manifestPath)));
     return isRecord(parsed) && typeof parsed.name === "string" ? parsed.name : undefined;
   } catch {
     return undefined;

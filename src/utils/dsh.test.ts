@@ -55,7 +55,7 @@ describe("DeepSeek Harness home paths", () => {
   it("substitutes DSH_HOME for the global output root of the dsh target", () => {
     vi.stubEnv("DSH_HOME", "/custom-dsh");
     const root = (global: boolean) =>
-      resolveToolOutputRoot({ outputRoot: "/root", toolTarget: "dsh", global });
+      resolveToolOutputRoot({ outputRoot: "/root", toolTarget: "dsh", feature: "rules", global });
     expect(root(true)).toBe(resolve("/custom-dsh"));
     expect(root(false)).toBe("/root");
 

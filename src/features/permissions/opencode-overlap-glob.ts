@@ -4,16 +4,17 @@ import { createShadowingRestrictionsTest } from "./shell-command-categories.js";
  * Whether two globs can name one input, with the left side's parsed test
  * built once per distinct pattern rather than once per pair. Both sides are
  * first read as OpenCode's `Wildcard.match` reads them (see
- * `toOpencodeOverlapGlob`).
+ * `toOpencodeOverlapGlob`), which takes the colon of a trailing `:*` literally.
  */
 export function createGlobsOverlap(): (left: string, right: string) => boolean {
   const tests = new Map<string, (allowPattern: string) => string[]>();
   return (left, right) => {
     let test = tests.get(left);
     if (test === undefined) {
-      test = createShadowingRestrictionsTest([
-        { pattern: toOpencodeOverlapGlob(left), fromAllToolsCategory: true },
-      ]);
+      test = createShadowingRestrictionsTest(
+        [{ pattern: toOpencodeOverlapGlob(left), fromAllToolsCategory: false }],
+        { comparesCommands: false },
+      );
       tests.set(left, test);
     }
     return test(toOpencodeOverlapGlob(right)).length > 0;

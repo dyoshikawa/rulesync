@@ -12,6 +12,7 @@ import type { ToolFile } from "../../types/tool-file.js";
 import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -410,7 +411,7 @@ export class CursorPermissions extends ToolPermissions {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: CursorCliConfig;
     try {
-      settings = asCursorCliConfig(JSON.parse(existingContent), logger, filePath);
+      settings = asCursorCliConfig(JSON.parse(blankBom(existingContent)), logger, filePath);
     } catch (error) {
       throw new Error(
         `Failed to parse existing Cursor CLI config at ${filePath}: ${formatError(error)}`,
@@ -497,7 +498,7 @@ export class CursorPermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: CursorCliConfig;
     try {
-      settings = asCursorCliConfig(JSON.parse(this.getFileContent()));
+      settings = asCursorCliConfig(JSON.parse(blankBom(this.getFileContent())));
     } catch (error) {
       throw new Error(
         `Failed to parse Cursor CLI permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

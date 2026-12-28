@@ -11,6 +11,7 @@ import {
 } from "../../types/hooks.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -429,7 +430,7 @@ function parseZeroHooksFile({
   if (content.trim() === "") return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch (error) {
     throw new Error(`Failed to parse Zero hooks file ${filePath}: ${formatError(error)}`, {
       cause: error,

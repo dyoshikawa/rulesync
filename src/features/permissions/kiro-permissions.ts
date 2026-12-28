@@ -4,6 +4,7 @@ import { KIRO_AGENTS_DIR_PATH, KIRO_HOOKS_FILE_NAME } from "../../constants/kiro
 import type { KiroSandbox, PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -130,7 +131,7 @@ export class KiroPermissions extends ToolPermissions {
 
     let existingJson: unknown;
     try {
-      existingJson = JSON.parse(existingContent);
+      existingJson = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Kiro agent config at ${filePath}: ${formatError(error)}`,
@@ -206,7 +207,7 @@ export class KiroPermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let parsed: KiroAgent;
     try {
-      parsed = v.parse(KiroAgentSchema, JSON.parse(this.getFileContent()));
+      parsed = v.parse(KiroAgentSchema, JSON.parse(blankBom(this.getFileContent())));
     } catch (error) {
       throw new Error(
         `Failed to parse Kiro permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
@@ -334,6 +335,7 @@ function buildKiroPermissionsFromRulesync({
     allows: shell.allowedCommands,
     asks: shellAsks,
     asksWrittenElsewhere,
+    comparesCommands: true,
     logger,
   });
   withholdPathAllowsCoveredByRestrictions({ pathBuckets, config, asksWrittenElsewhere, logger });
@@ -530,6 +532,7 @@ function withholdPathAllowsCoveredByRestrictions({
       asks: bucket.ask,
       allToolsRestrictions,
       asksWrittenElsewhere,
+      comparesCommands: false,
       logger,
     });
   }
@@ -548,6 +551,7 @@ function withholdAllowsCoveredByAsks({
   asks,
   allToolsRestrictions = [],
   asksWrittenElsewhere,
+  comparesCommands,
   logger,
 }: {
   surface: string;
@@ -555,15 +559,19 @@ function withholdAllowsCoveredByAsks({
   asks: string[];
   allToolsRestrictions?: string[];
   asksWrittenElsewhere: boolean;
+  comparesCommands: boolean;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): string[] {
   if (asks.length === 0 && allToolsRestrictions.length === 0) {
     return allows;
   }
-  const shadowingRestrictions = createShadowingRestrictionsTest([
-    ...asks.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
-    ...allToolsRestrictions.map((pattern) => ({ pattern, fromAllToolsCategory: true })),
-  ]);
+  const shadowingRestrictions = createShadowingRestrictionsTest(
+    [
+      ...asks.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
+      ...allToolsRestrictions.map((pattern) => ({ pattern, fromAllToolsCategory: true })),
+    ],
+    { comparesCommands },
+  );
   const kept: string[] = [];
   const withheld: string[] = [];
   for (const allow of allows) {
