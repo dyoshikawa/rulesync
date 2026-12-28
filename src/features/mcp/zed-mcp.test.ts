@@ -449,5 +449,40 @@ describe("ZedMcp", () => {
       expect(onDisk.private_files).toEqual(["**/.env"]);
       expect(onDisk.context_servers).toEqual({ local: { command: "node" } });
     });
+
+    it("should preserve JSONC comments and trailing commas on generate and read them on import", async () => {
+      await ensureDir(join(testDir, ".zed"));
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        [
+          "// Zed settings",
+          "{",
+          '  "theme": "One Dark", // editor theme',
+          '  "context_servers": {',
+          '    "existing": { "command": "npx", },',
+          "  },",
+          "}",
+        ].join("\n"),
+      );
+
+      const imported = await ZedMcp.fromFile({ outputRoot: testDir });
+      expect(JSON.parse(imported.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
+        existing: { command: "npx" },
+      });
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+      });
+      const generated = await ZedMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+
+      expect(generated.getFileContent()).toContain("// Zed settings");
+      expect(generated.getFileContent()).toContain("// editor theme");
+      expect(generated.getJson()).toEqual({
+        theme: "One Dark",
+        context_servers: { local: { command: "node" } },
+      });
+    });
   });
 });
