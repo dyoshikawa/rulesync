@@ -10,6 +10,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { KiloPermissions } from "./kilo-permissions.js";
+import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
 const withSandbox = (sandbox: Record<string, unknown>): RulesyncPermissions =>
@@ -38,6 +39,43 @@ describe("KiloPermissions", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("should write a trailing :* deny or ask with a space too, so Kilo enforces it", async () => {
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: {
+            "*": { "curl:*": "deny" },
+            bash: { "*": "allow", "rm:*": "deny", "git push:*": "ask", "ls:*": "allow" },
+          },
+        }),
+      }),
+    });
+
+    const { bash } = instance.getJson().permission ?? {};
+    const effectOf = (command: string) =>
+      Object.entries(bash ?? {}).findLast(([pattern]) =>
+        toOpencodeWildcardRegExp(pattern).test(command),
+      )?.[1];
+    expect(effectOf("rm -rf build")).toBe("deny");
+    expect(effectOf("rm")).toBe("deny");
+    expect(effectOf("curl example.com")).toBe("deny");
+    expect(effectOf("git push origin")).toBe("ask");
+    expect(bash).not.toHaveProperty("ls *");
+  });
+
+  it("should warn about a trailing :* restriction in the kilo block", async () => {
+    const logger = createMockLogger();
+    await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: withKiloPermission({ bash: { "git push:*": "deny" } }),
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("kilo.permission.bash"));
   });
 
   it("should resolve project and global settable paths", () => {

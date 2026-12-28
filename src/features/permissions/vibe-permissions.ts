@@ -1818,13 +1818,16 @@ function retireWithheldAllows({
         .filter(([pattern, action]) => action === "allow" && honored[pattern] !== "allow")
         .map(([pattern]) => pattern),
     );
+    const ownRestrictions = Object.entries(honored).filter(
+      ([pattern, action]) => action !== "allow" && pattern !== CATCH_ALL_PATTERN,
+    );
     const restrictions = [
-      ...Object.entries(honored).filter(
-        ([pattern, action]) => action !== "allow" && pattern !== CATCH_ALL_PATTERN,
-      ),
-      ...allToolsRestrictions,
-    ].map(([pattern]) => ({ pattern, fromAllToolsCategory: false }));
-    const globShadowed = createShadowingRestrictionsTest(restrictions);
+      ...ownRestrictions.map(([pattern]) => ({ pattern, fromAllToolsCategory: false })),
+      ...allToolsRestrictions.map(([pattern]) => ({ pattern, fromAllToolsCategory: true })),
+    ];
+    const globShadowed = createShadowingRestrictionsTest(restrictions, {
+      comparesCommands: category === VIBE_SHELL_CATEGORY,
+    });
     // `webfetch` patterns are URLs or domains, so they are compared as URLs
     // (`evil.com` covers an on-disk `https://evil.com/x` allowlist entry).
     const shadowed =

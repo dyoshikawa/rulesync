@@ -384,7 +384,7 @@ function withholdShadowedAllowRules<T extends CodewhalePermissionRule>({
       tool,
       createShadowingRestrictionsTest(
         globs.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
-        { budget },
+        { budget, comparesCommands: tool === CODEWHALE_SHELL_TOOL },
       ),
     ]),
   );

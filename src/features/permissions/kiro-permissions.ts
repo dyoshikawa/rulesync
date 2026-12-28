@@ -334,6 +334,7 @@ function buildKiroPermissionsFromRulesync({
     allows: shell.allowedCommands,
     asks: shellAsks,
     asksWrittenElsewhere,
+    comparesCommands: true,
     logger,
   });
   withholdPathAllowsCoveredByRestrictions({ pathBuckets, config, asksWrittenElsewhere, logger });
@@ -530,6 +531,7 @@ function withholdPathAllowsCoveredByRestrictions({
       asks: bucket.ask,
       allToolsRestrictions,
       asksWrittenElsewhere,
+      comparesCommands: false,
       logger,
     });
   }
@@ -548,6 +550,7 @@ function withholdAllowsCoveredByAsks({
   asks,
   allToolsRestrictions = [],
   asksWrittenElsewhere,
+  comparesCommands,
   logger,
 }: {
   surface: string;
@@ -555,15 +558,19 @@ function withholdAllowsCoveredByAsks({
   asks: string[];
   allToolsRestrictions?: string[];
   asksWrittenElsewhere: boolean;
+  comparesCommands: boolean;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): string[] {
   if (asks.length === 0 && allToolsRestrictions.length === 0) {
     return allows;
   }
-  const shadowingRestrictions = createShadowingRestrictionsTest([
-    ...asks.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
-    ...allToolsRestrictions.map((pattern) => ({ pattern, fromAllToolsCategory: true })),
-  ]);
+  const shadowingRestrictions = createShadowingRestrictionsTest(
+    [
+      ...asks.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
+      ...allToolsRestrictions.map((pattern) => ({ pattern, fromAllToolsCategory: true })),
+    ],
+    { comparesCommands },
+  );
   const kept: string[] = [];
   const withheld: string[] = [];
   for (const allow of allows) {

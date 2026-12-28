@@ -716,4 +716,22 @@ describe("createShadowingRestrictionsTest with trailing :*", () => {
     expect(shadowing("git push origin")).toEqual(["git push:*"]);
     expect(shadowing("git status")).toEqual([]);
   });
+
+  it("reads the colon literally where the patterns are not commands", () => {
+    const shadowingOf = (pattern: string, fromAllToolsCategory = false) =>
+      createShadowingRestrictionsTest([{ pattern, fromAllToolsCategory }], {
+        comparesCommands: false,
+      });
+    expect(shadowingOf("github:*")("github-enterprise:*")).toEqual([]);
+    expect(shadowingOf("github:*")("github:list_issues")).toEqual(["github:*"]);
+    expect(shadowingOf("http://localhost:*")("http://localhost.example.com/x")).toEqual([]);
+    // An all-tools rule may name a command.
+    expect(shadowingOf("git push:*", true)("git push")).toEqual(["git push:*"]);
+  });
+
+  it("does not take the drive of a Windows path for a command prefix", () => {
+    const shadowing = createShadowingRestrictionsTest([allToolsRule("C:/**", "deny")]);
+    expect(shadowing("C:/x")).toEqual(["C:/**"]);
+    expect(shadowing("Cargo build")).toEqual([]);
+  });
 });

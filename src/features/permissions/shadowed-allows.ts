@@ -132,9 +132,9 @@ function wholeStringsOverlap(left: string, right: string): boolean {
     ]),
   ].some(
     ([restriction = "", allow = ""]) =>
-      createShadowingRestrictionsTest([{ pattern: restriction, fromAllToolsCategory: false }])(
-        allow,
-      ).length > 0,
+      createShadowingRestrictionsTest([{ pattern: restriction, fromAllToolsCategory: false }], {
+        comparesCommands: false,
+      })(allow).length > 0,
   );
 }
 
@@ -209,7 +209,9 @@ function createCategoryShadowTest({
     return (allowPattern) =>
       restrictions.some(({ pattern }) => urlPatternsOverlap(pattern, allowPattern));
   }
-  const asWritten = createShadowingRestrictionsTest(restrictions);
+  const asWritten = createShadowingRestrictionsTest(restrictions, {
+    comparesCommands: category === SHELL_PERMISSION_CATEGORY,
+  });
   return (allowPattern) => asWritten(allowPattern).length > 0;
 }
 
