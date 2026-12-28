@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_HOOK_EVENTS,
   ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES,
+  type HookDefinition,
   type HooksConfig,
 } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
@@ -434,38 +435,65 @@ const ADAPTED_EVENTS: ReadonlySet<string> = new Set([
 /** The longest command line `cmd.exe` takes, less what may be put around it. */
 const MAX_WINDOWS_COMMAND_LENGTH = 8000;
 
+/** Antigravity's name of an event whose hooks can run through the adapter. */
+function adaptedToolEvent(eventName: string): string | undefined {
+  // An override block may name an event either way.
+  const canonical =
+    lookupOwn({ record: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES, key: eventName }) ?? eventName;
+  return ADAPTED_EVENTS.has(canonical)
+    ? lookupOwn({ record: CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES, key: canonical })
+    : undefined;
+}
+
 /**
  * The hooks config with every shared command of an {@link ADAPTED_EVENTS} event
- * run through the hook adapter. The per-target override blocks are left alone:
- * a hook written there is written for Antigravity, and gets its native payload.
+ * run through the hook adapter. A hook in the target's override block is written
+ * for Antigravity and left alone, unless it is an adapter command an import put
+ * there: that one is made anew, since it names the scope it was written for.
  */
-function withAdaptedSharedHooks({
+function withAdaptedHooks({
   config,
+  overrideKey,
   projectScope,
 }: {
   config: HooksConfig;
+  overrideKey: AntigravityOverrideKey;
   projectScope: boolean;
 }): HooksConfig {
-  const hooks: HooksConfig["hooks"] = {};
-  for (const [eventName, definitions] of Object.entries(config.hooks)) {
-    const toolEvent = lookupOwn({ record: CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES, key: eventName });
-    hooks[eventName] =
-      toolEvent === undefined || !ADAPTED_EVENTS.has(eventName)
-        ? definitions
-        : definitions.map((definition) => {
-            const { command, args, timeout, failClosed } = definition;
-            if ((definition.type ?? "command") !== "command" || !command?.trim()) return definition;
-            return {
-              ...definition,
-              ...wrapAntigravityHook({
-                hook: { command, args, timeout, failClosed },
-                toolEvent,
-                projectScope,
-              }),
-            };
-          });
-  }
-  return { ...config, hooks };
+  const adapt = (
+    hooks: HooksConfig["hooks"],
+    hookOf: (definition: HookDefinition) => AdaptedHook | undefined,
+  ): HooksConfig["hooks"] =>
+    Object.fromEntries(
+      Object.entries(hooks).map(([eventName, definitions]) => {
+        const toolEvent = adaptedToolEvent(eventName);
+        if (toolEvent === undefined || !Array.isArray(definitions)) return [eventName, definitions];
+        return [
+          eventName,
+          definitions.map((definition) => {
+            const hook = hookOf(definition);
+            return hook === undefined
+              ? definition
+              : { ...definition, ...wrapAntigravityHook({ hook, toolEvent, projectScope }) };
+          }),
+        ];
+      }),
+    );
+  const override = config[overrideKey];
+  return {
+    ...config,
+    hooks: adapt(config.hooks, ({ type = "command", command, args, timeout, failClosed }) =>
+      type === "command" && command?.trim() ? { command, args, timeout, failClosed } : undefined,
+    ),
+    ...(override?.hooks && {
+      [overrideKey]: {
+        ...override,
+        hooks: adapt(override.hooks, ({ command }) =>
+          command === undefined ? undefined : unwrapAntigravityHook(command),
+        ),
+      },
+    }),
+  };
 }
 
 /**
@@ -665,7 +693,7 @@ function mapHandlers(
   );
 }
 
-/** Reverse of {@link withAdaptedSharedHooks} for one handler. */
+/** Reverse of {@link withAdaptedHooks} for one handler. */
 function restoreHandler({
   handler,
   adapted,
@@ -703,6 +731,33 @@ function splitImportedHooks({
     nativeEvents.has(event) ? handler : undefined,
   );
   return { shared, native };
+}
+
+/** Tell what an import into the override blocks means for the other targets. */
+function warnImportedNativeHooks({
+  sharedHooks,
+  nativeHooks,
+  overrideKeys,
+  logger,
+}: {
+  sharedHooks: HooksConfig["hooks"];
+  nativeHooks: HooksConfig["hooks"];
+  overrideKeys: readonly AntigravityOverrideKey[];
+  logger?: Logger;
+}): void {
+  const events = Object.keys(nativeHooks);
+  if (events.length === 0) return;
+  const blocks = `${overrideKeys.map((key) => `"${key}"`).join(" and ")} override block${overrideKeys.length > 1 ? "s" : ""}`;
+  const mixed = events.filter((event) => Object.hasOwn(sharedHooks, event));
+  logger?.warn(
+    `Imported the hooks on ${events.join(", ")} into the ${blocks}, because they are written for ` +
+      `Antigravity. Only Antigravity gets them, no other target. To give them to every target, ` +
+      `move them to the shared "hooks" block, where they get Claude Code's payload.` +
+      (mixed.length > 0
+        ? ` For ${mixed.join(", ")}, Antigravity now reads the override only, which also holds ` +
+          `the shared hooks as they are now: later edits of the shared event do not reach it.`
+        : ""),
+  );
 }
 
 const ADAPTER_FILE_NAMES = [ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME, ANTIGRAVITY_HOOK_DENY_FILE_NAME];
@@ -830,10 +885,11 @@ class AntigravityHooks extends ToolHooks {
     const config = withoutNativeArgsHooks({ config: rulesyncHooks.getJson(), overrideKey, logger });
     const projectScope = paths.relativeDirPath === ANTIGRAVITY_DIR;
     const overrideHooks = config[overrideKey]?.hooks;
+    const adaptedConfig = withAdaptedHooks({ config, overrideKey, projectScope });
     const eventMap = toAntigravityEventMap(
       canonicalToToolHooks({
-        config: withAdaptedSharedHooks({ config, projectScope }),
-        toolOverrideHooks: overrideHooks,
+        config: adaptedConfig,
+        toolOverrideHooks: adaptedConfig[overrideKey]?.hooks,
         converterConfig: ANTIGRAVITY_CONVERTER_CONFIG,
         logger,
       }),
@@ -964,19 +1020,24 @@ class AntigravityHooks extends ToolHooks {
       // A conversion reads the same hooks for the shared block below.
       ...(!forConversion && { logger }),
     });
-    const { getOverrideKey, getImportOverrideKeys } = this.constructor as typeof AntigravityHooks;
+    const sharedHooks = toolHooksToCanonical({
+      hooks: shared,
+      converterConfig: ANTIGRAVITY_IMPORT_CONVERTER_CONFIG,
+      logger,
+    });
+    const ToolClass = this.constructor as typeof AntigravityHooks;
+    const overrideKeys = ToolClass.getImportOverrideKeys();
+    if (!forConversion) {
+      warnImportedNativeHooks({ sharedHooks, nativeHooks, overrideKeys, logger });
+    }
     const config = {
       ...buildImportedHooksConfig({
         logger,
-        hooks: toolHooksToCanonical({
-          hooks: shared,
-          converterConfig: ANTIGRAVITY_IMPORT_CONVERTER_CONFIG,
-          logger,
-        }),
-        overrideKey: getOverrideKey(),
+        hooks: sharedHooks,
+        overrideKey: ToolClass.getOverrideKey(),
       }),
       ...(Object.keys(nativeHooks).length > 0 &&
-        Object.fromEntries(getImportOverrideKeys().map((key) => [key, { hooks: nativeHooks }]))),
+        Object.fromEntries(overrideKeys.map((key) => [key, { hooks: nativeHooks }]))),
     };
     return this.toRulesyncHooksDefault({ fileContent: JSON.stringify(config, null, 2) });
   }

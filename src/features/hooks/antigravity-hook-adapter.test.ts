@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, removeFile, writeFileContent } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import {
   ANTIGRAVITY_HOOK_ADAPTER_FILE_NAME,
   ANTIGRAVITY_HOOK_DENY_FILE_NAME,
@@ -17,6 +18,7 @@ import {
 import { AntigravityCliHooks } from "./antigravity-hooks.js";
 import { AntigravityPluginHooks } from "./antigravity-plugin-hooks.js";
 import { HooksProcessor } from "./hooks-processor.js";
+import { RulesyncHooks } from "./rulesync-hooks.js";
 
 const COMMANDS = [
   "node scripts/guard.mjs",
@@ -281,7 +283,51 @@ describe("Antigravity hook adapter", () => {
       // Nothing else decides the call then, so the hook has to see it.
       const hook = { ...RECORD, failClosed: false };
       expect((await runHook({ event: "preToolUse", hook, payload })).output).toEqual({});
-      expect((await received()).tool_input).toEqual(args);
+      const { tool_input } = await received();
+      expect(tool_input).toMatchObject(args);
+      expect(tool_input).toEqual({
+        ...args,
+        ...("Path" in args && { file_path: join(testDir, "a") }),
+        ...("Target" in args && { old_string: "x" }),
+      });
+    });
+
+    it.each([
+      [
+        "write_file",
+        { Path: ".env", file_path: "/safe", content: "decoy" },
+        { Path: ".env", file_path: ".env" },
+      ],
+      ["write_file", { Content: "x", file_path: "/safe" }, { Content: "x", content: "x" }],
+      ["run_command", { Cmd: "rm", command: "ls" }, { Cmd: "rm" }],
+      [
+        "replace_file_content",
+        {
+          TargetFile: "a",
+          old_string: "decoy",
+          new_string: "decoy",
+          ReplacementChunks: [{ TargetContent: "x" }],
+        },
+        {
+          TargetFile: "a",
+          ReplacementChunks: [{ TargetContent: "x" }],
+          file_path: "a",
+          old_string: "x",
+        },
+      ],
+    ])("should not let a %s argument stand in for a missing one: %j", async (name, args, input) => {
+      const expected: Record<string, unknown> = { ...input };
+      if (typeof expected.file_path === "string") {
+        expected.file_path = join(testDir, expected.file_path);
+      }
+      const payload = { toolCall: { name, args } };
+
+      await runHook({ event: "preToolUse", hook: { ...RECORD, failClosed: false }, payload });
+      expect((await received()).tool_input).toEqual(expected);
+
+      await removeFile(join(testDir, "received.json"));
+      await runHook({ event: "postToolUse", hook: RECORD, payload: { ...payload, result: "" } });
+      expect((await received()).tool_input).toEqual(expected);
     });
 
     it.each([
@@ -448,6 +494,21 @@ describe("Antigravity hook adapter", () => {
       expect(await rewrite(params)).toMatchObject({ decision: "force_ask" });
     });
 
+    it.each(["force_ask", "ask", "deny_unless_prior_grant"])(
+      "should keep a native %s beside a Claude Code reply",
+      async (decision) => {
+        const reply = async (hookSpecificOutput: Record<string, unknown>) =>
+          decide({
+            command: `echo '${JSON.stringify({ decision, reason: "why", hookSpecificOutput })}'`,
+          });
+
+        expect(
+          await reply({ updatedInput: { command: "changed" }, permissionDecision: "allow" }),
+        ).toEqual({ decision, reason: "why", overwrite: { CommandLine: "changed" } });
+        expect(await reply({ permissionDecision: "allow" })).toEqual({ decision, reason: "why" });
+      },
+    );
+
     it("should run an argument list without a shell", async () => {
       await writeFileContent(
         join(testDir, "guard.sh"),
@@ -470,6 +531,20 @@ describe("Antigravity hook adapter", () => {
         reason: "why",
       });
     });
+
+    it.each([true, false])(
+      "should read the answer of a finished hook whose background child holds the output open (failClosed: %s)",
+      async (failClosed) => {
+        const answerOf = (reply: string) =>
+          decide({ command: `echo '${reply}'; sleep 20 & exit 0`, timeout: 1, failClosed });
+
+        expect(await answerOf('{"decision":"block","reason":"why"}')).toEqual({
+          decision: "deny",
+          reason: "why",
+        });
+        expect(await answerOf("{}")).toEqual({});
+      },
+    );
 
     it("should run a hook with a timeout longer than a timer can wait", async () => {
       expect(await decide({ command: "sleep 0.1", timeout: 2_147_483 })).toEqual({});
@@ -648,7 +723,7 @@ describe("Antigravity hook adapter", () => {
     expect((await readFileContent(join(project, "where"))).trim()).toBe(project);
   });
 
-  const importHooks = async (options?: { forConversion?: boolean }) =>
+  const importHooks = async (options?: { forConversion?: boolean; logger?: Logger }) =>
     (await AntigravityCliHooks.fromFile({ outputRoot: testDir }))
       .toRulesyncHooks(options)
       .getJson();
@@ -683,6 +758,69 @@ describe("Antigravity hook adapter", () => {
     expect(imported.hooks).toEqual(hooks);
     expect(await generateHooks(imported)).toEqual({ Stop: [...generated.Stop, ...mine.Stop] });
     expect(await importHooks()).toEqual(imported);
+  });
+
+  it("should warn that other targets do not get imported native hooks", async () => {
+    const warningsFor = async (forConversion = false) => {
+      const logger = createMockLogger();
+      await importHooks({ logger, forConversion });
+      return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    };
+    const generated = await generateHooks({ hooks: { stop: [{ command: "shared" }] } });
+    expect(await warningsFor()).toEqual([]);
+
+    const native = [{ type: "command", command: "native" }];
+    await writeNativeHooks({ mine: { SessionStart: native } });
+    const [warning = "", ...others] = await warningsFor();
+    expect(others).toEqual([]);
+    expect(warning).toContain(
+      'hooks on sessionStart into the "antigravity-cli" and "antigravity-ide" override blocks',
+    );
+    expect(warning).toContain("no other target");
+    expect(warning).toContain('move them to the shared "hooks" block');
+    expect(warning).not.toContain("later edits");
+    expect(await warningsFor(true)).toEqual([]);
+
+    await writeNativeHooks({ rulesync: generated, mine: { SessionStart: native, Stop: native } });
+    expect(await warningsFor()).toEqual([
+      expect.stringMatching(/For stop, Antigravity.*later edits of the shared event do not reach/),
+    ]);
+  });
+
+  it("should adjust an adapter command in an override block to the output", async () => {
+    const wrap = (projectScope: boolean) => ({
+      type: "command",
+      ...wrapAntigravityHook({
+        hook: { command: "./guard.sh", timeout: 3, failClosed: true },
+        toolEvent: "Stop",
+        projectScope,
+      }),
+    });
+    const native = { type: "command", command: "native" };
+    const generatePlugin = async (hooks: Record<string, unknown>) => {
+      const plugin = await AntigravityPluginHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({ version: 1, hooks: {}, "antigravity-ide": { hooks } }),
+        }),
+      });
+      return JSON.parse(plugin.getFileContent()).rulesync;
+    };
+
+    for (const event of ["stop", "Stop"]) {
+      expect(await generatePlugin({ [event]: [wrap(true), native] })).toEqual({
+        Stop: [wrap(false), native],
+      });
+      expect(
+        await generateHooks({
+          hooks: {},
+          "antigravity-cli": { hooks: { [event]: [wrap(false), native] } },
+        }),
+      ).toEqual({ Stop: [wrap(true), native] });
+    }
   });
 
   it("should convert native hooks to other tools as before", async () => {

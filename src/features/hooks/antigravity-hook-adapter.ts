@@ -293,19 +293,18 @@ function claudeToolCall(toolCall, cwd) {
     const candidates = RETIRED_TOOLS.includes(name) ? [...names].reverse() : names;
     const key = candidates.find((candidate) => typeof args[candidate] === "string");
     const chunks = claudeName === "Edit" && field !== "file_path" ? (args.ReplacementChunks ?? []) : [];
-    if (Array.isArray(chunks) && chunks.length > 0 && chunks.every((chunk) => typeof chunk?.[names[1]] === "string")) {
-      // Several replacements in one call: the guard sees the text of them all.
-      const texts = chunks.map((chunk) => chunk[names[1]]);
-      input[field] = (key === undefined ? texts : [args[key], ...texts]).join("\\n");
-    } else if (key !== undefined && Array.isArray(chunks) && chunks.length === 0) {
-      fields[field] = key;
-      input[field] = field === "file_path" ? absolutePath(args[key], cwd) : args[key];
-    } else {
+    const chunkTexts = Array.isArray(chunks) ? chunks.map((chunk) => chunk?.[names[1]]) : [undefined];
+    // Several replacements in one call: the guard sees the text of them all.
+    const texts = [args[key], ...chunkTexts].filter((text) => typeof text === "string");
+    // A value the model supplied under Claude Code's name must not stand in.
+    delete input[field];
+    if (texts.length > 0) input[field] = field === "file_path" ? absolutePath(texts[0], cwd) : texts.join("\\n");
+    if (key !== undefined && chunkTexts.length === 0) fields[field] = key;
+    if (texts.length === 0 || chunkTexts.some((text) => typeof text !== "string")) {
       const problem = "Antigravity's " + name + " call has no " + candidates[0] + " argument to check.";
       if (event === "PreToolUse" && failClosed !== "false") throw new Error(problem);
-      // The call goes on without a verdict, so the command at least sees it.
-      console.error("[rulesync] " + problem + " The hook gets the arguments as they are.");
-      return { name: claudeName, input: args, args };
+      // The call goes on without a verdict, so the command at least sees the rest.
+      console.error("[rulesync] " + problem + " The hook gets the other arguments.");
     }
   }
   if (claudeName === "Bash") {
@@ -335,8 +334,8 @@ function overwriteOf(updated, { name, input, args, fields, isMcp }) {
     overwrite[key] = value;
   }
   for (const field of fields ? Object.keys(TOOL_FIELDS[name]) : []) {
-    if (typeof updated[field] !== "string") return undefined;
     if (updated[field] === input[field]) continue;
+    if (typeof updated[field] !== "string") return undefined;
     if (fields[field] === undefined) return undefined;
     overwrite[fields[field]] = updated[field];
   }
@@ -446,7 +445,11 @@ function preToolUseAnswer(output) {
   if (specific.permissionDecision === "ask") {
     return { decision: "force_ask", reason: reason || "A preToolUse hook asked for confirmation.", ...change };
   }
-  if (change.overwrite) return change;
+  // A restriction in Antigravity's own format holds beside a Claude Code reply.
+  const restricts = ["force_ask", "ask", "deny_unless_prior_grant"].includes(output.decision);
+  if (change.overwrite || (restricts && specific.permissionDecision !== undefined)) {
+    return { ...(restricts && pick(output, ["decision", "reason"])), ...change };
+  }
   // Claude Code's "allow" grants nothing here: Antigravity's own checks go on.
   if (specific.permissionDecision !== undefined || output.decision === "approve") return {};
   return pick(output, ["decision", "reason", "overwrite", "permissionOverrides"]);

@@ -32,9 +32,9 @@
  *
  * `execForm` adds what the Antigravity hook adapter needs to the plain
  * JavaScript form: with an argument list (`args`) the command is spawned as an
- * executable, without a shell, and a timeout error carries the exit code of a
- * command that had already exited while a child it left behind kept its output
- * open.
+ * executable, without a shell, and a command that had already exited while a
+ * child it left behind kept its output open ends at the timeout with its own
+ * exit code: 0 resolves with the output so far, any other is on the error.
  */
 export function buildNodeRunHelperLines({
   typed,
@@ -90,6 +90,7 @@ export function buildNodeRunHelperLines({
     "      killTree();",
     ...(execForm
       ? [
+          "      if (exitCode === 0) return finish();",
           "      const error = new HookTimeoutError(`Hook command timed out after ${seconds} seconds.`);",
           "      finish(exitCode === null ? error : Object.assign(error, { code: exitCode, ...output }));",
         ]
