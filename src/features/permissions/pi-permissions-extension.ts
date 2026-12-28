@@ -1,3 +1,5 @@
+// cspell:ignore cygdrive -- the Cygwin mount prefix of Windows drives
+
 import { createHash } from "node:crypto";
 
 import {

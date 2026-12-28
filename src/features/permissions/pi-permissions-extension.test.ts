@@ -86,7 +86,7 @@ describe("pi permissions extension", () => {
         join(testDir, ".env"),
         `${testDir}//src/..//.env`,
         pathToFileURL(join(testDir, ".env")).href,
-        `file://${testDir}/%2Eenv`,
+        `file://${testDir}/%2E%65nv`,
         "~/.env",
         "/somewhere/else/.env",
       ]) {
