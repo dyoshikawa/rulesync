@@ -6377,8 +6377,9 @@ describe("E2E: permissions (global mode)", () => {
       load(await readFileContent(join(homeDir, getHermesagentGlobalDir(), "config.yaml"))),
     );
     expect(parsed.command_allowlist).toEqual(["git status *"]);
-    // The bash deny reaches Hermes's hard denylist (previously silently dropped).
-    expect(toTable(parsed.approvals).deny).toEqual(["rm -rf *"]);
+    // The bash deny reaches Hermes's hard denylist (previously silently dropped),
+    // with the bare command, which Hermes's matcher does not read into ` *`.
+    expect(toTable(parsed.approvals).deny).toEqual(["rm -rf *", "rm -rf"]);
     const permissions = toTable(parsed.permissions);
     const rulesyncProfile = toTable(permissions.rulesync);
     const permissionMap = toTable(rulesyncProfile.permission);

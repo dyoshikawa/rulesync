@@ -223,6 +223,7 @@ function deriveMcpAllowlist({
 
   const shadowing = createShadowingRestrictionsTest(restrictions, {
     normalizePattern: (pattern) => pattern.toLowerCase(),
+    comparesCommands: false,
   });
   const entries: string[] = [];
   const withheld: string[] = [];

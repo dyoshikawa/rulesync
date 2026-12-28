@@ -137,6 +137,33 @@ describe("Cursor IDE permissions.json", () => {
     });
   });
 
+  it("does not let a whole-server restriction reach a server whose name it starts", () => {
+    const logger = createMockLogger();
+    const result = deriveCursorIdeAllowlists({
+      config: {
+        permission: {
+          mcp__github: { "*": "deny" },
+          "mcp__github-enterprise": { "*": "allow" },
+        },
+      },
+      logger,
+    });
+    expect(result.mcpAllowlist).toEqual(["github-enterprise:*"]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("withholds terminal allows a trailing :* restriction covers", () => {
+    const result = deriveCursorIdeAllowlists({
+      config: {
+        permission: {
+          bash: { "git push:*": "deny", "git push": "allow", "git status": "allow" },
+        },
+      },
+      logger: createMockLogger(),
+    });
+    expect(result.terminalAllowlist).toEqual(["git status"]);
+  });
+
   it("withholds MCP allows an all-tools restriction names in mcp__ form", () => {
     const logger = createMockLogger();
     const result = deriveCursorIdeAllowlists({
