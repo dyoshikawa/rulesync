@@ -29,7 +29,9 @@ export function commandSlug(relativeFilePath: string): string {
  *
  * `inputRoots[i]` is a source tree itself (e.g. `/repo/.rulesync` or
  * `/repo/.rulesync.local`), so commands live directly under
- * `<sourceTree>/commands/`.
+ * `<sourceTree>/commands/`, or under `<sourceTree>/commands/.curated/` when
+ * they were installed from a source. A local command shadows a curated one of
+ * the same relative path in its root, as in the commands feature.
  *
  * Used by the skills-surface `isDirOwned` hooks of tools whose commands are
  * emitted as `<slug>/SKILL.md` into the skills tree: a directory matching a
@@ -43,47 +45,72 @@ export function commandSlug(relativeFilePath: string): string {
  * `*`) count: a command aimed at other tools never reaches this tool's skills
  * tree, so it must not shadow a same-named skill there. Commands that cannot
  * be parsed are skipped, as the commands feature reports them itself.
+ *
+ * `curatedToolTarget` asks the same of curated commands only, for a tool whose
+ * local commands all count. It defaults to `toolTarget`.
+ *
+ * Names are compared case-insensitively, as in the orphan sweep: on macOS and
+ * Windows, `deploy.md` is written into an existing `Deploy/`.
  */
 export async function rulesyncCommandSlugExists({
   inputRoots,
   dirName,
   toolTarget,
+  curatedToolTarget = toolTarget,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   toolTarget?: ToolTarget;
+  curatedToolTarget?: ToolTarget;
 }): Promise<boolean> {
-  // macOS can return a directory name decomposed (NFD), while the slug is NFC.
-  const normalizedDirName = dirName.normalize("NFC");
+  // This also normalizes to NFC, as macOS can return a decomposed name (NFD).
+  const dirIdentity = caseFoldIdentity(dirName);
   const perRoot = await Promise.all(
     inputRoots.map(async (root) => {
-      const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-      const relativeFilePaths = await listCommandSources(commandsDirPath);
-      return relativeFilePaths.map((relativeFilePath) => ({ root, relativeFilePath }));
+      const localPaths = await listCommandSources(join(root, COMMANDS_FEATURE_SUBDIR));
+      const curatedPaths = await listCommandSources(join(root, CURATED_COMMANDS_FEATURE_SUBDIR));
+      const localIdentities = new Set(localPaths.map(caseFoldIdentity));
+      return [
+        ...localPaths.map((relativeFilePath) => ({
+          root,
+          relativeDirPath: COMMANDS_FEATURE_SUBDIR,
+          relativeFilePath,
+          requiredTarget: toolTarget,
+        })),
+        ...curatedPaths
+          .filter((relativeFilePath) => !localIdentities.has(caseFoldIdentity(relativeFilePath)))
+          .map((relativeFilePath) => ({
+            root,
+            relativeDirPath: CURATED_COMMANDS_FEATURE_SUBDIR,
+            relativeFilePath,
+            requiredTarget: curatedToolTarget,
+          })),
+      ];
     }),
   );
   const matching = perRoot
     .flat()
     .filter(
-      ({ relativeFilePath }) => commandSlug(basename(relativeFilePath)) === normalizedDirName,
+      ({ relativeFilePath }) =>
+        caseFoldIdentity(commandSlug(basename(relativeFilePath))) === dirIdentity,
     );
-  if (toolTarget === undefined) {
-    return matching.length > 0;
+  if (matching.some(({ requiredTarget }) => requiredTarget === undefined)) {
+    return true;
   }
 
-  for (const { root, relativeFilePath } of matching) {
+  for (const { root, relativeDirPath, relativeFilePath, requiredTarget } of matching) {
     let targets: readonly string[];
     try {
       const rulesyncCommand = await loadCommandSource({
         outputRoot: root,
-        relativeDirPath: COMMANDS_FEATURE_SUBDIR,
+        relativeDirPath,
         relativeFilePath,
       });
       targets = rulesyncCommand.getFrontmatter().targets;
     } catch {
       continue;
     }
-    if (targets.includes("*") || targets.includes(toolTarget)) {
+    if (targets.some((target) => target === "*" || target === requiredTarget)) {
       return true;
     }
   }

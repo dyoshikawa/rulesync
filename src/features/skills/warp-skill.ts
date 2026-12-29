@@ -253,7 +253,7 @@ export class WarpSkill extends ToolSkill {
     if (relativeDirPath !== WARP_SKILLS_DIR_PATH) {
       return true;
     }
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName }));
+    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, curatedToolTarget: "warp" }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {
