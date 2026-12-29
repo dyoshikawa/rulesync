@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../constants/opencode-paths.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
+import { formatError } from "../utils/error.js";
 import {
   fileExists,
   getHomeDirectory,
@@ -15,12 +16,15 @@ import {
 import type { Logger } from "../utils/logger.js";
 import { quoteValueForWarning } from "../utils/quote-value.js";
 import { isRecord, isStringArray } from "../utils/type-guards.js";
+import { readPreferredConfigFile } from "./shared/preferred-config-file.js";
 import { parseSharedConfig } from "./shared/shared-config-gateway.js";
 
 /**
- * Reads and parses the OpenCode config (`opencode.jsonc` preferred, then
- * `opencode.json`) from the project root (or `~/.config/opencode/` in global
- * mode), returning an empty object when no readable config object exists.
+ * Reads and parses the OpenCode config (see {@link readOpencodeConfigFile}) from
+ * the project root (or `~/.config/opencode/` in global mode), returning an empty
+ * object when no config object exists. A malformed file is an error naming it, so
+ * that no import takes only the readable part of it; with `logMalformedTo`, the
+ * error is logged there and the file reads as empty.
  *
  * OpenCode lets users define commands and agents inline in this config (under
  * the top-level `command` / `agent` keys) in addition to the Markdown files
@@ -42,7 +46,11 @@ export function getOpencodeConfigDir({
   return join(outputRoot, global ? layout.globalDir : layout.configDir);
 }
 
-export async function readOpencodeConfig({
+/**
+ * Picks the config file at this scope that generate writes and import reads:
+ * `opencode.jsonc`, or `opencode.json` when only that one states settings.
+ */
+export async function readOpencodeConfigFile({
   outputRoot,
   global = false,
   layout = OPENCODE_LAYOUT,
@@ -50,18 +58,52 @@ export async function readOpencodeConfig({
   outputRoot: string;
   global?: boolean;
   layout?: OpencodeLayout;
+}): ReturnType<typeof readPreferredConfigFile> {
+  const relativeDirPath = global ? layout.globalDir : layout.configDir;
+  return readPreferredConfigFile({
+    outputRoot,
+    candidates: [
+      { relativeDirPath, relativeFilePath: layout.jsoncFileName },
+      { relativeDirPath, relativeFilePath: layout.jsonFileName },
+    ],
+  });
+}
+
+export async function readOpencodeConfig({
+  outputRoot,
+  global = false,
+  layout = OPENCODE_LAYOUT,
+  logMalformedTo,
+}: {
+  outputRoot: string;
+  global?: boolean;
+  layout?: OpencodeLayout;
+  logMalformedTo?: Logger;
 }): Promise<Record<string, unknown>> {
-  const configDir = getOpencodeConfigDir({ outputRoot, global, layout });
+  const { fileContent, filePath } = await readOpencodeConfigFile({ outputRoot, global, layout });
+  return parseOpencodeConfig({ fileContent: fileContent ?? "", filePath, logMalformedTo });
+}
 
-  const fileContent =
-    (await readFileContentOrNull(join(configDir, layout.jsoncFileName))) ??
-    (await readFileContentOrNull(join(configDir, layout.jsonFileName)));
-
-  if (!fileContent) {
+function parseOpencodeConfig({
+  fileContent,
+  filePath,
+  jsoncParseErrors = "error",
+  logMalformedTo,
+}: {
+  fileContent: string;
+  filePath: string;
+  jsoncParseErrors?: "error" | "tolerate";
+  logMalformedTo?: Logger;
+}): Record<string, unknown> {
+  try {
+    return parseSharedConfig({ format: "jsonc", fileContent, filePath, jsoncParseErrors });
+  } catch (error) {
+    if (!logMalformedTo) {
+      throw error;
+    }
+    logMalformedTo.error(`Nothing is imported from a malformed config: ${formatError(error)}`);
     return {};
   }
-
-  return parseSharedConfig({ format: "jsonc", fileContent });
 }
 
 /** One parsed OpenCode config file and the directory its relative paths resolve against. */
@@ -80,6 +122,12 @@ type OpencodeDotDirConfigLayer = OpencodeConfigLayer & { relativeFilePath: strin
  * in the order OpenCode loads them (a later file wins). Returns an empty list
  * in global mode and for layouts without this location (MiMo Code).
  *
+ * A malformed file is an error naming it, so that no import takes only the
+ * readable part of it. Generate never writes these files and reads them for a
+ * warning alone (see {@link warnOpencodeDotDirOverrides}), so it passes
+ * `jsoncParseErrors: "tolerate"` rather than failing over them. With
+ * `logMalformedTo`, the error is logged there and the file reads as empty.
+ *
  * @see https://opencode.ai/docs/config/#precedence-order
  * @see https://github.com/anomalyco/opencode/blob/v1.19.3/packages/opencode/src/config/config.ts
  */
@@ -87,10 +135,14 @@ export async function readOpencodeDotDirConfigLayers({
   outputRoot,
   global = false,
   layout = OPENCODE_LAYOUT,
+  jsoncParseErrors = "error",
+  logMalformedTo,
 }: {
   outputRoot: string;
   global?: boolean;
   layout?: OpencodeLayout;
+  jsoncParseErrors?: "error" | "tolerate";
+  logMalformedTo?: Logger;
 }): Promise<OpencodeDotDirConfigLayer[]> {
   if (global || !layout.readsDotDirConfig) {
     return [];
@@ -98,14 +150,15 @@ export async function readOpencodeDotDirConfigLayers({
   const configDir = join(outputRoot, layout.dir);
   const layers: OpencodeDotDirConfigLayer[] = [];
   for (const fileName of [layout.jsonFileName, layout.jsoncFileName]) {
-    const fileContent = await readFileContentOrNull(join(configDir, fileName));
+    const filePath = join(configDir, fileName);
+    const fileContent = await readFileContentOrNull(filePath);
     if (fileContent === null) {
       continue;
     }
     layers.push({
       relativeFilePath: join(layout.dir, fileName),
       configDir,
-      config: parseSharedConfig({ format: "jsonc", fileContent }),
+      config: parseOpencodeConfig({ fileContent, filePath, jsoncParseErrors, logMalformedTo }),
     });
   }
   return layers;
@@ -114,23 +167,27 @@ export async function readOpencodeDotDirConfigLayers({
 /**
  * Reads every OpenCode config file that applies at this scope, lowest
  * precedence first: the root config (see {@link readOpencodeConfig}), then the
- * `.opencode/` files (see {@link readOpencodeDotDirConfigLayers}).
+ * `.opencode/` files (see {@link readOpencodeDotDirConfigLayers}). They hold
+ * entries beside the Markdown files of an import, so a malformed one is logged
+ * and skipped when there is a `logMalformedTo`, and does not cost the rest.
  */
 export async function readOpencodeConfigLayers({
   outputRoot,
   global = false,
   layout = OPENCODE_LAYOUT,
+  logMalformedTo,
 }: {
   outputRoot: string;
   global?: boolean;
   layout?: OpencodeLayout;
+  logMalformedTo?: Logger;
 }): Promise<OpencodeConfigLayer[]> {
   return [
     {
       configDir: getOpencodeConfigDir({ outputRoot, global, layout }),
-      config: await readOpencodeConfig({ outputRoot, global, layout }),
+      config: await readOpencodeConfig({ outputRoot, global, layout, logMalformedTo }),
     },
-    ...(await readOpencodeDotDirConfigLayers({ outputRoot, global, layout })),
+    ...(await readOpencodeDotDirConfigLayers({ outputRoot, global, layout, logMalformedTo })),
   ];
 }
 

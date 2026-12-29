@@ -98,6 +98,16 @@ export function blankBom(content: string): string {
 }
 
 /**
+ * Whether a JSONC document holds no value at all: it is empty, or has only
+ * whitespace and comments.
+ */
+export function isBlankJsonc(content: string): boolean {
+  const errors: ParseError[] = [];
+  const value: unknown = parse(blankBom(content), errors, { allowEmptyContent: true });
+  return value === undefined && errors.length === 0;
+}
+
+/**
  * The strict parse shared by both entry points. Kept separate from the syntax
  * tree walk so the many callers that never look at `droppedKeys` do not pay
  * for building a second representation of the document.

@@ -7,16 +7,16 @@ import {
   KILO_GLOBAL_DIR,
   KILO_RULES_DIR_NAME,
   KILO_JSON_FILE_NAME,
-  KILO_JSONC_FILE_NAME,
 } from "../../constants/kilo-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { McpServers } from "../../types/mcp.js";
 import { uniq } from "../../utils/array.js";
-import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
-import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
+import { toPosixPath } from "../../utils/file.js";
+import { isBlankJsonc, parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
+import { kiloConfigCandidates, readKiloImportConfig } from "../shared/kilo-config-file.js";
 import {
   findKiloMcpToolKeyOwner,
   kiloPermissionToToolFilter,
@@ -25,6 +25,7 @@ import {
   isBareOpencodeMcpServerPrefix,
   opencodeMcpToolPermissionKey,
 } from "../shared/opencode-family-mcp-tool-keys.js";
+import { readPreferredConfigFile } from "../shared/preferred-config-file.js";
 import {
   applySharedConfigPatch,
   sharedConfigFileKey,
@@ -771,79 +772,16 @@ export class KiloMcp extends ToolMcp {
     };
   }
 
-  /**
-   * Resolve the config file to import from, probing in priority order:
-   *   1. project root `kilo.jsonc` / `kilo.json` (or the global `.config/kilo`
-   *      directory in global mode), then
-   *   2. the alternative project location `.kilo/kilo.jsonc` / `.kilo/kilo.json`.
-   *
-   * Kilo accepts project config at the root OR under `.kilo/` ("for a cleaner
-   * setup"), so the import side probes both. The write side intentionally stays
-   * at the root location returned by `getSettablePaths`.
-   * https://kilo.ai/docs/automate/mcp/using-in-kilo-code
-   */
-  private static async resolveImportConfig({
-    outputRoot,
-    global,
-  }: {
-    outputRoot: string;
-    global: boolean;
-  }): Promise<{ fileContent: string | null; relativeDirPath: string; relativeFilePath: string }> {
-    const rootDirPath = this.getSettablePaths({ global }).relativeDirPath;
-    // The alternative `.kilo/` project location only applies to project scope.
-    const candidateDirPaths = global ? [rootDirPath] : [rootDirPath, KILO_DIR];
-
-    // Track the first existing-but-empty file so the empty-content path is
-    // preserved (an existing empty `kilo.json` should be parsed as-is, matching
-    // the previous root-only behavior, rather than silently defaulting to an
-    // empty `mcp` object).
-    let emptyFallback: { relativeDirPath: string; relativeFilePath: string } | null = null;
-
-    for (const relativeDirPath of candidateDirPaths) {
-      const jsonDir = join(outputRoot, relativeDirPath);
-
-      // Always try JSONC first (preferred format), then fall back to JSON.
-      for (const relativeFilePath of [KILO_JSONC_FILE_NAME, KILO_JSON_FILE_NAME]) {
-        const content = await readFileContentOrNull(join(jsonDir, relativeFilePath));
-        if (content === null) {
-          continue;
-        }
-        if (content) {
-          return { fileContent: content, relativeDirPath, relativeFilePath };
-        }
-        // Existing but empty file: remember the first one as a fallback.
-        emptyFallback ??= { relativeDirPath, relativeFilePath };
-      }
-    }
-
-    if (emptyFallback) {
-      return {
-        fileContent: "",
-        relativeDirPath: emptyFallback.relativeDirPath,
-        relativeFilePath: emptyFallback.relativeFilePath,
-      };
-    }
-
-    return {
-      fileContent: null,
-      relativeDirPath: rootDirPath,
-      relativeFilePath: KILO_JSONC_FILE_NAME,
-    };
-  }
-
   static async fromFile({
     outputRoot = process.cwd(),
     validate = true,
     global = false,
   }: ToolMcpFromFileParams): Promise<KiloMcp> {
-    const { fileContent, relativeDirPath, relativeFilePath } = await this.resolveImportConfig({
+    const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
       outputRoot,
       global,
     });
-
-    // Strict, so a malformed file is not imported as if it had no servers.
-    const json = parseJsoncStrict(fileContent ?? '{"mcp":{}}');
-    const newJson = isRecord(json) ? { ...json, mcp: json.mcp ?? {} } : { mcp: {} };
+    const newJson = { ...json, mcp: json.mcp ?? {} };
 
     return new KiloMcp({
       outputRoot,
@@ -862,22 +800,10 @@ export class KiloMcp extends ToolMcp {
     logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<KiloMcp> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
-
-    let fileContent: string | null = null;
-    let relativeFilePath = KILO_JSONC_FILE_NAME;
-
-    const jsoncPath = join(jsonDir, KILO_JSONC_FILE_NAME);
-    const jsonPath = join(jsonDir, KILO_JSON_FILE_NAME);
-
-    // Try JSONC first (preferred format), then fall back to JSON
-    fileContent = await readFileContentOrNull(jsoncPath);
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = KILO_JSON_FILE_NAME;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readPreferredConfigFile({
+      outputRoot,
+      candidates: kiloConfigCandidates({ global }),
+    });
 
     // The `mcp` key is rewritten whole, so a toggle the canonical config states
     // nothing about is read from here to be written back unchanged. Entry by
@@ -925,7 +851,7 @@ export class KiloMcp extends ToolMcp {
             logger,
           }),
         },
-        filePath: join(jsonDir, relativeFilePath),
+        filePath,
         logger,
       }),
       validate,
@@ -959,33 +885,22 @@ export class KiloMcp extends ToolMcp {
     logger?: Logger;
   }): Promise<KiloMcp | null> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
-
-    let fileContent: string | null = null;
-    let relativeFilePath = KILO_JSONC_FILE_NAME;
-
-    const jsoncPath = join(jsonDir, KILO_JSONC_FILE_NAME);
-    const jsonPath = join(jsonDir, KILO_JSON_FILE_NAME);
-
-    // Prefer kilo.jsonc, fall back to kilo.json, mirroring fromRulesyncMcp.
-    fileContent = await readFileContentOrNull(jsoncPath);
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = KILO_JSON_FILE_NAME;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readPreferredConfigFile({
+      outputRoot,
+      candidates: kiloConfigCandidates({ global }),
+    });
 
     // Nothing to register and nothing to clean up: do not create the shared
-    // config just to hold an empty payload.
-    if (instructions.length === 0 && fileContent === null) {
+    // config, or write to a blank one, just to hold an empty payload.
+    if (instructions.length === 0 && isBlankJsonc(fileContent ?? "")) {
       return null;
     }
 
-    const json = fileContent ? parseJsonc(fileContent) : {};
-    const existingInstructions: string[] = Array.isArray(json.instructions)
-      ? json.instructions.filter((entry: unknown): entry is string => typeof entry === "string")
-      : [];
+    const json: unknown = parseJsonc(fileContent || "{}");
+    const existingInstructions: string[] =
+      isRecord(json) && Array.isArray(json.instructions)
+        ? json.instructions.filter((entry: unknown): entry is string => typeof entry === "string")
+        : [];
 
     // rulesync owns the entries under its managed rules directory — rebuilt
     // from the current generate so deleted rules do not leave stale entries;
@@ -1012,7 +927,7 @@ export class KiloMcp extends ToolMcp {
         existingContent: fileContent ?? "",
         // An emptied list retracts the key rather than writing `[]`.
         patch: { instructions: mergedInstructions.length > 0 ? mergedInstructions : undefined },
-        filePath: join(jsonDir, relativeFilePath),
+        filePath,
         logger,
       }),
       validate,

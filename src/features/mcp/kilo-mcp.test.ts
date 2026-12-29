@@ -174,7 +174,7 @@ describe("KiloMcp", () => {
       await writeFileContent(join(testDir, "kilo.jsonc"), '{"mcp": {}, "a":');
 
       await expect(KiloMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-        /Failed to parse JSONC content/,
+        `at ${join(testDir, "kilo.jsonc")}: `,
       );
     });
 
@@ -2745,24 +2745,20 @@ describe("KiloMcp", () => {
       expect((kiloMcp.getJson() as any).otherProperty).toBe("value");
     });
 
-    it("should handle empty file", async () => {
+    it("should read an empty file as an empty config", async () => {
       await writeFileContent(join(testDir, "kilo.json"), "");
 
-      await expect(
-        KiloMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await KiloMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
-    it("should handle file with only whitespace", async () => {
+    it("should read a file with only whitespace as an empty config", async () => {
       await writeFileContent(join(testDir, "kilo.json"), "   \n\t  ");
 
-      await expect(
-        KiloMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await KiloMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
     it("should read kilo.jsonc file with comments", async () => {
@@ -2786,7 +2782,7 @@ describe("KiloMcp", () => {
       expect(exampleServer).toMatchObject({ type: "local", command: ["npx", "example"] });
     });
 
-    it("should prefer kilo.jsonc over kilo.json when both exist", async () => {
+    it("should import the servers of both kilo.json and kilo.jsonc", async () => {
       const jsonContent = {
         mcp: {
           fromJson: {
@@ -2813,7 +2809,7 @@ describe("KiloMcp", () => {
       });
 
       expect(kiloMcp.getJson().mcp?.fromJsonc).toBeDefined();
-      expect(kiloMcp.getJson().mcp?.fromJson).toBeUndefined();
+      expect(kiloMcp.getJson().mcp?.fromJson).toBeDefined();
     });
 
     it("should fall back to kilo.json when kilo.jsonc does not exist", async () => {
@@ -2855,7 +2851,7 @@ describe("KiloMcp", () => {
       expect(kiloMcp.getJson().mcp?.globalServer).toBeDefined();
     });
 
-    it("should prefer kilo.jsonc over kilo.json in global mode", async () => {
+    it("should import the servers of both files in global mode", async () => {
       const jsonContent = {
         mcp: {
           fromJson: {
@@ -2886,7 +2882,7 @@ describe("KiloMcp", () => {
       });
 
       expect(kiloMcp.getJson().mcp?.fromJsonc).toBeDefined();
-      expect(kiloMcp.getJson().mcp?.fromJson).toBeUndefined();
+      expect(kiloMcp.getJson().mcp?.fromJson).toBeDefined();
     });
   });
 });

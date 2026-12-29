@@ -815,7 +815,7 @@ describe("KiloPermissions", () => {
     );
 
     await expect(KiloPermissions.fromFile({ outputRoot: testDir })).rejects.toThrow(
-      /Failed to parse Kilo Code config/,
+      `Failed to parse shared config at ${join(testDir, "kilo.jsonc")}`,
     );
   });
 
@@ -879,7 +879,7 @@ describe("KiloPermissions", () => {
         outputRoot: testDir,
         rulesyncPermissions,
       }),
-    ).rejects.toThrow(/Failed to parse Kilo Code config/);
+    ).rejects.toThrow(`Failed to parse shared config at ${join(testDir, "kilo.jsonc")}`);
   });
   it("should move exact deny keys last and keep every other key in order", async () => {
     // Kilo evaluates `permission` last-match-wins in key order. The MCP feature

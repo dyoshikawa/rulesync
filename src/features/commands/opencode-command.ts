@@ -161,7 +161,12 @@ export class OpenCodeCommand extends FrontmatterMarkdownToolCommand<OpenCodeComm
   } = {}): Promise<OpenCodeCommand[]> {
     // Each file is lowered on its own and later files win, as OpenCode merges
     // `.opencode/opencode.json(c)` over the root config.
-    const layers = await readOpencodeConfigLayers({ outputRoot, global, layout: this.layout });
+    const layers = await readOpencodeConfigLayers({
+      outputRoot,
+      global,
+      layout: this.layout,
+      logMalformedTo: logger,
+    });
     const commandEntries = mergeOpencodeEntryLayers(
       layers.map(({ config }) => getOpencodeCommandEntries({ config, layout: this.layout })),
     );

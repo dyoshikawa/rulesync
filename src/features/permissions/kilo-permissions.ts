@@ -1,9 +1,6 @@
-import { join } from "node:path";
-
-import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
+import { parse as parseJsonc } from "jsonc-parser";
 
 import {
-  KILO_DIR,
   KILO_GLOBAL_DIR,
   KILO_JSON_FILE_NAME,
   KILO_JSONC_FILE_NAME,
@@ -13,17 +10,19 @@ import { type ValidationResult } from "../../types/ai-file.js";
 import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/permissions.js";
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContentOrNull } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
+import { kiloConfigCandidates, readKiloImportConfig } from "../shared/kilo-config-file.js";
 import {
   findKiloMcpToolKeyOwner,
   isKiloPermissionPattern,
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
+import { readPreferredConfigFile } from "../shared/preferred-config-file.js";
 import {
+  parseSharedConfig,
   PERMISSION_MAP_ORDERED_KEYS,
   serializeSharedConfigFile,
   sharedConfigFileKey,
@@ -89,32 +88,6 @@ const KILO_SHARED_CATEGORIES = new Set([
 
 function isSharedKiloCategory(key: string): boolean {
   return key === "*" || KILO_SHARED_CATEGORIES.has(key) || key.startsWith(MCP_CATEGORY_PREFIX);
-}
-
-/**
- * Parse a JSONC string and throw on syntax errors. The `jsonc-parser` `parse()` function is
- * non-throwing best-effort: invalid input silently yields a partial value (often `undefined`,
- * coerced to `{}` by callers). That behavior would silently drop a user's existing `deny` rules
- * when their `kilo.jsonc` has a typo, so we surface the first parse error as a thrown exception
- * — matching the strict `JSON.parse` behavior used by the Cline/AugmentCode/Qwen permissions
- * implementations.
- */
-function parseKiloJsoncStrict(content: string, filePath: string): Record<string, unknown> {
-  const errors: ParseError[] = [];
-  const parsed = parseJsonc(blankBom(content), errors, { allowTrailingComma: true });
-  const first = errors[0];
-  if (first) {
-    throw new Error(
-      `Failed to parse Kilo Code config at ${filePath}: ${printParseErrorCode(first.error)} at offset ${first.offset}`,
-    );
-  }
-  // Normalize the loosely-typed return of `jsonc-parser` into a record. Non-object roots
-  // (`null`, arrays, primitives) are coerced to `{}` so the per-key merge logic in callers does
-  // not need to defend against them.
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    return parsed;
-  }
-  return {};
 }
 
 /**
@@ -314,11 +287,11 @@ export class KiloPermissions extends ToolPermissions {
     validate = true,
     global = false,
   }: ToolPermissionsFromFileParams): Promise<KiloPermissions> {
-    const { fileContent, filePath, relativeDirPath, relativeFilePath } =
-      await KiloPermissions.resolveImportConfig({ outputRoot, global });
-
-    const parsed = parseKiloJsoncStrict(fileContent ?? "{}", filePath);
-    const nextJson = { ...parsed, permission: parsed.permission ?? {} };
+    const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
+      outputRoot,
+      global,
+    });
+    const nextJson = { ...json, permission: json.permission ?? {} };
 
     return new KiloPermissions({
       outputRoot,
@@ -329,52 +302,6 @@ export class KiloPermissions extends ToolPermissions {
     });
   }
 
-  /**
-   * Resolve the config file to import permissions from, probing in priority order:
-   *   1. project root `kilo.jsonc` / `kilo.json` (or the global `.config/kilo`
-   *      directory in global mode), then
-   *   2. the alternative project location `.kilo/kilo.jsonc` / `.kilo/kilo.json`.
-   *
-   * Kilo accepts project config at the root OR under `.kilo/`, so the import side
-   * probes both. The write side intentionally stays at the root location returned
-   * by `getSettablePaths`.
-   * https://kilo.ai/docs/automate/mcp/using-in-kilo-code
-   */
-  private static async resolveImportConfig({
-    outputRoot,
-    global,
-  }: {
-    outputRoot: string;
-    global: boolean;
-  }): Promise<{
-    fileContent: string | null;
-    filePath: string;
-    relativeDirPath: string;
-    relativeFilePath: string;
-  }> {
-    const rootDirPath = KiloPermissions.getSettablePaths({ global }).relativeDirPath;
-    // The alternative `.kilo/` project location only applies to project scope.
-    const candidateDirPaths = global ? [rootDirPath] : [rootDirPath, KILO_DIR];
-
-    for (const relativeDirPath of candidateDirPaths) {
-      for (const relativeFilePath of [KILO_JSONC_FILE_NAME, KILO_JSON_FILE_NAME]) {
-        const filePath = join(outputRoot, relativeDirPath, relativeFilePath);
-        const fileContent = await readFileContentOrNull(filePath);
-        if (fileContent !== null) {
-          return { fileContent, filePath, relativeDirPath, relativeFilePath };
-        }
-      }
-    }
-
-    // Nothing found: fall back to the root JSONC path for the (empty) result.
-    return {
-      fileContent: null,
-      filePath: join(outputRoot, rootDirPath, KILO_JSONC_FILE_NAME),
-      relativeDirPath: rootDirPath,
-      relativeFilePath: KILO_JSONC_FILE_NAME,
-    };
-  }
-
   static async fromRulesyncPermissions({
     outputRoot = process.cwd(),
     rulesyncPermissions,
@@ -382,10 +309,18 @@ export class KiloPermissions extends ToolPermissions {
     logger,
   }: ToolPermissionsFromRulesyncPermissionsParams): Promise<KiloPermissions> {
     const basePaths = KiloPermissions.getSettablePaths({ global });
-    const filePath = join(outputRoot, basePaths.relativeDirPath, basePaths.relativeFilePath);
-
-    const fileContent = await readFileContentOrNull(filePath);
-    const parsed = parseKiloJsoncStrict(fileContent ?? "{}", filePath);
+    // The file the MCP and rules features choose too.
+    const { fileContent, filePath, relativeFilePath } = await readPreferredConfigFile({
+      outputRoot,
+      candidates: kiloConfigCandidates({ global }),
+    });
+    // Strict, so a typo does not silently drop the user's existing `deny` rules.
+    const parsed = parseSharedConfig({
+      format: "jsonc",
+      fileContent: fileContent ?? "",
+      filePath,
+      jsoncParseErrors: "error",
+    });
 
     // Per-key merge:
     // - Tool keys present in rulesync output replace the corresponding key entirely (rulesync is
@@ -511,7 +446,7 @@ export class KiloPermissions extends ToolPermissions {
     return new KiloPermissions({
       outputRoot,
       relativeDirPath: basePaths.relativeDirPath,
-      relativeFilePath: basePaths.relativeFilePath,
+      relativeFilePath,
       // Edits the existing text to keep the user's comments where possible. The gateway
       // declares both spellings of the file under `kilo.json`.
       fileContent: serializeSharedConfigFile({

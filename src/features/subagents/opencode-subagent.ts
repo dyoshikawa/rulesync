@@ -379,7 +379,12 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
     // Each file is lowered on its own and its `prompt` resolved against its
     // own directory before the files are merged, later files winning, as
     // OpenCode merges `.opencode/opencode.json(c)` over the root config.
-    const layers = await readOpencodeConfigLayers({ outputRoot, global, layout: this.layout });
+    const layers = await readOpencodeConfigLayers({
+      outputRoot,
+      global,
+      layout: this.layout,
+      logMalformedTo: logger,
+    });
     const layerEntries = await Promise.all(
       layers.map(({ config, configDir }) =>
         resolveOpenCodeAgentPrompts({
