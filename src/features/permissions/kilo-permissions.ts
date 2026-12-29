@@ -1,4 +1,4 @@
-import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
+import { parse as parseJsonc } from "jsonc-parser";
 
 import {
   KILO_GLOBAL_DIR,
@@ -14,7 +14,7 @@ import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
-import { kiloConfigCandidates, kiloImportConfigCandidates } from "../shared/kilo-config-file.js";
+import { kiloConfigCandidates, readKiloImportConfig } from "../shared/kilo-config-file.js";
 import {
   findKiloMcpToolKeyOwner,
   isKiloPermissionPattern,
@@ -22,6 +22,7 @@ import {
 } from "../shared/kilo-mcp-tool-keys.js";
 import { readPreferredConfigFile } from "../shared/preferred-config-file.js";
 import {
+  parseSharedConfig,
   PERMISSION_MAP_ORDERED_KEYS,
   serializeSharedConfigFile,
   sharedConfigFileKey,
@@ -87,36 +88,6 @@ const KILO_SHARED_CATEGORIES = new Set([
 
 function isSharedKiloCategory(key: string): boolean {
   return key === "*" || KILO_SHARED_CATEGORIES.has(key) || key.startsWith(MCP_CATEGORY_PREFIX);
-}
-
-/**
- * Parse a JSONC string and throw on syntax errors. The `jsonc-parser` `parse()` function is
- * non-throwing best-effort: invalid input silently yields a partial value (often `undefined`,
- * coerced to `{}` by callers). That behavior would silently drop a user's existing `deny` rules
- * when their `kilo.jsonc` has a typo, so we surface the first parse error as a thrown exception
- * — matching the strict `JSON.parse` behavior used by the Cline/AugmentCode/Qwen permissions
- * implementations.
- */
-function parseKiloJsoncStrict(content: string, filePath: string): Record<string, unknown> {
-  const errors: ParseError[] = [];
-  const parsed = parseJsonc(blankBom(content), errors, {
-    allowTrailingComma: true,
-    // An empty file, or one with only comments, is an empty config.
-    allowEmptyContent: true,
-  });
-  const first = errors[0];
-  if (first) {
-    throw new Error(
-      `Failed to parse Kilo Code config at ${filePath}: ${printParseErrorCode(first.error)} at offset ${first.offset}`,
-    );
-  }
-  // Normalize the loosely-typed return of `jsonc-parser` into a record. Non-object roots
-  // (`null`, arrays, primitives) are coerced to `{}` so the per-key merge logic in callers does
-  // not need to defend against them.
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    return parsed;
-  }
-  return {};
 }
 
 /**
@@ -316,14 +287,11 @@ export class KiloPermissions extends ToolPermissions {
     validate = true,
     global = false,
   }: ToolPermissionsFromFileParams): Promise<KiloPermissions> {
-    const { fileContent, filePath, relativeDirPath, relativeFilePath } =
-      await readPreferredConfigFile({
-        outputRoot,
-        candidates: kiloImportConfigCandidates({ global }),
-      });
-
-    const parsed = parseKiloJsoncStrict(fileContent ?? "{}", filePath);
-    const nextJson = { ...parsed, permission: parsed.permission ?? {} };
+    const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
+      outputRoot,
+      global,
+    });
+    const nextJson = { ...json, permission: json.permission ?? {} };
 
     return new KiloPermissions({
       outputRoot,
@@ -346,7 +314,13 @@ export class KiloPermissions extends ToolPermissions {
       outputRoot,
       candidates: kiloConfigCandidates({ global }),
     });
-    const parsed = parseKiloJsoncStrict(fileContent ?? "{}", filePath);
+    // Strict, so a typo does not silently drop the user's existing `deny` rules.
+    const parsed = parseSharedConfig({
+      format: "jsonc",
+      fileContent: fileContent ?? "",
+      filePath,
+      jsoncParseErrors: "error",
+    });
 
     // Per-key merge:
     // - Tool keys present in rulesync output replace the corresponding key entirely (rulesync is

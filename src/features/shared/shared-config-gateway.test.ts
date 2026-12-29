@@ -1363,11 +1363,27 @@ describe("serializeSharedConfig", () => {
       ]);
       expect(result).toContain("// Kept.");
       expect(warnings).toEqual([
-        'Comments inside "permission" in "/work/comments.jsonc" are not preserved, because the value or its key order changed.',
+        'Comments inside "permission" in "/work/comments.jsonc" are not preserved, because the value was removed, or it or its key order changed.',
       ]);
     });
 
+    it("warns when a removed key had comments inside", () => {
+      const existing =
+        '{ "mcp": { "old": { /* c */ }, "bare": {}, "new": {} }, "permission": [ // c\n ] }';
+      expect(write({ mcp: { new: {} } }, existing).warnings).toEqual([
+        expect.stringContaining('Comments inside "mcp" > "old", "permission" in'),
+      ]);
+      expect(
+        write({ permission: undefined, url }, `{ "permission": { /* c */ }, "url": "${url}" }`)
+          .warnings,
+      ).toEqual([expect.stringContaining('Comments inside "permission" in')]);
+    });
+
     it("says nothing when no comment is lost", () => {
+      expect(
+        write({ url }, `{ /* kept */ "permission": { "https://a//*": "ask" }, "url": "${url}" }`)
+          .warnings,
+      ).toEqual([]);
       // Edited in place, with the comments still there.
       const edited = write({ permission: { bash, read, edit: "deny" }, url });
       expect(edited.result).toContain("// First.");

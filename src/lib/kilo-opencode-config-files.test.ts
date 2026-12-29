@@ -23,6 +23,7 @@ import {
 } from "../utils/file.js";
 import { parseJsonc } from "../utils/jsonc.js";
 import { generate } from "./generate.js";
+import { importFromTool } from "./import.js";
 
 type Target = "kilo" | "opencode" | "opencodev1" | "mimocode";
 
@@ -201,5 +202,80 @@ describe("Kilo Code and OpenCode config files", () => {
 
     const json = parseJsonc(file.getFileContent()) as Record<string, unknown>;
     expect(Object.values(json).flatMap((value) => Object.keys(value ?? {}))).toEqual([]);
+  });
+
+  it.each(CONFIGS)(
+    "$target rules leave a comment-only $json alone when there is nothing to register",
+    async ({ target, json }) => {
+      await writeFileContent(
+        join(testDir, ".rulesync", "rules", "extra.md"),
+        "---\nroot: false\ntargets: [claudecode]\n---\nExtra\n",
+      );
+      await writeFileContent(join(testDir, json), "// Mine.\n");
+
+      await generate({
+        config: createConfig({ targets: [target], features: ["rules"] }),
+        logger: createMockLogger(),
+      });
+
+      expect(await readFileContent(join(testDir, json))).toBe("// Mine.\n");
+    },
+  );
+
+  it.each([
+    { target: "opencode", dir: ".opencode", path: "opencode.json" },
+    { target: "opencode", dir: ".opencode", path: join(".opencode", "opencode.json") },
+    { target: "opencodev1", dir: ".opencode", path: "opencode.json" },
+    { target: "mimocode", dir: ".mimocode", path: join(".mimocode", "mimocode.json") },
+  ] as const)(
+    "$target import logs a malformed $path and still imports the Markdown files",
+    async ({ target, dir, path }) => {
+      await writeFileContent(
+        join(testDir, path),
+        '{ "command": { "inline": { "template": "t" } }, "agent": { "inline": { "prompt": "p" } }, "x',
+      );
+      await writeFileContent(join(testDir, dir, "commands", "c.md"), "---\n---\nCommand\n");
+      await writeFileContent(
+        join(testDir, dir, "agents", "a.md"),
+        "---\ndescription: d\nmode: subagent\n---\nAgent\n",
+      );
+      await writeFileContent(
+        join(testDir, dir, "skills", "s", "SKILL.md"),
+        "---\nname: s\ndescription: d\n---\nSkill\n",
+      );
+      const logger = createMockLogger();
+
+      await importFromTool({
+        config: createConfig({ targets: [target], features: ["commands", "subagents", "skills"] }),
+        tool: target,
+        logger,
+      });
+
+      for (const file of [
+        ["commands", "c.md"],
+        ["subagents", "a.md"],
+        ["skills", "s", "SKILL.md"],
+      ]) {
+        expect(await fileExists(join(testDir, ".rulesync", ...file))).toBe(true);
+      }
+      for (const feature of ["commands", "subagents"]) {
+        expect(await fileExists(join(testDir, ".rulesync", feature, "inline.md"))).toBe(false);
+      }
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(join(testDir, path)));
+    },
+  );
+
+  it("imports the servers and rules that kilo.json and kilo.jsonc hold between them", async () => {
+    await writeFileContent(
+      join(testDir, "kilo.json"),
+      '{ "mcp": { "split": { "type": "local", "command": ["split"] } } }',
+    );
+    await writeFileContent(join(testDir, "kilo.jsonc"), '{ "permission": { "bash": "deny" } }');
+
+    const mcp = await KiloMcp.fromFile({ outputRoot: testDir });
+    const permissions = await KiloPermissions.fromFile({ outputRoot: testDir });
+
+    expect(Object.keys(mcp.getJson().mcp ?? {})).toEqual(["split"]);
+    expect(permissions.getJson().permission).toEqual({ bash: "deny" });
   });
 });

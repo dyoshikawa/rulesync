@@ -10,7 +10,7 @@ import { ValidationResult } from "../../types/ai-dir.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { resolvedPathEscapesRoot, toPosixPath } from "../../utils/file.js";
-import { warnOnceWithFallback } from "../../utils/logger.js";
+import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
 import {
   getOpencodeConfigDir,
@@ -144,15 +144,22 @@ export class OpenCodeSkill extends ToolSkill {
   static async getConfiguredImportRoots({
     outputRoot,
     global = false,
+    logger,
   }: {
     outputRoot: string;
     global?: boolean;
+    logger?: Logger;
   }): Promise<Array<{ outputRoot: string; relativeDirPath: string }>> {
     const baseDir = this.getSkillPathsBaseDir({ outputRoot, global });
     if (baseDir === null) {
       return [];
     }
-    const config = await readOpencodeConfig({ outputRoot, global, layout: this.layout });
+    const config = await readOpencodeConfig({
+      outputRoot,
+      global,
+      layout: this.layout,
+      logMalformedTo: logger,
+    });
     const lexicallyContained = getOpencodeSkillPaths({ config, layout: this.layout }).filter(
       (candidate): candidate is string =>
         typeof candidate === "string" &&

@@ -654,10 +654,19 @@ export function applyJsoncObjectEdits({
   orderedKeys?: readonly string[];
   /** Whether the key order of every object in `next` carries meaning. */
   keyOrderMatters?: boolean;
-  /** Called with the path of each value that is replaced whole and had comments inside. */
+  /** Called with the path of each value that had comments inside and is removed or replaced whole. */
   onCommentsLost?: (path: readonly string[]) => void;
 }): string {
   let result = text;
+  const reportLostComments = (key: string): void => {
+    if (onCommentsLost && hasCommentInside({ text: result, path: [...path, key] })) {
+      onCommentsLost([...path, key]);
+    }
+  };
+  const remove = (key: string): void => {
+    reportLostComments(key);
+    result = removeJsoncProperty({ text: result, path: [...path, key] });
+  };
   for (const [key, value] of Object.entries(next)) {
     // Never reachable through the gateway (both the parsed base and every
     // merge policy drop these), but this walker writes straight into the
@@ -668,7 +677,7 @@ export function applyJsoncObjectEdits({
     if (value === undefined) {
       // A key retracted by the merge policy. `JSON.stringify` drops it by
       // omission; here it has to be deleted from the text explicitly.
-      if (present) result = removeJsoncProperty({ text: result, path: [...path, key] });
+      if (present) remove(key);
       continue;
     }
     const ordered = keyOrderMatters || orderedKeys.includes(key);
@@ -688,9 +697,7 @@ export function applyJsoncObjectEdits({
       continue;
     }
     if (present) {
-      if (onCommentsLost && hasCommentInside({ text: result, path: [...path, key] })) {
-        onCommentsLost([...path, key]);
-      }
+      reportLostComments(key);
       result = applyEdits(result, modify(result, [...path, key], value, options));
       continue;
     }
@@ -705,7 +712,7 @@ export function applyJsoncObjectEdits({
   }
   for (const key of Object.keys(base)) {
     if (!Object.hasOwn(next, key)) {
-      result = removeJsoncProperty({ text: result, path: [...path, key] });
+      remove(key);
     }
   }
   return result;

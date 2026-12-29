@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
-import { kiloConfigCandidates, kiloImportConfigCandidates } from "./kilo-config-file.js";
+import { kiloConfigCandidates } from "./kilo-config-file.js";
 import { readPreferredConfigFile } from "./preferred-config-file.js";
 
 describe("readPreferredConfigFile", () => {
@@ -44,23 +44,5 @@ describe("readPreferredConfigFile", () => {
       filePath: join(testDir, chosen),
       fileContent: content,
     });
-  });
-
-  it("imports .kilo/ after the project root only", () => {
-    const paths = (global: boolean): string[] =>
-      kiloImportConfigCandidates({ global }).map(({ relativeDirPath, relativeFilePath }) =>
-        join(relativeDirPath, relativeFilePath),
-      );
-
-    expect(paths(false)).toEqual([
-      "kilo.jsonc",
-      "kilo.json",
-      join(".kilo", "kilo.jsonc"),
-      join(".kilo", "kilo.json"),
-    ]);
-    expect(paths(true)).toEqual([
-      join(".config", "kilo", "kilo.jsonc"),
-      join(".config", "kilo", "kilo.json"),
-    ]);
   });
 });

@@ -2782,7 +2782,7 @@ describe("KiloMcp", () => {
       expect(exampleServer).toMatchObject({ type: "local", command: ["npx", "example"] });
     });
 
-    it("should prefer kilo.jsonc over kilo.json when both exist", async () => {
+    it("should import the servers of both kilo.json and kilo.jsonc", async () => {
       const jsonContent = {
         mcp: {
           fromJson: {
@@ -2809,7 +2809,7 @@ describe("KiloMcp", () => {
       });
 
       expect(kiloMcp.getJson().mcp?.fromJsonc).toBeDefined();
-      expect(kiloMcp.getJson().mcp?.fromJson).toBeUndefined();
+      expect(kiloMcp.getJson().mcp?.fromJson).toBeDefined();
     });
 
     it("should fall back to kilo.json when kilo.jsonc does not exist", async () => {
@@ -2851,7 +2851,7 @@ describe("KiloMcp", () => {
       expect(kiloMcp.getJson().mcp?.globalServer).toBeDefined();
     });
 
-    it("should prefer kilo.jsonc over kilo.json in global mode", async () => {
+    it("should import the servers of both files in global mode", async () => {
       const jsonContent = {
         mcp: {
           fromJson: {
@@ -2882,7 +2882,7 @@ describe("KiloMcp", () => {
       });
 
       expect(kiloMcp.getJson().mcp?.fromJsonc).toBeDefined();
-      expect(kiloMcp.getJson().mcp?.fromJson).toBeUndefined();
+      expect(kiloMcp.getJson().mcp?.fromJson).toBeDefined();
     });
   });
 });

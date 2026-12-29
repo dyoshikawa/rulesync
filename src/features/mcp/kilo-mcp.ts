@@ -12,11 +12,11 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { McpServers } from "../../types/mcp.js";
 import { uniq } from "../../utils/array.js";
 import { toPosixPath } from "../../utils/file.js";
-import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
+import { isBlankJsonc, parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
-import { kiloConfigCandidates, kiloImportConfigCandidates } from "../shared/kilo-config-file.js";
+import { kiloConfigCandidates, readKiloImportConfig } from "../shared/kilo-config-file.js";
 import {
   findKiloMcpToolKeyOwner,
   kiloPermissionToToolFilter,
@@ -28,7 +28,6 @@ import {
 import { readPreferredConfigFile } from "../shared/preferred-config-file.js";
 import {
   applySharedConfigPatch,
-  parseSharedConfig,
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
@@ -778,18 +777,9 @@ export class KiloMcp extends ToolMcp {
     validate = true,
     global = false,
   }: ToolMcpFromFileParams): Promise<KiloMcp> {
-    const { fileContent, filePath, relativeDirPath, relativeFilePath } =
-      await readPreferredConfigFile({
-        outputRoot,
-        candidates: kiloImportConfigCandidates({ global }),
-      });
-
-    // Strict, so a malformed file is not imported as if it had no servers.
-    const json = parseSharedConfig({
-      format: "jsonc",
-      fileContent: fileContent ?? "",
-      filePath,
-      jsoncParseErrors: "error",
+    const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
+      outputRoot,
+      global,
     });
     const newJson = { ...json, mcp: json.mcp ?? {} };
 
@@ -901,8 +891,8 @@ export class KiloMcp extends ToolMcp {
     });
 
     // Nothing to register and nothing to clean up: do not create the shared
-    // config just to hold an empty payload.
-    if (instructions.length === 0 && fileContent === null) {
+    // config, or write to a blank one, just to hold an empty payload.
+    if (instructions.length === 0 && isBlankJsonc(fileContent ?? "")) {
       return null;
     }
 

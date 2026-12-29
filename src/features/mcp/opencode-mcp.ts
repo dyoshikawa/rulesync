@@ -5,7 +5,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import type { FeatureOptions } from "../../types/features.js";
 import { McpServers } from "../../types/mcp.js";
 import { toPosixPath } from "../../utils/file.js";
-import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
+import { isBlankJsonc, parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -1037,8 +1037,8 @@ export class OpencodeMcp extends ToolMcp {
     });
 
     // Nothing to register and nothing to clean up: do not create the shared
-    // config just to hold an empty payload.
-    if (instructions.length === 0 && fileContent === null) {
+    // config, or write to a blank one, just to hold an empty payload.
+    if (instructions.length === 0 && isBlankJsonc(fileContent ?? "")) {
       return null;
     }
 

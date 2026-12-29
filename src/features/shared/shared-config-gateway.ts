@@ -532,8 +532,8 @@ const MAX_LOST_COMMENT_PATHS_NAMED = 5;
 
 /**
  * Report, once per run, the keys of a JSONC file edited in place whose value
- * had comments inside and was replaced whole: a list that changed, or a map
- * whose key order carries meaning and had to change.
+ * had comments inside and was removed or replaced whole: a key Rulesync drops, a
+ * list that changed, or a map whose key order carries meaning and had to change.
  */
 function warnAboutLostJsoncComments({
   filePath,
@@ -555,7 +555,7 @@ function warnAboutLostJsoncComments({
     warnOnceWithFallback(
       logger,
       `Comments inside ${named.join(", ")}${others > 0 ? ` and ${others} more` : ""} in ` +
-        `${subject} are not preserved, because the value or its key order changed.`,
+        `${subject} are not preserved, because the value was removed, or it or its key order changed.`,
     );
   } catch {
     // Swallowed on purpose; see above.
