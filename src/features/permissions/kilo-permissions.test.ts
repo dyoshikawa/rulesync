@@ -8,7 +8,8 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, readFileContent, writeFileContent } from "../../utils/file.js";
+import { parseJsonc } from "../../utils/jsonc.js";
 import { KiloMcp } from "../mcp/kilo-mcp.js";
 import { RulesyncMcp } from "../mcp/rulesync-mcp.js";
 import { KiloPermissions } from "./kilo-permissions.js";
@@ -172,7 +173,8 @@ describe("KiloPermissions", () => {
       rulesyncPermissions: withKiloPermission({ bash: { "rm *": "deny" } }),
     });
 
-    expect(JSON.parse(permissions.getFileContent())).toMatchObject({
+    expect(permissions.getFileContent().startsWith("\uFEFF// Mine.")).toBe(true);
+    expect(parseJsonc(permissions.getFileContent())).toMatchObject({
       model: "x",
       mcp: { local: { command: ["node"] } },
       permission: { read: { ".env": "deny" }, bash: { "rm *": "deny" } },
@@ -815,6 +817,50 @@ describe("KiloPermissions", () => {
     await expect(KiloPermissions.fromFile({ outputRoot: testDir })).rejects.toThrow(
       /Failed to parse Kilo Code config/,
     );
+  });
+
+  it("should keep the comments and layout of an existing kilo.jsonc, and settle", async () => {
+    const filePath = join(testDir, "kilo.jsonc");
+    await writeFileContent(
+      filePath,
+      `{
+    // Model for this repository.
+    "model": "x", // pinned
+    "permission": {
+        // Never read secrets.
+        "read": { ".env": "deny" }
+    }
+}
+`,
+    );
+    const logger = createMockLogger();
+    const generate = async (): Promise<string> => {
+      const permissions = await KiloPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: withKiloPermission({ bash: { "rm *": "deny" } }),
+        logger,
+      });
+      await writeFileContent(filePath, permissions.getFileContent());
+      return readFileContent(filePath);
+    };
+
+    const first = await generate();
+    expect(first).toBe(`{
+    // Model for this repository.
+    "model": "x", // pinned
+    "permission": {
+        // Never read secrets.
+        "read": {
+            ".env": "deny"
+        },
+        "bash": {
+            "rm *": "deny"
+        }
+    }
+}
+`);
+    expect(await generate()).toBe(first);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("fromRulesyncPermissions should throw on malformed JSONC instead of silently overwriting", async () => {

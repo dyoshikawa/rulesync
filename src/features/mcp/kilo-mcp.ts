@@ -841,9 +841,9 @@ export class KiloMcp extends ToolMcp {
       global,
     });
 
-    const fileContentToUse = fileContent ?? '{"mcp":{}}';
-    const json = parseJsonc(fileContentToUse);
-    const newJson = { ...json, mcp: json.mcp ?? {} };
+    // Strict, so a malformed file is not imported as if it had no servers.
+    const json = parseJsoncStrict(fileContent ?? '{"mcp":{}}');
+    const newJson = isRecord(json) ? { ...json, mcp: json.mcp ?? {} } : { mcp: {} };
 
     return new KiloMcp({
       outputRoot,
