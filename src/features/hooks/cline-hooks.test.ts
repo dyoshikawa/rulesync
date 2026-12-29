@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -7,7 +7,10 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
-import { CLINE_HOOK_SCRIPT_MARKER } from "./cline-hooks-generator.js";
+import {
+  CLINE_HOOK_SCRIPT_MARKER,
+  generateClineHookPowerShellScript,
+} from "./cline-hooks-generator.js";
 import { ClineHooks } from "./cline-hooks.js";
 import { HooksProcessor } from "./hooks-processor.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -151,12 +154,67 @@ describe("ClineHooks", () => {
       ]);
       const posix = scriptOf(files, "TaskStart");
       expect(posix?.getFileContent()).toContain("#!/bin/bash");
+      expect(posix?.getFileContent().startsWith("#!/bin/bash")).toBe(true);
       expect(posix?.getFileContent()).toContain("echo start");
       expect(posix?.getFileContent()).toContain(CLINE_HOOK_SCRIPT_MARKER);
       expect(posix?.getRelativeDirPath()).toBe(join(".clinerules", "hooks"));
       // Cline spawns the POSIX file itself; the .ps1 twin runs via powershell -File.
       expect(posix?.getFileMode()).toBe(0o755);
-      expect(scriptOf(files, "TaskStart.ps1")?.getFileMode()).toBeUndefined();
+      const ps1 = scriptOf(files, "TaskStart.ps1");
+      expect(ps1?.getFileMode()).toBeUndefined();
+      // Windows PowerShell 5.1 reads scripts without a BOM in the system code page.
+      expect(ps1?.getFileContent().startsWith("\uFEFF")).toBe(true);
+    });
+
+    it("writes a UTF-8 byte order mark on disk for the PowerShell twin and preserves non-ASCII commands", async () => {
+      const processor = new HooksProcessor({
+        outputRoot: testDir,
+        toolTarget: "cline",
+        logger: createMockLogger(),
+      });
+      const rulesyncHooks = buildRulesyncHooks({
+        hooks: {
+          sessionStart: [{ type: "command", command: "echo café 日本語" }],
+        },
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      await processor.writeAiFiles(toolFiles);
+
+      const ps1Path = join(testDir, ".clinerules", "hooks", "TaskStart.ps1");
+      const rawBytes = await readFile(ps1Path);
+      expect([...rawBytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+      expect(rawBytes.toString("utf-8")).toContain("echo café 日本語");
+
+      // Re-running with the same config should detect no changes (idempotent for --check).
+      const secondRunFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      const secondWrite = await processor.writeAiFiles(secondRunFiles);
+      expect(secondWrite.count).toBe(0);
+    });
+
+    it("upgrades an existing rulesync-owned .ps1 script without a BOM", async () => {
+      const hooksDir = join(testDir, ".clinerules", "hooks");
+      const withoutBom = generateClineHookPowerShellScript({
+        event: "TaskStart",
+        commands: ["echo café"],
+      }).replace(/^\uFEFF/, "");
+      await writeFileContent(join(hooksDir, "TaskStart.ps1"), withoutBom);
+
+      const processor = new HooksProcessor({
+        outputRoot: testDir,
+        toolTarget: "cline",
+        logger: createMockLogger(),
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([
+        buildRulesyncHooks({
+          hooks: { sessionStart: [{ type: "command", command: "echo café" }] },
+        }),
+      ]);
+      const writeResult = await processor.writeAiFiles(toolFiles);
+
+      expect(writeResult.paths).toContain(".clinerules/hooks/TaskStart.ps1");
+      const upgraded = await readFileContent(join(hooksDir, "TaskStart.ps1"));
+      expect(upgraded.startsWith("\uFEFF")).toBe(true);
+      expect(upgraded).toContain("echo café");
     });
 
     it("guards the POSIX script so it is a no-op under a Windows POSIX shell", async () => {
