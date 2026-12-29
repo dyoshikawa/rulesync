@@ -44,7 +44,6 @@ import {
   REASONIX_HOOK_EVENTS,
   TABNINE_HOOK_EVENTS,
   VIBE_HOOK_EVENTS,
-  type HookDefinition,
   type HookEvent,
   type HooksConfig,
   type HookType,
