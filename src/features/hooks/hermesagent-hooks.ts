@@ -282,6 +282,10 @@ function canonicalToHermesHooks({
     if (!HERMESAGENT_CANONICAL_EVENTS.has(canonicalEvent)) {
       continue;
     }
+    // An override key replaces the shared event even when it writes no entry.
+    if (Object.hasOwn(toolOverrideHooks ?? {}, canonicalEvent)) {
+      continue;
+    }
     const nativeEvent = lookupOwn({
       record: CANONICAL_TO_HERMESAGENT_EVENT_NAMES,
       key: canonicalEvent,
