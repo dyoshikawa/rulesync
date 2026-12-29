@@ -1228,6 +1228,79 @@ describe("DshMcp", () => {
       expect((await importServers()).mcpServers).toEqual({ a: { type: "stdio", command: "run" } });
     });
 
+    it("count a config that a patch entry replaces as the row's own", async () => {
+      const oauth = { credentialKey: "mcp-client/new" };
+      const web = { serverName: "new", transport: "streamable-http", url: "https://e.com", oauth };
+      const old = { ...web, serverName: "old", oauth: { credentialKey: "mcp-client/old" } };
+      await writeEntries([
+        { insert: [{ id: "mine", name: SERVER, config: old }] },
+        { insert: [{ id: "mcp-c", name: CLIENT, config: stdio("c") }] },
+        { id: "mine", config: web },
+        { id: "mcp-c", config: stdio("c", { command: "patched" }) },
+      ]);
+      const { mcpServers } = await importServers();
+      expect(mcpServers).toEqual({
+        new: { type: "http", url: "https://e.com" },
+        c: { type: "stdio", command: "patched" },
+      });
+
+      const remote = (key: string) => ({
+        type: "http",
+        url: "https://example.com/mcp",
+        dshOauth: { credentialKey: `mcp-client/${key}` },
+      });
+      const servers = { old: { command: "run" }, new: { command: "run" }, x: remote("new") };
+      const rows = rowsOf(
+        await generate({ servers: { ...servers, y: remote("old") }, rowKind: "server" }),
+      );
+      expect(rows.slice(1).map((row) => [row.name, row.config.serverName])).toEqual([
+        [SERVER, "old"],
+        [CLIENT, "x"],
+        [SERVER, "y"],
+      ]);
+    });
+
+    it("stay Rulesync's own when a patch entry replaces their config", async () => {
+      const patch = { id: "rulesync-mcp-a", config: stdio("b") };
+      await writeEntries([
+        { insert: [{ id: "rulesync-mcp-a", name: SERVER, config: stdio("a") }] },
+        patch,
+      ]);
+      const servers = { b: { command: "run" } };
+      const content = await generate({ servers, rowKind: "server" });
+      expect(load(content)).toEqual([
+        patch,
+        { insert: [{ id: "rulesync-mcp-b", name: SERVER, config: stdio("b") }] },
+      ]);
+    });
+
+    it("are skipped on import when a patch entry holds a !!js expression", async () => {
+      const file = join(testDir, ".dsh", "cordis.patch.yml");
+      const row = (id: string, name: string, serverName: string) =>
+        `    - { id: ${id}, name: "${name}", config: { serverName: ${serverName}, transport: stdio, command: run } }`;
+      await writeFileContent(
+        file,
+        [
+          "- insert:",
+          row("mcp-a", CLIENT, "a"),
+          row("mine", SERVER, "b"),
+          row("rulesync-mcp-c", SERVER, "c"),
+          "- { id: mcp-a, disabled: !!js 'env.OFF' }",
+          "- { id: mine, disabled: !!js 'env.OFF' }",
+          "- { id: rulesync-mcp-c, config: !!js 'env.CONFIG' }",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+      expect((await importServers(logger)).mcpServers).toEqual({});
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toEqual([
+        expect.stringMatching(/"a" because its `disabled`.*next generate will remove the row/),
+        expect.stringMatching(/"b" because its `disabled`.*stays as it is/),
+        expect.stringMatching(/"rulesync-mcp-c" because its `config`.*will remove the row/),
+      ]);
+    });
+
     describe.each([
       [
         "a manager row",

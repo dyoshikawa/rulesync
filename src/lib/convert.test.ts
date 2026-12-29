@@ -127,6 +127,7 @@ describe("convertFromTool", () => {
 
   describe("validation", () => {
     it.each([
+      { env: "KIRO_HOME", fromTool: "cursor" as const, toTools: ["kiro-cli" as const] },
       { env: "CODEX_HOME", fromTool: "cursor" as const, toTools: ["codexcli" as const] },
       { env: "CLAUDE_CONFIG_DIR", fromTool: "cursor" as const, toTools: ["claudecode" as const] },
       {

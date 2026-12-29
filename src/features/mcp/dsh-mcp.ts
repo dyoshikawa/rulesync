@@ -211,9 +211,9 @@ function getRowServerName(row: Record<string, unknown>): string | undefined {
 }
 
 /**
- * Every `insert` row with the `disabled` that later entries of the file patch
- * onto it (`- id: <row>`), in the order dsh applies them, and for the MCP
- * manager also the `config`. An entry that asserts another plugin name does not
+ * Every `insert` row with the `disabled` and the `config` that later entries of
+ * the file patch onto it (`- id: <row>`), in the order dsh applies them. A
+ * patched `config` replaces the whole one of the row. An entry that asserts another plugin name does not
  * apply. The rows are copies.
  *
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/apps/cli/reference/README.md#profile-boot
@@ -234,11 +234,27 @@ function collectPatchedRows(entries: unknown[]): Record<string, unknown>[] {
     const target = typeof entry.id === "string" ? byId.get(entry.id) : undefined;
     if (target === undefined || (entry.name !== undefined && entry.name !== target.name)) continue;
     if (Object.hasOwn(entry, "disabled")) target.disabled = entry.disabled;
-    if (target.name === DSH_MCP_MANAGER_PLUGIN_NAME && Object.hasOwn(entry, "config")) {
-      target.config = entry.config;
-    }
+    if (Object.hasOwn(entry, "config")) target.config = entry.config;
   }
   return rows;
+}
+
+/**
+ * The ids of the server rows rulesync wrote. Its rows are told by the name they
+ * were written with, which a patched `config` may have changed since.
+ */
+function collectOwnServerRowIds(entries: unknown[]): Set<unknown> {
+  return new Set(
+    collectInsertRows(entries)
+      .filter(isOwnServerRow)
+      .map((row) => row.id),
+  );
+}
+
+/** The server rows the user wrote, as the later entries of the file patch them. */
+function collectUserServerRows(entries: unknown[]): Record<string, unknown>[] {
+  const ownIds = collectOwnServerRowIds(entries);
+  return collectPatchedRows(entries).filter((row) => isMcpServerRow(row) && !ownIds.has(row.id));
 }
 
 /**
@@ -703,9 +719,7 @@ function toServerRows({
   const managerServers = collectManagerServers(entries);
   const usedCredentialKeys = new Set<unknown>(
     [
-      ...collectPatchedRows(entries).filter(
-        (row) => isMcpServerRow(row) && !isOwnServerRow(row) && row.disabled !== true,
-      ),
+      ...collectUserServerRows(entries).filter((row) => row.disabled !== true),
       ...[...managerServers.values()].map((config) => ({ config })),
     ]
       .map(getCredentialKey)
@@ -756,9 +770,7 @@ function withoutUserDeclaredServers({
   logger?: Logger;
 }): DshMcpRowDraft[] {
   const rows = collectInsertRows(entries);
-  const userRows = collectPatchedRows(entries).filter(
-    (row) => isMcpServerRow(row) && !isOwnServerRow(row),
-  );
+  const userRows = collectUserServerRows(entries);
   const managerServers = collectManagerServers(entries);
   return drafts.flatMap((draft) => {
     const { serverName } = draft.config;
@@ -930,7 +942,7 @@ function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
 }
 
 function convertRowsFromDsh(
-  rows: Record<string, unknown>[],
+  entries: unknown[],
   logger?: Logger,
 ): {
   mcpServers: McpServers;
@@ -938,13 +950,14 @@ function convertRowsFromDsh(
 } {
   const mcpServers: McpServers = {};
   const dshOverrides: McpServers = {};
-  for (const row of rows) {
+  const ownServerRowIds = collectOwnServerRowIds(entries);
+  for (const row of collectImportRows(entries)) {
     const obstacle = findImportObstacle(row);
     if (obstacle !== undefined) {
       warnWithFallback(
         logger,
         `DeepSeek Harness MCP: not importing ${obstacle}. ` +
-          (isOwnedRow(row)
+          (ownServerRowIds.has(row.id) || isMcpClientRow(row)
             ? "Define it in .rulesync/mcp.jsonc, or the next generate will remove the row."
             : "The row stays as it is."),
       );
@@ -1132,7 +1145,7 @@ export class DshMcp extends ToolMcp {
 
   toRulesyncMcp(): RulesyncMcp {
     const { mcpServers, dshOverrides } = convertRowsFromDsh(
-      collectImportRows(parseCordisPatchList(this.fileContent)),
+      parseCordisPatchList(this.fileContent),
       this.importLogger,
     );
     return this.toRulesyncMcpDefault({

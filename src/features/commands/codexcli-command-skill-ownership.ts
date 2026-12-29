@@ -104,7 +104,9 @@ async function hasCommandSkillMarker({
   if (!sidecarDirStat?.isDirectory()) return false;
   const sidecarPath = join(skillDirPath, CODEXCLI_OPENAI_YAML_RELATIVE_PATH);
   if (!(await lstatOrNull(sidecarPath))?.isFile()) return false;
-  const [firstLine] = (await readFileContent(sidecarPath)).split(/\r?\n/, 1);
+  // An editor may have added a byte order mark, which says nothing about who wrote it.
+  const content = (await readFileContent(sidecarPath)).replace(/^\uFEFF/, "");
+  const [firstLine] = content.split(/\r?\n/, 1);
   return firstLine === codexcliCommandSkillMarker(dirName);
 }
 
