@@ -16,6 +16,7 @@ import {
   findFrontmatterBlockBounds,
   isSingleLineStringListValue,
   parseFrontmatter,
+  quoteFenceLikeKeys,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
@@ -204,7 +205,7 @@ export class CursorRule extends ToolRule {
     }
     const extra = deepFlattenStringsObject(extraCursorKeys(frontmatter));
     if (Object.keys(extra).length > 0) {
-      lines.push(dump(extra, { lineWidth: -1 }).trimEnd());
+      lines.push(dump(extra, { lineWidth: -1, transform: quoteFenceLikeKeys }).trimEnd());
     }
 
     lines.push("---");

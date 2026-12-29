@@ -228,6 +228,35 @@ describe("frontmatter utilities", () => {
         expect(result).toContain("- item with newlines");
       });
     });
+
+    it.each([
+      "---x",
+      "---x:y",
+      "---x:\u3000y",
+      "---it's",
+      "---",
+      "--- x",
+      "---x\ny",
+      `---${"x".repeat(1021)}`,
+    ])("round-trips top-level fence-like key %j for both avoidBlockScalars modes", (key) => {
+      const frontmatter = { a: 1, [key]: { "---n": 2 }, b: "---z" };
+      for (const avoidBlockScalars of [false, true]) {
+        const output = stringifyFrontmatter("body\n", frontmatter, { avoidBlockScalars });
+        const parsed = parseFrontmatter(output);
+        expect(parsed.frontmatter).toEqual(frontmatter);
+        expect(parsed.body).toBe("body\n");
+      }
+    });
+
+    it("single-quotes a plain top-level fence-like key with avoidBlockScalars", () => {
+      const output = stringifyFrontmatter(
+        "body\n",
+        { a: 1, "---x": { "---n": 2 }, b: "---z" },
+        { avoidBlockScalars: true },
+      );
+
+      expect(output).toBe("---\na: 1\n'---x':\n  ---n: 2\nb: ---z\n---\nbody\n");
+    });
   });
 
   describe("parseFrontmatter", () => {
