@@ -47,7 +47,7 @@ const kiloImportConfigCandidates = ({
 
 /**
  * The part of a `kilo.json` server that `kilo.jsonc`'s entry of the same name is
- * merged over. As in Kilo, credentials written for one URL are not carried over
+ * merged over. As in Kilo's project configs, credentials written for one URL are not carried over
  * to another, and an entry of another type keeps only the shared fields.
  */
 function mergeableKiloServer({ base, source }: { base: unknown; source: unknown }): unknown {
@@ -66,6 +66,16 @@ function mergeableKiloServer({ base, source }: { base: unknown; source: unknown 
   return base;
 }
 
+/**
+ * `"permission": "deny"` is short for the catch-all, not for the whole map, and
+ * `null` states nothing.
+ */
+function withPermissionMap(config: SharedConfigDocument): SharedConfigDocument {
+  const { permission, ...rest } = config;
+  if (typeof permission === "string") return { ...config, permission: { "*": permission } };
+  return permission === null ? rest : config;
+}
+
 /** Merges `kilo.jsonc` over `kilo.json` as Kilo does. */
 function mergeKiloConfigs({
   base,
@@ -74,7 +84,7 @@ function mergeKiloConfigs({
   base: SharedConfigDocument;
   source: SharedConfigDocument;
 }): SharedConfigDocument {
-  const { mcp, permission } = base;
+  const { mcp } = base;
   const sourceMcp = source.mcp;
   const merged = mergeOpencodeConfigValues(
     {
@@ -88,8 +98,6 @@ function mergeKiloConfigs({
             ]),
           ),
         }),
-      // `"permission": "deny"` is short for the catch-all, not for the whole map.
-      ...(typeof permission === "string" && { permission: { "*": permission } }),
     },
     source,
   );
@@ -136,5 +144,9 @@ export async function readKiloImportConfig({
       candidates: [{ relativeDirPath, relativeFilePath: KILO_JSON_FILE_NAME }],
     }),
   );
-  return { relativeDirPath, relativeFilePath, json: mergeKiloConfigs({ base, source: json }) };
+  return {
+    relativeDirPath,
+    relativeFilePath,
+    json: mergeKiloConfigs({ base: withPermissionMap(base), source: withPermissionMap(json) }),
+  };
 }

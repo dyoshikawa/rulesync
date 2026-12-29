@@ -73,6 +73,18 @@ describe("readKiloImportConfig", () => {
     ]);
   });
 
+  it.each([
+    ["ask", { bash: "deny", "*": "ask" }],
+    [null, { bash: "deny" }],
+  ])("keeps the rules of kilo.json when kilo.jsonc states %j", async (permission, expected) => {
+    await write("kilo.json", { permission: { bash: "deny" } });
+    await write("kilo.jsonc", { permission });
+
+    const { json } = await readKiloImportConfig({ outputRoot: testDir, global: false });
+
+    expect(json.permission).toEqual(expected);
+  });
+
   it("refuses a malformed kilo.json beside kilo.jsonc", async () => {
     await writeFileContent(join(testDir, "kilo.json"), '{ "mcp');
     await write("kilo.jsonc", { permission: {} });
