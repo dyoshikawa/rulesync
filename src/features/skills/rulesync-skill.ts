@@ -86,6 +86,10 @@ export const RulesyncSkillFrontmatterSchema = v.looseObject({
   // `disable-slash-command: true`); their section's `disable-slash-command`
   // overrides it.
   "user-invocable": v.optional(v.boolean()),
+  // Globs that scope the skill to matching files. Default for the tools that
+  // support the field (claudecode, cursor, qwencode, grokbuild, xum); the
+  // others load the skill without it. A target-section value overrides it.
+  paths: v.optional(v.union([v.string(), v.array(v.string())])),
   // Shared defaults for the three Agent Skills standard packaging fields. Each
   // applies to every tool that models the field, and a target-section value of
   // the same key overrides it. The per-field tool lists live in

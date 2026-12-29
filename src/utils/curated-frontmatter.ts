@@ -14,7 +14,7 @@ export const CURATED_COMMAND_FRONTMATTER_KEYS = ["targets", "description"] as co
 export const CURATED_SUBAGENT_FRONTMATTER_KEYS = ["targets", "name", "description"] as const;
 /**
  * A skill also keeps the root invocation flags (`disable-model-invocation`,
- * `user-invocable`), which only narrow when the skill is loaded, and the Agent
+ * `user-invocable`) and `paths`, which only narrow when the skill is loaded, and the Agent
  * Skills packaging fields (`license`, `compatibility`, `metadata`). Inside
  * `metadata`, the tool blocks listed in `CURATED_SKILL_DROPPED_METADATA_KEYS`
  * are dropped, since they gate or install things rather than describe the
@@ -26,6 +26,7 @@ export const CURATED_SKILL_FRONTMATTER_KEYS = [
   "description",
   "disable-model-invocation",
   "user-invocable",
+  "paths",
   "license",
   "compatibility",
   "metadata",

@@ -223,7 +223,7 @@ function deepRemoveNullishObject(
 }
 
 /** Drop nullish values and collapse every string onto a single line. */
-function deepFlattenStringsObject(
+export function deepFlattenStringsObject(
   obj: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
   return deepCleanObject(obj, {

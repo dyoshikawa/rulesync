@@ -50,6 +50,12 @@ cursor: # cursor specific parameters
   # rule that is *not* Always Apply, put the Cursor-specific patterns here
   # instead (e.g. `["src/**/*.ts"]`). See the Cursor note below.
   globs: []
+  # (optional) any other key is passed through to the `.mdc` frontmatter, and kept
+  # here on import. Rulesync does not check whether Cursor reads it. A text with
+  # several lines is put on one, a null is left out, and an unquoted date or number
+  # may be written in another form, so quote it.
+  metadata:
+    owner: platform
 copilot: # copilot specific parameters (non-root `*.instructions.md` files only)
   name: "TypeScript Style" # (optional) display name shown in the VS Code UI; defaults to the file name
   excludeAgent: "code-review" # (optional) "code-review" or "cloud-agent": skip this file for that agent
@@ -1396,6 +1402,11 @@ disable-model-invocation: true
 # (false maps onto `disable-slash-command: true`); their section's
 # `disable-slash-command` overrides it.
 user-invocable: false
+# (optional) globs (string or list) that scope the skill to matching files. Written for
+# claudecode (and claudecode-plugin), cursor, qwencode, grokbuild and xum; the same key in
+# their section replaces it. Other tools have no such field and load the skill as usual.
+paths:
+  - "src/**/*.ts"
 # (optional) shared defaults for the three Agent Skills standard packaging fields.
 # Each applies to every tool that models the field, and any of those tool sections
 # can override it by setting the same key below (a section value replaces the root

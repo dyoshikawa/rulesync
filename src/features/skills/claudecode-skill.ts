@@ -39,6 +39,7 @@ import {
   resolveDisableModelInvocation,
   resolveLicense,
   resolveMetadata,
+  resolveSkillPaths,
   resolveUserInvocable,
 } from "./skills-utils.js";
 import {
@@ -270,7 +271,7 @@ function buildClaudecodeSkillFrontmatter({
     hooks: section.hooks,
     "disable-model-invocation": resolvedDisableModelInvocation,
     "user-invocable": resolvedUserInvocable,
-    paths: section.paths,
+    paths: resolveSkillPaths({ rootFrontmatter: rulesyncFrontmatter, section }),
     // The Agent Skills standard fields are defined rather than truthy, matching
     // how every other adapter carrying them treats them. Each falls back to the
     // root-level rulesync value when the section omits it.

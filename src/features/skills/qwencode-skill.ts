@@ -2,9 +2,14 @@ import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { QWENCODE_SKILLS_DIR_PATH } from "../../constants/qwencode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
-import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
+import {
+  resolveDisableModelInvocation,
+  resolveUserInvocable,
+  resolveSkillPaths,
+} from "./skills-utils.js";
 import {
   ToolSkill,
   ToolSkillForDeletionParams,
@@ -55,11 +60,11 @@ type QwencodeRulesyncSection = {
 /**
  * Qwen Code's `parsePathsField` throws for any non-array `paths` value and the
  * throw drops the whole skill at load time, so a scalar authored in the
- * canonical config is coerced to a one-element array on emit (the same
- * normalization the qwencode rules adapter applies).
+ * canonical config, one glob or a comma-separated list as other tools read it,
+ * is split into an array on emit.
  */
 function normalizeQwencodePaths(paths: string | string[]): string[] {
-  return Array.isArray(paths) ? paths : [paths];
+  return Array.isArray(paths) ? paths : splitBraceAwareList(paths);
 }
 
 export type QwencodeSkillParams = {
@@ -188,14 +193,16 @@ export class QwencodeSkill extends ToolSkill {
       rootFrontmatter: rulesyncFrontmatter,
       section: qwencodeSection,
     });
+    const paths = resolveSkillPaths({
+      rootFrontmatter: rulesyncFrontmatter,
+      section: qwencodeSection,
+    });
 
     const qwencodeFrontmatter: QwencodeSkillFrontmatter = {
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
       ...(qwencodeSection?.priority !== undefined && { priority: qwencodeSection.priority }),
-      ...(qwencodeSection?.paths !== undefined && {
-        paths: normalizeQwencodePaths(qwencodeSection.paths),
-      }),
+      ...(paths !== undefined && { paths: normalizeQwencodePaths(paths) }),
       ...(resolvedUserInvocable !== undefined && {
         "user-invocable": resolvedUserInvocable,
       }),
