@@ -18,6 +18,7 @@ import type { ToolTarget } from "../types/tool-targets.js";
 import { assertClaudecodeConfigDirOutsideInputRoots } from "../utils/claudecode-config-dir.js";
 import { assertCodexHomeOutsideInputRoots, checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog } from "../utils/control-characters.js";
+import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
@@ -74,9 +75,10 @@ type ConvertStrategy<TProcessor, TSourceItem, TRulesyncItem> = {
 };
 
 /**
- * Refuse a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that overlaps an input root, for
- * every tool of the conversion. Resolving the configuration checks this only
- * for its own targets, and the JS API resolves it for the source tool alone.
+ * Refuse a `KIRO_HOME`, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that overlaps an
+ * input root, for every tool of the conversion. Resolving the configuration
+ * checks this only for its own targets, and the JS API resolves it for the
+ * source tool alone.
  */
 function assertHomesOutsideInputRoots({
   config,
@@ -86,6 +88,9 @@ function assertHomesOutsideInputRoots({
   toolTargets: readonly ToolTarget[];
 }): void {
   if (!config.getGlobal()) return;
+  if (toolTargets.includes("kiro-cli")) {
+    assertKiroHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
   if (toolTargets.includes("codexcli")) {
     assertCodexHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
   }
