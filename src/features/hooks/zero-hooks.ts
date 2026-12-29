@@ -280,15 +280,18 @@ function zeroToCanonicalMatcher({
   return matcher.replaceAll("*", ".*");
 }
 
+function toZeroCommand(command: string, args?: string[]): Pick<ZeroHookEntry, "command" | "args"> {
+  return args === undefined ? { command: "sh", args: ["-c", command] } : { command, args };
+}
+
 /** Quote a word for a POSIX shell command line. */
 function quotePosixWord(word: string): string {
   return /^[A-Za-z0-9_/.,:=@%+-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /**
- * The shell command line a Zero hook runs. rulesync writes a canonical command
- * as `sh -c <command>`, since Zero passes `command` and `args` to
- * `exec.CommandContext` without a shell.
+ * Represent a Zero hook as a shared shell command on import, including for
+ * targets that have no separate argument list.
  */
 function zeroCommandLine(entry: Record<string, unknown>): string | undefined {
   if (typeof entry.command !== "string" || entry.command.trim() === "") return undefined;
@@ -300,13 +303,16 @@ function zeroCommandLine(entry: Record<string, unknown>): string | undefined {
 }
 
 /**
- * What a Zero hook does, for spotting a generated entry that repeats a
- * hand-written one: its event, matcher, shell command line and enabled flag.
+ * Identify a hand-written hook as executed, or as the shell command an
+ * import of that hook writes into the shared config.
  */
-function zeroEntryIdentity(entry: unknown): string | undefined {
+function zeroEntryIdentity(entry: unknown, asImported = false): string | undefined {
   if (!isRecord(entry)) return undefined;
   const matcher = typeof entry.matcher === "string" ? entry.matcher.trim() : "";
-  return JSON.stringify([entry.event, matcher, zeroCommandLine(entry), entry.enabled !== false]);
+  const argv = asImported
+    ? ["sh", "-c", zeroCommandLine(entry)]
+    : [entry.command, ...(isStringArray(entry.args) ? entry.args : [])];
+  return JSON.stringify([entry.event, matcher, argv, entry.enabled !== false]);
 }
 
 /**
@@ -357,8 +363,7 @@ function canonicalToZeroEntries({
           ...(typeof def.name === "string" && def.name.trim() !== "" && { name: def.name }),
           event: zeroEvent,
           ...(matcher !== undefined && { matcher }),
-          command: "sh",
-          args: ["-c", def.command],
+          ...toZeroCommand(def.command, def.args),
           enabled: def.enabled !== false,
         });
       }
@@ -460,8 +465,8 @@ function isRulesyncEntry(entry: unknown): boolean {
  * `afterTool`, `sessionStart`, `sessionEnd`, `subagentStart` ->
  * `specialistStart` and `subagentStop` -> `specialistStop`.
  *
- * - `command` and `args` are run without a shell, so a canonical command is
- *   written as `command: "sh", args: ["-c", <command>]`. The hook payload is
+ * - Explicit `args` (even `[]`) run with the executable directly; a command
+ *   without `args` is written as `sh -c <command>`. The hook payload is
  *   Zero's own JSON on stdin (`event`, `tool`, `args`, ...), not Claude Code's.
  * - A matcher is an exact tool name or a `*` glob against Zero's lowercase
  *   tool names, so canonical names are translated (`Bash` -> `bash`,
@@ -521,7 +526,9 @@ export class ZeroHooks extends ToolHooks {
       : [];
     // A hand-written entry that an import brought into the rulesync source
     // comes back here as a generated one; it is not written twice.
-    const keptKeys = new Set(kept.map((entry) => zeroEntryIdentity(entry)));
+    const keptKeys = new Set(
+      kept.flatMap((entry) => [zeroEntryIdentity(entry), zeroEntryIdentity(entry, true)]),
+    );
     const generated = canonicalToZeroEntries({
       config: rulesyncHooks.getJson(),
       scope: global ? "user" : "project",
