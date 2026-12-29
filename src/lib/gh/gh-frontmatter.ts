@@ -1,5 +1,6 @@
 import { dump } from "js-yaml";
 
+import { quoteFenceLikeKeys } from "../../utils/frontmatter.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
 
@@ -58,7 +59,12 @@ export function injectSourceMetadata(params: {
     ...existing,
     ...provenance,
   };
-  const yaml = dump(merged, { noRefs: true, lineWidth: -1, sortKeys: false });
+  const yaml = dump(merged, {
+    noRefs: true,
+    lineWidth: -1,
+    sortKeys: false,
+    transform: quoteFenceLikeKeys,
+  });
   return `${FRONTMATTER_FENCE}\n${yaml}${FRONTMATTER_FENCE}\n${rest}`;
 }
 

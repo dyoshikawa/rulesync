@@ -1,6 +1,7 @@
 import { load } from "js-yaml";
 import { describe, expect, it } from "vite-plus/test";
 
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { injectSourceMetadata, readSkillFrontmatter } from "./gh-frontmatter.js";
 
 const PROVENANCE = {
@@ -51,6 +52,15 @@ source: https://github.com/old/old
     expect(fm.repository).toBe(PROVENANCE.repository);
     expect(fm.ref).toBe(PROVENANCE.ref);
     expect(result).toContain("# body");
+  });
+
+  it("round-trips a fence-like source key and the injected provenance", () => {
+    const result = injectSourceMetadata({
+      content: "---\n'---x': keep-me\n---\n# body\n",
+      ...PROVENANCE,
+    });
+
+    expect(parseFrontmatter(result).frontmatter).toEqual({ "---x": "keep-me", ...PROVENANCE });
   });
 
   it("handles an empty frontmatter block by writing only provenance", () => {

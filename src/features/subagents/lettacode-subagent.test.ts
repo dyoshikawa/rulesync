@@ -6,6 +6,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { LettacodeSubagent } from "./lettacode-subagent.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 
@@ -85,6 +86,25 @@ describe("LettacodeSubagent", () => {
     expect(subagent.getFileContent()).toContain(
       "description: |-\n  Use when: reviewing # anything\n---",
     );
+  });
+
+  it.each([
+    ["---x", 1, "'---x': 1"],
+    ["---x", "plain", "'---x': plain"],
+    ["---x", "use: Read", "'---x': |-\n  use: Read"],
+    ["a: b", "use: Read", "'a: b': |-\n  use: Read"],
+    ["a\nb", "use: Read", '? "a\\nb"\n: |-\n  use: Read'],
+  ])("round-trips key %j with value %j before tools", (key, value, yaml) => {
+    const frontmatter = { [key]: value, tools: "Read" };
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({ name: "reviewer", lettacode: frontmatter }),
+    });
+
+    const content = subagent.getFileContent();
+    expect(content).toContain(`\n${yaml}\ntools: Read\n`);
+    expect(parseFrontmatter(content).frontmatter).toEqual({ name: "reviewer", ...frontmatter });
   });
 
   it("joins list values with ', ', since Letta Code ignores a YAML list", () => {
