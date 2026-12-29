@@ -16,9 +16,9 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Single-quote a string for PowerShell. */
+/** Single-quote a string for PowerShell, which also ends one at a typographic quote. */
 function powerShellQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  return `'${value.replaceAll(/['\u2018-\u201B]/g, "$&$&")}'`;
 }
 
 export function collectClineHookCommands({

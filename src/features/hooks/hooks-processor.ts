@@ -285,6 +285,8 @@ type ToolHooksFactory = {
    * anything in it, so a `command` that needs a shell cannot start.
    */
   startsArgsHooksVerbatim?: boolean;
+  /** Whether the target writes the Windows-only `commandWindows` of a command hook. */
+  supportsCommandWindows?: boolean;
   /**
    * Whether the target forwards the matcher-entry `when` condition (JetBrains
    * Junie). Every other target skips a definition carrying one (with a
@@ -883,6 +885,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
+      supportsCommandWindows: true,
       supportsMatcher: true,
     },
   ],
@@ -895,6 +898,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       class: CodexcliPluginHooks,
       meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
+      supportsCommandWindows: true,
       supportsMatcher: true,
     },
   ],
@@ -912,6 +916,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(OPENBITFUN_CONVERTER_CONFIG),
+      supportsCommandWindows: true,
       supportsMatcher: true,
     },
   ],
@@ -1330,6 +1335,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // https://github.com/getkimchi/kimchi/blob/v1.70.1/src/extensions/kimchi-hooks/definition.ts
       meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       ...converterCapabilities(KimchiHooks.getConverterConfig()),
+      supportsCommandWindows: true,
       supportsMatcher: true,
       matcherEvents: KIMCHI_MATCHER_HOOK_EVENTS,
     },
@@ -2259,6 +2265,7 @@ export class HooksProcessor extends FeatureProcessor {
     }
     if (!factory.supportsPerHookArgs) {
       rulesyncHooks = this.withArgsInCommand({
+        writesCommandWindows: factory.supportsCommandWindows === true,
         rulesyncHooks,
         overrideKey,
         emittedSharedEvents,
@@ -2278,14 +2285,21 @@ export class HooksProcessor extends FeatureProcessor {
     rulesyncHooks: RulesyncHooks;
     overrideKey: string;
     emittedSharedEvents: ReadonlySet<string>;
+    writesCommandWindows: boolean;
   }): RulesyncHooks {
+    const { writesCommandWindows, ...rest } = params;
     return this.withoutHooksMatching({
-      ...params,
-      describe: (def) =>
-        isExecFormHook(def) && withArgsInCommandLine(def) === undefined
-          ? quoteValueForWarning(def.command)
-          : undefined,
-      rewrite: (def) => (isExecFormHook(def) ? withArgsInCommandLine(def) : def),
+      ...rest,
+      describe: (def) => {
+        if (!isExecFormHook(def)) return undefined;
+        if (withArgsInCommandLine(def, { writesCommandWindows }) !== undefined) return undefined;
+        const command = quoteValueForWarning(def.command);
+        return withArgsInCommandLine(def, { writesCommandWindows: false }) === undefined
+          ? command
+          : `${command}, because of its "commandWindows" ${quoteValueForWarning(def.commandWindows)}`;
+      },
+      rewrite: (def) =>
+        isExecFormHook(def) ? withArgsInCommandLine(def, { writesCommandWindows }) : def,
       message: (skipped) =>
         `Skipped hook(s) whose "args" cannot be written for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookArgs")} hooks formats take a list of arguments, and these arguments are not read the same way by every shell): ${skipped.join(", ")}. Without "args", write the whole command line in "command", quoted for the shell the tool uses.`,
     });
@@ -2460,7 +2474,7 @@ export class HooksProcessor extends FeatureProcessor {
       });
       if (eventsWithShellCommands.length > 0) {
         this.logger.warn(
-          `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.map(stripControlCharacters).join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start (a hook before a tool call then blocks the call).`,
+          `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.map(stripControlCharacters).join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start.`,
         );
       }
     }

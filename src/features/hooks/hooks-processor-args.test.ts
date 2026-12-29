@@ -125,16 +125,38 @@ describe("command hooks with args", () => {
     expect(warnings).not.toContain("\u001b");
   });
 
+  it("lets commandWindows stop a hook only where it is written", async () => {
+    const config = {
+      hooks: { preToolUse: [{ command: "python3", commandWindows: "py -3", args: ["guard.py"] }] },
+    };
+    const cursor = await generate("cursor", config);
+    expect(cursor.content).toContain('"python3 guard.py"');
+    expect(cursor.warnings).not.toContain("Skipped hook(s)");
+
+    const codexcli = await generate("codexcli", config);
+    expect(codexcli.content).not.toContain("python3");
+    expect(codexcli.warnings).toContain('because of its "commandWindows" "py -3"');
+  });
+
+  it("lets an empty override block replace the shared hooks on Hermes Agent", async () => {
+    const { content } = await generate("hermesagent", {
+      hooks: { preToolUse: [{ command: "shared.sh" }], postToolUse: [{ command: "kept.sh" }] },
+      hermesagent: { hooks: { preToolUse: [] } },
+    });
+    expect(content).toContain("kept.sh");
+    expect(content).not.toContain("shared.sh");
+  });
+
   it("does not take a quoted argument for shell syntax on jcode", async () => {
     const quoted = await generate("jcode", {
       hooks: { preToolUse: [{ command: "node", args: ["a;b"] }] },
     });
     expect(quoted.warnings).not.toContain("shell syntax");
 
-    const expanded = await generate("jcode", {
-      hooks: { preToolUse: [{ command: 'node "$HOME/x"' }] },
-    });
-    expect(expanded.warnings).toContain("shell syntax");
+    for (const command of ['node "$HOME/x"', `a '"' ; b '"'`]) {
+      const expanded = await generate("jcode", { hooks: { preToolUse: [{ command }] } });
+      expect(expanded.warnings).toContain("shell syntax");
+    }
   });
 
   it("leaves the command of an empty argument list as it is", async () => {

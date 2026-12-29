@@ -47,12 +47,21 @@ describe("commandLineWithArgs", () => {
     expect(commandLineWithArgs({ command: "node", args: ["a.js", arg] })).toBeUndefined();
   });
 
-  it.each(["my guard.sh", '"$DIR"/guard.sh', "$(id)", "a;b", "a&b", "-x", ""])(
-    "refuses the command %j",
-    (command) => {
-      expect(commandLineWithArgs({ command, args: ["a"] })).toBeUndefined();
-    },
-  );
+  it.each([
+    "my guard.sh",
+    '"$DIR"/guard.sh',
+    "$(id)",
+    "a;b",
+    "a&b",
+    "-x",
+    "!",
+    "#g",
+    "FOO=1",
+    "C:\\dir\\",
+    "",
+  ])("refuses the command %j", (command) => {
+    expect(commandLineWithArgs({ command, args: ["a"] })).toBeUndefined();
+  });
 
   it.skipIf(process.platform === "win32")("reaches the program unchanged through sh", () => {
     const args = ["two words", "it's", "*", "a;b", "#x", "!x", "{a,b}", "~", "日本 語"];
@@ -67,25 +76,44 @@ describe("commandLineWithArgs", () => {
 describe("withArgsInCommandLine", () => {
   it("writes the arguments into commandWindows too", () => {
     expect(
-      withArgsInCommandLine({
-        command: "python3",
-        commandWindows: "python",
-        args: ["guard.py"],
-        timeout: 5,
-      }),
+      withArgsInCommandLine(
+        {
+          command: "python3",
+          commandWindows: "python",
+          args: ["guard.py"],
+          timeout: 5,
+        },
+        { writesCommandWindows: true },
+      ),
     ).toEqual({ command: "python3 guard.py", commandWindows: "python guard.py", timeout: 5 });
   });
 
   it("refuses a hook when only commandWindows cannot take the arguments", () => {
     expect(
-      withArgsInCommandLine({ command: "node", commandWindows: "my node.exe", args: ["x"] }),
+      withArgsInCommandLine(
+        { command: "python3", commandWindows: "py -3", args: ["x"] },
+        { writesCommandWindows: true },
+      ),
     ).toBeUndefined();
+  });
+
+  it("ignores commandWindows for a target that does not write it", () => {
+    expect(
+      withArgsInCommandLine(
+        { command: "python3", commandWindows: "py -3", args: ["x"] },
+        { writesCommandWindows: false },
+      ),
+    ).toEqual({ command: "python3 x" });
   });
 
   it("refuses arguments next to a fetched script", () => {
     const hook = { command: "bash", source: { source: "github:o/r/x.sh" } };
-    expect(withArgsInCommandLine({ ...hook, args: ["a"] })).toBeUndefined();
-    expect(withArgsInCommandLine({ ...hook, args: [] })).toEqual(hook);
+    expect(
+      withArgsInCommandLine({ ...hook, args: ["a"] }, { writesCommandWindows: false }),
+    ).toBeUndefined();
+    expect(withArgsInCommandLine({ ...hook, args: [] }, { writesCommandWindows: false })).toEqual(
+      hook,
+    );
   });
 });
 

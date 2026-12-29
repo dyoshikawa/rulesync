@@ -30,7 +30,7 @@ const NEEDS_SHELL_PATTERN = /^~|[$`|&;<>]|\s-|^[^\s/\\]+\s/;
  * `args`. A command with blanks is refused: it may be one path or a program
  * with arguments of its own.
  */
-const COMMAND_WORD_PATTERN = /^(?!-)(?:\$\{\w+\}|[^\s"'`;&|<>^%(){}])+$/;
+const COMMAND_WORD_PATTERN = /^(?![-!#]|\w+=)(?:\$\{\w+\}|[^\s"'`;&|<>^%(){}])+(?<!\\)$/;
 
 /**
  * The command line that runs `command` with exactly these `args` in sh, cmd.exe
@@ -65,19 +65,23 @@ export function isExecFormHook(def: unknown): def is ExecFormHook {
 }
 
 /**
- * The hook with its `args` written into `command`, and into the Windows-only
- * `commandWindows` where it has one, or `undefined` when either has no such
- * command line. A script fetched through `source` runs after `command`, so
- * where arguments would have to go is not known.
+ * The hook with its `args` written into `command`, or `undefined` when there is
+ * no such command line. With `writesCommandWindows` the Windows-only
+ * `commandWindows` takes the arguments too; other targets never write that
+ * field, so it is left out. A script fetched through `source` runs after
+ * `command`, so where arguments would have to go is not known.
  */
-export function withArgsInCommandLine(def: ExecFormHook): Record<string, unknown> | undefined {
-  const { args, ...hook } = def;
+export function withArgsInCommandLine(
+  def: ExecFormHook,
+  { writesCommandWindows }: { writesCommandWindows: boolean },
+): Record<string, unknown> | undefined {
+  const { args, commandWindows, ...hook } = def;
   if (args.length > 0 && hook.source !== undefined) return undefined;
   const command = commandLineWithArgs({ command: def.command, args });
   if (command === undefined) return undefined;
-  if (typeof hook.commandWindows !== "string") return { ...hook, command };
-  const commandWindows = commandLineWithArgs({ command: hook.commandWindows, args });
-  return commandWindows === undefined ? undefined : { ...hook, command, commandWindows };
+  if (!writesCommandWindows || typeof commandWindows !== "string") return { ...hook, command };
+  const windowsLine = commandLineWithArgs({ command: commandWindows, args });
+  return windowsLine === undefined ? undefined : { ...hook, command, commandWindows: windowsLine };
 }
 
 /**
