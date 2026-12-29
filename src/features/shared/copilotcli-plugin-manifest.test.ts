@@ -164,6 +164,27 @@ describe("ensureCopilotcliPluginManifests", () => {
     }
   });
 
+  it("warns about a manifest with a byte order mark without rewriting it", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const pluginRoot = join(testDir, "review-tools");
+      const content = `\uFEFF${JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        name: "review-tools",
+      })}`;
+      await writeFileContent(join(pluginRoot, "plugin.json"), content);
+      const logger = createMockLogger();
+
+      await ensureCopilotcliPluginManifests({ outputRoots: [pluginRoot], dryRun: false, logger });
+
+      expect(await readFileContent(join(pluginRoot, "plugin.json"))).toBe(content);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("byte order mark"));
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("warns about an unparseable manifest without rewriting it", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {

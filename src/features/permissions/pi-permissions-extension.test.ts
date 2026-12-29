@@ -305,6 +305,66 @@ describe("pi permissions extension", () => {
         expect((await guard.grepResult(line)).content[0].text).toBe("No matches found");
       });
 
+      it("should judge a line with more marks than it looks up by its first name", async () => {
+        const guard = await load(permission);
+        const marks = "1:2: ".repeat(17);
+        const kept = [`b.ts:1: ${marks}`, `src/a.ts:3: ${marks}`, `src/a.ts-4- ${marks}a/b`];
+        for (const line of kept) expect(await guard.grepResult(line), line).toBeUndefined();
+        const denied = [`.env:1: ${marks}`, `src/.env:1: ${marks}`, `gone.ts:1: ${marks}`];
+        const result = await guard.grepResult([...denied, ...kept].join("\n"));
+        expect(result.content[0].text).toBe(kept.join("\n"));
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "should drop a line with many marks when a longer name could be its file",
+        async () => {
+          const guard = await load(permission);
+          const marks = "1:2: ".repeat(17);
+          // Each denied file is named after an allowed one and as many marks.
+          for (const [allowed, file] of [
+            ["b.ts", `b.ts:1: ${marks}/.env`],
+            ["src/a.ts", `src/a.ts:1: ${marks}x/deep/.env`],
+          ] as const) {
+            const line = `${file}:7: KEY`;
+            expect(await guard.grepResult(line), line).toBeUndefined();
+            await put(join(testDir, file));
+            const result = await guard.grepResult(`${line}\n${allowed}:2: x`);
+            expect(result.content[0].text, line).toBe(`${allowed}:2: x`);
+          }
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "should drop a line that may name a denied file with a backslash",
+        async () => {
+          const guard = await load({ read: { "**/*secret*": "deny" } });
+          await put(join(testDir, "dir", "x"));
+          await put(join(testDir, "dir", "sub", "x"));
+          const lines = ["", "1:2: ".repeat(17)].flatMap((marks) => [
+            `dir/x:1: secret:1: ${marks}KEY`,
+            `dir/sub/x-1- secret:1: ${marks}KEY`,
+          ]);
+          const other = "src/a.ts:1: dir/x:1: secret";
+          for (const line of [...lines, other]) {
+            expect(await guard.grepResult(line), line).toBeUndefined();
+          }
+          await put(join(testDir, "dir\\x:1: secret"));
+          await put(join(testDir, "dir", "sub\\x-1- secret"));
+          for (const line of lines) {
+            const result = await guard.grepResult(`${line}\n${other}`);
+            expect(result.content[0].text, line).toBe(other);
+          }
+        },
+      );
+
+      it("should drop a bare name with many marks that may come from a directory starting with ..", async () => {
+        const guard = await load({ read: { "..data/**": "deny" } });
+        await put(join(testDir, "..data", "b.ts"));
+        const marks = "1:2: ".repeat(17);
+        const result = await guard.grepResult(`b.ts:1: ${marks}\nsrc/a.ts:1: ${marks}`);
+        expect(result.content[0].text).toBe(`src/a.ts:1: ${marks}`);
+      });
+
       it("should drop only the line whose file cannot be checked", async () => {
         await symlink("loop", join(testDir, "loop"));
         const guard = await load(permission);
@@ -433,9 +493,46 @@ describe("pi permissions extension", () => {
       }
     });
 
+    it("should read the keys and values of a PowerShell hash literal as commands", async () => {
+      const guard = await load({ bash: { "rm *": "deny" } });
+      // "@{" can also open a script block, so the key is not told apart.
+      for (const command of [
+        "@{rm = 1}",
+        "@{'rm' = 1}",
+        "@{a = rm x}",
+        "@{'a b' = rm x}",
+        "@{é = rm x}",
+        "@{'it''s' = rm x}",
+        '@{"a""b" = rm x}',
+        "@{a = & 'rm' x}",
+        "@{a = $(rm x)}",
+        "@{a = @{b = rm x}}",
+        "@{a = 1; b = rm x}",
+        "@{a = 1\nb = rm x}",
+        "icm `@{rm = 1}",
+        "icm x@{rm = 1}",
+      ]) {
+        expect(await guard.call("powershell", { command }), command).toBeDefined();
+      }
+      for (const command of ["@{a = 'rm'}", "@{a = 1; b = 2}"]) {
+        expect(await guard.call("powershell", { command }), command).toBeUndefined();
+      }
+    });
+
     it("should read a long run of indexed PowerShell variables in linear time", async () => {
       const guard = await load({ bash: { "rm *": "deny" } });
-      for (const run of ["$a[0]", "[int]$a", "$a[0],", "[0]"]) {
+      for (const run of [
+        "$a[0]",
+        "[int]$a",
+        "$a[0],",
+        "[0]",
+        "a",
+        "'a' ",
+        "a = ",
+        "''",
+        '""',
+        "' ",
+      ]) {
         const command = run.repeat(Math.floor(9000 / run.length));
         const started = performance.now();
         await guard.call("powershell", { command: `${command} x` });
