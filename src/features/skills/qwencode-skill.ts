@@ -2,6 +2,7 @@ import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { QWENCODE_SKILLS_DIR_PATH } from "../../constants/qwencode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -59,11 +60,11 @@ type QwencodeRulesyncSection = {
 /**
  * Qwen Code's `parsePathsField` throws for any non-array `paths` value and the
  * throw drops the whole skill at load time, so a scalar authored in the
- * canonical config is coerced to a one-element array on emit (the same
- * normalization the qwencode rules adapter applies).
+ * canonical config, one glob or a comma-separated list as other tools read it,
+ * is split into an array on emit.
  */
 function normalizeQwencodePaths(paths: string | string[]): string[] {
-  return Array.isArray(paths) ? paths : [paths];
+  return Array.isArray(paths) ? paths : splitBraceAwareList(paths);
 }
 
 export type QwencodeSkillParams = {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { CURATED_SKILL_FRONTMATTER_KEYS } from "../../utils/curated-frontmatter.js";
 import { ClaudecodePluginSkill } from "./claudecode-plugin-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { ClineSkill } from "./cline-skill.js";
@@ -37,6 +38,17 @@ describe("root-level skill paths", () => {
     ]);
     expect(pathsOf({ paths: ["**/*.tsx"], [section]: { paths: [] } })).toEqual([]);
     expect(pathsOf({})).toBeUndefined();
+  });
+
+  it("is split at its commas for Qwen Code, which takes only a list", () => {
+    const skill = QwencodeSkill.fromRulesyncSkill({
+      rulesyncSkill: rulesyncSkill({ paths: "src/**/*.{ts,tsx}, test/**/*.ts" }),
+    });
+    expect(skill.getFrontmatter().paths).toEqual(["src/**/*.{ts,tsx}", "test/**/*.ts"]);
+  });
+
+  it("is kept for a skill fetched from a source", () => {
+    expect(CURATED_SKILL_FRONTMATTER_KEYS).toContain("paths");
   });
 
   it("is not written for a tool without the field", () => {

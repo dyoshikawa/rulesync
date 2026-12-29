@@ -50,8 +50,10 @@ cursor: # cursor specific parameters
   # rule that is *not* Always Apply, put the Cursor-specific patterns here
   # instead (e.g. `["src/**/*.ts"]`). See the Cursor note below.
   globs: []
-  # (optional) any other key is written into the `.mdc` frontmatter as it is, and
-  # kept here on import. Rulesync does not check whether Cursor reads it.
+  # (optional) any other key is passed through to the `.mdc` frontmatter, and kept
+  # here on import. Rulesync does not check whether Cursor reads it. A text with
+  # several lines is put on one, a null is left out, and an unquoted date or number
+  # may be written in another form, so quote it.
   metadata:
     owner: platform
 copilot: # copilot specific parameters (non-root `*.instructions.md` files only)
