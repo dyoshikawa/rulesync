@@ -23,7 +23,11 @@ import {
   isKiloPermissionPattern,
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
-import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
+import {
+  PERMISSION_MAP_ORDERED_KEYS,
+  serializeSharedConfigFile,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import { raiseIfOverriddenByAllTools } from "./all-tools-key-order.js";
 import { orderLastMatchPermission } from "./last-match-restate.js";
 import {
@@ -281,7 +285,7 @@ export class KiloPermissions extends ToolPermissions {
     // but only enforce schema validation when `params.validate !== false` (this matches
     // `RulesyncPermissions` behavior and avoids throwing during dry-run /
     // import scenarios where the input may be intentionally permissive).
-    const parsed = parseJsonc(this.fileContent || "{}");
+    const parsed = parseJsonc(blankBom(this.fileContent || "{}"));
     if (params.validate !== false) {
       this.json = v.parse(KiloPermissionsConfigSchema, parsed);
     } else {
@@ -508,7 +512,15 @@ export class KiloPermissions extends ToolPermissions {
       outputRoot,
       relativeDirPath: basePaths.relativeDirPath,
       relativeFilePath: basePaths.relativeFilePath,
-      fileContent: JSON.stringify(nextJson, null, 2),
+      // Edits the existing text to keep the user's comments where possible. The gateway
+      // declares both spellings of the file under `kilo.json`.
+      fileContent: serializeSharedConfigFile({
+        fileKey: sharedConfigFileKey({ ...basePaths, relativeFilePath: KILO_JSON_FILE_NAME }),
+        document: nextJson,
+        existingContent: fileContent ?? "",
+        filePath,
+        logger,
+      }),
       validate: true,
     });
   }
@@ -541,7 +553,7 @@ export class KiloPermissions extends ToolPermissions {
     // `enabledTools`/`disabledTools` entry, which the MCP feature imports and
     // rewrites. Copying it into the override too
     // would let a stale copy here overwrite the MCP feature's next write.
-    const parsedFile: unknown = parseJsonc(this.fileContent || "{}");
+    const parsedFile: unknown = parseJsonc(blankBom(this.fileContent || "{}"));
     const mcpServerNames =
       isPlainObject(parsedFile) && isPlainObject(parsedFile.mcp) ? Object.keys(parsedFile.mcp) : [];
     for (const [key, value] of Object.entries(rawPermission)) {
@@ -580,7 +592,7 @@ export class KiloPermissions extends ToolPermissions {
 
   validate(): ValidationResult {
     try {
-      const json = parseJsonc(this.fileContent || "{}");
+      const json = parseJsonc(blankBom(this.fileContent || "{}"));
       const result = v.safeParse(KiloPermissionsConfigSchema, json);
       if (!result.success) {
         return { success: false, error: result.error };

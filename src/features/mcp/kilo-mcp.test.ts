@@ -170,6 +170,25 @@ describe("KiloMcp", () => {
   });
 
   describe("fromFile", () => {
+    it("should refuse a malformed kilo.jsonc instead of importing what was readable", async () => {
+      await writeFileContent(join(testDir, "kilo.jsonc"), '{"mcp": {}, "a":');
+
+      await expect(KiloMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
+        /Failed to parse JSONC content/,
+      );
+    });
+
+    it("should import a kilo.jsonc with a byte order mark, comments and trailing commas", async () => {
+      await writeFileContent(
+        join(testDir, "kilo.jsonc"),
+        '\uFEFF// Mine.\n{ "mcp": { "local": { "type": "local", "command": ["node"], }, }, }\n',
+      );
+
+      const imported = await KiloMcp.fromFile({ outputRoot: testDir });
+
+      expect(Object.keys(imported.getJson().mcp ?? {})).toEqual(["local"]);
+    });
+
     it("should create instance from file with default parameters", async () => {
       const jsonData = {
         mcp: {
