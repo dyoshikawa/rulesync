@@ -7,6 +7,7 @@ import {
   resolveDisableModelInvocation,
   resolveStandardSkillFields,
   resolveUserInvocable,
+  resolveSkillPaths,
 } from "./skills-utils.js";
 import {
   ToolSkill,
@@ -176,6 +177,10 @@ export class GrokbuildSkill extends ToolSkill {
       rootFrontmatter: rulesyncFrontmatter,
       section: grokbuildSection,
     });
+    const paths = resolveSkillPaths({
+      rootFrontmatter: rulesyncFrontmatter,
+      section: grokbuildSection,
+    });
 
     const grokbuildFrontmatter: GrokbuildSkillFrontmatter = {
       ...grokbuildSection,
@@ -185,6 +190,7 @@ export class GrokbuildSkill extends ToolSkill {
         rootFrontmatter: rulesyncFrontmatter,
         section: grokbuildSection,
       }),
+      ...(paths !== undefined && { paths }),
       ...(resolvedUserInvocable !== undefined && { "user-invocable": resolvedUserInvocable }),
       ...(resolvedDisableModelInvocation !== undefined && {
         "disable-model-invocation": resolvedDisableModelInvocation,

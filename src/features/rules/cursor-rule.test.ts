@@ -356,6 +356,39 @@ Test content`;
       expect(cursorRule.getFrontmatter().alwaysApply).toBe(true);
     });
 
+    it("should pass other keys of the cursor section through, and keep them on import", async () => {
+      const cursor = {
+        alwaysApply: true,
+        globs: [],
+        metadata: { environments: "cloud", note: "a\nb: c" },
+      };
+      const rule = CursorRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "cloud.md",
+          frontmatter: { targets: ["*"], description: "Cloud only", cursor },
+          body: "Body",
+        }),
+      });
+
+      expect(rule.getFileContent()).toBe(
+        "---\nalwaysApply: true\ndescription: Cloud only\nmetadata:\n  environments: cloud\n  note: 'a b: c'\n---\n\nBody",
+      );
+
+      await writeFileContent(rule.getFilePath(), rule.getFileContent());
+      const imported = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "cloud.mdc",
+      });
+      expect(imported.toRulesyncRule().getFrontmatter().cursor).toEqual({
+        alwaysApply: true,
+        description: "Cloud only",
+        globs: [],
+        metadata: { environments: "cloud", note: "a b: c" },
+      });
+    });
+
     it("should handle empty globs array", () => {
       const rulesyncRule = new RulesyncRule({
         frontmatter: {

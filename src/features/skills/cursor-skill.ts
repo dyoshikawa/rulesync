@@ -9,6 +9,7 @@ import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rules
 import {
   resolveDisableModelInvocation,
   resolveMetadata,
+  resolveSkillPaths,
   resolveUserInvocable,
 } from "./skills-utils.js";
 import {
@@ -159,11 +160,15 @@ export class CursorSkill extends ToolSkill {
       rootFrontmatter: rulesyncFrontmatter,
       section: cursorSection,
     });
+    const paths = resolveSkillPaths({
+      rootFrontmatter: rulesyncFrontmatter,
+      section: cursorSection,
+    });
 
     const cursorFrontmatter: CursorSkillFrontmatter = {
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
-      ...(cursorSection?.paths !== undefined && { paths: cursorSection.paths }),
+      ...(paths !== undefined && { paths }),
       ...(resolvedDisableModelInvocation !== undefined && {
         "disable-model-invocation": resolvedDisableModelInvocation,
       }),

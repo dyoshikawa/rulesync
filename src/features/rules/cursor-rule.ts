@@ -11,6 +11,7 @@ import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { displayPath, readFileContent } from "../../utils/file.js";
 import {
+  deepFlattenStringsObject,
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
   isSingleLineStringListValue,
@@ -34,13 +35,28 @@ import {
   ToolRuleSettablePaths,
 } from "./tool-rule.js";
 
-const CursorRuleFrontmatterSchema = v.object({
+// Loose, so that keys Rulesync does not model are kept.
+const CursorRuleFrontmatterSchema = v.looseObject({
   description: v.optional(v.string()),
   globs: v.optional(v.string()),
   alwaysApply: v.optional(v.boolean()),
 });
 
 export type CursorRuleFrontmatter = v.InferOutput<typeof CursorRuleFrontmatterSchema>;
+
+/**
+ * The keys of a `.mdc` frontmatter, or of a `cursor:` section, that Rulesync
+ * does not model, such as `metadata`. They are passed through both ways.
+ */
+function extraCursorKeys(source: Record<string, unknown> | undefined): Record<string, unknown> {
+  const {
+    description: _description,
+    globs: _globs,
+    alwaysApply: _alwaysApply,
+    ...extra
+  } = source ?? {};
+  return extra;
+}
 
 /**
  * A top-level `description:` / `globs:` line written the way Cursor writes it.
@@ -185,6 +201,10 @@ export class CursorRule extends ToolRule {
       // YAML. See `foldCursorGlobs` for why the value is folded onto one line.
       const globs = foldCursorGlobs(frontmatter.globs);
       lines.push(`globs: ${globs}`);
+    }
+    const extra = deepFlattenStringsObject(extraCursorKeys(frontmatter));
+    if (Object.keys(extra).length > 0) {
+      lines.push(dump(extra, { lineWidth: -1 }).trimEnd());
     }
 
     lines.push("---");
@@ -356,6 +376,7 @@ export class CursorRule extends ToolRule {
       description: this.frontmatter.description,
       globs,
       cursor: {
+        ...extraCursorKeys(this.frontmatter),
         alwaysApply: this.frontmatter.alwaysApply,
         description: this.frontmatter.description,
         globs: cursorGlobs,
@@ -428,6 +449,7 @@ export class CursorRule extends ToolRule {
       alwaysApply: alwaysApply === true,
     });
     const cursorFrontmatter: CursorRuleFrontmatter = {
+      ...extraCursorKeys(rulesyncFrontmatter.cursor),
       description: rulesyncFrontmatter.description,
       globs: globs?.join(","),
       alwaysApply,

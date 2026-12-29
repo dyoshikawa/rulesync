@@ -4,7 +4,11 @@ import { QWENCODE_SKILLS_DIR_PATH } from "../../constants/qwencode-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
-import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
+import {
+  resolveDisableModelInvocation,
+  resolveUserInvocable,
+  resolveSkillPaths,
+} from "./skills-utils.js";
 import {
   ToolSkill,
   ToolSkillForDeletionParams,
@@ -188,14 +192,16 @@ export class QwencodeSkill extends ToolSkill {
       rootFrontmatter: rulesyncFrontmatter,
       section: qwencodeSection,
     });
+    const paths = resolveSkillPaths({
+      rootFrontmatter: rulesyncFrontmatter,
+      section: qwencodeSection,
+    });
 
     const qwencodeFrontmatter: QwencodeSkillFrontmatter = {
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
       ...(qwencodeSection?.priority !== undefined && { priority: qwencodeSection.priority }),
-      ...(qwencodeSection?.paths !== undefined && {
-        paths: normalizeQwencodePaths(qwencodeSection.paths),
-      }),
+      ...(paths !== undefined && { paths: normalizeQwencodePaths(paths) }),
       ...(resolvedUserInvocable !== undefined && {
         "user-invocable": resolvedUserInvocable,
       }),
