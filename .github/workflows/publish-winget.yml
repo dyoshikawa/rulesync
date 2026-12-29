@@ -12,7 +12,7 @@ on:
         type: string
     secrets:
       WINGET_CREATE_GITHUB_TOKEN:
-        required: true
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -33,7 +33,10 @@ jobs:
     if: >-
       github.repository == 'dyoshikawa/rulesync' &&
       (github.event_name != 'release' || github.event.release.prerelease == false)
+    # WinGet is optional for automatic releases; explicit retries must fail visibly.
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: windows-2025
+    environment: winget
     timeout-minutes: 20
     defaults:
       run:
@@ -41,11 +44,12 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
       PACKAGE_ID: dyoshikawa.Rulesync
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Check release and existing submissions
         id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
             throw "Expected a stable release tag, received: $env:RELEASE_TAG"
@@ -79,8 +83,13 @@ jobs:
               }
             }
           }
-          if ($skip) {
-            "WinGet $version is already accepted or has an open PR: $existingPr" >> $env:GITHUB_STEP_SUMMARY
+          if ($null -ne $existingPr) {
+            # A community submission may be for a different installer; make the skip visible.
+            Write-Output "::warning::WinGet $version already has an open manifest PR: $existingPr"
+            "WinGet $version already has an open manifest PR: $existingPr" >> $env:GITHUB_STEP_SUMMARY
+          }
+          elseif ($skip) {
+            "WinGet $version is already accepted." >> $env:GITHUB_STEP_SUMMARY
           }
           "skip=$($skip.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -89,22 +98,44 @@ jobs:
           "date=$(([datetimeoffset]$release.published_at).UtcDateTime.ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
 
       - name: Check submission credentials
+        id: credentials
         if: steps.release.outputs.skip == 'false'
         env:
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
-            throw "Configure the WINGET_CREATE_GITHUB_TOKEN repository secret with a classic PAT having public_repo scope"
+          $reason = $null
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            $reason = "Configure WINGET_CREATE_GITHUB_TOKEN to enable WinGet submissions."
+          }
+          else {
+            # Check authentication without displaying the token or account details.
+            gh api user --silent 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              $reason = "WinGet submission credentials could not be authenticated; check token validity and GitHub availability."
+            }
+          }
+          if ($null -ne $reason) {
+            "ready=false" >> $env:GITHUB_OUTPUT
+            Write-Output "::warning::$reason"
+            "WinGet submission skipped: $reason" >> $env:GITHUB_STEP_SUMMARY
+            if ($env:EVENT_NAME -eq 'workflow_dispatch') { throw $reason }
+            # The runner propagates the last native exit code; the skip is intentional.
+            exit 0
+          }
+          else {
+            "ready=true" >> $env:GITHUB_OUTPUT
           }
 
+      # The release pipeline publishes the standalone EXE as framework-dependent.
       - name: Setup .NET
-        if: steps.release.outputs.skip == 'false'
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        if: steps.credentials.outputs.ready == 'true'
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: "9.0.x"
 
       - name: Download WinGet manifest creator
-        if: steps.release.outputs.skip == 'false'
+        if: steps.credentials.outputs.ready == 'true'
         run: |
           Invoke-WebRequest "https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe" -OutFile wingetcreate.exe
           $expectedHash = "63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413"
@@ -114,29 +145,39 @@ jobs:
           ./wingetcreate.exe info
           if ($LASTEXITCODE -ne 0) { throw "WinGet manifest creator could not start" }
 
-      - name: Generate and validate updated manifests
-        if: steps.release.outputs.skip == 'false'
+      - name: Generate updated manifests
+        if: steps.credentials.outputs.ready == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
           INSTALLER_URL: ${{ steps.release.outputs.url }}
-          EXPECTED_SHA256: ${{ steps.release.outputs.sha256 }}
           RELEASE_DATE: ${{ steps.release.outputs.date }}
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
         run: |
           # WinGetCreate downloads the binary, calculates its hash, and validates the manifest set.
           ./wingetcreate.exe update $env:PACKAGE_ID --version $env:VERSION --urls "$env:INSTALLER_URL|x64" --release-date $env:RELEASE_DATE --release-notes-url "https://github.com/dyoshikawa/rulesync/releases/tag/$env:RELEASE_TAG" --out manifests
           if ($LASTEXITCODE -ne 0) { throw "Manifest generation or validation failed" }
+
+      - name: Validate generated manifests
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          EXPECTED_SHA256: ${{ steps.release.outputs.sha256 }}
+        run: |
           $manifestPath = "manifests/manifests/d/dyoshikawa/Rulesync/$env:VERSION"
           $installer = Get-Content -LiteralPath "$manifestPath/$env:PACKAGE_ID.installer.yaml" -Raw
           $hashMatch = [regex]::Match($installer, '(?m)^\s*InstallerSha256:\s*([0-9a-fA-F]{64})\s*$')
           if (-not $hashMatch.Success -or $hashMatch.Groups[1].Value -ne $env:EXPECTED_SHA256) {
             throw "Generated manifest checksum differs from the published release asset"
           }
+          # WinGetCreate emits a block sequence; only accept the alias within Commands.
+          if ($installer -cnotmatch '(?m)^Commands:[ \t]*\r?\n(?:[ \t]*-[^\r\n]*\r?\n)*?[ \t]*-[ \t]+rulesync[ \t]*\r?$') {
+            throw "Generated manifest is missing the rulesync command alias"
+          }
           $locale = Get-Content -LiteralPath "$manifestPath/$env:PACKAGE_ID.locale.en-US.yaml" -Raw
           if ($locale -notmatch '(?m)^PrivacyUrl:\s+https://') { throw "Generated manifest is missing the privacy policy URL" }
 
       - name: Upload manifests for inspection
-        if: steps.release.outputs.skip == 'false'
+        if: steps.credentials.outputs.ready == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: winget-${{ steps.release.outputs.version }}
@@ -144,7 +185,7 @@ jobs:
           if-no-files-found: error
 
       - name: Submit WinGet pull request
-        if: steps.release.outputs.skip == 'false'
+        if: steps.credentials.outputs.ready == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
@@ -152,3 +193,9 @@ jobs:
           ./wingetcreate.exe submit "manifests/manifests/d/dyoshikawa/Rulesync/$env:VERSION" --no-open --prtitle "Update: $env:PACKAGE_ID to $env:VERSION"
           if ($LASTEXITCODE -ne 0) { throw "WinGet pull request submission failed" }
           "Submitted $env:PACKAGE_ID $env:VERSION for WinGet review." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Report automatic WinGet failure
+        if: failure() && github.event_name != 'workflow_dispatch'
+        run: |
+          Write-Output "::warning::WinGet update failed; the npm and GitHub release are unaffected. Retry Publish WinGet after fixing the reported error."
+          "WinGet update failed. Inspect the failed step and retry Publish WinGet; do not rerun npm publishing." >> $env:GITHUB_STEP_SUMMARY

@@ -9,19 +9,27 @@ need to be maintained in this repository.
 
 ## Setup
 
-An upstream repository administrator must add the Actions repository secret
-`WINGET_CREATE_GITHUB_TOKEN`. Use a dedicated GitHub classic PAT with
-`public_repo` scope, belonging to the account that will submit the update PRs.
-That account must be able to fork the community repository and satisfy its CLA
-requirements. Rotate the secret before the token expires.
+To enable submissions, an upstream repository administrator should configure
+the Actions environment named `winget` with deployment branches and tags
+restricted to `main` and stable release tags (for example, `v*`). Do not require
+manual approval for the automatic release job. Add the environment secret
+`WINGET_CREATE_GITHUB_TOKEN`, rather than a repository-wide secret.
+
+Use a GitHub classic PAT with `public_repo` scope from a dedicated bot account,
+not a maintainer's personal account: the scope grants access to the owner's
+public repositories. The bot account must be able to fork the community
+repository and satisfy its CLA requirements. Rotate the token before it expires.
 
 WinGetCreate currently documents classic PATs; fine-grained PATs are unsupported.
 The built-in `GITHUB_TOKEN` is scoped to Rulesync and cannot create the external
 fork and PR. The workflow supplies the dedicated token through an environment
 variable, rather than a command-line argument.
 
-No additional enablement variable is required. Submission runs only in the
-upstream `dyoshikawa/rulesync` repository, so forks do not publish updates.
+No additional enablement variable is required. The credential is optional for
+automatic releases; missing or unauthenticated credentials produce a warning
+and skip WinGet generation and submission. No valid credential is needed to
+merge the workflow. Submission runs only in the upstream `dyoshikawa/rulesync`
+repository, so forks do not publish updates.
 
 ## Release behavior
 
@@ -32,17 +40,23 @@ upstream `dyoshikawa/rulesync` repository, so forks do not publish updates.
   `release: published`. Drafts and prereleases are excluded.
 - Each run uses the exact release tag and its Windows x64 asset. A pinned,
   SHA256-verified WinGetCreate 1.28.1.0 updates the accepted manifest, preserving
-  its portable command alias and privacy-policy URL. The tool supports schema
+  its portable command alias and privacy-policy URL. The workflow verifies both.
+  The tool supports schema
   1.28.0 without a conversion step.
 - The workflow compares the generated installer hash with the release asset's
   SHA256 and uploads the manifests as an Actions artifact before submission.
 - Runs for the same tag are serialized. Accepted versions and matching open
   manifest PRs are skipped, making publication events and retries safe to repeat.
+  A matching open PR emits its URL as a warning for inspection, including PRs
+  from community automation.
 - Each new version becomes an update PR in the community repository. WinGet
   validates and reviews it before the version becomes available to users.
 
-A submission failure does not undo npm publishing or the GitHub release. The
-failure is visible in Actions; fix its cause and retry the WinGet workflow.
+Automatic WinGet failures do not fail the main Publish workflow or undo npm
+publishing or the GitHub release. Integrity checks still stop the WinGet job
+before submission. Failures are reported as warnings and in the job summary.
+Manual retries fail on missing or rejected credentials and other errors, so
+maintainers can diagnose and retry without rerunning the release.
 
 ## Retry or catch up an existing release
 
