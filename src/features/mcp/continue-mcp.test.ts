@@ -218,6 +218,26 @@ describe("ContinueMcp", () => {
       );
     });
 
+    it("warns and skips a disabled server, which Continue would start", async () => {
+      const logger = createMockLogger();
+      const mcp = await ContinueMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          offLocal: { command: "x", disabled: true },
+          offRemote: { type: "http", url: "https://example.com/mcp", disabled: true },
+          on: { command: "y", disabled: false },
+        }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+        on: { type: "stdio", command: "y" },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('skipping "offLocal"'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('skipping "offRemote"'));
+    });
+
     it("skips disabled servers and strips rulesync-only fields", async () => {
       const mcp = await ContinueMcp.fromRulesyncMcp({
         outputRoot: testDir,
