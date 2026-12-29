@@ -545,7 +545,7 @@ describe("OpencodeMcp", () => {
       await writeFileContent(join(testDir, "opencode.jsonc"), '{"mcp": {}, "a":');
 
       await expect(OpencodeMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-        /Failed to parse JSONC content/,
+        `at ${join(testDir, "opencode.jsonc")}: `,
       );
     });
 
@@ -2695,24 +2695,20 @@ describe("OpencodeMcp", () => {
       expect((opencodeMcp.getJson() as any).otherProperty).toBe("value");
     });
 
-    it("should handle empty file", async () => {
+    it("should read an empty file as an empty config", async () => {
       await writeFileContent(join(testDir, "opencode.json"), "");
 
-      await expect(
-        OpencodeMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await OpencodeMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
-    it("should handle file with only whitespace", async () => {
+    it("should read a file with only whitespace as an empty config", async () => {
       await writeFileContent(join(testDir, "opencode.json"), "   \n\t  ");
 
-      await expect(
-        OpencodeMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await OpencodeMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
     it("should read opencode.jsonc file with comments", async () => {

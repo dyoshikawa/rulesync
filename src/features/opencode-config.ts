@@ -15,12 +15,14 @@ import {
 import type { Logger } from "../utils/logger.js";
 import { quoteValueForWarning } from "../utils/quote-value.js";
 import { isRecord, isStringArray } from "../utils/type-guards.js";
+import { readPreferredConfigFile } from "./shared/preferred-config-file.js";
 import { parseSharedConfig } from "./shared/shared-config-gateway.js";
 
 /**
- * Reads and parses the OpenCode config (`opencode.jsonc` preferred, then
- * `opencode.json`) from the project root (or `~/.config/opencode/` in global
- * mode), returning an empty object when no readable config object exists.
+ * Reads and parses the OpenCode config (see {@link readOpencodeConfigFile}) from
+ * the project root (or `~/.config/opencode/` in global mode), returning an empty
+ * object when no config object exists. A malformed file is an error naming it, so
+ * that no import takes only the readable part of it.
  *
  * OpenCode lets users define commands and agents inline in this config (under
  * the top-level `command` / `agent` keys) in addition to the Markdown files
@@ -42,6 +44,29 @@ export function getOpencodeConfigDir({
   return join(outputRoot, global ? layout.globalDir : layout.configDir);
 }
 
+/**
+ * Picks the config file at this scope that generate writes and import reads:
+ * `opencode.jsonc`, or `opencode.json` when only that one states settings.
+ */
+export async function readOpencodeConfigFile({
+  outputRoot,
+  global = false,
+  layout = OPENCODE_LAYOUT,
+}: {
+  outputRoot: string;
+  global?: boolean;
+  layout?: OpencodeLayout;
+}): ReturnType<typeof readPreferredConfigFile> {
+  const relativeDirPath = global ? layout.globalDir : layout.configDir;
+  return readPreferredConfigFile({
+    outputRoot,
+    candidates: [
+      { relativeDirPath, relativeFilePath: layout.jsoncFileName },
+      { relativeDirPath, relativeFilePath: layout.jsonFileName },
+    ],
+  });
+}
+
 export async function readOpencodeConfig({
   outputRoot,
   global = false,
@@ -51,17 +76,13 @@ export async function readOpencodeConfig({
   global?: boolean;
   layout?: OpencodeLayout;
 }): Promise<Record<string, unknown>> {
-  const configDir = getOpencodeConfigDir({ outputRoot, global, layout });
-
-  const fileContent =
-    (await readFileContentOrNull(join(configDir, layout.jsoncFileName))) ??
-    (await readFileContentOrNull(join(configDir, layout.jsonFileName)));
-
-  if (!fileContent) {
-    return {};
-  }
-
-  return parseSharedConfig({ format: "jsonc", fileContent });
+  const { fileContent, filePath } = await readOpencodeConfigFile({ outputRoot, global, layout });
+  return parseSharedConfig({
+    format: "jsonc",
+    fileContent: fileContent ?? "",
+    filePath,
+    jsoncParseErrors: "error",
+  });
 }
 
 /** One parsed OpenCode config file and the directory its relative paths resolve against. */
@@ -80,6 +101,11 @@ type OpencodeDotDirConfigLayer = OpencodeConfigLayer & { relativeFilePath: strin
  * in the order OpenCode loads them (a later file wins). Returns an empty list
  * in global mode and for layouts without this location (MiMo Code).
  *
+ * A malformed file is an error naming it, so that no import takes only the
+ * readable part of it. Generate never writes these files and reads them for a
+ * warning alone (see {@link warnOpencodeDotDirOverrides}), so it passes
+ * `jsoncParseErrors: "tolerate"` rather than failing over them.
+ *
  * @see https://opencode.ai/docs/config/#precedence-order
  * @see https://github.com/anomalyco/opencode/blob/v1.19.3/packages/opencode/src/config/config.ts
  */
@@ -87,10 +113,12 @@ export async function readOpencodeDotDirConfigLayers({
   outputRoot,
   global = false,
   layout = OPENCODE_LAYOUT,
+  jsoncParseErrors = "error",
 }: {
   outputRoot: string;
   global?: boolean;
   layout?: OpencodeLayout;
+  jsoncParseErrors?: "error" | "tolerate";
 }): Promise<OpencodeDotDirConfigLayer[]> {
   if (global || !layout.readsDotDirConfig) {
     return [];
@@ -98,14 +126,15 @@ export async function readOpencodeDotDirConfigLayers({
   const configDir = join(outputRoot, layout.dir);
   const layers: OpencodeDotDirConfigLayer[] = [];
   for (const fileName of [layout.jsonFileName, layout.jsoncFileName]) {
-    const fileContent = await readFileContentOrNull(join(configDir, fileName));
+    const filePath = join(configDir, fileName);
+    const fileContent = await readFileContentOrNull(filePath);
     if (fileContent === null) {
       continue;
     }
     layers.push({
       relativeFilePath: join(layout.dir, fileName),
       configDir,
-      config: parseSharedConfig({ format: "jsonc", fileContent }),
+      config: parseSharedConfig({ format: "jsonc", fileContent, filePath, jsoncParseErrors }),
     });
   }
   return layers;

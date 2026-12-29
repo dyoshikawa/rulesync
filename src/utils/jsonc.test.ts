@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { droppedPollutionKeysError, parseJsonc, parseJsoncReportingDroppedKeys } from "./jsonc.js";
+import {
+  droppedPollutionKeysError,
+  isBlankJsonc,
+  parseJsonc,
+  parseJsoncReportingDroppedKeys,
+} from "./jsonc.js";
 
 describe("parseJsonc", () => {
   it("should parse plain JSON", () => {
@@ -153,5 +158,15 @@ describe("droppedPollutionKeysError", () => {
         droppedKeys: ["x.__proto__", "y.prototype"],
       }).message,
     ).toContain("as keys");
+  });
+});
+
+describe("isBlankJsonc", () => {
+  it.each(["", " \n\t", "\uFEFF", "// a", "\uFEFF// a\n/* b */\n"])("is true for %j", (content) => {
+    expect(isBlankJsonc(content)).toBe(true);
+  });
+
+  it.each(["{}", "null", "// a\n{", "/* open", "}", ","])("is false for %j", (content) => {
+    expect(isBlankJsonc(content)).toBe(false);
   });
 });

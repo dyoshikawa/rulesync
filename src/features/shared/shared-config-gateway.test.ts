@@ -1313,6 +1313,86 @@ describe("serializeSharedConfig", () => {
     expect(result).not.toContain("__proto__");
   });
 
+  it("keeps the comments of a JSONC file that holds nothing else", () => {
+    const logger = createMockLogger();
+    const write = (existingContent: string): string =>
+      serializeSharedConfig({ format: "jsonc", document: { a: 1 }, existingContent, logger });
+
+    const result = write("// Mine.\n/* Too. */\n");
+
+    expect(result).toBe('// Mine.\n/* Too. */\n{\n  "a": 1\n}');
+    expect(write(result)).toBe(result);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  describe("reporting comments lost inside a replaced value", () => {
+    const existingContent = `{
+  // Kept.
+  "permission": {
+    // First.
+    "bash": { "*": "ask" },
+    "read": { "*": "allow" } // see https://example.com
+  },
+  "url": "https://example.com"
+}`;
+    const write = (
+      document: Record<string, unknown>,
+      existing = existingContent,
+    ): { result: string; warnings: string[] } => {
+      const logger = createMockLogger();
+      const result = serializeSharedConfig({
+        format: "jsonc",
+        document,
+        existingContent: existing,
+        orderedKeys: ["permission"],
+        filePath: "/work/comments.jsonc",
+        logger,
+      });
+      return { result, warnings: logger.warn.mock.calls.map(([message]) => String(message)) };
+    };
+    const bash = { "*": "ask" };
+    const read = { "*": "allow" };
+    const url = "https://example.com";
+
+    it("warns, naming the key and the file, when reordering drops them", () => {
+      const { result, warnings } = write({ permission: { read, bash }, url });
+
+      expect(Object.keys(JSON.parse(result.replace("// Kept.", "")).permission)).toEqual([
+        "read",
+        "bash",
+      ]);
+      expect(result).toContain("// Kept.");
+      expect(warnings).toEqual([
+        'Comments inside "permission" in "/work/comments.jsonc" are not preserved, because the value or its key order changed.',
+      ]);
+    });
+
+    it("says nothing when no comment is lost", () => {
+      // Edited in place, with the comments still there.
+      const edited = write({ permission: { bash, read, edit: "deny" }, url });
+      expect(edited.result).toContain("// First.");
+      expect(edited.result).toContain("// see");
+      expect(edited.warnings).toEqual([]);
+      // Replaced whole, but only the URLs in it look like comments.
+      const plain = '{ "permission": { "a": { "https://a//*": "ask" }, "b": "deny" } }';
+      expect(
+        write({ permission: { b: "deny", a: { "https://a//*": "ask" } } }, plain).warnings,
+      ).toEqual([]);
+    });
+
+    it("names the innermost replaced value, and only some of many", () => {
+      const lists = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`k${n}`, [n]]));
+      const existing = `{ "m": { ${Object.keys(lists)
+        .map((key) => `"${key}": [ /* c */ ]`)
+        .join(", ")} } }`;
+      expect(write({ m: lists }, existing).warnings).toEqual([
+        expect.stringContaining(
+          '"m" > "k1", "m" > "k2", "m" > "k3", "m" > "k4", "m" > "k5" and 2 more',
+        ),
+      ]);
+    });
+  });
+
   describe("reporting the whole-document fallback", () => {
     it("warns once, naming the file and the reason, when the file does not parse", () => {
       const logger = createMockLogger();

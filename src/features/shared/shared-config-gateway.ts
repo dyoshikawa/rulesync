@@ -24,7 +24,7 @@ import { structuredValuesEquivalent } from "../../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { parseJson5 } from "../../utils/json5.js";
-import { blankBom } from "../../utils/jsonc.js";
+import { blankBom, isBlankJsonc } from "../../utils/jsonc.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -85,7 +85,7 @@ type SharedConfigInvalidRootPolicy = "coerce-empty" | "error";
 
 /**
  * How {@link parseSharedConfig} treats JSONC syntax errors: `tolerate` keeps
- * jsonc-parser's best-effort recovery (the historical opencode/kilo behavior),
+ * jsonc-parser's best-effort recovery,
  * `error` refuses to read-modify-write a file it could not fully parse
  * (fail-closed, so a partial parse can't silently drop user content on the
  * write-back).
@@ -208,7 +208,7 @@ function sanitizeSharedConfigValueBounded(value: unknown, walk: BoundedWalk): un
 
 /**
  * Parse a shared config file into a plain document: an empty/whitespace file
- * is `{}`, prototype-pollution keys are dropped recursively, and a non-mapping
+ * (or a JSONC one with only comments) is `{}`, prototype-pollution keys are dropped recursively, and a non-mapping
  * root follows `invalidRootPolicy`. Syntax errors are wrapped with the file
  * path when one is given. A leading byte order mark is accepted in every format;
  * whether it stays in the file is up to {@link serializeSharedConfig}.
@@ -243,7 +243,11 @@ export function parseSharedConfig({
       parsed = parseJson5(fileContent);
     } else if (jsoncParseErrors === "error") {
       const errors: JsoncParseError[] = [];
-      parsed = parseJsonc(blankBom(fileContent), errors, { allowTrailingComma: true });
+      parsed = parseJsonc(blankBom(fileContent), errors, {
+        allowTrailingComma: true,
+        // Only comments: as empty as a whitespace-only file.
+        allowEmptyContent: true,
+      });
       if (errors.length > 0) {
         const details = errors
           .map((error) => `${printParseErrorCode(error.error)} at offset ${error.offset}`)
@@ -325,7 +329,8 @@ export function stringifySharedConfig({
  * The whole-document writer is still used when there is nothing to preserve or
  * nothing to edit against:
  *
- * - an empty (or whitespace-only) file, which has no comments to keep;
+ * - an empty (or whitespace-only) file, which has no comments to keep, or one
+ *   with only comments, which stay above the document;
  * - a file that does not parse, or whose root is not an object — editing it
  *   would mean guessing at the author's intent, and the callers that reach
  *   here have already decided (via `invalidRootPolicy`) that such a file is
@@ -377,6 +382,10 @@ export function serializeSharedConfig({
   const whole = stringifySharedConfig({ format, document });
   if ((format !== "jsonc" && format !== "json5") || existingContent.trim() === "") {
     return whole;
+  }
+  if (format === "jsonc" && isBlankJsonc(existingContent)) {
+    // Only comments: no object to edit, but the comments can stay above it.
+    return `${existingContent.trimEnd()}\n${whole}`;
   }
 
   const wholeBecause = (reason: string): string => {
@@ -453,7 +462,8 @@ export function serializeSharedConfig({
       return wholeBecause("it is too large, with too much of it changing, to edit key by key");
     }
 
-    return applyJsoncObjectEdits({
+    const lostCommentPaths: string[][] = [];
+    const edited = applyJsoncObjectEdits({
       text: existingContent,
       base,
       next: document,
@@ -461,7 +471,10 @@ export function serializeSharedConfig({
       options: { formattingOptions: detectJsoncFormattingOptions({ text: existingContent, root }) },
       leadingKeys,
       orderedKeys,
+      onCommentsLost: (path) => lostCommentPaths.push([...path]),
     });
+    warnAboutLostJsoncComments({ filePath, paths: lostCommentPaths, logger });
+    return edited;
   } catch (error) {
     if (error instanceof Json5EditRefusedError) throw error;
     return wholeBecause(`the editor refused it (${stripControlCharacters(formatError(error))})`);
@@ -508,6 +521,41 @@ function warnAboutWholeJsoncRewrite({
       logger,
       `${subject} is rewritten whole rather than edited in place because ${reason}; ` +
         "comments, blank lines and key order in the existing file are not preserved.",
+    );
+  } catch {
+    // Swallowed on purpose; see above.
+  }
+}
+
+/** The most keys {@link warnAboutLostJsoncComments} names. */
+const MAX_LOST_COMMENT_PATHS_NAMED = 5;
+
+/**
+ * Report, once per run, the keys of a JSONC file edited in place whose value
+ * had comments inside and was replaced whole: a list that changed, or a map
+ * whose key order carries meaning and had to change.
+ */
+function warnAboutLostJsoncComments({
+  filePath,
+  paths,
+  logger,
+}: {
+  filePath: string | undefined;
+  paths: readonly (readonly string[])[];
+  logger: Logger | undefined;
+}): void {
+  if (paths.length === 0) return;
+  const subject = filePath === undefined ? "a shared JSONC config file" : quoteForLog(filePath);
+  const named = paths
+    .slice(0, MAX_LOST_COMMENT_PATHS_NAMED)
+    .map((path) => path.map(quoteValueForWarning).join(" > "));
+  const others = paths.length - named.length;
+  // As for a whole rewrite, a logger that throws must not fail the write.
+  try {
+    warnOnceWithFallback(
+      logger,
+      `Comments inside ${named.join(", ")}${others > 0 ? ` and ${others} more` : ""} in ` +
+        `${subject} are not preserved, because the value or its key order changed.`,
     );
   } catch {
     // Swallowed on purpose; see above.
@@ -1089,6 +1137,8 @@ export const VSCODE_SETTINGS_ORDERED_KEYS: readonly string[] = [
  */
 const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  // Refused rather than rewritten from the part of it that could be read.
+  jsoncParseErrors: "error",
   orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
@@ -1107,6 +1157,8 @@ const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  */
 const MIMOCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  // Refused rather than rewritten from the part of it that could be read.
+  jsoncParseErrors: "error",
   orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
@@ -1906,6 +1958,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // too — each key it retracts is spelled out as `undefined`.
   "kilo.json": {
     format: "jsonc",
+    jsoncParseErrors: "error",
     orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
     features: {
       mcp: KILO_MCP_POLICY,
@@ -1917,6 +1970,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // goes through the same codec and ownership enforcement.
   ".config/kilo/kilo.json": {
     format: "jsonc",
+    jsoncParseErrors: "error",
     orderedKeys: PERMISSION_MAP_ORDERED_KEYS,
     features: {
       mcp: KILO_MCP_POLICY,

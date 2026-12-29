@@ -174,7 +174,7 @@ describe("KiloMcp", () => {
       await writeFileContent(join(testDir, "kilo.jsonc"), '{"mcp": {}, "a":');
 
       await expect(KiloMcp.fromFile({ outputRoot: testDir })).rejects.toThrow(
-        /Failed to parse JSONC content/,
+        `at ${join(testDir, "kilo.jsonc")}: `,
       );
     });
 
@@ -2745,24 +2745,20 @@ describe("KiloMcp", () => {
       expect((kiloMcp.getJson() as any).otherProperty).toBe("value");
     });
 
-    it("should handle empty file", async () => {
+    it("should read an empty file as an empty config", async () => {
       await writeFileContent(join(testDir, "kilo.json"), "");
 
-      await expect(
-        KiloMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await KiloMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
-    it("should handle file with only whitespace", async () => {
+    it("should read a file with only whitespace as an empty config", async () => {
       await writeFileContent(join(testDir, "kilo.json"), "   \n\t  ");
 
-      await expect(
-        KiloMcp.fromFile({
-          outputRoot: testDir,
-        }),
-      ).rejects.toThrow();
+      const imported = await KiloMcp.fromFile({ outputRoot: testDir });
+
+      expect(imported.getJson()).toEqual({ mcp: {} });
     });
 
     it("should read kilo.jsonc file with comments", async () => {
