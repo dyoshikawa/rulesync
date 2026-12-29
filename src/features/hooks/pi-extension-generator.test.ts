@@ -30,12 +30,14 @@ describe.each([
     vi.restoreAllMocks();
   });
 
-  async function sessionStart(hook: { command: string; args?: string[] }) {
+  type Hook = { command: string; args?: string[] };
+
+  async function handlerOf(canonicalEvent: string, nativeEvent: string, hook: Hook) {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: testDir,
       relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
       relativeFilePath: "hooks.json",
-      fileContent: JSON.stringify({ version: 1, hooks: { sessionStart: [hook] } }),
+      fileContent: JSON.stringify({ version: 1, hooks: { [canonicalEvent]: [hook] } }),
     });
     const code = Target.fromRulesyncHooks({ outputRoot: testDir, rulesyncHooks }).getFileContent();
     const file = join(testDir, "rulesync-hooks.ts");
@@ -43,7 +45,11 @@ describe.each([
     const extension = await tsImport(pathToFileURL(file).href, import.meta.url);
     const on = vi.fn();
     extension.default({ on });
-    const handler = on.mock.calls.find(([event]) => event === "session_start")?.[1];
+    return on.mock.calls.find(([event]) => event === nativeEvent)?.[1];
+  }
+
+  async function sessionStart(hook: Hook) {
+    const handler = await handlerOf("sessionStart", "session_start", hook);
     return handler();
   }
 
@@ -60,6 +66,23 @@ describe.each([
       ],
     });
     expect(JSON.parse(await readFileContent(result))).toEqual(args);
+  });
+
+  it("blocks a tool call when a command with args fails or cannot start", async () => {
+    const callTool = async (hook: Hook) => {
+      const handler = await handlerOf("preToolUse", "tool_call", hook);
+      return handler({ toolName: "bash", input: { command: "ls" } }, { cwd: testDir });
+    };
+    const script = (code: string): Hook => ({ command: process.execPath, args: ["-e", code] });
+
+    expect(await callTool(script("process.exit(0)"))).toBeUndefined();
+    expect(await callTool(script('console.error("no way"); process.exit(2)'))).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("no way"),
+    });
+    expect(await callTool({ command: "~/rulesync-missing.sh", args: [] })).toMatchObject({
+      block: true,
+    });
   });
 
   it("keeps using the shell when args is absent", async () => {

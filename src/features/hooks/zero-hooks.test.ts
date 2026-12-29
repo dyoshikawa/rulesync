@@ -134,6 +134,23 @@ describe("ZeroHooks", () => {
       ]);
     });
 
+    it.each([
+      [{ command: "node", args: ["guard.js", "a b"] }, { args: ["guard.js", "a b"] }],
+      // Zero reads a missing list as an empty one.
+      [{ command: "node" }, { args: [] }],
+    ])("should not repeat the kept direct call %j", async (native, authored) => {
+      const kept = { id: "local", event: "sessionStart", ...native };
+      await writeFileContent(
+        join(testDir, ".zero", "hooks.json"),
+        JSON.stringify({ hooks: [kept] }),
+      );
+      const parsed = await generate({
+        testDir,
+        config: { hooks: { sessionStart: [{ command: "node", ...authored }] } },
+      });
+      expect(parsed.hooks).toEqual([kept]);
+    });
+
     it("should attach a Bash guard to every Zero shell tool", async () => {
       const parsed = await generate({
         testDir,
