@@ -104,6 +104,39 @@ describe("command hooks with args", () => {
     expect(warnings).toContain('preToolUse ("node")');
   });
 
+  it("reports only hooks the target would have written", async () => {
+    const unsafe = { command: "node", args: ["$X"] };
+    const { content, warnings } = await generate("codexcli", {
+      hooks: { preToolUse: [unsafe], worktreeCreate: [unsafe] },
+      codexcli: { hooks: { preToolUse: [{ command: 'node "$X"' }] } },
+    });
+
+    expect(JSON.parse(content).hooks.PreToolUse[0].hooks[0].command).toBe('node "$X"');
+    expect(warnings).not.toContain('"args"');
+  });
+
+  it("keeps control characters of an override event name out of the warning", async () => {
+    const { warnings } = await generate("cursor", {
+      hooks: {},
+      cursor: { hooks: { "pre\u001b[31m\nX": [{ command: "node", args: ["$X"] }] } },
+    });
+
+    expect(warnings).toContain('Skipped hook(s) whose "args"');
+    expect(warnings).not.toContain("\u001b");
+  });
+
+  it("does not take a quoted argument for shell syntax on jcode", async () => {
+    const quoted = await generate("jcode", {
+      hooks: { preToolUse: [{ command: "node", args: ["a;b"] }] },
+    });
+    expect(quoted.warnings).not.toContain("shell syntax");
+
+    const expanded = await generate("jcode", {
+      hooks: { preToolUse: [{ command: 'node "$HOME/x"' }] },
+    });
+    expect(expanded.warnings).toContain("shell syntax");
+  });
+
   it("leaves the command of an empty argument list as it is", async () => {
     const { content, warnings } = await generate("codexcli", {
       hooks: { stop: [{ command: "npx prettier --write", args: [] }] },
@@ -113,7 +146,7 @@ describe("command hooks with args", () => {
     expect(warnings).toBe("");
   });
 
-  it.each(["zero", "pi", "omp", "gajaecode"] as const)(
+  it.each(["zero", "fx", "pi", "omp", "gajaecode"] as const)(
     "warns for %s about a command that needs a shell next to args",
     async (target) => {
       const shellOnly = await generate(target, {

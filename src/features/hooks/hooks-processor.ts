@@ -55,6 +55,7 @@ import type { RulesyncFile } from "../../types/rulesync-file.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { hooksProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -109,7 +110,11 @@ import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
 import { GROKBUILD_CONVERTER_CONFIG, GrokbuildHooks } from "./grokbuild-hooks.js";
 import { HermesagentHooks } from "./hermesagent-hooks.js";
-import { commandLineWithArgs, execFormOf, needsShellDespiteArgs } from "./hook-args-command.js";
+import {
+  isExecFormHook,
+  needsShellDespiteArgs,
+  withArgsInCommandLine,
+} from "./hook-args-command.js";
 import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
 import { KiloHooks } from "./kilo-hooks.js";
@@ -550,9 +555,9 @@ function emittedHooksOf(params: {
  * Names the events whose emitted canonical definitions include one that
  * satisfies `predicate` (see {@link emittedHooksOf}).
  */
-function emittedEventsWithHook(params: {
-  canonicalHooks: HooksConfig["hooks"];
-  predicate: (def: HookDefinition) => boolean;
+function emittedEventsWithHook<T>(params: {
+  canonicalHooks: Record<string, T[]>;
+  predicate: (def: T) => boolean;
 }): string[] {
   const { canonicalHooks, predicate } = params;
   return Object.entries(canonicalHooks)
@@ -1236,6 +1241,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(FxHooks.getConverterConfig()),
+      startsArgsHooksVerbatim: true,
       supportsMatcher: true,
       matcherEvents: FX_MATCHER_HOOK_EVENTS,
     },
@@ -2184,7 +2190,11 @@ export class HooksProcessor extends FeatureProcessor {
       }
     }
 
-    this.warnAboutDroppedPerHookFields({ factory, canonicalHooks: emittedHooks.canonical });
+    this.warnAboutDroppedPerHookFields({
+      factory,
+      canonicalHooks: emittedHooks.canonical,
+      effectiveHooks: emittedHooks.effective,
+    });
 
     // Warn about unsupported matcher
     const eventsWithUnsupportedMatcher = unsupportedMatcherEventNames({
@@ -2199,7 +2209,12 @@ export class HooksProcessor extends FeatureProcessor {
 
     const toolHooks = await factory.class.fromRulesyncHooks({
       outputRoot: this.outputRoot,
-      rulesyncHooks: this.withoutUnsupportedConditionHooks({ factory, rulesyncHooks, overrideKey }),
+      rulesyncHooks: this.withoutUnsupportedConditionHooks({
+        factory,
+        rulesyncHooks,
+        overrideKey,
+        emittedSharedEvents: new Set(Object.keys(emittedHooks.canonical)),
+      }),
       validate: true,
       global: this.global,
       preserveUnowned: this.resolvePreserveUnowned(factory),
@@ -2232,8 +2247,10 @@ export class HooksProcessor extends FeatureProcessor {
     factory: ToolHooksFactory;
     rulesyncHooks: RulesyncHooks;
     overrideKey: string;
+    /** The shared events this target writes and its override block leaves alone. */
+    emittedSharedEvents: ReadonlySet<string>;
   }): RulesyncHooks {
-    const { factory, overrideKey } = params;
+    const { factory, overrideKey, emittedSharedEvents } = params;
     let { rulesyncHooks } = params;
     if (!factory.supportsPerHookIf) {
       rulesyncHooks = this.withoutConditionalHooks({ rulesyncHooks, overrideKey });
@@ -2242,7 +2259,11 @@ export class HooksProcessor extends FeatureProcessor {
       rulesyncHooks = this.withoutWhenConditionHooks({ rulesyncHooks, overrideKey });
     }
     if (!factory.supportsPerHookArgs) {
-      rulesyncHooks = this.withArgsInCommand({ rulesyncHooks, overrideKey });
+      rulesyncHooks = this.withArgsInCommand({
+        rulesyncHooks,
+        overrideKey,
+        emittedSharedEvents,
+      });
     }
     return rulesyncHooks;
   }
@@ -2257,21 +2278,15 @@ export class HooksProcessor extends FeatureProcessor {
   private withArgsInCommand(params: {
     rulesyncHooks: RulesyncHooks;
     overrideKey: string;
+    emittedSharedEvents: ReadonlySet<string>;
   }): RulesyncHooks {
     return this.withoutHooksMatching({
       ...params,
-      describe: (def) => {
-        const execForm = execFormOf(def);
-        return execForm !== undefined && commandLineWithArgs(execForm) === undefined
-          ? quoteValueForWarning(execForm.command)
-          : undefined;
-      },
-      rewrite: (def) => {
-        const execForm = execFormOf(def);
-        if (execForm === undefined || !isPlainObject(def)) return def;
-        const { args: _args, ...rest } = def;
-        return { ...rest, command: commandLineWithArgs(execForm) };
-      },
+      describe: (def) =>
+        isExecFormHook(def) && withArgsInCommandLine(def) === undefined
+          ? quoteValueForWarning(def.command)
+          : undefined,
+      rewrite: (def) => (isExecFormHook(def) ? withArgsInCommandLine(def) : def),
       message: (skipped) =>
         `Skipped hook(s) whose "args" cannot be written for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookArgs")} hooks formats take a list of arguments, and these arguments are not read the same way by every shell): ${skipped.join(", ")}. Without "args", write the whole command line in "command", quoted for the shell the tool uses.`,
     });
@@ -2335,7 +2350,8 @@ export class HooksProcessor extends FeatureProcessor {
    * Returns the hooks source without the definitions `describe` returns a
    * description for (shared and override blocks alike), logging `message`
    * once with every skipped `event (description)`. `rewrite` is applied to the
-   * remaining definitions.
+   * remaining definitions. With `emittedSharedEvents`, a definition on another
+   * event of the shared block is left out silently: it is not written anyway.
    */
   private withoutHooksMatching(params: {
     rulesyncHooks: RulesyncHooks;
@@ -2343,12 +2359,14 @@ export class HooksProcessor extends FeatureProcessor {
     describe: (def: unknown) => string | undefined;
     rewrite?: (def: unknown) => unknown;
     message: (skipped: string[]) => string;
+    emittedSharedEvents?: ReadonlySet<string>;
   }): RulesyncHooks {
-    const { rulesyncHooks, overrideKey, describe, rewrite = (def) => def, message } = params;
+    const { rulesyncHooks, overrideKey, describe, message, emittedSharedEvents } = params;
+    const { rewrite = (def) => def } = params;
     const config = rulesyncHooks.getJson();
     const skipped: string[] = [];
-    let isRewritten = false;
-    const filterHooks = (hooks: unknown): unknown => {
+    let isChanged = false;
+    const filterHooks = (hooks: unknown, reportedEvents?: ReadonlySet<string>): unknown => {
       if (!isPlainObject(hooks)) return hooks;
       const filtered: Record<string, unknown> = {};
       for (const [event, defs] of Object.entries(hooks)) {
@@ -2359,11 +2377,13 @@ export class HooksProcessor extends FeatureProcessor {
         filtered[event] = defs.flatMap((def: unknown) => {
           const description = describe(def);
           if (description !== undefined) {
-            skipped.push(`${event} (${description})`);
+            isChanged = true;
+            if (reportedEvents?.has(event) === false) return [];
+            skipped.push(`${stripControlCharacters(event)} (${description})`);
             return [];
           }
           const rewritten = rewrite(def);
-          isRewritten ||= rewritten !== def;
+          isChanged ||= rewritten !== def;
           return [rewritten];
         });
       }
@@ -2372,13 +2392,13 @@ export class HooksProcessor extends FeatureProcessor {
 
     const filteredConfig: Record<string, unknown> = {
       ...config,
-      hooks: filterHooks(config.hooks),
+      hooks: filterHooks(config.hooks, emittedSharedEvents),
     };
     const override = (config as Record<string, unknown>)[overrideKey];
     if (Object.hasOwn(config, overrideKey) && isPlainObject(override)) {
       filteredConfig[overrideKey] = { ...override, hooks: filterHooks(override.hooks) };
     }
-    if (skipped.length === 0 && !isRewritten) return rulesyncHooks;
+    if (!isChanged) return rulesyncHooks;
 
     if (skipped.length > 0) this.logger.warn(message(skipped));
     return new RulesyncHooks({
@@ -2399,8 +2419,9 @@ export class HooksProcessor extends FeatureProcessor {
   private warnAboutDroppedPerHookFields(params: {
     factory: ToolHooksFactory;
     canonicalHooks: HooksConfig["hooks"];
+    effectiveHooks: Record<string, unknown[]>;
   }): void {
-    const { factory, canonicalHooks } = params;
+    const { factory, canonicalHooks, effectiveHooks } = params;
     // Warn that `enabled: false` cannot be expressed by targets whose hooks
     // format carries no per-definition on-disk enable flag (see
     // `supportsPerHookEnabled`); everywhere else the hook is emitted as an
@@ -2435,12 +2456,12 @@ export class HooksProcessor extends FeatureProcessor {
 
     if (factory.startsArgsHooksVerbatim) {
       const eventsWithShellCommands = emittedEventsWithHook({
-        canonicalHooks,
+        canonicalHooks: effectiveHooks,
         predicate: needsShellDespiteArgs,
       });
       if (eventsWithShellCommands.length > 0) {
         this.logger.warn(
-          `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start (a hook before a tool call then blocks the call).`,
+          `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.map(stripControlCharacters).join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start (a hook before a tool call then blocks the call).`,
         );
       }
     }

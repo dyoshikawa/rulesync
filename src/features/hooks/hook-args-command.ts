@@ -1,4 +1,4 @@
-import { isStringArray } from "../../utils/type-guards.js";
+import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 
 /**
  * Words that sh, cmd.exe and PowerShell all read as one literal word without
@@ -8,23 +8,35 @@ const BARE_WORD_PATTERN = /^(?:--?[A-Za-z0-9][A-Za-z0-9-]*|[A-Za-z0-9_./][A-Za-z
 
 /**
  * Words that stay literal between double quotes in all three shells. Left out:
- * `"`, `$`, `` ` `` and `\` (sh, PowerShell), `%` (cmd.exe), the typographic
- * double quotes PowerShell takes for `"`, and control characters. The empty
- * word is left out too, since Windows PowerShell drops it.
+ * - `"`, `$`, `` ` `` and `\` (sh, PowerShell), and `%` (cmd.exe)
+ * - `&`, `|`, `<`, `>` and `^`: PowerShell passes a word without blanks on
+ *   unquoted, and a `.cmd` file then has cmd.exe read them
+ * - the typographic quotes PowerShell takes for `"` or `'`, and the fullwidth
+ *   `"` and `\` that older Windows programs read as the ASCII ones
+ * - control characters, and the empty word, which Windows PowerShell drops
  */
-const QUOTABLE_WORD_PATTERN = /^[^"$`\\%\u201C-\u201E\p{Cc}\p{Zl}\p{Zp}]+$/u;
-
-/** What stops a command from being started without a shell as its author wrote it. */
-const NEEDS_SHELL_PATTERN = /^~|[$`|&;<>]|\s-/;
+const QUOTABLE_WORD_PATTERN = /^[^"$`\\%&|<>^\u2018-\u201F\uFF02\uFF3C\p{Cc}\p{Zl}\p{Zp}]+$/u;
 
 /**
- * The one command line that runs `command` with `args` in sh, cmd.exe and
- * PowerShell alike, or `undefined` when there is none. Which of the three a
- * tool uses often depends on the platform, so a word whose quoting differs
+ * What stops a command from being started without a shell as its author wrote
+ * it: a `~`, a variable, an operator, or arguments (`node guard.js`). A blank
+ * after a path separator may belong to the path (`C:\Program Files\x.exe`).
+ */
+const NEEDS_SHELL_PATTERN = /^~|[$`|&;<>]|\s-|^[^\s/\\]+\s/;
+
+/**
+ * Commands that are one word in a shell, so arguments can follow. `~`, a
+ * variable and `\` mean there what they mean for the same command without
+ * `args`. A command with blanks is refused: it may be one path or a program
+ * with arguments of its own.
+ */
+const COMMAND_WORD_PATTERN = /^(?!-)(?:\$\{\w+\}|[^\s"'`;&|<>^%(){}])+$/;
+
+/**
+ * The command line that runs `command` with exactly these `args` in sh, cmd.exe
+ * and PowerShell alike, or `undefined` when there is none. Which of the three a
+ * tool uses often depends on the platform, so an argument whose quoting differs
  * between them is refused rather than guessed.
- *
- * The command itself is never quoted: PowerShell prints a quoted first word
- * instead of running it.
  */
 export function commandLineWithArgs({
   command,
@@ -35,7 +47,7 @@ export function commandLineWithArgs({
 }): string | undefined {
   // Nothing would be lost, so the command stays the shell string it always was.
   if (args.length === 0) return command;
-  if (command.startsWith("-") || !BARE_WORD_PATTERN.test(command)) return undefined;
+  if (!COMMAND_WORD_PATTERN.test(command)) return undefined;
   const words = args.map((arg) => {
     if (BARE_WORD_PATTERN.test(arg)) return arg;
     return QUOTABLE_WORD_PATTERN.test(arg) ? `"${arg}"` : undefined;
@@ -43,12 +55,29 @@ export function commandLineWithArgs({
   return words.includes(undefined) ? undefined : [command, ...words].join(" ");
 }
 
-/** The `command` and `args` of a command hook that has both. */
-export function execFormOf(def: unknown): { command: string; args: string[] } | undefined {
-  if (typeof def !== "object" || def === null) return undefined;
-  const { type = "command", command, args } = def as Record<string, unknown>;
-  if (type !== "command" || typeof command !== "string" || !isStringArray(args)) return undefined;
-  return { command, args };
+type ExecFormHook = Record<string, unknown> & { command: string; args: string[] };
+
+/** Whether a definition is a command hook with an argument list. */
+export function isExecFormHook(def: unknown): def is ExecFormHook {
+  if (!isPlainObject(def)) return false;
+  const { type = "command", command, args } = def;
+  return type === "command" && typeof command === "string" && isStringArray(args);
+}
+
+/**
+ * The hook with its `args` written into `command`, and into the Windows-only
+ * `commandWindows` where it has one, or `undefined` when either has no such
+ * command line. A script fetched through `source` runs after `command`, so
+ * where arguments would have to go is not known.
+ */
+export function withArgsInCommandLine(def: ExecFormHook): Record<string, unknown> | undefined {
+  const { args, ...hook } = def;
+  if (args.length > 0 && hook.source !== undefined) return undefined;
+  const command = commandLineWithArgs({ command: def.command, args });
+  if (command === undefined) return undefined;
+  if (typeof hook.commandWindows !== "string") return { ...hook, command };
+  const commandWindows = commandLineWithArgs({ command: hook.commandWindows, args });
+  return commandWindows === undefined ? undefined : { ...hook, command, commandWindows };
 }
 
 /**
@@ -57,6 +86,5 @@ export function execFormOf(def: unknown): { command: string; args: string[] } | 
  * as a file of that literal name.
  */
 export function needsShellDespiteArgs(def: unknown): boolean {
-  const execForm = execFormOf(def);
-  return execForm !== undefined && NEEDS_SHELL_PATTERN.test(execForm.command.trim());
+  return isExecFormHook(def) && NEEDS_SHELL_PATTERN.test(def.command.trim());
 }

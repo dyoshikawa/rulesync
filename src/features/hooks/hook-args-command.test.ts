@@ -2,7 +2,11 @@ import { execFileSync } from "node:child_process";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { commandLineWithArgs, needsShellDespiteArgs } from "./hook-args-command.js";
+import {
+  commandLineWithArgs,
+  needsShellDespiteArgs,
+  withArgsInCommandLine,
+} from "./hook-args-command.js";
 
 describe("commandLineWithArgs", () => {
   it.each([
@@ -13,23 +17,37 @@ describe("commandLineWithArgs", () => {
     ],
     // PowerShell splits `-x.y` and expands `@x`, and `,` builds an array there.
     [{ command: "node", args: ["-x.y", "@x", "a,b", "a=b"] }, 'node "-x.y" "@x" "a,b" "a=b"'],
-    [
-      { command: "node", args: ["*.ts", "a;b", "a|b", "(x)", "it's"] },
-      `node "*.ts" "a;b" "a|b" "(x)" "it's"`,
-    ],
+    [{ command: "node", args: ["*.ts", "a;b", "(x)", "it's"] }, `node "*.ts" "a;b" "(x)" "it's"`],
+    // These mean what they mean without args.
+    [{ command: "~/guard.sh", args: ["--strict"] }, "~/guard.sh --strict"],
+    [{ command: "${DIR}/guard.sh", args: ["a"] }, "${DIR}/guard.sh a"],
+    [{ command: "C:\\tools\\guard.exe", args: ["a"] }, "C:\\tools\\guard.exe a"],
     [{ command: "npx prettier --write", args: [] }, "npx prettier --write"],
   ])("writes %j as one command line", (hook, expected) => {
     expect(commandLineWithArgs(hook)).toBe(expected);
   });
 
-  it.each(["$HOME", "`id`", 'a"b', "a\\b", "%PATH%", "\u201Cx\u201D", "a\tb", "a\nb", ""])(
-    "refuses the argument %j, which not every shell reads alike",
-    (arg) => {
-      expect(commandLineWithArgs({ command: "node", args: ["a.js", arg] })).toBeUndefined();
-    },
-  );
+  it.each([
+    "$HOME",
+    "`id`",
+    'a"b',
+    "a\\b",
+    "%PATH%",
+    "a&b",
+    "a|b",
+    "a>b",
+    "a^b",
+    "\u201Cx\u201D",
+    "it\u2019s",
+    "\uFF02",
+    "a\tb",
+    "a\nb",
+    "",
+  ])("refuses the argument %j, which not every shell reads alike", (arg) => {
+    expect(commandLineWithArgs({ command: "node", args: ["a.js", arg] })).toBeUndefined();
+  });
 
-  it.each(["my guard.sh", "~/guard.sh", "$DIR/guard.sh", "C:\\guard.exe", "-x", ""])(
+  it.each(["my guard.sh", '"$DIR"/guard.sh', "$(id)", "a;b", "a&b", "-x", ""])(
     "refuses the command %j",
     (command) => {
       expect(commandLineWithArgs({ command, args: ["a"] })).toBeUndefined();
@@ -37,7 +55,7 @@ describe("commandLineWithArgs", () => {
   );
 
   it.skipIf(process.platform === "win32")("reaches the program unchanged through sh", () => {
-    const args = ["two words", "it's", "*", "a;b&c|d", "#x", "!x", "{a,b}", "<x>", "~", "日本 語"];
+    const args = ["two words", "it's", "*", "a;b", "#x", "!x", "{a,b}", "~", "日本 語"];
     const output = execFileSync("sh", [
       "-c",
       `show() { for a in "$@"; do printf '%s\\n' "$a"; done; }; ${commandLineWithArgs({ command: "show", args })}`,
@@ -46,14 +64,42 @@ describe("commandLineWithArgs", () => {
   });
 });
 
+describe("withArgsInCommandLine", () => {
+  it("writes the arguments into commandWindows too", () => {
+    expect(
+      withArgsInCommandLine({
+        command: "python3",
+        commandWindows: "python",
+        args: ["guard.py"],
+        timeout: 5,
+      }),
+    ).toEqual({ command: "python3 guard.py", commandWindows: "python guard.py", timeout: 5 });
+  });
+
+  it("refuses a hook when only commandWindows cannot take the arguments", () => {
+    expect(
+      withArgsInCommandLine({ command: "node", commandWindows: "my node.exe", args: ["x"] }),
+    ).toBeUndefined();
+  });
+
+  it("refuses arguments next to a fetched script", () => {
+    const hook = { command: "bash", source: { source: "github:o/r/x.sh" } };
+    expect(withArgsInCommandLine({ ...hook, args: ["a"] })).toBeUndefined();
+    expect(withArgsInCommandLine({ ...hook, args: [] })).toEqual(hook);
+  });
+});
+
 describe("needsShellDespiteArgs", () => {
-  it.each(["~/guard.sh", "$DIR/guard.sh", "${CLAUDE_PROJECT_DIR}/guard.sh", "./guard.sh --strict"])(
-    "is true for %j",
-    (command) => {
-      expect(needsShellDespiteArgs({ command, args: [] })).toBe(true);
-      expect(needsShellDespiteArgs({ command })).toBe(false);
-    },
-  );
+  it.each([
+    "~/guard.sh",
+    "$DIR/guard.sh",
+    "${CLAUDE_PROJECT_DIR}/guard.sh",
+    "./guard.sh --strict",
+    "node guard.js",
+  ])("is true for %j", (command) => {
+    expect(needsShellDespiteArgs({ command, args: [] })).toBe(true);
+    expect(needsShellDespiteArgs({ command })).toBe(false);
+  });
 
   it.each(["bash", "./my guard.sh", "C:\\Program Files\\guard.exe"])(
     "is false for %j",

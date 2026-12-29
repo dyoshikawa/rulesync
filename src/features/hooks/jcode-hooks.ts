@@ -64,6 +64,9 @@ const MATCH_ALL_MATCHERS: ReadonlySet<string> = new Set(["", "*", ".*"]);
  */
 const SHELL_SYNTAX = /[|&;<>`$]/;
 
+/** Double-quoted words that hold nothing a shell would expand. */
+const LITERAL_QUOTED_WORDS = /"[^"\\`$]*"/g;
+
 /**
  * Build the command list for one jcode key from canonical definitions,
  * warning about everything jcode cannot express.
@@ -110,7 +113,7 @@ function definitionsToCommands({
         `jcode hooks always fail open: failClosed on the "${sourceEvent}" hook is ignored (a crash, timeout or exit code other than 0/2 lets the call through).`,
       );
     }
-    if (SHELL_SYNTAX.test(def.command)) {
+    if (SHELL_SYNTAX.test(def.command.replaceAll(LITERAL_QUOTED_WORDS, ""))) {
       logger?.warn(
         `jcode runs hook commands directly, not through a shell: the "${sourceEvent}" hook command ${quoteValueForWarning(def.command)} uses shell syntax that will not be interpreted. Wrap it in a script, or in "sh -c '...'".`,
       );

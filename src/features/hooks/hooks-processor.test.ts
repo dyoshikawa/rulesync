@@ -2509,6 +2509,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: FX_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsPerHookArgs: true,
+        startsArgsHooksVerbatim: true,
         supportsMatcher: true,
         matcherEvents: FX_MATCHER_HOOK_EVENTS,
         toolToCanonicalEventNames: FX_TO_CANONICAL_EVENT_NAMES,
