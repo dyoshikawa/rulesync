@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { parse as parseJsonc } from "jsonc-parser";
+import { parse as parseJsonc, stripComments } from "jsonc-parser";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
@@ -790,7 +790,6 @@ export class OpencodeMcp extends ToolMcp {
       }
     }
 
-    const fileContentToUse = fileContent ?? '{"mcp":{}}';
     // OpenCode merges `.opencode/opencode.json(c)` over the root config, so
     // their servers are imported too, each file lowered on its own first.
     const overlays = await readOpencodeDotDirConfigLayers({
@@ -798,13 +797,18 @@ export class OpencodeMcp extends ToolMcp {
       global,
       layout: this.layout,
     });
+    // Strict, so a malformed file is not imported as if it had no servers. A
+    // root file with nothing in it must not hide the servers of the overlays.
+    const isRootBlank = fileContent !== null && stripComments(fileContent).trim() === "";
+    const rootConfig =
+      isRootBlank && overlays.length > 0 ? {} : parseJsoncStrict(fileContent ?? '{"mcp":{}}');
     const json =
       overlays.length === 0
-        ? parseJsonc(fileContentToUse)
-        : [parseJsonc(fileContentToUse), ...overlays.map(({ config }) => config)]
+        ? rootConfig
+        : [rootConfig, ...overlays.map(({ config }) => config)]
             .map((layer: unknown) => this.lowerConfig(layer, logger))
             .reduce(mergeOpencodeConfigValues);
-    const newJson = { ...json, mcp: json.mcp ?? {} };
+    const newJson = isRecord(json) ? { ...json, mcp: json.mcp ?? {} } : { mcp: {} };
 
     return new this({
       outputRoot,

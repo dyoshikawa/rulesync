@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { CursorHooks } from "./cursor-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { ZeroHooks } from "./zero-hooks.js";
 
@@ -101,6 +102,36 @@ describe("ZeroHooks", () => {
           },
         ],
       });
+    });
+
+    it("should write an executable and its explicit argument list without a shell", async () => {
+      const defs = [
+        { command: "program with spaces", args: [] },
+        { command: "node", args: ["check.js", "two words", "a'b", "", "$HOME"] },
+      ];
+      const parsed = await generate({ testDir, config: { hooks: { sessionStart: defs } } });
+      expect(parsed.hooks.map(({ command, args }) => ({ command, args }))).toEqual(defs);
+    });
+
+    it("should not let a kept shell command shadow a direct executable", async () => {
+      const kept = {
+        id: "local",
+        event: "sessionStart",
+        command: "sh",
+        args: ["-c", "echo ready"],
+      };
+      await writeFileContent(
+        join(testDir, ".zero", "hooks.json"),
+        JSON.stringify({ hooks: [kept] }),
+      );
+      const parsed = await generate({
+        testDir,
+        config: { hooks: { sessionStart: [{ command: "echo", args: ["ready"] }] } },
+      });
+      expect(parsed.hooks).toEqual([
+        kept,
+        expect.objectContaining({ command: "echo", args: ["ready"] }),
+      ]);
     });
 
     it("should attach a Bash guard to every Zero shell tool", async () => {
@@ -333,6 +364,27 @@ describe("ZeroHooks", () => {
   });
 
   describe("toRulesyncHooks", () => {
+    it("should preserve native arguments when converting to a shell-only target", async () => {
+      const entry = {
+        id: "local",
+        event: "sessionStart",
+        command: "guard",
+        args: ["two words", ""],
+      };
+      await writeFileContent(
+        join(testDir, ".zero", "hooks.json"),
+        JSON.stringify({ hooks: [entry] }),
+      );
+      const zero = await ZeroHooks.fromFile({ outputRoot: testDir });
+      const cursor = await CursorHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: zero.toRulesyncHooks(),
+      });
+      expect(JSON.parse(cursor.getFileContent()).hooks.sessionStart[0].command).toBe(
+        "guard 'two words' ''",
+      );
+    });
+
     it("should import entries and fold the per-tool split back into one matcher", async () => {
       await writeFileContent(
         join(testDir, ".zero", "hooks.json"),

@@ -68,13 +68,6 @@ describe("tool files that start with a byte order mark", () => {
     },
     { path: ".pi/mcp.json", targets: ["pi"], features: ["mcp"], written: ["node"] },
     { path: ".mcp.json", targets: ["claudecode"], features: ["mcp"], written: ["node"] },
-    // The permissions writer writes the whole file.
-    {
-      path: "kilo.jsonc",
-      targets: ["kilo"],
-      features: ["mcp", "permissions"],
-      written: ["node", "rm *"],
-    },
     {
       path: ".cursor/cli.json",
       targets: ["cursor"],
@@ -110,6 +103,12 @@ describe("tool files that start with a byte order mark", () => {
   });
 
   it.each<{ path: string; targets: Targets; features: Features; written: string[] }>([
+    {
+      path: "kilo.jsonc",
+      targets: ["kilo"],
+      features: ["mcp", "permissions"],
+      written: ["node", "rm *"],
+    },
     {
       path: "opencode.jsonc",
       targets: ["opencode"],
