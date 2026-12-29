@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
@@ -143,5 +144,75 @@ describe("rulesyncCommandSlugExists", () => {
     expect(await exists("everyone")).toBe(true);
     // Without toolTarget every command counts, as before.
     expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "claude-only" })).toBe(true);
+  });
+
+  it("should match a curated command installed from a source", async () => {
+    await writeFileContent(
+      join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "fetched.md"),
+      '---\ntargets: ["kimi-code"]\n---\nFetched.',
+    );
+
+    const inputRoots = [join(testDir, RULESYNC_RELATIVE_DIR_PATH)];
+    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "fetched" })).toBe(true);
+    expect(
+      await rulesyncCommandSlugExists({ inputRoots, dirName: "fetched", toolTarget: "kimi-code" }),
+    ).toBe(true);
+  });
+
+  it("should count only the curated commands that target curatedToolTarget", async () => {
+    for (const [dirPath, name, target] of [
+      [RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "fetched", "devin"],
+      [RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "fetched-other", "claudecode"],
+      [RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "local-other", "claudecode"],
+    ] as const) {
+      await writeFileContent(
+        join(testDir, dirPath, `${name}.md`),
+        `---\ntargets: ["${target}"]\n---\nBody.`,
+      );
+    }
+
+    const params = {
+      inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+      curatedToolTarget: "devin",
+    } as const;
+    expect(await rulesyncCommandSlugExists({ ...params, dirName: "fetched" })).toBe(true);
+    expect(await rulesyncCommandSlugExists({ ...params, dirName: "fetched-other" })).toBe(false);
+    // Every local command counts, whatever it targets.
+    expect(await rulesyncCommandSlugExists({ ...params, dirName: "local-other" })).toBe(true);
+  });
+
+  it("should let a local command shadow a curated one of the same path", async () => {
+    // The paths differ only in case, which is one command to the commands feature.
+    await writeFileContent(
+      join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "Deploy.md"),
+      '---\ntargets: ["kimi-code"]\n---\nFetched.',
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+      '---\ntargets: ["claudecode"]\n---\nLocal.',
+    );
+
+    const inputRoots = [join(testDir, RULESYNC_RELATIVE_DIR_PATH)];
+    for (const dirName of ["Deploy", "deploy"]) {
+      expect(
+        await rulesyncCommandSlugExists({ inputRoots, dirName, toolTarget: "kimi-code" }),
+      ).toBe(false);
+    }
+  });
+
+  it("should match a directory whose name differs from the slug only in case", async () => {
+    // `Deploy.md` was renamed: on macOS and Windows the new command is written
+    // into the directory that still has the old spelling.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+      "Deploy.",
+    );
+
+    expect(
+      await rulesyncCommandSlugExists({
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        dirName: "Deploy",
+      }),
+    ).toBe(true);
   });
 });

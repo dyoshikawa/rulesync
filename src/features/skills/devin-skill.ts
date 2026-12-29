@@ -242,7 +242,7 @@ export class DevinSkill extends ToolSkill {
     dirName: string;
     inputRoots: readonly string[];
   }): Promise<boolean> {
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName }));
+    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, curatedToolTarget: "devin" }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<DevinSkill> {

@@ -7,6 +7,7 @@ import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
+  RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
@@ -446,6 +447,44 @@ Skill body.
       await expect(
         readFileContent(join(testDir, skillsDir, "orphan-skill", "SKILL.md")),
       ).rejects.toThrow();
+    },
+  );
+
+  // `rulesync install` writes the commands of a declared source to `.curated/`.
+  it.each([
+    { target: "devin", skillsDir: join(".devin", "skills") },
+    { target: "warp", skillsDir: join(".warp", "skills") },
+    { target: "kimi-code", skillsDir: join(".kimi-code", "skills") },
+  ])(
+    "should keep $target outputs of curated commands when skills --delete runs",
+    async ({ target, skillsDir }) => {
+      const testDir = getTestDir();
+      for (const [name, commandTarget] of [
+        ["fetched", target],
+        ["other-tool", "claudecode"],
+      ]) {
+        await writeFileContent(
+          join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, `${name}.md`),
+          `---\ntargets: ["${commandTarget}"]\n---\nDo the ${name} thing.\n`,
+        );
+      }
+      // A curated command for another tool does not keep a stale directory.
+      await writeFileContent(
+        join(testDir, skillsDir, "other-tool", "SKILL.md"),
+        "---\nname: other-tool\ndescription: stale\n---\nold\n",
+      );
+
+      await runGenerate({
+        target,
+        features: "commands,skills",
+        deleteFiles: true,
+        env: { NODE_ENV: "e2e" },
+      });
+
+      expect(await readFileContent(join(testDir, skillsDir, "fetched", "SKILL.md"))).toContain(
+        "Do the fetched thing.",
+      );
+      expect(await fileExists(join(testDir, skillsDir, "other-tool"))).toBe(false);
     },
   );
 });
