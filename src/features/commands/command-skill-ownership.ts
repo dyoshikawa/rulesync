@@ -24,14 +24,38 @@ export function commandSlug(relativeFilePath: string): string {
 }
 
 /**
- * Whether a rulesync command exists whose slug matches `dirName` in any of
- * the configured input roots.
+ * The rulesync commands left after merging the input roots, as in the commands
+ * feature: by case-folded relative path, a local command replaces a curated
+ * (`sources`) one of the same root, and a later root replaces an earlier one.
  *
  * `inputRoots[i]` is a source tree itself (e.g. `/repo/.rulesync` or
  * `/repo/.rulesync.local`), so commands live directly under
  * `<sourceTree>/commands/`, or under `<sourceTree>/commands/.curated/` when
- * they were installed from a source. A local command shadows a curated one of
- * the same relative path in its root, as in the commands feature.
+ * they were installed from a source.
+ */
+async function listEffectiveCommands(inputRoots: readonly string[]) {
+  const commandsByPath = new Map<
+    string,
+    { root: string; relativeDirPath: string; relativeFilePath: string }
+  >();
+  for (const root of inputRoots) {
+    // Curated commands come first, so that a local one replaces them.
+    for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
+      for (const relativeFilePath of await listCommandSources(join(root, relativeDirPath))) {
+        commandsByPath.set(caseFoldIdentity(relativeFilePath), {
+          root,
+          relativeDirPath,
+          relativeFilePath,
+        });
+      }
+    }
+  }
+  return [...commandsByPath.values()];
+}
+
+/**
+ * Whether a rulesync command exists whose slug matches `dirName`, among the
+ * commands left after merging the input roots.
  *
  * Used by the skills-surface `isDirOwned` hooks of tools whose commands are
  * emitted as `<slug>/SKILL.md` into the skills tree: a directory matching a
@@ -43,8 +67,9 @@ export function commandSlug(relativeFilePath: string): string {
  *
  * When `toolTarget` is given, only commands whose `targets` include it (or
  * `*`) count: a command aimed at other tools never reaches this tool's skills
- * tree, so it must not shadow a same-named skill there. Commands that cannot
- * be parsed are skipped, as the commands feature reports them itself.
+ * tree, so it must not shadow a same-named skill there. A command that cannot
+ * be read has no known targets and counts for every tool, as `--delete` would
+ * otherwise remove what it was generated into. The commands feature reports it.
  *
  * `curatedToolTarget` asks the same of curated commands only, for a tool whose
  * local commands all count. It defaults to `toolTarget`.
@@ -65,35 +90,17 @@ export async function rulesyncCommandSlugExists({
 }): Promise<boolean> {
   // This also normalizes to NFC, as macOS can return a decomposed name (NFD).
   const dirIdentity = caseFoldIdentity(dirName);
-  const perRoot = await Promise.all(
-    inputRoots.map(async (root) => {
-      const localPaths = await listCommandSources(join(root, COMMANDS_FEATURE_SUBDIR));
-      const curatedPaths = await listCommandSources(join(root, CURATED_COMMANDS_FEATURE_SUBDIR));
-      const localIdentities = new Set(localPaths.map(caseFoldIdentity));
-      return [
-        ...localPaths.map((relativeFilePath) => ({
-          root,
-          relativeDirPath: COMMANDS_FEATURE_SUBDIR,
-          relativeFilePath,
-          requiredTarget: toolTarget,
-        })),
-        ...curatedPaths
-          .filter((relativeFilePath) => !localIdentities.has(caseFoldIdentity(relativeFilePath)))
-          .map((relativeFilePath) => ({
-            root,
-            relativeDirPath: CURATED_COMMANDS_FEATURE_SUBDIR,
-            relativeFilePath,
-            requiredTarget: curatedToolTarget,
-          })),
-      ];
-    }),
-  );
-  const matching = perRoot
-    .flat()
+  const matching = (await listEffectiveCommands(inputRoots))
     .filter(
-      ({ relativeFilePath }) =>
-        caseFoldIdentity(commandSlug(basename(relativeFilePath))) === dirIdentity,
-    );
+      ({ relativeFilePath }) => caseFoldIdentity(commandSlug(relativeFilePath)) === dirIdentity,
+    )
+    .map((command) => ({
+      ...command,
+      requiredTarget:
+        command.relativeDirPath === CURATED_COMMANDS_FEATURE_SUBDIR
+          ? curatedToolTarget
+          : toolTarget,
+    }));
   if (matching.some(({ requiredTarget }) => requiredTarget === undefined)) {
     return true;
   }
@@ -108,7 +115,7 @@ export async function rulesyncCommandSlugExists({
       });
       targets = rulesyncCommand.getFrontmatter().targets;
     } catch {
-      continue;
+      return true;
     }
     if (targets.some((target) => target === "*" || target === requiredTarget)) {
       return true;
@@ -120,12 +127,12 @@ export async function rulesyncCommandSlugExists({
 /**
  * Whether a rulesync command targeting `toolTarget` is emitted under the skill
  * name `dirName`, where `toSkillName` names a flattened command file for that
- * target. Commands are merged across input roots by relative path with the
- * last root winning, as in the commands feature. Nested commands are flattened
- * before they are named, either to their basename or to their dash-joined path
- * depending on configuration, so both spellings count. A command that cannot be
- * read has no known targets: it counts only with `countUnreadable`, for a
- * caller that would otherwise treat its output as an orphan.
+ * target. Input roots are merged as in the commands feature. Nested commands
+ * are flattened before they are named, either to their basename or to their
+ * dash-joined path depending on configuration, so both spellings count. A
+ * command that cannot be read has no known targets: it counts only with
+ * `countUnreadable`, for a caller that would otherwise treat its output as an
+ * orphan.
  */
 export async function commandSkillNameExists({
   inputRoots,
@@ -142,27 +149,10 @@ export async function commandSkillNameExists({
 }): Promise<boolean> {
   // macOS can return a directory name decomposed (NFD).
   const normalizedDirName = dirName.normalize("NFC");
-  // Curated (`sources`) commands are read before local ones so a local
-  // command of the same relative path shadows them, as in the commands feature.
-  // Keyed case-insensitively, as the commands feature merges roots.
-  const commandsByPath = new Map<
-    string,
-    { root: string; relativeDirPath: string; relativeFilePath: string }
-  >();
-  for (const root of inputRoots) {
-    for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
-      const commandsDirPath = join(root, relativeDirPath);
-      for (const relativeFilePath of await listCommandSources(commandsDirPath)) {
-        commandsByPath.set(caseFoldIdentity(relativeFilePath), {
-          root,
-          relativeDirPath,
-          relativeFilePath,
-        });
-      }
-    }
-  }
 
-  for (const { root, relativeDirPath, relativeFilePath } of commandsByPath.values()) {
+  for (const { root, relativeDirPath, relativeFilePath } of await listEffectiveCommands(
+    inputRoots,
+  )) {
     const spellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
     if (!spellings.some((spelling) => toSkillName(spelling) === normalizedDirName)) {
       continue;

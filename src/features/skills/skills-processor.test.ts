@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { KIMI_CODE_SKILLS_DIR_PATH } from "../../constants/kimi-code-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
@@ -1359,6 +1360,27 @@ Body from inputRoots[0]`;
   });
 
   describe("loadToolDirs", () => {
+    it("should skip the skill directory of a curated Kimi Code command on import", async () => {
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+        '---\ntargets: ["kimi-code"]\n---\nDeploy.',
+      );
+      for (const dirName of ["deploy", "real-skill"]) {
+        await writeSkill({ testDir, base: KIMI_CODE_SKILLS_DIR_PATH, dirName, body: "Body." });
+      }
+
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        toolTarget: "kimi-code",
+      });
+
+      expect((await processor.loadToolDirs()).map((dir) => dir.getDirName())).toEqual([
+        "real-skill",
+      ]);
+    });
+
     it("should delegate to loadClaudecodeSkills for claudecode target", async () => {
       const processor = new SkillsProcessor({
         logger: createMockLogger(),

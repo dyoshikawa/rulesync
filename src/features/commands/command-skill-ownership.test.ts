@@ -159,6 +159,73 @@ describe("rulesyncCommandSlugExists", () => {
     ).toBe(true);
   });
 
+  it("should count a curated command without targets for the given tool", async () => {
+    await writeFileContent(
+      join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "fetched.md"),
+      "---\ndescription: Fetched command\n---\nFetched.",
+    );
+
+    expect(
+      await rulesyncCommandSlugExists({
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        dirName: "fetched",
+        curatedToolTarget: "devin",
+      }),
+    ).toBe(true);
+  });
+
+  it("should use the last input root for a case-folded command path", async () => {
+    const baseRoot = join(testDir, RULESYNC_RELATIVE_DIR_PATH);
+    const overlayRoot = join(testDir, ".rulesync.local");
+    await writeFileContent(
+      join(testDir, RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "Deploy.md"),
+      '---\ntargets: ["kimi-code"]\n---\nFetched.',
+    );
+    await writeFileContent(
+      join(overlayRoot, "commands", "deploy.md"),
+      '---\ntargets: ["claudecode"]\n---\nLocal.',
+    );
+
+    const kimi = { dirName: "deploy", toolTarget: "kimi-code" } as const;
+    expect(await rulesyncCommandSlugExists({ ...kimi, inputRoots: [baseRoot, overlayRoot] })).toBe(
+      false,
+    );
+    expect(await rulesyncCommandSlugExists({ ...kimi, inputRoots: [overlayRoot, baseRoot] })).toBe(
+      true,
+    );
+
+    for (const curatedToolTarget of ["devin", "warp"] as const) {
+      const params = { dirName: "deploy", curatedToolTarget };
+      expect(
+        await rulesyncCommandSlugExists({ ...params, inputRoots: [baseRoot, overlayRoot] }),
+      ).toBe(true);
+      expect(
+        await rulesyncCommandSlugExists({ ...params, inputRoots: [overlayRoot, baseRoot] }),
+      ).toBe(false);
+    }
+  });
+
+  it.each([
+    ["a curated command", RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH],
+    ["a command of a later root", join(".rulesync.local", "commands")],
+  ])("should count %s that cannot be read", async (_label, unreadableDirPath) => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+      '---\ntargets: ["kimi-code"]\n---\nDeploy.',
+    );
+    await writeFileContent(join(testDir, unreadableDirPath, "deploy.md"), "No frontmatter.");
+    await writeFileContent(join(testDir, unreadableDirPath, "broken.md"), "No frontmatter.");
+    const inputRoots = [RULESYNC_RELATIVE_DIR_PATH, ".rulesync.local"].map((root) =>
+      join(testDir, root),
+    );
+
+    for (const dirName of ["deploy", "broken"]) {
+      expect(
+        await rulesyncCommandSlugExists({ inputRoots, dirName, toolTarget: "kimi-code" }),
+      ).toBe(true);
+    }
+  });
+
   it("should count only the curated commands that target curatedToolTarget", async () => {
     for (const [dirPath, name, target] of [
       [RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "fetched", "devin"],
