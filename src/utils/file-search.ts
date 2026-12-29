@@ -18,7 +18,6 @@ import {
   endsInAnyDepth,
   endsInDirectoryName,
   endsInLiteral,
-  entersAnyDepth,
   hasWildcard,
   isMatch,
   literalPrefix,
@@ -265,8 +264,6 @@ type PendingDirectory = {
   state: MatchState;
   hidden: Exclusions;
   cut: Exclusions;
-  /** Whether a `**` was reached, below which every directory is read. */
-  isAnyDepth: boolean;
   /** The real paths of the directories above it in the same walk. */
   realAncestors: readonly string[];
   /** How many levels below the start of the walk it is. */
@@ -292,7 +289,6 @@ function startDirectory({
     state,
     hidden: prefix.reduce(advanceExclusions, hidden),
     cut: prefix.reduce(advanceExclusions, cut),
-    isAnyDepth: entersAnyDepth(pattern, state),
     realAncestors: [],
     depth: 0,
     isLinked: false,
@@ -339,8 +335,10 @@ function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void
       const isDirectory = kind.isDirectory();
       const entryState = advanceMatch(pattern, directory.state, entry.name);
       const matches = isMatch(pattern, entryState, { isDirectory }) && isWanted(type, kind);
-      const isAnyDepth = directory.isAnyDepth || entersAnyDepth(pattern, entryState);
-      const continues = isDirectory && (isAnyDepth || canContinue(pattern, entryState));
+      // `canContinue` drops to false when `entryState` is empty (for instance,
+      // an unmatched dot directory under `**` when `dot` is false), so paths
+      // below an unreachable directory are never walked.
+      const continues = isDirectory && canContinue(pattern, entryState);
       if (!matches && !continues) {
         continue;
       }
@@ -350,13 +348,12 @@ function walk({ pattern, cwd, hidden, cut, found, options }: SearchParams): void
         found.add(toPosix(path));
       }
       const entryCut = continues ? advanceExclusions(directory.cut, entry.name) : [];
-      if (continues && !isExcluded(entryCut, false)) {
+      if (continues && !isExcluded(entryCut, isDirectory)) {
         pending.push({
           path,
           state: entryState,
           hidden: entryHidden,
           cut: entryCut,
-          isAnyDepth,
           realAncestors,
           depth: directory.depth + 1,
           isLinked: directory.isLinked || isFollowedLink,
