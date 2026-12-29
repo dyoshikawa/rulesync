@@ -109,6 +109,7 @@ import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
 import { GROKBUILD_CONVERTER_CONFIG, GrokbuildHooks } from "./grokbuild-hooks.js";
 import { HermesagentHooks } from "./hermesagent-hooks.js";
+import { commandLineWithArgs, execFormOf, needsShellDespiteArgs } from "./hook-args-command.js";
 import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
 import { KiloHooks } from "./kilo-hooks.js";
@@ -268,6 +269,18 @@ type ToolHooksFactory = {
    * every call its matcher selects.
    */
   supportsPerHookIf?: boolean;
+  /**
+   * Whether the target gets the `args` of a command hook. For every other
+   * target they are written into `command` where that is safe, and the hook is
+   * skipped with a warning where it is not: the bare `command` of
+   * `bash guard.sh` would be a plain `bash` that reads the hook payload.
+   */
+  supportsPerHookArgs?: boolean;
+  /**
+   * Whether the target starts a command hook with `args` without replacing
+   * anything in it, so a `command` that needs a shell cannot start.
+   */
+  startsArgsHooksVerbatim?: boolean;
   /**
    * Whether the target forwards the matcher-entry `when` condition (JetBrains
    * Junie). Every other target skips a definition carrying one (with a
@@ -590,6 +603,7 @@ function converterCapabilities(
   | "supportsPerHookEnabled"
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
+  | "supportsPerHookArgs"
   | "supportsCommandRegex"
   | "toolToCanonicalEventNames"
   | "normalizeOverrideHooks"
@@ -606,6 +620,9 @@ function converterCapabilities(
   const passesThroughWhen = (config.groupPassthroughFields ?? []).some(
     (field) => field.canonical === "when",
   );
+  const passesThroughArgs = (config.arrayPassthroughFields ?? []).some(
+    (field) => field.canonical === "args",
+  );
   const passesThroughCommandRegex = (config.groupPassthroughFields ?? []).some(
     (field) => field.canonical === "commandRegex",
   );
@@ -615,6 +632,7 @@ function converterCapabilities(
     ...(passesThroughEnabled ? { supportsPerHookEnabled: true } : {}),
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
+    ...(passesThroughArgs ? { supportsPerHookArgs: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
     // `canonicalToToolHooks` reads a native name of a supported event as its
     // canonical event, and writes any other native override key under its own
@@ -704,6 +722,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(ANTIGRAVITY_CONVERTER_CONFIG),
+      supportsPerHookArgs: true,
       supportsMatcher: true,
     },
   ],
@@ -717,6 +736,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(ANTIGRAVITY_CONVERTER_CONFIG),
+      supportsPerHookArgs: true,
       supportsMatcher: true,
     },
   ],
@@ -730,6 +750,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(ANTIGRAVITY_CONVERTER_CONFIG),
+      supportsPerHookArgs: true,
       supportsMatcher: true,
       unsupportedEventNotes: {
         beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
@@ -971,6 +992,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // warning) on the other events, keeping the hook. No `matcherEvents` here,
       // so the processor does not also report those hooks as skipped.
       // https://docs.github.com/en/copilot/reference/hooks-reference
+      supportsPerHookArgs: true,
       supportsMatcher: true,
     },
   ],
@@ -984,6 +1006,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       supportedEvents: COPILOTCLI_HOOK_EVENTS,
       supportedHookTypes: ["command", "prompt", "http"],
+      supportsPerHookArgs: true,
       supportsMatcher: true,
     },
   ],
@@ -1078,6 +1101,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportedHookTypes: ["command"],
       // Matchers are evaluated as regexes against `event.toolName` on Pi's
       // tool_call / tool_result events.
+      supportsPerHookArgs: true,
+      startsArgsHooksVerbatim: true,
       supportsMatcher: true,
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
@@ -1103,6 +1128,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // tool_approval_requested (permissionRequest), against `event.agent` on
       // before_subagent_spawn, and against `permission_prompt` for
       // notification.
+      supportsPerHookArgs: true,
+      startsArgsHooksVerbatim: true,
       supportsMatcher: true,
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
@@ -1127,6 +1154,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportedHookTypes: ["command"],
       // Matchers are evaluated as regexes against `event.toolName` on
       // Gajae-Code's tool_call / tool_result events.
+      supportsPerHookArgs: true,
+      startsArgsHooksVerbatim: true,
       supportsMatcher: true,
       dropsUnknownOverrideEvents: true,
     },
@@ -1758,6 +1787,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Qwen Code documents four hook executor types, and the adapter emits
       // all of them faithfully (including per-type fields like `url`).
       supportedHookTypes: ["command", "prompt", "http", "function"],
+      supportsPerHookArgs: true,
       supportsMatcher: true,
       // Qwen Code v0.29.9+ reads the per-hook `if` permission rule on
       // command, http and prompt hooks; the adapter skips a `function` hook
@@ -1870,6 +1900,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
       supportedEvents: ZERO_HOOK_EVENTS,
       supportedHookTypes: ["command"],
+      supportsPerHookArgs: true,
+      startsArgsHooksVerbatim: true,
       supportsMatcher: true,
       matcherEvents: ZERO_MATCHER_EVENTS,
       dropsUnknownOverrideEvents: true,
@@ -1887,6 +1919,7 @@ function targetsSupporting(
     | "supportsPerHookSessionTypes"
     | "supportsPerHookIf"
     | "supportsPerHookWhen"
+    | "supportsPerHookArgs"
     | "supportsCommandRegex",
 ): string {
   return [...toolHooksFactories.entries()]
@@ -2191,7 +2224,9 @@ export class HooksProcessor extends FeatureProcessor {
   /**
    * Drops the definitions carrying a condition this target cannot express:
    * the per-hook `if` (unless `supportsPerHookIf`) and the matcher-entry
-   * `when` (unless `supportsPerHookWhen`).
+   * `when` (unless `supportsPerHookWhen`). The `args` of the remaining hooks
+   * are written into `command` for a target without them
+   * (`supportsPerHookArgs`).
    */
   private withoutUnsupportedConditionHooks(params: {
     factory: ToolHooksFactory;
@@ -2206,7 +2241,40 @@ export class HooksProcessor extends FeatureProcessor {
     if (!factory.supportsPerHookWhen) {
       rulesyncHooks = this.withoutWhenConditionHooks({ rulesyncHooks, overrideKey });
     }
+    if (!factory.supportsPerHookArgs) {
+      rulesyncHooks = this.withArgsInCommand({ rulesyncHooks, overrideKey });
+    }
     return rulesyncHooks;
+  }
+
+  /**
+   * Returns the hooks source with the `args` of command hooks written into
+   * `command`. A hook whose arguments mean different things in the shells a
+   * tool may use is skipped with a warning. Written without its arguments it
+   * would run another command: a guard such as `bash guard.sh` becomes a
+   * `bash` that executes the payload on its stdin.
+   */
+  private withArgsInCommand(params: {
+    rulesyncHooks: RulesyncHooks;
+    overrideKey: string;
+  }): RulesyncHooks {
+    return this.withoutHooksMatching({
+      ...params,
+      describe: (def) => {
+        const execForm = execFormOf(def);
+        return execForm !== undefined && commandLineWithArgs(execForm) === undefined
+          ? quoteValueForWarning(execForm.command)
+          : undefined;
+      },
+      rewrite: (def) => {
+        const execForm = execFormOf(def);
+        if (execForm === undefined || !isPlainObject(def)) return def;
+        const { args: _args, ...rest } = def;
+        return { ...rest, command: commandLineWithArgs(execForm) };
+      },
+      message: (skipped) =>
+        `Skipped hook(s) whose "args" cannot be written for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookArgs")} hooks formats take a list of arguments, and these arguments are not read the same way by every shell): ${skipped.join(", ")}. Without "args", write the whole command line in "command", quoted for the shell the tool uses.`,
+    });
   }
 
   /**
@@ -2266,17 +2334,20 @@ export class HooksProcessor extends FeatureProcessor {
   /**
    * Returns the hooks source without the definitions `describe` returns a
    * description for (shared and override blocks alike), logging `message`
-   * once with every skipped `event (description)`.
+   * once with every skipped `event (description)`. `rewrite` is applied to the
+   * remaining definitions.
    */
   private withoutHooksMatching(params: {
     rulesyncHooks: RulesyncHooks;
     overrideKey: string;
     describe: (def: unknown) => string | undefined;
+    rewrite?: (def: unknown) => unknown;
     message: (skipped: string[]) => string;
   }): RulesyncHooks {
-    const { rulesyncHooks, overrideKey, describe, message } = params;
+    const { rulesyncHooks, overrideKey, describe, rewrite = (def) => def, message } = params;
     const config = rulesyncHooks.getJson();
     const skipped: string[] = [];
+    let isRewritten = false;
     const filterHooks = (hooks: unknown): unknown => {
       if (!isPlainObject(hooks)) return hooks;
       const filtered: Record<string, unknown> = {};
@@ -2285,11 +2356,15 @@ export class HooksProcessor extends FeatureProcessor {
           filtered[event] = defs;
           continue;
         }
-        filtered[event] = defs.filter((def: unknown) => {
+        filtered[event] = defs.flatMap((def: unknown) => {
           const description = describe(def);
-          if (description === undefined) return true;
-          skipped.push(`${event} (${description})`);
-          return false;
+          if (description !== undefined) {
+            skipped.push(`${event} (${description})`);
+            return [];
+          }
+          const rewritten = rewrite(def);
+          isRewritten ||= rewritten !== def;
+          return [rewritten];
         });
       }
       return filtered;
@@ -2303,9 +2378,9 @@ export class HooksProcessor extends FeatureProcessor {
     if (Object.hasOwn(config, overrideKey) && isPlainObject(override)) {
       filteredConfig[overrideKey] = { ...override, hooks: filterHooks(override.hooks) };
     }
-    if (skipped.length === 0) return rulesyncHooks;
+    if (skipped.length === 0 && !isRewritten) return rulesyncHooks;
 
-    this.logger.warn(message(skipped));
+    if (skipped.length > 0) this.logger.warn(message(skipped));
     return new RulesyncHooks({
       outputRoot: rulesyncHooks.getOutputRoot(),
       relativeDirPath: rulesyncHooks.getRelativeDirPath(),
@@ -2354,6 +2429,18 @@ export class HooksProcessor extends FeatureProcessor {
       if (eventsWithConfirmHooks.length > 0) {
         this.logger.warn(
           `Emitting hook(s) without their "confirm" prompt for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookConfirm")} hooks formats support it): ${eventsWithConfirmHooks.join(", ")}`,
+        );
+      }
+    }
+
+    if (factory.startsArgsHooksVerbatim) {
+      const eventsWithShellCommands = emittedEventsWithHook({
+        canonicalHooks,
+        predicate: needsShellDespiteArgs,
+      });
+      if (eventsWithShellCommands.length > 0) {
+        this.logger.warn(
+          `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start (a hook before a tool call then blocks the call).`,
         );
       }
     }
