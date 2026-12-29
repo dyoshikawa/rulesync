@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { dump } from "js-yaml";
+import { type Document, dump, SCALAR_STYLE } from "js-yaml";
 import { dump as dumpYamlV4, load as loadYamlV4 } from "js-yaml-v4";
 
 import type { ValidationResult } from "../types/ai-file.js";
@@ -259,7 +259,9 @@ export function stringifyFrontmatter(
   // v5 stops folding a long string that has no space to break at and would
   // change files on regeneration.
   const yaml = (
-    avoidBlockScalars ? dump(cleanFrontmatter, { lineWidth: -1 }) : dumpYamlV4(cleanFrontmatter)
+    avoidBlockScalars
+      ? dump(cleanFrontmatter, { lineWidth: -1, transform: quoteFenceLikeKeys })
+      : dumpYamlV4(cleanFrontmatter)
   ).trim();
 
   // The body is carried through byte-for-byte and never re-parsed. A body that
@@ -273,6 +275,25 @@ export function stringifyFrontmatter(
   const head =
     yaml === "{}" ? (bodyOpensWithFence(body) ? "---\n---\n" : "") : `---\n${yaml}\n---\n`;
   return head + withTrailingNewline(body);
+}
+
+/**
+ * Mark top-level keys that start with `---` as single-quoted before js-yaml
+ * writes them. The frontmatter reader ends the block at a line that starts with
+ * `---`; strings are on one line in this dump, so only a top-level key can
+ * start a line with it.
+ */
+export function quoteFenceLikeKeys(documents: Document[]): void {
+  for (const document of documents) {
+    if (document.contents?.kind !== "mapping") {
+      continue;
+    }
+    for (const { key } of document.contents.items) {
+      if (key.kind === "scalar" && key.value.startsWith("---")) {
+        key.style = SCALAR_STYLE.SINGLE_QUOTED;
+      }
+    }
+  }
 }
 
 /**
