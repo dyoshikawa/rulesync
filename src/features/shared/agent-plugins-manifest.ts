@@ -127,7 +127,8 @@ export async function resolveAgentPluginsMcpSchemaUrl({
  * source. An existing manifest is never rewritten, since it may carry
  * hand-authored fields: Rulesync only warns when it is unreadable, starts with
  * a byte order mark, lacks an Agent Plugins `$schema` or names an Agent Plugins
- * version the client does not support, and reports a `name` that collides with another output root's.
+ * version the client does not support, and reports a `name` that collides with
+ * another output root's.
  */
 export async function ensureAgentPluginsManifests({
   outputRoots,

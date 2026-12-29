@@ -675,7 +675,8 @@ const POWERSHELL_PREFIX =
   /^(?:&\s*|\.(?=[\s'"])\s*|return\s+|(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*,\s*)*(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*)?(?:[-+*\/%]|\?\?)?=\s*)/i;
 
 // The key of a hash literal entry ("a = rm x"), whose value runs as a command.
-const POWERSHELL_HASH_KEY = /^\s*(?:[\w.-]+|"[^"]*"|'[^']*')\s*(?==)/;
+// A quote inside a quoted key is doubled.
+const POWERSHELL_HASH_KEY = /^\s*(?:[^\s"'=]+|"(?:[^"]|"")*"|'(?:[^']|'')*')\s*(?==)/;
 
 // A quoted name after a call operator, which may hold blanks and parentheses.
 const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
@@ -796,11 +797,13 @@ function isDirectory(path: string): boolean {
 // <text>" for context, with the file relative to the searched directory. Either
 // mark can also be part of the name or the text, so every place that could end
 // the name is checked. When all but one of these names are known not to exist,
-// that one is the file, and the others are only text. Pi prints only the last name of a file whose relative
-// path starts with "..", such as one in a directory "..data": a line whose file
-// is not there is left out, and so is one with a bare name when the searched
-// directory holds such a directory. A line with too many marks to look up is
-// judged by its first one, if the directory shows that no name goes on past it.
+// that one is the file, and the others are only text. Pi prints only the last
+// name of a file whose relative path starts with "..", such as one in a
+// directory "..data": a line whose file is not there is left out, and so is one
+// with a bare name when the searched directory holds such a directory. A line
+// with too many marks to look up is judged by its first one, if the directory
+// shows that no name goes on past it. Pi also prints "\" as "/", so a line that
+// may name a file with a backslash in its path is left out.
 function grepFilter(directories: string[], check: PathCheck): (text: string) => string {
   const bareNames = !directories.some((directory) =>
     readdirSync(directory, { withFileTypes: true }).some(
@@ -851,6 +854,44 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       return false;
     }
   };
+  // The entries of a directory with a backslash in the name, as Pi prints them;
+  // null when there is no such directory.
+  const printed = new Map<string, string[] | null>();
+  const printedNames = (directory: string) => {
+    let names = printed.get(directory);
+    if (names === undefined) {
+      names = isDirectory(directory)
+        ? listing(directory)
+            .filter((name) => name.includes("\\"))
+            .map((name) => name.replace(/\\/g, "/"))
+        : null;
+      printed.set(directory, names);
+    }
+    return names;
+  };
+  // Whether the path a line starts with may stand for one with a backslash: the
+  // directories the line names are followed for as long as they exist, and one
+  // of them has such an entry. True when a directory cannot be read.
+  const mayHoldBackslash = (line: string) => {
+    try {
+      return directories.some((directory) => {
+        for (let start = 0, slash = 0; slash !== -1; start = slash + 1) {
+          const names = printedNames(resolve(directory, line.slice(0, start)));
+          if (names === null) return false;
+          const rest = line.slice(start);
+          if (names.some((name) => rest.startsWith(name) && /[/:-]/.test(rest[name.length] ?? ""))) {
+            return true;
+          }
+          slash = line.indexOf("/", start);
+          // No path Pi prints has such a name.
+          if (/^\.{0,2}$/.test(line.slice(start, slash))) return false;
+        }
+        return false;
+      });
+    } catch {
+      return true;
+    }
+  };
   return (text) => {
     let left = false;
     let kept = false;
@@ -865,6 +906,7 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       const allowed =
         possible.some((name) => name.found) &&
         !possible.some((name) => name.denied) &&
+        !mayHoldBackslash(line) &&
         (!many || endsAtFirstMark(line, first.index + first[0].length));
       if (allowed) kept = true;
       else left = true;

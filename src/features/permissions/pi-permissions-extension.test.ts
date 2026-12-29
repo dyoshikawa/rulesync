@@ -334,6 +334,29 @@ describe("pi permissions extension", () => {
         },
       );
 
+      it.skipIf(process.platform === "win32")(
+        "should drop a line that may name a denied file with a backslash",
+        async () => {
+          const guard = await load({ read: { "**/*secret*": "deny" } });
+          await put(join(testDir, "dir", "x"));
+          await put(join(testDir, "dir", "sub", "x"));
+          const lines = ["", "1:2: ".repeat(17)].flatMap((marks) => [
+            `dir/x:1: secret:1: ${marks}KEY`,
+            `dir/sub/x-1- secret:1: ${marks}KEY`,
+          ]);
+          const other = "src/a.ts:1: dir/x:1: secret";
+          for (const line of [...lines, other]) {
+            expect(await guard.grepResult(line), line).toBeUndefined();
+          }
+          await put(join(testDir, "dir\\x:1: secret"));
+          await put(join(testDir, "dir", "sub\\x-1- secret"));
+          for (const line of lines) {
+            const result = await guard.grepResult(`${line}\n${other}`);
+            expect(result.content[0].text, line).toBe(other);
+          }
+        },
+      );
+
       it("should drop a bare name with many marks that may come from a directory starting with ..", async () => {
         const guard = await load({ read: { "..data/**": "deny" } });
         await put(join(testDir, "..data", "b.ts"));
@@ -478,6 +501,9 @@ describe("pi permissions extension", () => {
         "@{'rm' = 1}",
         "@{a = rm x}",
         "@{'a b' = rm x}",
+        "@{é = rm x}",
+        "@{'it''s' = rm x}",
+        '@{"a""b" = rm x}',
         "@{a = & 'rm' x}",
         "@{a = $(rm x)}",
         "@{a = @{b = rm x}}",
@@ -495,7 +521,18 @@ describe("pi permissions extension", () => {
 
     it("should read a long run of indexed PowerShell variables in linear time", async () => {
       const guard = await load({ bash: { "rm *": "deny" } });
-      for (const run of ["$a[0]", "[int]$a", "$a[0],", "[0]", "a", "'a' ", "a = "]) {
+      for (const run of [
+        "$a[0]",
+        "[int]$a",
+        "$a[0],",
+        "[0]",
+        "a",
+        "'a' ",
+        "a = ",
+        "''",
+        '""',
+        "' ",
+      ]) {
         const command = run.repeat(Math.floor(9000 / run.length));
         const started = performance.now();
         await guard.call("powershell", { command: `${command} x` });

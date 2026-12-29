@@ -1274,6 +1274,60 @@ describe("DshMcp", () => {
       ]);
     });
 
+    it("tell the user's row from Rulesync's by the row, not by its id", async () => {
+      const ours = { id: "rulesync-mcp-a", name: SERVER, config: stdio("a") };
+      const theirs = {
+        id: "rulesync-mcp-a",
+        name: SERVER,
+        config: stdio("b", { command: "mine" }),
+      };
+      await writeEntries([{ insert: [ours, theirs] }]);
+      const servers = { a: { command: "run" }, b: { command: "run" } };
+      const content = await generate({ servers, rowKind: "server" });
+      expect(rowsOf(content).map((row) => row.config.serverName)).toEqual(["a", "b"]);
+      expect(rowsOf(content)[1]).toEqual(theirs);
+      expect(await generate({ servers, rowKind: "server" })).toBe(content);
+    });
+
+    it.each(["!!js 'env.CONFIG'", "{ serverName: !!js 'env.NAME', transport: stdio, command: x }"])(
+      "leave a name to the user's row whose config a patch replaces with %s",
+      async (config) => {
+        const content = [
+          "- insert:",
+          "    - id: mine",
+          `      name: "${SERVER}"`,
+          "      config: { serverName: a, transport: stdio, command: run }",
+          "- id: mine",
+          `  config: ${config}`,
+          "",
+        ].join("\n");
+        await writeFileContent(join(testDir, ".dsh", "cordis.patch.yml"), content);
+        const logger = createMockLogger();
+        const servers = { a: { command: "run" } };
+        expect(await generate({ servers, rowKind: "server", logger })).toBe(content);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"mine"'));
+      },
+    );
+
+    it("are skipped on import with a warning when a patched config has no name", async () => {
+      await writeEntries([
+        {
+          insert: [
+            { id: "mcp-a", name: CLIENT, config: stdio("a") },
+            { id: "mine", name: SERVER, config: stdio("b") },
+          ],
+        },
+        { id: "mcp-a", config: { command: "x" } },
+        { id: "mine", config: null },
+      ]);
+      const logger = createMockLogger();
+      expect((await importServers(logger)).mcpServers).toEqual({});
+      expect(logger.warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringMatching(/"mcp-a" because .*no `serverName`.*will remove the row/),
+        expect.stringMatching(/"mine" because .*no `serverName`.*stays as it is/),
+      ]);
+    });
+
     it("are skipped on import when a patch entry holds a !!js expression", async () => {
       const file = join(testDir, ".dsh", "cordis.patch.yml");
       const row = (id: string, name: string, serverName: string) =>

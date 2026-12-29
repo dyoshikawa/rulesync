@@ -76,9 +76,9 @@ type ConvertStrategy<TProcessor, TSourceItem, TRulesyncItem> = {
 
 /**
  * Refuse a `KIRO_HOME`, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that overlaps an
- * input root, as resolving the configuration of a `generate` run does, for every
- * tool of the conversion. Resolving the configuration checks this only
- * for its own targets, and the JS API resolves it for the source tool alone.
+ * input root, for every tool of the conversion. Resolving the configuration
+ * checks this only for its own targets, and the JS API resolves it for the
+ * source tool alone.
  */
 function assertHomesOutsideInputRoots({
   config,
