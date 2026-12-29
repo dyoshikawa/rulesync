@@ -210,23 +210,37 @@ function getRowServerName(row: Record<string, unknown>): string | undefined {
     : undefined;
 }
 
+/** An `insert` row as the later entries of the file patch it. */
+type PatchedRow = {
+  /** A copy of the row with the patches applied. */
+  row: Record<string, unknown>;
+  /** Whether rulesync owns the row, told by the row as inserted. */
+  isOwned: boolean;
+  /** The server name of the row as inserted. */
+  insertedName: string | undefined;
+};
+
 /**
- * Every `insert` row with the `disabled` that later entries of the file patch
- * onto it (`- id: <row>`), in the order dsh applies them, and for the MCP
- * manager also the `config`. An entry that asserts another plugin name does not
- * apply. The rows are copies.
+ * Every `insert` row with the `disabled` and the `config` that later entries of
+ * the file patch onto it (`- id: <row>`), in the order dsh applies them. A
+ * patched `config` replaces the whole one of the row. An entry that asserts
+ * another plugin name does not apply.
  *
  * @see https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/apps/cli/reference/README.md#profile-boot
  */
-function collectPatchedRows(entries: unknown[]): Record<string, unknown>[] {
-  const rows: Record<string, unknown>[] = [];
+function collectPatchedRows(entries: unknown[]): PatchedRow[] {
+  const rows: PatchedRow[] = [];
   const byId = new Map<string, Record<string, unknown>>();
   for (const entry of entries) {
     if (!isPlainObject(entry)) continue;
     if (entry.insert !== undefined) {
       for (const inserted of collectInsertRows([entry])) {
         const row = { ...inserted };
-        rows.push(row);
+        rows.push({
+          row,
+          isOwned: isOwnedRow(inserted),
+          insertedName: getRowServerName(inserted),
+        });
         if (typeof row.id === "string") byId.set(row.id, row);
       }
       continue;
@@ -234,11 +248,25 @@ function collectPatchedRows(entries: unknown[]): Record<string, unknown>[] {
     const target = typeof entry.id === "string" ? byId.get(entry.id) : undefined;
     if (target === undefined || (entry.name !== undefined && entry.name !== target.name)) continue;
     if (Object.hasOwn(entry, "disabled")) target.disabled = entry.disabled;
-    if (target.name === DSH_MCP_MANAGER_PLUGIN_NAME && Object.hasOwn(entry, "config")) {
-      target.config = entry.config;
-    }
+    if (Object.hasOwn(entry, "config")) target.config = entry.config;
   }
   return rows;
+}
+
+/**
+ * The server rows the user wrote, patched, each with the name it claims. When
+ * the patched `config` has no readable name (a `!!js` expression), that is the
+ * name the row was inserted with.
+ *
+ * What a patch makes of the name or credential key of rulesync's own rows is
+ * not considered: these rows are rewritten or removed in the same run.
+ */
+function collectUserServerRows(
+  entries: unknown[],
+): { row: Record<string, unknown>; serverName: string | undefined }[] {
+  return collectPatchedRows(entries)
+    .filter(({ row, isOwned }) => isMcpServerRow(row) && !isOwned)
+    .map(({ row, insertedName }) => ({ row, serverName: getRowServerName(row) ?? insertedName }));
 }
 
 /**
@@ -247,7 +275,7 @@ function collectPatchedRows(entries: unknown[]): Record<string, unknown>[] {
  * share one namespace of names and OAuth credential keys with server rows.
  */
 function collectManagerServers(entries: unknown[]): Map<string, Record<string, unknown>> {
-  const rows = collectPatchedRows(entries);
+  const rows = collectPatchedRows(entries).map(({ row }) => row);
   const configs = rows
     .filter((row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME && row.disabled !== true)
     .map((row) => row.config);
@@ -703,9 +731,9 @@ function toServerRows({
   const managerServers = collectManagerServers(entries);
   const usedCredentialKeys = new Set<unknown>(
     [
-      ...collectPatchedRows(entries).filter(
-        (row) => isMcpServerRow(row) && !isOwnServerRow(row) && row.disabled !== true,
-      ),
+      ...collectUserServerRows(entries)
+        .map(({ row }) => row)
+        .filter((row) => row.disabled !== true),
       ...[...managerServers.values()].map((config) => ({ config })),
     ]
       .map(getCredentialKey)
@@ -756,16 +784,14 @@ function withoutUserDeclaredServers({
   logger?: Logger;
 }): DshMcpRowDraft[] {
   const rows = collectInsertRows(entries);
-  const userRows = collectPatchedRows(entries).filter(
-    (row) => isMcpServerRow(row) && !isOwnServerRow(row),
-  );
+  const userRows = collectUserServerRows(entries);
   const managerServers = collectManagerServers(entries);
   return drafts.flatMap((draft) => {
     const { serverName } = draft.config;
     const userRow = userRows.find(
-      (row) =>
-        getRowServerName(row) === serverName && (row.disabled !== true || draft.disabled === true),
-    );
+      ({ row, serverName: claimed }) =>
+        claimed === serverName && (row.disabled !== true || draft.disabled === true),
+    )?.row;
     // An entry the manager has switched off is left to `findServerRowObstacle`.
     const managerServer = managerServers.get(serverName);
     const inManager =
@@ -810,7 +836,7 @@ function warnServerRowsNeedManager({
   const existing = collectInsertRows(entries);
   if (
     collectPatchedRows(entries).some(
-      (row) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME && row.disabled !== true,
+      ({ row }) => row.name === DSH_MCP_MANAGER_PLUGIN_NAME && row.disabled !== true,
     )
   ) {
     return;
@@ -871,12 +897,18 @@ function containsJsExpression(value: unknown): boolean {
 }
 
 /** What cannot be imported and why, or `undefined` for a row that can or that declares no server. */
-function findImportObstacle(row: Record<string, unknown>): string | undefined {
+function findImportObstacle({ row, insertedName }: PatchedRow): string | undefined {
   const config = row.config;
   const because = (label: unknown, reason: string) =>
     `${quoteValueForWarning(label)} because ${reason}, which has no rulesync equivalent`;
   if (config instanceof DshJsExpression) {
     return `the row ${because(row.id, "its `config` is a !!js expression")}`;
+  }
+  if (insertedName !== undefined && (!isPlainObject(config) || config.serverName === undefined)) {
+    return (
+      `the row ${quoteValueForWarning(row.id)} because a patch entry replaces its \`config\` ` +
+      "with one that has no `serverName`"
+    );
   }
   if (!isPlainObject(config)) return undefined;
   if (config.serverName instanceof DshJsExpression) {
@@ -909,8 +941,9 @@ function toClientConfig(config: Record<string, unknown>): Record<string, unknown
  * can run: the client row counts unless it alone is disabled, in the row or by
  * a patch entry that targets it.
  */
-function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
-  const rows = collectPatchedRows(entries);
+function collectImportRows(entries: unknown[]): PatchedRow[] {
+  const patchedRows = collectPatchedRows(entries);
+  const rows = patchedRows.map(({ row }) => row);
   const clientRows = new Map(
     rows.filter(isMcpClientRow).map((row) => [getRowServerName(row), row] as const),
   );
@@ -919,7 +952,7 @@ function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
       .filter((row) => isMcpServerRow(row) && getRowServerName(row) !== undefined)
       .map((row) => [getRowServerName(row), row] as const),
   );
-  return rows.filter((row) => {
+  return patchedRows.filter(({ row }) => {
     if (!isMcpClientRow(row) && !isMcpServerRow(row)) return false;
     const clientRow = clientRows.get(getRowServerName(row));
     const serverRow = serverRows.get(getRowServerName(row));
@@ -930,7 +963,7 @@ function collectImportRows(entries: unknown[]): Record<string, unknown>[] {
 }
 
 function convertRowsFromDsh(
-  rows: Record<string, unknown>[],
+  entries: unknown[],
   logger?: Logger,
 ): {
   mcpServers: McpServers;
@@ -938,13 +971,14 @@ function convertRowsFromDsh(
 } {
   const mcpServers: McpServers = {};
   const dshOverrides: McpServers = {};
-  for (const row of rows) {
-    const obstacle = findImportObstacle(row);
+  for (const patchedRow of collectImportRows(entries)) {
+    const { row, isOwned } = patchedRow;
+    const obstacle = findImportObstacle(patchedRow);
     if (obstacle !== undefined) {
       warnWithFallback(
         logger,
         `DeepSeek Harness MCP: not importing ${obstacle}. ` +
-          (isOwnedRow(row)
+          (isOwned
             ? "Define it in .rulesync/mcp.jsonc, or the next generate will remove the row."
             : "The row stays as it is."),
       );
@@ -1132,7 +1166,7 @@ export class DshMcp extends ToolMcp {
 
   toRulesyncMcp(): RulesyncMcp {
     const { mcpServers, dshOverrides } = convertRowsFromDsh(
-      collectImportRows(parseCordisPatchList(this.fileContent)),
+      parseCordisPatchList(this.fileContent),
       this.importLogger,
     );
     return this.toRulesyncMcpDefault({
