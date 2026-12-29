@@ -408,6 +408,25 @@ describe.each([
     },
   );
 
+  it("keeps a comma inside braces when importing globs", async () => {
+    const filePath = join(testDir, ".agents", "rules", "ts.md");
+    await writeFileContent(
+      filePath,
+      '---\ntrigger: glob\nglobs: "src/**/*.{ts,tsx}, docs/**"\n---\n\nTypeScript rules.\n',
+    );
+
+    const imported = await RuleClass.fromFile({
+      outputRoot: testDir,
+      relativeDirPath: join(".agents", "rules"),
+      relativeFilePath: "ts.md",
+    });
+
+    expect(imported.toRulesyncRule().getFrontmatter().globs).toEqual([
+      "src/**/*.{ts,tsx}",
+      "docs/**",
+    ]);
+  });
+
   it("writes the same file from the IDE and the CLI", () => {
     const rulesyncRule = buildRulesyncRule({
       testDir,
