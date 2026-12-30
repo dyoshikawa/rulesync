@@ -11,6 +11,7 @@ import {
   calculateTotalCount,
   featureCountsByFeature,
 } from "../../utils/result.js";
+import { describeToolLoadFailures } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 
 export type ConvertOptions = Omit<
@@ -96,6 +97,24 @@ export async function convertCommand(logger: Logger, options: ConvertOptions): P
     }
   }
 
+  const { loadFailures = [] } = result;
+  if (loadFailures.length > 0) {
+    // A preview fails on these too, as `generate --dry-run` does.
+    throw new CLIError(
+      [
+        describeToolLoadFailures({
+          tool: fromTool,
+          participle: "converted",
+          failures: loadFailures,
+          withReasons: logger.jsonMode,
+        }),
+        ...(refused.length > 0 ? [describeRefusedWrites({ refused, silent: logger.silent })] : []),
+      ].join("\n"),
+      ErrorCodes.CONVERT_FAILED,
+      1,
+      { ...data, loadFailures },
+    );
+  }
   if (refused.length === 0) return;
   if (isPreview) {
     // `data.refused` lists them under `--json`, where this would read as one

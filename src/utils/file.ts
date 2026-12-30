@@ -52,6 +52,7 @@ import { kebabCase } from "./kebab-case.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
+import { recordRead } from "./read-recorder.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
@@ -705,7 +706,16 @@ export async function readFileContent(filepath: string): Promise<string> {
   // Before the check, so that nothing else runs between it and the read.
   await eventLoopTurnIfDue();
   await assertReadNotRefused(filepath);
-  return mayTakeLong(filepath) ? readFile(filepath, "utf-8") : readFileSync(filepath, "utf-8");
+  try {
+    const content = mayTakeLong(filepath)
+      ? await readFile(filepath, "utf-8")
+      : readFileSync(filepath, "utf-8");
+    recordRead({ filePath: filepath, isBlank: content.trim() === "" });
+    return content;
+  } catch (error) {
+    if (!isFileNotFoundError(error)) recordRead({ filePath: filepath, isBlank: false });
+    throw error;
+  }
 }
 
 /**

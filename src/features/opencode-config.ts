@@ -15,6 +15,7 @@ import {
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { quoteValueForWarning } from "../utils/quote-value.js";
+import { reportToolLoadError } from "../utils/tool-load-failure.js";
 import { isRecord, isStringArray } from "../utils/type-guards.js";
 import { readPreferredConfigFile } from "./shared/preferred-config-file.js";
 import { parseSharedConfig } from "./shared/shared-config-gateway.js";
@@ -101,7 +102,11 @@ function parseOpencodeConfig({
     if (!logMalformedTo) {
       throw error;
     }
-    logMalformedTo.error(`Nothing is imported from a malformed config: ${formatError(error)}`);
+    reportToolLoadError({
+      logger: logMalformedTo,
+      message: "Nothing is imported from a malformed config",
+      reason: formatError(error),
+    });
     return {};
   }
 }

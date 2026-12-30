@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,6 +23,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import { parseJsonc } from "../utils/jsonc.js";
+import { convertFromTool } from "./convert.js";
 import { generate } from "./generate.js";
 import { importFromTool } from "./import.js";
 
@@ -277,5 +279,121 @@ describe("Kilo Code and OpenCode config files", () => {
 
     expect(Object.keys(mcp.getJson().mcp ?? {})).toEqual(["split"]);
     expect(permissions.getJson().permission).toEqual({ bash: "deny" });
+  });
+
+  describe("Kilo tool-level rules of a configured MCP server", () => {
+    const importKilo = async (features: ConfigParams["features"]): Promise<string[]> => {
+      await writeFileContent(
+        join(testDir, "kilo.jsonc"),
+        JSON.stringify({
+          mcp: { x: { type: "local", command: ["x"] } },
+          permission: { x_danger: "deny", x_ask: "ask", other_tool: "deny" },
+        }),
+      );
+      const logger = createMockLogger();
+      await importFromTool({
+        config: createConfig({ targets: ["kilo"], features }),
+        tool: "kilo",
+        logger,
+      });
+      return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    };
+
+    it("warns when the import leaves them out because mcp is not imported", async () => {
+      expect(await importKilo(["permissions"])).toEqual([
+        expect.stringContaining('only the mcp feature imports those: "x_danger": "deny". Import'),
+      ]);
+    });
+
+    it("warns in a conversion too, unless the mcp feature carries them", async () => {
+      await importKilo(["permissions"]);
+      const warningsOf = async (features: ConfigParams["features"]): Promise<string[]> => {
+        const logger = createMockLogger();
+        const config = createConfig({ targets: ["kilo"], features });
+        await convertFromTool({ config, fromTool: "kilo", toTools: ["opencode"], logger });
+        return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+      };
+
+      const leftOut = expect.stringContaining("only the mcp feature imports those");
+      expect(await warningsOf(["permissions"])).toContainEqual(leftOut);
+      expect(await warningsOf(["mcp", "permissions"])).not.toContainEqual(leftOut);
+    });
+
+    it("says nothing when the mcp feature carries them", async () => {
+      expect(await importKilo(["mcp", "permissions"])).toEqual([]);
+      const mcp = await readFileContent(join(testDir, ".rulesync", "mcp.jsonc"));
+      expect(mcp).toContain('"danger"');
+    });
+  });
+
+  describe("Kilo settings in .kilo/ beside a root config", () => {
+    const importKilo = async (params: Partial<ConfigParams> = {}): Promise<string[]> => {
+      const logger = createMockLogger();
+      await importFromTool({
+        config: createConfig({ features: ["mcp", "permissions"], ...params }),
+        tool: "kilo",
+        logger,
+      });
+      return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    };
+    const settings = JSON.stringify({
+      model: "a/b",
+      mcp: { docs: { type: "remote", url: "https://example.com" } },
+      tools: {},
+      permission: "deny",
+      sandbox: { enabled: true },
+    });
+
+    beforeEach(async () => {
+      await writeFileContent(join(testDir, "kilo.jsonc"), '{ "permission": { "lsp": "deny" } }');
+    });
+
+    it("names the keys that are left out, once per run, and does not merge them", async () => {
+      await writeFileContent(join(testDir, ".kilo", "kilo.json"), settings);
+
+      expect(await importKilo()).toEqual([
+        '".kilo/kilo.json" is not imported, because Rulesync reads the Kilo config at the project ' +
+          'root, while Kilo merges both. These keys are left out: "mcp", "permission", "sandbox". ' +
+          "Merge them into the root config if Rulesync should read them.",
+      ]);
+      const mcp = await readFileContent(join(testDir, ".rulesync", "mcp.jsonc"));
+      expect(mcp).not.toContain("docs");
+      expect((await importKilo({ features: ["mcp"] }))[0]).toContain('out: "mcp", "permission". ');
+    });
+
+    it("says so when the file cannot be parsed, and still imports the root config", async () => {
+      await writeFileContent(join(testDir, ".kilo", "kilo.jsonc"), MALFORMED);
+
+      expect(await importKilo()).toEqual([
+        expect.stringContaining("could not be checked for settings that are left out"),
+      ]);
+      const permissions = await readFileContent(join(testDir, ".rulesync", "permissions.jsonc"));
+      expect(permissions).toContain('"lsp"');
+    });
+
+    it("says nothing when .kilo/ is the config read or states nothing that is imported", async () => {
+      await writeFileContent(join(testDir, ".kilo", "kilo.json"), '{ "model": "a/b", "mcp": {} }');
+      expect(await importKilo()).toEqual([]);
+
+      await writeFileContent(join(testDir, ".kilo", "kilo.json"), settings);
+      await writeFileContent(join(testDir, "kilo.jsonc"), "// Nothing yet.\n");
+      expect(await importKilo()).not.toContainEqual(expect.stringContaining("left out"));
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "reads nothing through a link that leads out of the project",
+      async () => {
+        const project = join(testDir, "project");
+        await writeFileContent(join(testDir, "outside.json"), settings);
+        await writeFileContent(join(project, "kilo.jsonc"), '{ "permission": {} }');
+        await writeFileContent(join(project, ".kilo", "keep"), "");
+        await symlink(join(testDir, "outside.json"), join(project, ".kilo", "kilo.json"));
+
+        const warnings = await importKilo({ outputRoots: [project] });
+
+        expect(warnings).toContainEqual(expect.stringContaining("through a symbolic link"));
+        expect(warnings).not.toContainEqual(expect.stringContaining("left out"));
+      },
+    );
   });
 });

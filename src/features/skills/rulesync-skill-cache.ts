@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { AiDirFile } from "../../types/ai-dir.js";
 
 /**
- * What `RulesyncSkill.fromDir` read and parsed for one skill directory.
+ * What `RulesyncSkill.fromDir` read and parsed for one skill directory, with
+ * the frontmatter not validated yet.
  */
 export type LoadedRulesyncSkill = {
   frontmatter: Record<string, unknown>;

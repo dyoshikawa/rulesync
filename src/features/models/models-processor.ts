@@ -8,6 +8,7 @@ import { modelsProcessorToolTargetTuple } from "../../types/tool-target-tuples.j
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 import { FactorydroidModels } from "./factorydroid-models.js";
 import { GooseModels } from "./goose-models.js";
@@ -188,9 +189,11 @@ export class ModelsProcessor extends FeatureProcessor {
       });
       return [toolModels];
     } catch (error) {
-      this.logger.error(
-        `Failed to load models files for tool target: ${this.toolTarget}: ${formatError(error)}`,
-      );
+      reportToolLoadError({
+        logger: this.logger,
+        message: `Failed to load models files for tool target: ${this.toolTarget}`,
+        reason: formatError(error),
+      });
       return [];
     }
   }

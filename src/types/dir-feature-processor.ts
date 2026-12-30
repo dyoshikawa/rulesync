@@ -152,6 +152,15 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
     return [];
   }
 
+  /**
+   * The outputs of the sources {@link loadRulesyncDirs} found but had to leave
+   * out because they could not be read, whether or not they are on disk. This
+   * run writes none of them, and no orphan sweep may delete them.
+   */
+  async listUnreadableSourceDirs(): Promise<AiDir[]> {
+    return [];
+  }
+
   abstract convertRulesyncDirsToToolDirs(rulesyncDirs: AiDir[]): Promise<AiDir[]>;
 
   abstract convertToolDirsToRulesyncDirs(toolDirs: AiDir[]): Promise<AiDir[]>;

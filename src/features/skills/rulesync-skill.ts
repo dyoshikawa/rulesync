@@ -591,6 +591,11 @@ type RulesyncSkillFromDirParams = {
   relativeDirPath?: string;
   dirName: string;
   global?: boolean;
+  /**
+   * With `false` the frontmatter is returned as written, for a caller that has
+   * to filter it before it can be judged.
+   */
+  validate?: boolean;
 };
 
 /**
@@ -670,6 +675,7 @@ export class RulesyncSkill extends AiDir {
     relativeDirPath = RULESYNC_SKILLS_RELATIVE_DIR_PATH,
     dirName,
     global = false,
+    validate = true,
   }: RulesyncSkillFromDirParams): Promise<RulesyncSkill> {
     const skillDirPath = join(outputRoot, relativeDirPath, dirName);
     const loaded = await loadRulesyncSkillOnce({
@@ -680,14 +686,24 @@ export class RulesyncSkill extends AiDir {
     // Each caller gets its own frontmatter and file list, so nothing one target
     // does with its skill can reach the copy another target reuses. The file
     // buffers themselves are shared: nothing in rulesync writes into one.
+    let frontmatter = structuredClone(loaded.frontmatter);
+    if (validate) {
+      const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
+      if (!result.success) {
+        throw new Error(
+          `Invalid frontmatter in ${join(skillDirPath, SKILL_FILE_NAME)}: ${formatError(result.error)}`,
+        );
+      }
+      frontmatter = result.data;
+    }
     return new RulesyncSkill({
       outputRoot,
       relativeDirPath,
       dirName,
-      frontmatter: structuredClone(loaded.frontmatter) as RulesyncSkillFrontmatter,
+      frontmatter: frontmatter as RulesyncSkillFrontmatter,
       body: loaded.body,
       otherFiles: loaded.otherFiles.map((file) => ({ ...file })),
-      validate: true,
+      validate,
       global,
     });
   }
@@ -719,7 +735,7 @@ export class RulesyncSkill extends AiDir {
     const frontmatter = resolveToolTargetAliasesInBlocks({
       value: rawFrontmatter,
       label: skillFilePath,
-    });
+    }) as Record<string, unknown>;
 
     if (!hasFrontmatter) {
       throw new Error(
@@ -727,10 +743,6 @@ export class RulesyncSkill extends AiDir {
       );
     }
 
-    const result = v.safeParse(RulesyncSkillFrontmatterSchema, frontmatter);
-    if (!result.success) {
-      throw new Error(`Invalid frontmatter in ${skillFilePath}: ${formatError(result.error)}`);
-    }
     const otherFiles = await this.collectOtherFiles(
       outputRoot,
       relativeDirPath,
@@ -738,6 +750,6 @@ export class RulesyncSkill extends AiDir {
       SKILL_FILE_NAME,
     );
 
-    return { frontmatter: result.data, body: content.trim(), otherFiles };
+    return { frontmatter, body: content.trim(), otherFiles };
   }
 }

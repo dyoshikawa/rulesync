@@ -1,10 +1,14 @@
 import { join, resolve } from "node:path";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import type { Feature } from "../types/features.js";
+import { ToolFile } from "../types/tool-file.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
+import { holdsOnlyBlankConfigs, withRecordedReads } from "../utils/read-recorder.js";
+import { withLoadedFeature } from "../utils/tool-load-failure.js";
 
 /**
  * Load a tool's files or skill directories for `import` or `convert`, reading
@@ -26,23 +30,38 @@ import { withReadConfinement } from "../utils/read-confinement.js";
  *
  * A loaded file whose own path was refused is dropped as well: a loader that
  * answers a missing file with default content would otherwise have that
- * default replace the rulesync source.
+ * default replace the rulesync source. At every scope, a load that reads only
+ * blank config files gives nothing.
  */
 export async function loadInsideOutputRoot<T>({
   outputRoot,
   global,
+  feature,
   operation,
   logger,
   load,
 }: {
   outputRoot: string;
   global: boolean;
+  /** The feature the files are loaded for, named when one of them would not load. */
+  feature: Feature;
   operation: "import" | "convert";
   logger: Logger;
   load: () => Promise<T[]>;
 }): Promise<T[]> {
+  const loadNonBlank = async (): Promise<T[]> => {
+    const { result, reads } = await withRecordedReads(() => withLoadedFeature({ feature, load }));
+    // Some adapters read a blank file as an empty document, which would then
+    // replace the rulesync source.
+    if (!holdsOnlyBlankConfigs(reads)) return result;
+    const files = [...reads.keys()].map((filePath) => quoteForLog(displayPath({ filePath })));
+    logger.warn(
+      `Nothing to ${operation} for ${feature}: ${files.join(", ")} ${files.length === 1 ? "is" : "are"} blank.`,
+    );
+    return [];
+  };
   if (global) {
-    return await load();
+    return await loadNonBlank();
   }
   const { result, refusedPaths } = await withReadConfinement({
     rootPath: outputRoot,
@@ -59,7 +78,7 @@ export async function loadInsideOutputRoot<T>({
         `Not reading ${quoteForLog(displayPath({ filePath }))} on ${operation}: ${reason}, so its content is not ${operation === "import" ? "imported" : "converted"}.`,
       );
     },
-    operation: load,
+    operation: loadNonBlank,
   });
   if (refusedPaths.size === 0) {
     return result;
@@ -69,11 +88,6 @@ export async function loadInsideOutputRoot<T>({
   );
 }
 
-function isToolFile(item: unknown): item is { getFilePath(): string } {
-  return (
-    typeof item === "object" &&
-    item !== null &&
-    "getFilePath" in item &&
-    typeof item.getFilePath === "function"
-  );
+function isToolFile(item: unknown): item is ToolFile {
+  return item instanceof ToolFile;
 }

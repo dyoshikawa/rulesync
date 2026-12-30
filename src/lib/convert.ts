@@ -15,6 +15,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { assertClaudecodeConfigDirOutsideInputRoots } from "../utils/claudecode-config-dir.js";
 import { assertCodexHomeOutsideInputRoots, checkCodexHomeForRun } from "../utils/codex-home.js";
@@ -23,8 +24,13 @@ import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
+import {
+  collectToolLoadFailures,
+  hasToolLoadFailure,
+  type ToolLoadFailure,
+} from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
@@ -35,6 +41,8 @@ export type ConvertResult = FeatureCounts & {
    * refused nothing is absent.
    */
   refusedPathsByFeature: Partial<Record<Feature, readonly string[]>>;
+  /** The source tool's files that would not load; absent when every file loaded. */
+  loadFailures?: ToolLoadFailure[];
 };
 
 /** The refused writes of a conversion, listed as `generate` lists its own. */
@@ -100,19 +108,37 @@ function assertHomesOutsideInputRoots({
   }
 }
 
-/**
- * Convert configuration files between AI tools without writing intermediate
- * `.rulesync/` files to disk. Rulesync file instances live in memory only.
- */
-export async function convertFromTool(params: {
+type ConvertParams = {
   config: Config;
   fromTool: ToolTarget;
   toTools: ToolTarget[];
   logger: Logger;
-}): Promise<ConvertResult> {
+};
+
+/**
+ * Convert configuration files between AI tools without writing intermediate
+ * `.rulesync/` files to disk. Rulesync file instances live in memory only.
+ * A source file that would not load does not stop the rest: it is reported and
+ * listed in `loadFailures`.
+ */
+export async function convertFromTool(params: ConvertParams): Promise<ConvertResult> {
+  const { result, failures } = await collectToolLoadFailures({
+    operation: () => convertFeatures(params),
+    tool: params.fromTool,
+    participle: "converted",
+    errorCode: ErrorCodes.CONVERT_FAILED,
+    logger: params.logger,
+  });
+  return failures.length > 0 ? { ...result, loadFailures: failures } : result;
+}
+
+async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
   // Diagnostics are reported once per run, so a run that follows another in the
   // same process starts from a clean slate.
   resetRunWarningState();
+  // The source's only: a loader reads them to say what another feature would have
+  // carried. A destination's writer would take them for the features of a `generate`.
+  recordRunFeatures(params.fromTool, params.config.getFeatures(params.fromTool));
 
   const packagingTarget = [params.fromTool, ...params.toTools].find(isPackagingToolTarget);
   if (packagingTarget) {
@@ -224,12 +250,15 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
       global,
     }),
     global,
+    feature,
     operation: "convert",
     logger,
     load: () => loadSource(sourceProcessor),
   });
   if (sourceItems.length === 0) {
-    logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    if (!hasToolLoadFailure(feature)) {
+      logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    }
     return 0;
   }
 

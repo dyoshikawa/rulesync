@@ -350,7 +350,11 @@ export type RulesyncRuleParams = Omit<RulesyncFileParams, "fileContent"> &
     body: string;
   };
 
-export type RulesyncRuleFromFileParams = RulesyncFileFromFileParams & DeriveSubprojectPathOption;
+export type RulesyncRuleFromFileParams = RulesyncFileFromFileParams &
+  DeriveSubprojectPathOption & {
+    /** Applied to the frontmatter as written, before it is validated. */
+    filterFrontmatter?: (frontmatter: Record<string, unknown>) => Record<string, unknown>;
+  };
 
 /**
  * The `agentsmd.subprojectPath` every consumer should act on, resolved once so
@@ -553,6 +557,7 @@ export class RulesyncRule extends RulesyncFile {
     relativeFilePath,
     validate = true,
     deriveSubprojectPathFromGlobs = false,
+    filterFrontmatter = (frontmatter) => frontmatter,
   }: RulesyncRuleFromFileParams): Promise<RulesyncRule> {
     // `relativeDirPath` overrides the class-level default when the caller
     // (a processor loading from a non-default source tree such as
@@ -576,7 +581,7 @@ export class RulesyncRule extends RulesyncFile {
     }
 
     // Validate frontmatter using RuleFrontmatterSchema
-    const result = v.safeParse(RulesyncRuleFrontmatterSchema, frontmatter);
+    const result = v.safeParse(RulesyncRuleFrontmatterSchema, filterFrontmatter(frontmatter));
     if (!result.success) {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }

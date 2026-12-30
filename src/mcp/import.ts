@@ -5,6 +5,7 @@ import { type RulesyncFeatures } from "../types/features.js";
 import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
+import { describeToolLoadFailures } from "../utils/tool-load-failure.js";
 import * as v from "../utils/valibot.js";
 import { runMcpOperation } from "./command-runner.js";
 import {
@@ -102,7 +103,7 @@ export async function executeImport(options: ImportOptions): Promise<McpImportRe
 
       const importResult = await importFromTool({ config, tool, logger });
 
-      return buildSuccessResponse({ importResult, config, tool, logger });
+      return buildResponse({ importResult, config, tool, logger });
     },
   });
 }
@@ -131,7 +132,7 @@ function resolveImportTarget(options: ImportOptions): { target: string } | { err
   return { error: "target is required. Please specify a tool to import from." };
 }
 
-function buildSuccessResponse(params: {
+function buildResponse(params: {
   importResult: ImportResult;
   config: Config;
   tool: ToolTarget;
@@ -141,8 +142,21 @@ function buildSuccessResponse(params: {
 
   const totalCount = calculateTotalCount(importResult);
 
+  const { loadFailures = [] } = importResult;
+
   return {
-    success: true,
+    // The files that did load are written, so the counts are reported either way.
+    ...(loadFailures.length === 0
+      ? { success: true }
+      : {
+          success: false,
+          error: describeToolLoadFailures({
+            tool: tool,
+            participle: "imported",
+            failures: loadFailures,
+            withReasons: true,
+          }),
+        }),
     result: {
       ...pickFeatureCounts(importResult),
       totalCount,

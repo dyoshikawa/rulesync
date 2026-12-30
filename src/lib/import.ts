@@ -27,6 +27,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { PermissionAction } from "../types/permissions.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
 import type { ToolFile } from "../types/tool-file.js";
@@ -46,6 +47,11 @@ import {
   resolveRulesyncSourceWritePath,
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
+import {
+  collectToolLoadFailures,
+  hasToolLoadFailure,
+  type ToolLoadFailure,
+} from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
 import { claimWarnOnce, recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -82,7 +88,10 @@ async function applyRulesyncSourcePath<T extends RulesyncFile>({
   );
 }
 
-export type ImportResult = FeatureCounts;
+export type ImportResult = FeatureCounts & {
+  /** The tool files that would not load; absent when every file loaded. */
+  loadFailures?: ToolLoadFailure[];
+};
 
 function getConfiguredOutputRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
   return config.getOutputRoots(tool)[0] ?? ".";
@@ -208,14 +217,24 @@ function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }
   return items.map((item) => item.withOutputRoot(destination));
 }
 
+type ImportParams = { config: Config; tool: ToolTarget; logger: Logger };
+
 /**
- * Import configuration files from AI tools.
+ * Import configuration files from AI tools. A file that would not load does not
+ * stop the rest: it is reported and listed in `loadFailures`.
  */
-export async function importFromTool(params: {
-  config: Config;
-  tool: ToolTarget;
-  logger: Logger;
-}): Promise<ImportResult> {
+export async function importFromTool(params: ImportParams): Promise<ImportResult> {
+  const { result, failures } = await collectToolLoadFailures({
+    operation: () => importFeatures(params),
+    tool: params.tool,
+    participle: "imported",
+    errorCode: ErrorCodes.IMPORT_FAILED,
+    logger: params.logger,
+  });
+  return failures.length > 0 ? { ...result, loadFailures: failures } : result;
+}
+
+async function importFeatures(params: ImportParams): Promise<FeatureCounts> {
   const { config, tool, logger } = params;
 
   // "Once per run" means once per import, not once per process: the MCP server
@@ -344,12 +363,15 @@ async function importRulesCore(params: {
   const loadedToolFiles = await loadInsideOutputRoot({
     outputRoot,
     global,
+    feature: "rules",
     operation: "import",
     logger,
     load: () => rulesProcessor.loadToolFiles(),
   });
   if (loadedToolFiles.length === 0) {
-    logger.warn(`No rule files found for ${tool}. Skipping import.`);
+    if (!hasToolLoadFailure("rules")) {
+      logger.warn(`No rule files found for ${tool}. Skipping import.`);
+    }
     return 0;
   }
 
@@ -440,6 +462,7 @@ async function importSkillsCore(params: {
   const toolDirs = await loadInsideOutputRoot({
     outputRoot,
     global,
+    feature: "skills",
     operation: "import",
     logger,
     // Loading writes nothing, so the commands stay as read. The commands import
@@ -753,12 +776,15 @@ async function runFeatureImport({
       ? strategy.getOutputRoot({ config, tool })
       : getToolOutputRoot({ config, tool, feature: strategy.feature }),
     global,
+    feature: strategy.feature,
     operation: "import",
     logger,
     load: () => processor.loadToolFiles(),
   });
   if (toolFiles.length === 0) {
-    logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
+    if (!hasToolLoadFailure(strategy.feature)) {
+      logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
+    }
     return 0;
   }
 
