@@ -340,6 +340,7 @@ export class KiloPermissions extends ToolPermissions {
     const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
       outputRoot,
       global,
+      logger,
     });
     const nextJson = { ...json, permission: json.permission ?? {} };
     warnToolRulesLeftToMcpImport({ json, logger });

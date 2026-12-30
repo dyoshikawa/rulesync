@@ -776,10 +776,12 @@ export class KiloMcp extends ToolMcp {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromFileParams): Promise<KiloMcp> {
     const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
       outputRoot,
       global,
+      logger,
     });
     const newJson = { ...json, mcp: json.mcp ?? {} };
 
