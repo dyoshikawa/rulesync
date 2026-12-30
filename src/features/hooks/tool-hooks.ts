@@ -6,6 +6,7 @@ import {
 } from "../../constants/rulesync-paths.js";
 import type { AiFileFromFileParams, AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -157,16 +158,22 @@ export abstract class ToolHooks extends ToolFile {
    */
   protected parseFileContentOrThrow<T>({
     displayName,
+    sourcePath,
     parse,
   }: {
     displayName: string;
+    sourcePath?: string;
     parse: (fileContent: string) => T;
   }): T {
     try {
       return parse(this.getFileContent());
     } catch (error) {
+      const path =
+        sourcePath === undefined
+          ? join(this.getRelativeDirPath(), this.getRelativeFilePath())
+          : quoteForLog(sourcePath);
       throw new Error(
-        `Failed to parse ${displayName} hooks content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
+        `Failed to parse ${displayName} hooks content in ${path}: ${formatError(error)}`,
         { cause: error },
       );
     }

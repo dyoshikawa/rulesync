@@ -356,6 +356,26 @@ describe("tool files that would not load", () => {
     });
   });
 
+  it("names malformed Factory Droid settings when importing fallback hooks", async () => {
+    await writeFileContent(join(testDir, ".factory", "settings.json"), '{ "hooks":');
+    const logger = createMockLogger();
+
+    await expect(
+      importCommand(logger, { targets: ["factorydroid"], features: ["hooks"] }),
+    ).rejects.toThrow('Failed to parse Factory Droid hooks content in ".factory/settings.json"');
+  });
+
+  it("names malformed Factory Droid settings when converting under dedicated hook switches", async () => {
+    await writeFileContent(join(testDir, ".factory", "hooks.json"), '{"hooksDisabled":true}');
+    await writeFileContent(join(testDir, ".factory", "settings.json"), '{ "hooks":');
+    await writeFileContent(join(testDir, ".factory", "settings.local.json"), "{}");
+    const logger = createMockLogger();
+
+    await expect(
+      convertCommand(logger, { from: "factorydroid", to: ["claudecode"], features: ["hooks"] }),
+    ).rejects.toThrow('Failed to parse Factory Droid hooks content in ".factory/settings.json"');
+  });
+
   it("does not fail over a file a symbolic link leads out of the project to", async () => {
     const outside = await setupTestDirectory();
     try {
