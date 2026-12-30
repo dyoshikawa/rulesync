@@ -1,4 +1,5 @@
 import { uniq } from "./array.js";
+import { isRecord } from "./type-guards.js";
 import * as v from "./valibot.js";
 
 /**
@@ -23,6 +24,36 @@ export const CURATED_RULE_FRONTMATTER_KEYS = [
   // that reads nested `AGENTS.md` files places the rule in.
   "agentsmd",
 ] as const;
+/**
+ * The keys that decide, in a tool section, which files or requests a rule applies to,
+ * or whether it applies at all. A fetched rule that loses one may apply everywhere.
+ */
+const RULE_SCOPE_KEYS: readonly string[] = [
+  "paths",
+  "globs",
+  "alwaysApply",
+  "enabled",
+  "disabled",
+  "trigger",
+  "channel",
+  "inclusion",
+  "fileMatchPattern",
+  "excludeAgent",
+];
+
+/** The {@link RULE_SCOPE_KEYS} below the dropped sections, as `section.key`. */
+export function listDroppedRuleScopeKeys(params: {
+  frontmatter: Record<string, unknown>;
+  droppedKeys: readonly string[];
+}): string[] {
+  return params.droppedKeys.flatMap((section) => {
+    const value = params.frontmatter[section];
+    return isRecord(value)
+      ? RULE_SCOPE_KEYS.filter((key) => Object.hasOwn(value, key)).map((key) => `${section}.${key}`)
+      : [];
+  });
+}
+
 export const CURATED_COMMAND_FRONTMATTER_KEYS = ["targets", "description"] as const;
 export const CURATED_SUBAGENT_FRONTMATTER_KEYS = ["targets", "name", "description"] as const;
 /**

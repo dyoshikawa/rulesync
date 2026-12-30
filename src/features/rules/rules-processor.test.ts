@@ -6607,7 +6607,9 @@ targets: ["opencode", "agentsmd"]
       });
       expect(rule?.getBody()).toBe("Body");
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('remote.md": cursor, claudecode. A rule installed from a source'),
+        expect.stringMatching(
+          /remote\.md": cursor, claudecode\. .*switched it off \(cursor\.alwaysApply\), .*only `globs` can limit a fetched rule\. A rule installed from a source/,
+        ),
       );
 
       await writeFileContent(
@@ -6619,6 +6621,36 @@ targets: ["opencode", "agentsmd"]
         alwaysApply: true,
         metadata: { run: "me" },
       });
+    });
+
+    it.each([
+      ["claudecode", "paths: [src/**]", true],
+      ["continue", "globs: src/**", true],
+      ["cline", "disabled: true", true],
+      ["codebuddy", "enabled: false", true],
+      ["antigravity", "trigger: manual", true],
+      ["pi", "channel: append-system", true],
+      ["kiro", "inclusion: manual", true],
+      ["copilot", "excludeAgent: code-review", true],
+      ["claudecode", "name: x", false],
+    ])("should say whether dropping %s with %s may widen the rule", async (tool, line, widens) => {
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        `---\n${tool}:\n  ${line}\n---\nBody`,
+      );
+      await new RulesProcessor({
+        logger,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        outputRoot: testDir,
+        toolTarget: "cursor",
+      }).loadRulesyncFiles();
+
+      const warning = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .find((message) => message.startsWith("Dropped frontmatter"));
+      const key = `(${tool}.${line.split(":")[0]})`;
+      expect(warning?.includes(`${key}, so it may now apply everywhere`)).toBe(widens);
     });
 
     it("should prefer a local rule over a case-variant curated rule", async () => {
