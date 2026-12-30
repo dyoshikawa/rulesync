@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
+import { withCommandSourceCache } from "../features/commands/command-source-cache.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
@@ -454,6 +455,7 @@ async function importSkillsCore(params: {
     inputRoots,
     toolTarget: tool,
     global,
+    flattenedCommandNaming: config.getFlattenedCommandNaming(),
     logger,
   });
 
@@ -463,7 +465,9 @@ async function importSkillsCore(params: {
     feature: "skills",
     operation: "import",
     logger,
-    load: () => skillsProcessor.loadToolDirs({ ownershipRoots }),
+    // Loading writes nothing, so the commands stay as read. The commands import
+    // of this run is done by now.
+    load: () => withCommandSourceCache(() => skillsProcessor.loadToolDirs({ ownershipRoots })),
   });
   if (toolDirs.length === 0) {
     const skippedCount = skillsProcessor.getSkippedDirCount();

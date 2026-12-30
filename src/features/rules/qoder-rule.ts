@@ -19,6 +19,7 @@ import {
 } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import {
   buildOutputStyleFrontmatter,
@@ -201,6 +202,27 @@ function resolveTrigger(frontmatter: QoderRuleFrontmatter): string {
     return "glob";
   }
   return "always_on";
+}
+
+/** Warns about glob text without a glob in a rule that states no mode: it reads as always on. */
+function warnOnGlobTextWithoutMode({
+  frontmatter,
+  filePath,
+}: {
+  frontmatter: QoderRuleFrontmatter;
+  filePath: string;
+}): void {
+  if (frontmatter.trigger !== undefined || frontmatter.alwaysApply !== undefined) {
+    return;
+  }
+  const value = frontmatter.glob ?? frontmatter.paths;
+  warnOnImportedGlobsWithoutPattern({
+    toolName: "Qoder",
+    field: frontmatter.glob === undefined ? "paths" : "glob",
+    value,
+    globs: normalizeGlobList(value),
+    filePath,
+  });
 }
 
 /**
@@ -784,6 +806,7 @@ export class QoderRule extends ToolRule {
         ? fileGlob
         : toProjectRelativeGlob({ glob: fileGlob, subprojectPath }),
     );
+    warnOnGlobTextWithoutMode({ frontmatter: this.frontmatter, filePath: this.getFilePath() });
     const globs = trigger === "glob" ? fileGlobs : trigger === "always_on" ? ["**/*"] : [];
     // Keep the mode when inference from `globs` would not reproduce it: a
     // non-inferable mode, or a `glob` rule whose glob list is empty.

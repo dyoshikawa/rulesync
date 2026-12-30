@@ -28,6 +28,7 @@ import {
   toSubprojectRelativeGlobs,
   warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -37,7 +38,11 @@ import {
   ToolRuleNestedFilePatterns,
   ToolRuleParams,
 } from "./tool-rule.js";
-import { toTriggerRulesyncData, toTriggerToolFrontmatter } from "./trigger-rule-strategies.js";
+import {
+  triggerReadsGlobs,
+  toTriggerRulesyncData,
+  toTriggerToolFrontmatter,
+} from "./trigger-rule-strategies.js";
 
 /**
  * Parameters for creating an AntigravityIdeRule instance.
@@ -345,6 +350,13 @@ export class AntigravityIdeRule extends ToolRule {
       strategies: STRATEGIES,
       key: "antigravity",
       frontmatter: this.frontmatter,
+    });
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "Antigravity",
+      field: "globs",
+      value: triggerReadsGlobs(this.frontmatter.trigger) ? this.frontmatter.globs : undefined,
+      globs: rulesyncData.globs,
+      filePath: this.getFilePath(),
     });
     // A nested rule carries its directory back through `agentsmd.subprojectPath`
     // and targets the two Antigravity tools only, so the next generate neither

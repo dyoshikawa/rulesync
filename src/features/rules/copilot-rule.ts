@@ -13,6 +13,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -154,6 +155,13 @@ export class CopilotRule extends ToolRule {
     if (this.frontmatter.applyTo) {
       // Split comma-separated glob patterns
       globs = splitBraceAwareList(this.frontmatter.applyTo);
+      warnOnImportedGlobsWithoutPattern({
+        toolName: "Copilot",
+        field: "applyTo",
+        value: this.frontmatter.applyTo,
+        globs,
+        filePath: this.getFilePath(),
+      });
     }
 
     // `description` and `applyTo` have canonical homes; everything else —
