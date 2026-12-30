@@ -3277,8 +3277,9 @@ Global skill content`;
           await writeSkill({ testDir, base, dirName, body: "Do it." });
         }
 
-        // Output from before the setting was changed is no skill of the user's.
-        expect(await importedNames(naming)).toEqual({ names: [], warnings: 0 });
+        // Output from before the setting was changed is no skill of the user's,
+        // but only the body tells, and the sweep below removes it.
+        expect(await importedNames(naming)).toEqual({ names: [], warnings: 1 });
 
         await sweep(target, naming);
         expect(await existing(target, ["commit", "git-commit"])).toEqual([ownName]);

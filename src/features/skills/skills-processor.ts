@@ -2014,6 +2014,17 @@ export class SkillsProcessor extends DirFeatureProcessor {
     if (command === undefined) {
       return false;
     }
+    if (command.byOtherNaming) {
+      // Only the body was compared, and nothing protects this name from a sweep.
+      warnOnceWithFallback(
+        this.logger,
+        `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: it has the body of the command ` +
+          `${quoteForLog(displayPath({ filePath: command.filePath }))}, which ` +
+          "`flattenedCommandNaming` now writes under another name, so `rulesync generate --delete` " +
+          "removes it. If it is a skill of your own, rename the directory to import it.",
+      );
+      return false;
+    }
     if (await holdsOnlyCommandOutput({ skillDirPath, commands })) {
       return true;
     }
