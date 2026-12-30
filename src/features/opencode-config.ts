@@ -149,7 +149,7 @@ export async function warnUnreadOpencodeJson({
   const layout = [OPENCODE_LAYOUT, OPENCODEV1_LAYOUT, MIMOCODE_LAYOUT].find(
     ({ toolTarget }) => toolTarget === tool,
   );
-  if (!layout) return;
+  if (!layout || !features.some((feature) => CONFIG_FILE_FEATURES.has(feature))) return;
   let relativeFilePath: string;
   try {
     const read = await readOpencodeConfigFile({ outputRoot, global, layout });
@@ -172,7 +172,6 @@ export async function warnUnreadOpencodeJson({
       getImportedConfigKeys({ config, feature, global, layout }),
     );
   } catch (error) {
-    if (!features.some((feature) => CONFIG_FILE_FEATURES.has(feature))) return;
     logger.warn(
       `${unread} is not imported, because Rulesync reads the ${jsoncFile} beside it, and it could ` +
         `not be checked for settings that are left out: ${formatError(error)}`,

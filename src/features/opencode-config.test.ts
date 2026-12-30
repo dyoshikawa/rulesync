@@ -160,6 +160,17 @@ describe("opencode-config", () => {
       expect(await warn()).toEqual([]);
     });
 
+    it("reads neither file for features that do not import them", async () => {
+      // Reading a directory in place of the file would be logged.
+      await writeFileContent(join(testDir, "opencode.jsonc", "file"), "");
+      const logger = createMockLogger();
+
+      await warn({ features: ["rules", "hooks"], logger });
+      expect(logger.debug).not.toHaveBeenCalled();
+      await warn({ features: ["rules", "mcp"], logger });
+      expect(logger.debug).toHaveBeenCalledOnce();
+    });
+
     it("names only the keys that the import of the tool reads", async () => {
       const everyKey = JSON.stringify({
         model: "a/b",
