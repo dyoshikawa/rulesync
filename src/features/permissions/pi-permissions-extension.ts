@@ -836,14 +836,24 @@ function isDirectory(path: string): boolean {
   }
 }
 
+// The text of a file as ripgrep reads it: UTF-8, or UTF-16 when it starts with
+// the byte order mark of that.
+function decode(bytes: Buffer): string {
+  const mark = bytes.length < 2 ? 0 : bytes.readUInt16BE(0);
+  if (mark === 0xfffe) return bytes.toString("utf16le");
+  if (mark !== 0xfeff) return bytes.toString("utf8");
+  return bytes.subarray(0, bytes.length - (bytes.length % 2)).swap16().toString("utf16le");
+}
+
 // A filter for the text of a grep over directories, which leaves out the lines
 // of denied files. A line is "<file>:<number>: <text>", or "<file>-<number>-
 // <text>" for context, with the file relative to the searched directory. Either
 // mark can also be part of the name or the text, so every place that could end
 // the name is checked. When all but one of these names are known not to exist,
-// that one is the file, and the others are only text. A name that does not exist
-// may also be of a file deleted since the search, so the line is then kept only
-// if a file that is there, and not denied, holds its text at that number. A line
+// that one is the file, and the others are only text. The file may also have been
+// deleted since the search, so a line that several names could end, or with a bare
+// name (see below), is kept only if a file that is there, and not denied, holds
+// its text at that number. A line
 // with too many marks to look up is judged by its first one, in the same way. Pi
 // prints only the last name of a file whose relative path starts with "..", such
 // as one in a directory "..data": a line whose file is not there is left out, and
@@ -892,7 +902,7 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
     if (lines === undefined) {
       try {
         // Anything else, such as a pipe, could block the read.
-        lines = statSync(path).isFile() ? readFileSync(path, "utf8").split("\n") : [];
+        lines = statSync(path).isFile() ? decode(readFileSync(path)).split("\n") : [];
       } catch {
         lines = [];
       }
@@ -966,7 +976,8 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       const many = marks.length > MAX_GREP_MARKS;
       const names = (many ? [first] : marks).map((mark) => look(line.slice(0, mark.index)));
       const present = names.filter((name) => !name.absent);
-      const certain = !many && present.length === names.length;
+      // Only a path of several names with one mark after it has a single reading.
+      const certain = marks.length === 1 && line.lastIndexOf("/", first.index) !== -1;
       const possible = bareNames && present.length === 1 ? present : names;
       const allowed =
         possible.some((name) => name.found) &&

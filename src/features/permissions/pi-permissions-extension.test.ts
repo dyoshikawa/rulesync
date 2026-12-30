@@ -273,6 +273,7 @@ describe("pi permissions extension", () => {
       it("should leave lines of denied files out without saying so", async () => {
         const guard = await load(permission);
         await putLines("src/a.ts", { 3: "KEY", 4: "see .env:1: x" });
+        await putLines("b.ts", { 1: "KEY" });
         const kept = "src/a.ts:3: KEY\nsrc/a.ts-4- see .env:1: x\nb.ts:1: KEY";
         const denied = ".env:1: KEY=1\napp/.env-2- B=2\nsecrets/k:12: KEY\n";
         const details = { matchLimitReached: 3, truncation: { content: denied + kept, x: 1 } };
@@ -335,6 +336,32 @@ describe("pi permissions extension", () => {
         }
       });
 
+      it("should drop a line of a denied file whose directory .. is gone since the search", async () => {
+        const guard = await load({ read: { "..data/**": "deny" } });
+        // Pi printed "..data/b.ts" as "b.ts", which is there as well.
+        const text = "b.ts:1: KEY=1\nsrc/a.ts:1: c";
+        expect((await guard.grepResult(text)).content[0].text).toBe("src/a.ts:1: c");
+      });
+
+      it("should drop a line that is in none of the files its names stand for", async () => {
+        const guard = await load(permission);
+        await put(join(testDir, "b.ts:1: c.ts"));
+        const line = "b.ts:1: c.ts:1: x";
+        expect(await guard.grepResult(line)).toBeUndefined();
+        expect((await guard.grepResult(`${line}y`)).content[0].text).toBe("No matches found");
+      });
+
+      it("should read a file in UTF-16 with a byte order mark", async () => {
+        const guard = await load(permission);
+        const bytes = Buffer.from("\uFEFFa\r\né:1: 😀 KEY\r\n", "utf16le");
+        for (const content of [bytes, Buffer.from(bytes).swap16()]) {
+          await writeFile(join(testDir, "b.ts"), content);
+          expect(await guard.grepResult("b.ts:2: é:1: 😀 KEY")).toBeUndefined();
+          expect(await guard.grepResult("b.ts:1: a")).toBeUndefined();
+          expect((await guard.grepResult("b.ts:2: KEY")).content[0].text).toBe("No matches found");
+        }
+      });
+
       it("should know a line of a file as Pi prints it", async () => {
         const guard = await load(permission);
         const long = `:4: ${"é".repeat(495)}😀 and more`;
@@ -374,7 +401,7 @@ describe("pi permissions extension", () => {
             await putLines(allowed, { 1: line.slice(`${allowed}:1: `.length) });
             expect(await guard.grepResult(line), line).toBeUndefined();
             await put(join(testDir, file));
-            await put(join(testDir, allowed));
+            await putLines(allowed, { 2: "x" });
             const result = await guard.grepResult(`${line}\n${allowed}:2: x`);
             expect(result.content[0].text, line).toBe(`${allowed}:2: x`);
           }
@@ -430,6 +457,7 @@ describe("pi permissions extension", () => {
 
       it("should drop a bare name that may come from a directory starting with ..", async () => {
         const guard = await load({ read: { "..data/**": "deny" } });
+        await putLines("b.ts", { 1: "b" });
         const text = "key:1: a\nb.ts:1: b\nsrc/a.ts:1: c";
         expect((await guard.grepResult(text)).content[0].text).toBe("b.ts:1: b\nsrc/a.ts:1: c");
         await put(join(testDir, "..data", "b.ts"));
