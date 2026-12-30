@@ -193,8 +193,8 @@ export function isOpencodeTransportServer(
 
 /**
  * Convert OpenCode native format back to standard MCP format
- * - type: "local" -> "stdio", "remote" -> "sse" (OpenCode 1.x, which falls back
- *   to SSE) or "http" (OpenCode 2.x, which speaks Streamable HTTP only)
+ * - type: "local" -> "stdio", "remote" -> "http", or "sse" for an SSE endpoint
+ *   (see `remoteTransportType`)
  * - command (array) -> command (first element) + args (rest)
  * - environment -> env
  * - enabled -> disabled (inverted)
@@ -224,7 +224,7 @@ const OPENCODE_KNOWN_SERVER_KEYS = new Set([
 function convertFromOpencodeFormat(
   opencodeMcp: Record<string, OpencodeMcpServer>,
   tools: Record<string, boolean> | undefined,
-  remoteType: "sse" | "http",
+  sseFallback: boolean,
 ): McpServers {
   const serverNames = Object.keys(opencodeMcp);
   // Pre-filter with findOpencodeToolOwner so sanitized and legacy raw prefixes
@@ -244,7 +244,7 @@ function convertFromOpencodeFormat(
   );
   return {
     ...orphanMcpToolFiltersToRulesync(opencodeMcp, orphanTools),
-    ...convertOpencodeServers(opencodeMcp, tools, remoteType),
+    ...convertOpencodeServers(opencodeMcp, tools, sseFallback),
   };
 }
 
@@ -289,10 +289,30 @@ function splitOpencodeServerTools(
   return { enabledTools, disabledTools };
 }
 
+/**
+ * Name the transport of a `remote` server, which OpenCode's config does not say.
+ *
+ * OpenCode 1.x tries Streamable HTTP first and SSE only when that fails, while
+ * most other tools connect over the named transport only. So a server is `http`
+ * unless OpenCode has the fallback and the URL path ends in `/sse`, the usual
+ * endpoint of the legacy transport.
+ *
+ * @see https://github.com/anomalyco/opencode/blob/v1.19.5/packages/opencode/src/mcp/index.ts `connectRemote`
+ */
+function remoteTransportType({
+  url,
+  sseFallback,
+}: {
+  url: string;
+  sseFallback: boolean;
+}): "sse" | "http" {
+  return sseFallback && /^[^?#]*\/sse\/?(?:[?#]|$)/i.test(url) ? "sse" : "http";
+}
+
 function convertOpencodeServers(
   opencodeMcp: Record<string, OpencodeMcpServer>,
   tools: Record<string, boolean> | undefined,
-  remoteType: "sse" | "http",
+  sseFallback: boolean,
 ): McpServers {
   return Object.fromEntries(
     Object.entries(opencodeMcp).map(([serverName, serverConfig]) => {
@@ -329,7 +349,7 @@ function convertOpencodeServers(
             // Spread extras first so converter-derived fields below always win
             // on any key collision.
             ...extraFields,
-            type: remoteType,
+            type: remoteTransportType({ url: serverConfig.url, sseFallback }),
             url: serverConfig.url,
             ...(serverConfig.enabled === false && { disabled: true }),
             ...(serverConfig.headers && { headers: serverConfig.headers }),
@@ -1107,7 +1127,7 @@ export class OpencodeMcp extends ToolMcp {
       this.json.mcp ?? {},
       this.json.tools,
       // OpenCode 2.x connects a `remote` server over Streamable HTTP only.
-      (this.constructor as typeof OpencodeMcp).layout.configVersion === "v2" ? "http" : "sse",
+      (this.constructor as typeof OpencodeMcp).layout.configVersion !== "v2",
     );
     const transformedServers = convertEnvVarRefsFromToolFormat({
       mcpServers: convertedMcpServers,
