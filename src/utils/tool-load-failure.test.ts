@@ -193,6 +193,122 @@ describe("tool files that would not load", () => {
     expect(await fileExists(join(testDir, ".cursor", "mcp.json"))).toBe(false);
   });
 
+  describe("a loader that reads a second file before it parses the first", () => {
+    const LOADERS = [
+      {
+        tool: "pi",
+        feature: "models",
+        dir: ".pi/agent",
+        first: "models.json",
+        second: "settings.json",
+      },
+      {
+        tool: "codebuff",
+        feature: "mcp",
+        dir: ".agents",
+        first: "mcp.json",
+        second: "mcp-imported-off.json",
+      },
+    ] as const;
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each(LOADERS)("reports the broken file of $tool", async (loader) => {
+      vi.stubEnv("HOME_DIR", testDir);
+      const first = join(testDir, loader.dir, loader.first);
+      const second = join(testDir, loader.dir, loader.second);
+      const run = async (): Promise<string> => {
+        const error = await failureOf(
+          importCommand(createMockLogger(), {
+            targets: [loader.tool],
+            features: [loader.feature],
+            global: true,
+          }),
+        );
+        return JSON.stringify(error.details);
+      };
+      const firstPath = `${loader.dir}/${loader.first}`;
+      const secondPath = `${loader.dir}/${loader.second}`;
+      await writeFileContent(first, '{ "x');
+
+      await writeFileContent(second, "");
+      const besideBlank = await run();
+      expect(besideBlank).toContain(firstPath);
+      expect(besideBlank).not.toContain(secondPath);
+      expect(besideBlank).not.toContain("one of");
+
+      // With content in both, the reason does not tell them apart unless it names one.
+      await writeFileContent(second, "{}");
+      const besideContent = await run();
+      expect(besideContent).toContain(firstPath);
+      expect(besideContent.includes(secondPath)).toBe(besideContent.includes("one of "));
+
+      await writeFileContent(first, "");
+      await writeFileContent(second, "");
+      const logger = createMockLogger();
+      await importCommand(logger, {
+        targets: [loader.tool],
+        features: [loader.feature],
+        global: true,
+      });
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+  });
+
+  // Goose and Junie import a config they cannot parse without its default.
+  it.each([
+    {
+      tool: "goose",
+      blank: ".config/goose/config.yaml",
+      second: ".config/goose/custom_providers/acme.json",
+      content: {
+        name: "acme",
+        engine: "openai",
+        base_url: "https://acme.test/v1",
+        models: [{ name: "m1" }],
+      },
+    },
+    {
+      tool: "junie",
+      blank: ".junie/config.json",
+      second: ".junie/models/acme.json",
+      content: {
+        id: "m1",
+        baseUrl: "https://acme.test/v1/chat/completions",
+        apiType: "OpenAICompletion",
+      },
+    },
+  ] as const)("keeps the $tool providers beside a blank config", async (config) => {
+    vi.stubEnv("HOME_DIR", testDir);
+    await writeFileContent(join(testDir, config.blank), "");
+    await writeFileContent(join(testDir, config.second), JSON.stringify(config.content));
+    const logger = createMockLogger();
+    await importCommand(logger, { targets: [config.tool], features: ["models"], global: true });
+    vi.unstubAllEnvs();
+
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(await readFileContent(join(testDir, ".rulesync", "models.jsonc"))).toContain(
+      "https://acme.test/v1",
+    );
+  });
+
+  it("keeps the inline Codex CLI hooks beside a blank hooks.json", async () => {
+    vi.stubEnv("HOME_DIR", testDir);
+    await writeFileContent(join(testDir, ".codex", "hooks.json"), "");
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo inline"\n',
+    );
+    await importCommand(createMockLogger(), { targets: ["codexcli"], features: ["hooks"] });
+    vi.unstubAllEnvs();
+
+    expect(await readFileContent(join(testDir, ".rulesync", "hooks.jsonc"))).toContain(
+      "echo inline",
+    );
+  });
+
   it("does not fail over a file a symbolic link leads out of the project to", async () => {
     const outside = await setupTestDirectory();
     try {

@@ -609,7 +609,8 @@ export class CodexcliHooks extends ToolHooks {
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(blankBom(toolHooks.getFileContent()));
+      // A blank hooks.json does not cost the inline hooks.
+      parsed = JSON.parse(blankBom(toolHooks.getFileContent()).trim() || "{}");
     } catch {
       // Left for toRulesyncHooks to report with the file name.
       return toolHooks;

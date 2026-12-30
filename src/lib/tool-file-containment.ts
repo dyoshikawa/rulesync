@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { Feature } from "../types/features.js";
+import { ToolFile } from "../types/tool-file.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
@@ -49,7 +50,18 @@ export async function loadInsideOutputRoot<T>({
 }): Promise<T[]> {
   const loadNonBlank = async (): Promise<T[]> => {
     const { result, reads } = await withRecordedReads(() => withLoadedFeature({ feature, load }));
-    return result.filter((item) => !isBlankConfig({ item, reads }));
+    const items = result.filter((item) => !isBlankConfig({ item, reads }));
+    for (const item of items) {
+      // The hooks and permissions adapters parse the content only when they convert it.
+      if (
+        isToolFile(item) &&
+        JSON_FILE_PATTERN.test(item.getFilePath()) &&
+        item.getFileContent().trim() === ""
+      ) {
+        item.setFileContent("{}");
+      }
+    }
+    return items;
   };
   if (global) {
     return await loadNonBlank();
@@ -82,28 +94,22 @@ export async function loadInsideOutputRoot<T>({
 /**
  * Whether `item` was loaded from a structured config file that is blank. There is
  * nothing to import from one: some parsers would refuse it, and others read it as an
- * empty document, which would then replace the rulesync source. Content the loader
- * took from another file is kept.
+ * empty document, which would then replace the rulesync source. An item is kept when
+ * the loader read anything else, since many adapters hold what a second file states
+ * (a provider, a restriction) beside the content of the first.
  */
 function isBlankConfig({ item, reads }: { item: unknown; reads: RecordedReads }): boolean {
-  if (!isToolFile(item) || !CONFIG_FILE_PATTERN.test(item.getFilePath())) return false;
-  const readFiles = [...reads].map(([filePath, { isBlank }]) => ({ filePath, isBlank }));
-  const path = resolve(item.getFilePath());
   return (
-    readFiles.some(({ filePath, isBlank }) => isBlank && resolve(filePath) === path) &&
-    (item.getFileContent().trim() === "" || readFiles.every(({ isBlank }) => isBlank))
+    isToolFile(item) &&
+    CONFIG_FILE_PATTERN.test(item.getFilePath()) &&
+    [...reads.keys()].some((filePath) => resolve(filePath) === resolve(item.getFilePath())) &&
+    [...reads.values()].every(({ isBlank }) => isBlank)
   );
 }
 
+const JSON_FILE_PATTERN = /\.json[c5]?$/;
 const CONFIG_FILE_PATTERN = /\.(?:jsonc?|json5|toml|ya?ml)$/;
 
-function isToolFile(item: unknown): item is { getFilePath(): string; getFileContent(): string } {
-  return (
-    typeof item === "object" &&
-    item !== null &&
-    "getFilePath" in item &&
-    typeof item.getFilePath === "function" &&
-    "getFileContent" in item &&
-    typeof item.getFileContent === "function"
-  );
+function isToolFile(item: unknown): item is ToolFile {
+  return item instanceof ToolFile;
 }

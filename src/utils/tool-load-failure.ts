@@ -104,23 +104,53 @@ export function hasToolLoadFailure(feature: Feature): boolean {
   );
 }
 
+type FailedRead = { isBlank: true } | { isBlank: false; label: string; isNamed: boolean };
+
 /**
- * The file a failed load was reading: the one `reason` names, or else the last
- * one read, since the loaders parse a file before they read the next.
+ * What a failed load is blamed on. A loader may read several files before it parses
+ * the first one, so when `reason` names none of them, every file with content is a
+ * candidate, and the failure is only taken for that of a blank file when all are blank.
  */
-function findFailedRead(
-  reason: string,
-): { filePath: string; isNamed: boolean; isBlank: boolean } | undefined {
-  const reads = [...getRecordedReads()].map(([filePath, { isBlank }]) => ({ filePath, isBlank }));
-  const named = reads
-    .filter(
-      ({ filePath }) =>
-        reason.includes(filePath) || toPosixPath(reason).includes(displayPath({ filePath })),
-    )
-    // `.mcp.json` is also a part of `sub/.mcp.json`.
-    .toSorted((a, b) => b.filePath.length - a.filePath.length)[0];
-  const failed = named ?? reads.at(-1);
-  return failed && { ...failed, isNamed: named !== undefined };
+function findFailedRead(reason: string): FailedRead | undefined {
+  const reads = [...getRecordedReads()].map(([filePath, { isBlank }]) => ({
+    filePath,
+    isBlank,
+    namedLength: longestNamedSuffix({ text: toPosixPath(reason), path: toPosixPath(filePath) }),
+  }));
+  if (reads.length === 0) return undefined;
+  const longest = Math.max(...reads.map(({ namedLength }) => namedLength));
+  // Two files of one name are not told apart by it.
+  const candidates = reads.filter(({ namedLength }) => namedLength === longest);
+  const withContent = candidates.filter(({ isBlank }) => !isBlank);
+  if (withContent.length === 0) return { isBlank: true };
+  const paths = withContent.map(({ filePath }) => displayPath({ filePath }));
+  return {
+    isBlank: false,
+    label: paths.length === 1 ? paths.join() : `one of ${paths.join(", ")}`,
+    isNamed: longest > 0 && candidates.length === 1,
+  };
+}
+
+/** The length of the longest `b/c.json` of a path `a/b/c.json` that stands on its own in `text`. */
+function longestNamedSuffix({ text, path }: { text: string; path: string }): number {
+  for (let start = 0; start !== -1; start = path.indexOf("/", start + 1)) {
+    const suffix = start > 0 ? path.slice(start + 1) : path;
+    if (suffix !== "" && standsAloneIn({ text, name: suffix })) return suffix.length;
+  }
+  return 0;
+}
+
+/** Whether `text` holds `name` other than as a part of a longer path or file name. */
+function standsAloneIn({ text, name }: { text: string; name: string }): boolean {
+  for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
+    if (
+      !/[\w./-]$/.test(text.slice(0, at)) &&
+      !/^(?:[\w/-]|\.\w)/.test(text.slice(at + name.length))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -147,11 +177,11 @@ export function reportToolLoadError({
   }
   const failed = findFailedRead(reason);
   if (failed?.isBlank) {
-    logger.debug(`${message}: ${displayPath(failed)} is blank`);
+    logger.debug(`${message}: the file is blank`);
     return;
   }
   const namedReason =
-    failed === undefined || failed.isNamed ? reason : `${displayPath(failed)}: ${reason}`;
+    failed === undefined || failed.isNamed ? reason : `${failed.label}: ${reason}`;
   const known = run.failures.find((failure) => failure.reason === namedReason);
   if (known) {
     known.features = uniq([...known.features, run.feature]);
