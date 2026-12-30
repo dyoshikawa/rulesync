@@ -12,8 +12,10 @@ import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
+import { getRunFeatures } from "../../utils/warned-once.js";
 import { kiloConfigCandidates, readKiloImportConfig } from "../shared/kilo-config-file.js";
 import {
   findKiloMcpToolKeyOwner,
@@ -249,6 +251,53 @@ function moveKiloExactDeniesLast(permission: Record<string, unknown>): Record<st
   ]);
 }
 
+/**
+ * Whether a `permission` entry is one the MCP feature imports: an
+ * `allow`/`deny` (plain, or the `{"*": ...}` map Kilo saves) naming a tool of a
+ * server the file's `mcp` block lists is that server's
+ * `enabledTools`/`disabledTools` entry.
+ */
+function isKiloMcpToolFilter({
+  key,
+  value,
+  mcp,
+}: {
+  key: string;
+  value: unknown;
+  mcp: unknown;
+}): boolean {
+  return (
+    kiloPermissionToToolFilter(value) !== undefined &&
+    findKiloMcpToolKeyOwner(key, isPlainObject(mcp) ? Object.keys(mcp) : []) !== undefined
+  );
+}
+
+/**
+ * Warn about the rules an import without the MCP feature leaves out, since that
+ * feature is what carries them (see {@link isKiloMcpToolFilter}).
+ */
+function warnToolRulesLeftToMcpImport({
+  json,
+  logger,
+}: {
+  json: Record<string, unknown>;
+  logger?: Logger | undefined;
+}): void {
+  if (getRunFeatures("kilo")?.includes("mcp") !== false) return;
+  const rules = Object.entries(asKiloRecord(json.permission))
+    .filter(([key, value]) => isKiloMcpToolFilter({ key, value, mcp: json.mcp }))
+    .map(
+      ([key, value]) =>
+        `${quoteValueForWarning(key)}: "${kiloPermissionToToolFilter(value) ? "allow" : "deny"}"`,
+    );
+  if (rules.length === 0) return;
+  logger?.warn(
+    `These Kilo permission rules are not imported, because each names a tool of a configured MCP ` +
+      `server and only the mcp feature imports those: ${rules.join(", ")}. Import the mcp feature ` +
+      `too ('--features mcp,permissions') to keep them.`,
+  );
+}
+
 export class KiloPermissions extends ToolPermissions {
   private readonly json: KiloPermissionsConfig;
 
@@ -286,12 +335,14 @@ export class KiloPermissions extends ToolPermissions {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolPermissionsFromFileParams): Promise<KiloPermissions> {
     const { json, relativeDirPath, relativeFilePath } = await readKiloImportConfig({
       outputRoot,
       global,
     });
     const nextJson = { ...json, permission: json.permission ?? {} };
+    warnToolRulesLeftToMcpImport({ json, logger });
 
     return new KiloPermissions({
       outputRoot,
@@ -483,19 +534,13 @@ export class KiloPermissions extends ToolPermissions {
     // into other tools' configs.
     const shared: PermissionsConfig["permission"] = {};
     const overrideOnly: NonNullable<KiloPermissionsOverride["permission"]> = {};
-    // An `allow`/`deny` (plain, or the `{"*": ...}` map Kilo saves) naming a
-    // tool of a server the file's `mcp` block lists is that server's
-    // `enabledTools`/`disabledTools` entry, which the MCP feature imports and
-    // rewrites. Copying it into the override too
-    // would let a stale copy here overwrite the MCP feature's next write.
+    // A filter of a listed MCP server is left to the MCP feature, which imports
+    // and rewrites it: a stale copy in the override would overwrite the MCP
+    // feature's next write.
     const parsedFile: unknown = parseJsonc(blankBom(this.fileContent || "{}"));
-    const mcpServerNames =
-      isPlainObject(parsedFile) && isPlainObject(parsedFile.mcp) ? Object.keys(parsedFile.mcp) : [];
+    const mcp = isPlainObject(parsedFile) ? parsedFile.mcp : undefined;
     for (const [key, value] of Object.entries(rawPermission)) {
-      if (
-        kiloPermissionToToolFilter(value) !== undefined &&
-        findKiloMcpToolKeyOwner(key, mcpServerNames) !== undefined
-      ) {
+      if (isKiloMcpToolFilter({ key, value, mcp })) {
         continue;
       }
       if (isSharedKiloCategory(key)) {

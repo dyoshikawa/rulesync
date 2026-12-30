@@ -278,4 +278,35 @@ describe("Kilo Code and OpenCode config files", () => {
     expect(Object.keys(mcp.getJson().mcp ?? {})).toEqual(["split"]);
     expect(permissions.getJson().permission).toEqual({ bash: "deny" });
   });
+
+  describe("Kilo tool-level rules of a configured MCP server", () => {
+    const importKilo = async (features: ConfigParams["features"]): Promise<string[]> => {
+      await writeFileContent(
+        join(testDir, "kilo.jsonc"),
+        JSON.stringify({
+          mcp: { x: { type: "local", command: ["x"] } },
+          permission: { x_danger: "deny", x_ask: "ask", other_tool: "deny" },
+        }),
+      );
+      const logger = createMockLogger();
+      await importFromTool({
+        config: createConfig({ targets: ["kilo"], features }),
+        tool: "kilo",
+        logger,
+      });
+      return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    };
+
+    it("warns when the import leaves them out because mcp is not imported", async () => {
+      expect(await importKilo(["permissions"])).toEqual([
+        expect.stringContaining('only the mcp feature imports those: "x_danger": "deny". Import'),
+      ]);
+    });
+
+    it("says nothing when the mcp feature carries them", async () => {
+      expect(await importKilo(["mcp", "permissions"])).toEqual([]);
+      const mcp = await readFileContent(join(testDir, ".rulesync", "mcp.jsonc"));
+      expect(mcp).toContain('"danger"');
+    });
+  });
 });
