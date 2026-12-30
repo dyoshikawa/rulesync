@@ -109,8 +109,20 @@ function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string,
       continue;
     }
     const value = Array.isArray(rawValue) ? rawValue.map(String).join(", ") : rawValue;
-    const dumped = dump({ [key]: value }, options).trimEnd();
-    if (typeof value === "string" && value.trim() !== "" && value === value.trimStart()) {
+    // Each key is dumped alone, so js-yaml closes a dump that ends in a `|+` block
+    // with `...`. Left between two keys, it would split the frontmatter into two
+    // documents. The blank lines before it belong to the value and are kept.
+    const dumped = dump({ [key]: value }, options)
+      .replace(/\n\.\.\.\n$/, "\n")
+      .replace(/\n$/, "");
+    // A block scalar cannot escape a carriage return, so such a string keeps the
+    // double-quoted form of the dump.
+    if (
+      typeof value === "string" &&
+      value.trim() !== "" &&
+      value === value.trimStart() &&
+      !value.includes("\r")
+    ) {
       // Remove the empty scalar ('') to keep the YAML key and its value separator.
       const keyPrefix = dump({ [key]: "" }, options)
         .trimEnd()

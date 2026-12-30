@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { Config, getRulesFeatureOptions } from "../config/config.js";
@@ -118,6 +119,17 @@ function getImportDestinationRoot({ config, tool }: { config: Config; tool: Tool
  */
 export function getImportDestination(params: { config: Config; tool: ToolTarget }): string {
   return join(getImportDestinationRoot(params), RULESYNC_RELATIVE_DIR_PATH);
+}
+
+/** Whether one of `inputRoots` is `destination` on disk, links followed. */
+async function inputRootsIncludeDestination(
+  inputRoots: readonly string[],
+  destination: string,
+): Promise<boolean> {
+  const [realDestination, ...realRoots] = await Promise.all(
+    [destination, ...inputRoots].map((path) => realpath(path).catch(() => path)),
+  );
+  return realRoots.some((root) => root === realDestination);
 }
 
 /**
@@ -416,12 +428,17 @@ async function importSkillsCore(params: {
   }
 
   const outputRoot = getToolOutputRoot({ config, tool, feature: "skills" });
+  const inputRoots = config.getInputRoots();
+  const destination = getImportDestination({ config, tool });
+  // Read to tell a skill directory a command generated from a skill: the
+  // sources generate reads and, as commands may just have been imported there,
+  // the tree this import writes to (`~/.rulesync` in global mode).
+  const ownershipRoots = (await inputRootsIncludeDestination(inputRoots, destination))
+    ? [inputRoots]
+    : [inputRoots, [destination]];
   const skillsProcessor = new SkillsProcessor({
     outputRoot,
-    // Read to tell a skill directory a command generated from a skill: the
-    // sources generate reads and, as commands may just have been imported
-    // there, the tree this import writes to (`~/.rulesync` in global mode).
-    inputRoots: [...new Set([...config.getInputRoots(), getImportDestination({ config, tool })])],
+    inputRoots,
     toolTarget: tool,
     global,
     logger,
@@ -433,7 +450,7 @@ async function importSkillsCore(params: {
     feature: "skills",
     operation: "import",
     logger,
-    load: () => skillsProcessor.loadToolDirs(),
+    load: () => skillsProcessor.loadToolDirs({ ownershipRoots }),
   });
   if (toolDirs.length === 0) {
     const skippedCount = skillsProcessor.getSkippedDirCount();

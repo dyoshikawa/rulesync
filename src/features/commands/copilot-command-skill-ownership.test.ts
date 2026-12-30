@@ -88,6 +88,30 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(true);
     });
 
+    it.each([false, true])("claims an unreadable command's skill (global: %s)", async (global) => {
+      const relativeDirPath = global ? globalSkillsDir : skillsDir;
+      const skillPath = join(testDir, relativeDirPath, "review", "SKILL.md");
+      await writeFileContent(join(inputRoot, "commands", "review.md"), "Missing frontmatter\n");
+      await writeFileContent(
+        skillPath,
+        "---\nname: review\ndescription: A command\ndisable-model-invocation: true\n---\nBody\n",
+      );
+      const owns = () =>
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath,
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global,
+        });
+
+      expect(await owns()).toBe(true);
+      if (global) {
+        await writeFileContent(skillPath, "---\nname: review\ndescription: Mine\n---\nBody\n");
+        expect(await owns()).toBe(false);
+      }
+    });
+
     it("claims a nested command under both flattened spellings", async () => {
       await writeCommand(join("tools", "review.md"), ["copilot"]);
       for (const dirName of ["review", "tools-review"]) {

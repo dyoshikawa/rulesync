@@ -1597,7 +1597,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * Implementation of abstract method from DirFeatureProcessor
    * Load tool-specific skill configurations and parse them into ToolSkill instances
    */
-  async loadToolDirs(): Promise<AiDir[]> {
+  async loadToolDirs({
+    ownershipRoots = [this.inputRoots],
+  }: { ownershipRoots?: readonly (readonly string[])[] } = {}): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
     const paths = await this.getToolSettablePaths();
     const configuredRoots = factory.class.getConfiguredImportRoots
@@ -1696,27 +1698,17 @@ export class SkillsProcessor extends DirFeatureProcessor {
         if (await isReadRefused(join(skillsDirPath, dirName, SKILL_FILE_NAME))) {
           continue;
         }
-        if (
-          !(await this.isOwnedSkillDir({
-            factory,
-            outputRoot: rootOutputRoot,
-            relativeDirPath,
-            dirName,
-          }))
-        ) {
-          this.skippedDirCount += 1;
+        const ownership = await this.getImportSkillDirOwnership({
+          factory,
+          skill: { outputRoot: rootOutputRoot, relativeDirPath, dirName },
+          ownershipRoots,
+        });
+        if (ownership === "skill") {
+          ownedDirNames.push(dirName);
           continue;
         }
-        if (
-          await isLeftoverCodexcliCommandSkillDir({
-            outputRoot: rootOutputRoot,
-            relativeDirPath,
-            dirName,
-            inputRoots: this.inputRoots,
-            global: this.global,
-          })
-        ) {
-          this.skippedDirCount += 1;
+        this.skippedDirCount += 1;
+        if (ownership === "leftover") {
           warnOnceWithFallback(
             this.logger,
             `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: rulesync generated it from ` +
@@ -1724,9 +1716,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
               "tools could invoke it on their own. Restore the command in .rulesync/commands/, " +
               "or delete the first line of its agents/openai.yaml to import it as a skill.",
           );
-          continue;
         }
-        ownedDirNames.push(dirName);
       }
 
       const directorySkills = (
@@ -1927,6 +1917,29 @@ export class SkillsProcessor extends DirFeatureProcessor {
     });
   }
 
+  private async getImportSkillDirOwnership({
+    factory,
+    skill,
+    ownershipRoots,
+  }: {
+    factory: ToolSkillFactory;
+    skill: { outputRoot: string; relativeDirPath: string; dirName: string };
+    ownershipRoots: readonly (readonly string[])[];
+  }): Promise<"skill" | "leftover" | "other-feature"> {
+    let leftover = true;
+    for (const inputRoots of ownershipRoots) {
+      if (!(await this.isOwnedSkillDir({ factory, ...skill, inputRoots }))) {
+        return "other-feature";
+      }
+      leftover &&= await isLeftoverCodexcliCommandSkillDir({
+        ...skill,
+        inputRoots,
+        global: this.global,
+      });
+    }
+    return leftover ? "leftover" : "skill";
+  }
+
   /**
    * Whether a skill directory in a shared root belongs to this feature at all,
    * via the optional `isDirOwned` factory hook. A tool without the hook owns
@@ -1941,11 +1954,13 @@ export class SkillsProcessor extends DirFeatureProcessor {
     outputRoot,
     relativeDirPath,
     dirName,
+    inputRoots = this.inputRoots,
   }: {
     factory: ToolSkillFactory;
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
+    inputRoots?: readonly string[];
   }): Promise<boolean> {
     // Antigravity commands are emitted into the project `.agents/skills/` tree
     // that several other tools share, so a directory one of them emits is not
@@ -1955,7 +1970,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       !this.global &&
       relativeDirPath === ANTIGRAVITY_SKILLS_DIR_PATH &&
       (await antigravityCommandSkillNameExists({
-        inputRoots: this.inputRoots,
+        inputRoots,
         dirName,
         toolTargets: ["antigravity-ide", "antigravity-cli"],
         skillsRelativeDirPath: relativeDirPath,
@@ -1971,7 +1986,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     if (
       relativeDirPath === ZED_SKILLS_DIR_PATH &&
       (await zedCommandSkillNameExists({
-        inputRoots: this.inputRoots,
+        inputRoots,
         dirName,
         skillsRelativeDirPath: relativeDirPath,
         global: this.global,
@@ -1989,7 +2004,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         outputRoot,
         relativeDirPath,
         dirName,
-        inputRoots: this.inputRoots,
+        inputRoots,
         global: this.global,
       })
     ) {
@@ -2002,7 +2017,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       outputRoot,
       relativeDirPath,
       dirName,
-      inputRoots: this.inputRoots,
+      inputRoots,
       global: this.global,
       logger: this.logger,
     });

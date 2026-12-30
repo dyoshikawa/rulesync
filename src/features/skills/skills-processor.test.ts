@@ -3267,6 +3267,36 @@ Global skill content`;
   );
 
   describe("loadToolDirsToDelete", () => {
+    it("keeps effective Zed command output when sweeping skills from two input roots", async () => {
+      const shared = join(testDir, "shared");
+      const local = join(testDir, "local");
+      const skills = join(testDir, ".agents", "skills");
+      const zedCommand = '---\ntargets: ["zed"]\n---\nBody\n';
+      await writeFileContent(join(shared, "commands", "deploy.md"), zedCommand);
+      await writeFileContent(join(shared, "commands", "review.md"), zedCommand);
+      await writeFileContent(
+        join(local, "commands", "DEPLOY.md"),
+        '---\ntargets: ["claudecode"]\n---\nBody\n',
+      );
+      for (const name of ["deploy", "review"]) {
+        await writeFileContent(
+          join(skills, name, "SKILL.md"),
+          `---\nname: ${name}\ndescription: d\ndisable-model-invocation: true\n---\nBody\n`,
+        );
+      }
+
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        inputRoots: [shared, local],
+        toolTarget: "zed",
+      });
+      await processor.removeOrphanAiDirs(await processor.loadToolDirsToDelete(), []);
+
+      expect(await directoryExists(join(skills, "review"))).toBe(true);
+      expect(await directoryExists(join(skills, "deploy"))).toBe(false);
+    });
+
     it("should return the same dirs as loadToolDirs", async () => {
       const processor = new SkillsProcessor({
         logger: createMockLogger(),

@@ -1,8 +1,44 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, relative } from "node:path";
 
-import { findFilesByGlobs, toPosixPath } from "../../utils/file.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
+import {
+  CURATED_COMMAND_FRONTMATTER_KEYS,
+  keepCuratedFrontmatterKeys,
+} from "../../utils/curated-frontmatter.js";
+import { directoryExistsStrict, findFilesByGlobs, toPosixPath } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import { RulesyncCommand } from "./rulesync-command.js";
+
+/**
+ * A command fetched from a declared source, keeping only the canonical,
+ * tool-neutral frontmatter fields and dropping every tool section, since
+ * those are copied into the generated files and can grant tools,
+ * permissions, hooks or MCP servers. A local command of the same name keeps
+ * its tool-specific settings. The dropped fields are reported to `logger`.
+ */
+export function withCanonicalFrontmatterOnly(
+  command: RulesyncCommand,
+  logger?: Logger,
+): RulesyncCommand {
+  const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
+    frontmatter: command.getFrontmatter(),
+    allowedKeys: CURATED_COMMAND_FRONTMATTER_KEYS,
+  });
+  if (droppedKeys.length === 0) {
+    return command;
+  }
+  logger?.warn(
+    `Dropped frontmatter from source-installed command ${quoteForLog(join(command.getRelativeDirPath(), command.getRelativeFilePath()))}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A command installed from a source keeps only these frontmatter fields: ${CURATED_COMMAND_FRONTMATTER_KEYS.join(", ")}. It cannot grant tools, permissions, hooks or MCP servers; copy it into .rulesync/ locally to keep tool-specific settings.`,
+  );
+  return new RulesyncCommand({
+    outputRoot: command.getOutputRoot(),
+    relativeDirPath: command.getRelativeDirPath(),
+    relativeFilePath: command.getRelativeFilePath(),
+    frontmatter,
+    body: command.getBody(),
+  });
+}
 
 type CommandSourceCache = {
   relativeFilePaths: Map<string, Promise<readonly string[]>>;
@@ -42,10 +78,14 @@ export async function listCommandSources(commandsDirPath: string): Promise<reado
   return await remember({
     cache: commandSources.getStore()?.relativeFilePaths,
     key: commandsDirPath,
-    load: async () =>
-      (await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })).map((filePath) =>
+    load: async () => {
+      if (!(await directoryExistsStrict(commandsDirPath))) {
+        return [];
+      }
+      return (await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })).map((filePath) =>
         toPosixPath(relative(commandsDirPath, filePath)),
-      ),
+      );
+    },
   });
 }
 
