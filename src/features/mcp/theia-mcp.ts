@@ -23,6 +23,7 @@ import {
   McpServerConfig,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -97,13 +98,16 @@ function convertServerToTheiaFormat({
   serverConfig: McpServerConfig;
   logger?: Logger;
 }): Record<string, unknown> | null {
-  if (serverConfig.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName,
+      serverConfig,
       reason: "`disabled: true`, and Theia AI has no per-server disable switch",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
   if (declaresNoTransport(serverConfig)) {
     return warnAndSkipMcpServer({
