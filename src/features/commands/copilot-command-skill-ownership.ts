@@ -239,6 +239,7 @@ export async function isCopilotCommandSkillDir({
       dirName,
       toolTarget: "copilot",
       toSkillName: copilotCommandSkillName,
+      countUnreadable: true,
     }))
   ) {
     return false;

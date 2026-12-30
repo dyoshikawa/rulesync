@@ -292,8 +292,8 @@ function quoteDocumentEndLikeKeys(yaml: string): string {
 /**
  * Mark top-level keys that start with `---` as single-quoted before js-yaml
  * writes them. The frontmatter reader ends the block at a line that starts with
- * `---`; strings are on one line in this dump, so only a top-level key can
- * start a line with it.
+ * `---`; a string is on one line or in an indented block in the dump, so only a
+ * top-level key can start a line with it.
  */
 export function quoteFenceLikeKeys(documents: Document[]): void {
   for (const document of documents) {
