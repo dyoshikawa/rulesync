@@ -66,7 +66,9 @@ describe("the output of a fetched skill that is left out", () => {
 
     for (const path of outputs) expect(await exists(...path)).toBe(true);
     expect(warnings).toContainEqual(
-      expect.stringContaining("Output already generated from it is kept"),
+      expect.stringContaining(
+        'Output already generated from it is kept for every tool, under the name "p2".',
+      ),
     );
   });
 
@@ -99,5 +101,33 @@ describe("the output of a fetched skill that is left out", () => {
     await removeDirectory(curated("deploy"));
     await run({ targets });
     for (const path of outputs) expect([path, await exists(...path)]).toEqual([path, false]);
+  });
+
+  it("is kept only for the tools the skill targets, under the names they use", async () => {
+    const targets: ToolTarget[] = ["cursor", "claudecode", "copilot", "junie"];
+    const config: Partial<ConfigParams> = { targets, features: ["skills"] };
+    const outputs = (name: string) =>
+      [".cursor", ".claude", ".github", ".junie"].map((dir) => [dir, "skills", name, "SKILL.md"]);
+    for (const path of [...outputs("x1"), ...outputs("victim")]) {
+      await writeFileContent(join(testDir, ...path), "---\nname: old\n---\nOld");
+    }
+    await writeSkill({
+      dir: "x1",
+      name: "victim",
+      extra: "targets: [cursor, junie]\npaths: 5\n",
+    });
+
+    const warnings = await run(config);
+
+    const kept: string[] = [];
+    for (const path of [...outputs("x1"), ...outputs("victim")]) {
+      if (await exists(...path)) kept.push(`${path[0]}/${path[2]}`);
+    }
+    expect(kept).toEqual([".cursor/x1", ".junie/x1", ".junie/victim"]);
+    expect(warnings).toContainEqual(
+      expect.stringContaining(
+        'is kept for cursor, junie, under the name "x1" ("victim" for a tool that uses the skill\'s name).',
+      ),
+    );
   });
 });

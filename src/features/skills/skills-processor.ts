@@ -38,7 +38,11 @@ import {
   listSubdirectoryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { warnOnceWithFallback } from "../../utils/logger.js";
+import {
+  DiscardingLogger,
+  warnOnceWithFallback,
+  withFallbackLoggerTarget,
+} from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -1218,8 +1222,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private skippedDirCount = 0;
   private readonly loadRetiredCommandDirPaths: (() => Promise<ReadonlySet<string>>) | undefined;
   private readonly sweptCommandDirPaths = new Set<string>();
-  /** What a fetched skill that was left out would be named: some tools use its `name`. */
-  private readonly leftOutSkillNames = new Set<string>();
+  /** A stand-in for each fetched skill that was left out, to tell where its output is. */
+  private readonly leftOutSkills: RulesyncSkill[] = [];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1519,13 +1523,33 @@ export class SkillsProcessor extends DirFeatureProcessor {
       schema: RulesyncSkillFrontmatterSchema,
     });
     if (invalidKeys.some((key) => CURATED_SKILL_ESSENTIAL_KEYS.includes(key))) {
-      this.leftOutSkillNames.add(skill.getDirName());
-      if (typeof frontmatter.name === "string" && !invalidKeys.includes("name")) {
-        this.leftOutSkillNames.add(frontmatter.name);
-      }
+      const dirName = skill.getDirName();
+      const name =
+        typeof frontmatter.name === "string" && !invalidKeys.includes("name")
+          ? frontmatter.name
+          : dirName;
+      const { targets } = v.parse(RulesyncSkillFrontmatterSchema, {
+        name,
+        description: "",
+        ...(!invalidKeys.includes("targets") && { targets: frontmatter.targets }),
+      });
+      this.leftOutSkills.push(
+        new RulesyncSkill({
+          outputRoot: skill.getOutputRoot(),
+          relativeDirPath: skill.getRelativeDirPath(),
+          dirName,
+          frontmatter: { name, description: dirName, targets },
+          body: "",
+        }),
+      );
+      const keptNames =
+        name === dirName
+          ? quoteForLog(dirName)
+          : `${quoteForLog(dirName)} (${quoteForLog(name)} for a tool that uses the skill's name)`;
+      const keptFor = targets.includes("*") ? "every tool" : targets.join(", ");
       warnOnceWithFallback(
         this.logger,
-        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Output already generated from it is kept as it is. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
+        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Output already generated from it is kept for ${keptFor}, under the name ${keptNames}. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
       );
       return undefined;
     }
@@ -1604,10 +1628,35 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * they could not be read, which does not make them unwanted.
    */
   override async listUnreadableSourceDirs(): Promise<AiDir[]> {
-    if (this.leftOutSkillNames.size === 0) return [];
     const { class: skillClass } = this.getFactory(this.toolTarget);
+    const skills = this.leftOutSkills.filter((skill) =>
+      skillClass.isTargetedByRulesyncSkill(skill),
+    );
+    if (skills.length === 0) return [];
+    // Converted without a word, only to learn whether the tool names a skill
+    // after its directory or after its `name`.
+    const logger = new DiscardingLogger();
+    const names = await withFallbackLoggerTarget({
+      logger,
+      operation: async () =>
+        skills.flatMap((rulesyncSkill) => {
+          const dirName = rulesyncSkill.getDirName();
+          try {
+            const { outputRoot, global } = this;
+            const toolSkill = skillClass.fromRulesyncSkill({
+              outputRoot,
+              rulesyncSkill,
+              global,
+              logger,
+            });
+            return [dirName, toolSkill.getDirName()];
+          } catch {
+            return [dirName];
+          }
+        }),
+    });
     return toolSkillSearchRoots(await this.getToolSettablePaths()).flatMap((relativeDirPath) =>
-      [...this.leftOutSkillNames].map((dirName) =>
+      [...new Set(names)].map((dirName) =>
         skillClass.forDeletion({
           outputRoot: this.outputRoot,
           relativeDirPath,
