@@ -24,6 +24,20 @@ export function getRecordedReads(): RecordedReads {
   return recorders.getStore() ?? new Map();
 }
 
+const CONFIG_FILE_PATTERN = /\.(?:jsonc?|json5|toml|ya?ml)$/;
+
+/**
+ * Whether nothing but blank config files was read, so that there is nothing to load.
+ * With content in any of the files a failure counts, whichever file it names: the
+ * loader may have read another one for a restriction, which must not get lost.
+ */
+export function holdsOnlyBlankConfigs(reads: RecordedReads): boolean {
+  return (
+    reads.size > 0 &&
+    [...reads].every(([filePath, { isBlank }]) => isBlank && CONFIG_FILE_PATTERN.test(filePath))
+  );
+}
+
 /** Record a file that is there, whether or not it could be read. */
 export function recordRead({ filePath, isBlank }: { filePath: string; isBlank: boolean }): void {
   const reads = recorders.getStore();

@@ -131,7 +131,16 @@ export async function readSettingsWithLocalOverlay({
     let parsed: unknown;
     try {
       parsed = parse(blankBom(baseContent));
-    } catch {
+    } catch (error) {
+      // Some adapters read a blank file as an empty document, which would drop
+      // what the local file states without a word.
+      if (baseContent.trim() === "") {
+        const basePath = join(relativeDirPath, baseFileName);
+        throw new Error(
+          `Failed to parse ${toolLabel} settings at ${basePath}: ${formatError(error)}`,
+          { cause: error },
+        );
+      }
       // The base file is malformed. Leave it to the adapter's own (schema-aware)
       // parse to surface a descriptive error; returning the raw base content
       // here preserves the pre-existing error path and message.

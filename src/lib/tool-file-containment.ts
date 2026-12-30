@@ -7,7 +7,7 @@ import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
-import { type RecordedReads, withRecordedReads } from "../utils/read-recorder.js";
+import { holdsOnlyBlankConfigs, withRecordedReads } from "../utils/read-recorder.js";
 import { withLoadedFeature } from "../utils/tool-load-failure.js";
 
 /**
@@ -30,7 +30,8 @@ import { withLoadedFeature } from "../utils/tool-load-failure.js";
  *
  * A loaded file whose own path was refused is dropped as well: a loader that
  * answers a missing file with default content would otherwise have that
- * default replace the rulesync source. So is a blank config file, at every scope.
+ * default replace the rulesync source. At every scope, a load that reads only
+ * blank config files gives nothing.
  */
 export async function loadInsideOutputRoot<T>({
   outputRoot,
@@ -50,18 +51,14 @@ export async function loadInsideOutputRoot<T>({
 }): Promise<T[]> {
   const loadNonBlank = async (): Promise<T[]> => {
     const { result, reads } = await withRecordedReads(() => withLoadedFeature({ feature, load }));
-    const items = result.filter((item) => !isBlankConfig({ item, reads }));
-    for (const item of items) {
-      // The hooks and permissions adapters parse the content only when they convert it.
-      if (
-        isToolFile(item) &&
-        JSON_FILE_PATTERN.test(item.getFilePath()) &&
-        item.getFileContent().trim() === ""
-      ) {
-        item.setFileContent("{}");
-      }
-    }
-    return items;
+    // Some adapters read a blank file as an empty document, which would then
+    // replace the rulesync source.
+    if (!holdsOnlyBlankConfigs(reads)) return result;
+    const files = [...reads.keys()].map((filePath) => quoteForLog(displayPath({ filePath })));
+    logger.warn(
+      `Nothing to ${operation} for ${feature}: ${files.join(", ")} ${files.length === 1 ? "is" : "are"} blank.`,
+    );
+    return [];
   };
   if (global) {
     return await loadNonBlank();
@@ -90,25 +87,6 @@ export async function loadInsideOutputRoot<T>({
     (item) => !(isToolFile(item) && refusedPaths.has(resolve(item.getFilePath()))),
   );
 }
-
-/**
- * Whether `item` was loaded from a structured config file that is blank. There is
- * nothing to import from one: some parsers would refuse it, and others read it as an
- * empty document, which would then replace the rulesync source. An item is kept when
- * the loader read anything else, since many adapters hold what a second file states
- * (a provider, a restriction) beside the content of the first.
- */
-function isBlankConfig({ item, reads }: { item: unknown; reads: RecordedReads }): boolean {
-  return (
-    isToolFile(item) &&
-    CONFIG_FILE_PATTERN.test(item.getFilePath()) &&
-    [...reads.keys()].some((filePath) => resolve(filePath) === resolve(item.getFilePath())) &&
-    [...reads.values()].every(({ isBlank }) => isBlank)
-  );
-}
-
-const JSON_FILE_PATTERN = /\.json[c5]?$/;
-const CONFIG_FILE_PATTERN = /\.(?:jsonc?|json5|toml|ya?ml)$/;
 
 function isToolFile(item: unknown): item is ToolFile {
   return item instanceof ToolFile;

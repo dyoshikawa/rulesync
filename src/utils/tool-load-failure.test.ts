@@ -189,6 +189,7 @@ describe("tool files that would not load", () => {
     }
 
     expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith('Nothing to import for mcp: ".mcp.json" is blank.');
     expect(await readFileContent(join(testDir, ".rulesync", "mcp.json"))).toBe(source);
     expect(await fileExists(join(testDir, ".cursor", "mcp.json"))).toBe(false);
   });
@@ -235,9 +236,7 @@ describe("tool files that would not load", () => {
 
       await writeFileContent(second, "");
       const besideBlank = await run();
-      expect(besideBlank).toContain(firstPath);
-      expect(besideBlank).not.toContain(secondPath);
-      expect(besideBlank).not.toContain("one of");
+      expect(besideBlank).toContain(`one of ${firstPath}, ${secondPath} (blank): `);
 
       // With content in both, the reason does not tell them apart unless it names one.
       await writeFileContent(second, "{}");
@@ -245,7 +244,10 @@ describe("tool files that would not load", () => {
       expect(besideContent).toContain(firstPath);
       expect(besideContent.includes(secondPath)).toBe(besideContent.includes("one of "));
 
-      await writeFileContent(first, "");
+      // The intact file is not blamed for the blank one.
+      await writeFileContent(first, "\n");
+      expect(await run()).toContain(`one of ${firstPath} (blank), ${secondPath}: `);
+
       await writeFileContent(second, "");
       const logger = createMockLogger();
       await importCommand(logger, {
@@ -294,19 +296,64 @@ describe("tool files that would not load", () => {
     );
   });
 
-  it("keeps the inline Codex CLI hooks beside a blank hooks.json", async () => {
-    vi.stubEnv("HOME_DIR", testDir);
-    await writeFileContent(join(testDir, ".codex", "hooks.json"), "");
-    await writeFileContent(
-      join(testDir, ".codex", "config.toml"),
-      '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo inline"\n',
-    );
-    await importCommand(createMockLogger(), { targets: ["codexcli"], features: ["hooks"] });
-    vi.unstubAllEnvs();
+  describe("a blank file beside one with content", () => {
+    const DENY = '{ "commandDenylist": ["rm"] }';
+    const MODEL = '{ "sessionDefaultSettings": { "model": "opus" } }';
+    const STOP = '{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "x" }] }] } }';
+    const settings = ".factory/settings.json";
+    const local = ".factory/settings.local.json";
 
-    expect(await readFileContent(join(testDir, ".rulesync", "hooks.jsonc"))).toContain(
-      "echo inline",
-    );
+    it.each([
+      ["factorydroid", "permissions", { [settings]: DENY, [local]: "" }, "settings.local.json"],
+      ["factorydroid", "permissions", { [settings]: "", [local]: DENY }, "factory/settings.json"],
+      ["factorydroid", "models", { [settings]: MODEL, [local]: "" }, "settings.local.json"],
+      ["factorydroid", "models", { [settings]: '{ "x', [local]: "" }, "settings.local.json"],
+      ["factorydroid", "models", { [settings]: "", [local]: MODEL }, "factory/settings.json"],
+      ["factorydroid", "hooks", { [settings]: STOP, [local]: "" }, "settings.local.json"],
+      ["factorydroid", "hooks", { [settings]: '{ "x', [local]: "" }, "settings.local.json"],
+      ["factorydroid", "hooks", { [settings]: "", [local]: STOP }, "factory/settings.json"],
+      ["factorydroid", "hooks", { ".factory/hooks.json": "", [settings]: STOP }, "hooks.json"],
+      [
+        "codexcli",
+        "hooks",
+        { ".codex/hooks.json": "", ".codex/config.toml": 'model = "x"\n' },
+        "hooks.json",
+      ],
+      [
+        "copilotcli",
+        "hooks",
+        { ".github/hooks/copilotcli-hooks.json": "", ".github/copilot/settings.json": "{}" },
+        "copilotcli-hooks.json",
+      ],
+    ] as const)("fails for %s %s with %j", async (tool, feature, files, named) => {
+      const source = join(testDir, ".rulesync", `${feature}.jsonc`);
+      await writeFileContent(source, "{} // kept");
+      for (const [path, content] of Object.entries(files)) {
+        await writeFileContent(join(testDir, path), content);
+      }
+      const logger = createMockLogger();
+      const outcome = async (run: Promise<void>): Promise<string> => {
+        const error: unknown = await run.then(
+          () => undefined,
+          (thrown: unknown) => thrown,
+        );
+        // The command wrapper exits with 1 for any error, a CLIError or not.
+        if (!(error instanceof Error)) throw new Error("expected a failure");
+        return [error.message, ...vi.mocked(logger.error).mock.calls.flat()].join("\n");
+      };
+
+      expect(
+        await outcome(importCommand(logger, { targets: [tool], features: [feature] })),
+      ).toContain(named);
+      vi.mocked(logger.error).mockClear();
+      expect(
+        await outcome(
+          convertCommand(logger, { from: tool, to: ["claudecode"], features: [feature] }),
+        ),
+      ).toContain(named);
+
+      expect(await readFileContent(source)).toBe("{} // kept");
+    });
   });
 
   it("does not fail over a file a symbolic link leads out of the project to", async () => {

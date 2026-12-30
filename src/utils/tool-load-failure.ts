@@ -6,7 +6,7 @@ import { uniq } from "./array.js";
 import { displayPath, toPosixPath } from "./file.js";
 import type { Logger } from "./logger.js";
 import { formatParseErrorSafely } from "./parse-error.js";
-import { getRecordedReads } from "./read-recorder.js";
+import { getRecordedReads, holdsOnlyBlankConfigs, type RecordedReads } from "./read-recorder.js";
 import { isRecord } from "./type-guards.js";
 
 /** Why a tool's file could not be loaded, with every feature that reads it. */
@@ -104,62 +104,31 @@ export function hasToolLoadFailure(feature: Feature): boolean {
   );
 }
 
-type FailedRead = { isBlank: true } | { isBlank: false; label: string; isNamed: boolean };
-
 /**
- * What a failed load is blamed on. A loader may read several files before it parses
- * the first one, so when `reason` names none of them, every file with content is a
- * candidate, and the failure is only taken for that of a blank file when all are blank.
+ * `reason` with the file it is about in front, unless it names one itself. A loader
+ * may read several files before it parses the first, so then all are candidates.
  */
-function findFailedRead(reason: string): FailedRead | undefined {
-  const reads = [...getRecordedReads()].map(([filePath, { isBlank }]) => ({
-    filePath,
-    isBlank,
-    namedLength: longestNamedSuffix({ text: toPosixPath(reason), path: toPosixPath(filePath) }),
-  }));
-  if (reads.length === 0) return undefined;
-  const longest = Math.max(...reads.map(({ namedLength }) => namedLength));
-  // Two files of one name are not told apart by it.
-  const candidates = reads.filter(({ namedLength }) => namedLength === longest);
-  const withContent = candidates.filter(({ isBlank }) => !isBlank);
-  if (withContent.length === 0) return { isBlank: true };
-  const paths = withContent.map(({ filePath }) => displayPath({ filePath }));
-  return {
-    isBlank: false,
-    label: paths.length === 1 ? paths.join() : `one of ${paths.join(", ")}`,
-    isNamed: longest > 0 && candidates.length === 1,
-  };
-}
-
-/** The length of the longest `b/c.json` of a path `a/b/c.json` that stands on its own in `text`. */
-function longestNamedSuffix({ text, path }: { text: string; path: string }): number {
-  for (let start = 0; start !== -1; start = path.indexOf("/", start + 1)) {
-    const suffix = start > 0 ? path.slice(start + 1) : path;
-    if (suffix !== "" && standsAloneIn({ text, name: suffix })) return suffix.length;
-  }
-  return 0;
-}
-
-/** Whether `text` holds `name` other than as a part of a longer path or file name. */
-function standsAloneIn({ text, name }: { text: string; name: string }): boolean {
-  for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
-    if (
-      !/[\w./-]$/.test(text.slice(0, at)) &&
-      !/^(?:[\w/-]|\.\w)/.test(text.slice(at + name.length))
-    ) {
-      return true;
-    }
-  }
-  return false;
+function withReadFile({ reason, reads }: { reason: string; reads: RecordedReads }): string {
+  const text = toPosixPath(reason);
+  const files = [...reads].map(([filePath, { isBlank }]) => {
+    const path = toPosixPath(displayPath({ filePath }));
+    // An adapter names its file relative to the output root, which `path` need not be.
+    const isNamed = text.includes(path) || text.includes(path.split("/").slice(-2).join("/"));
+    return { isNamed, label: isBlank ? `${path} (blank)` : path };
+  });
+  if (files.length === 0 || files.some(({ isNamed }) => isNamed)) return reason;
+  const labels = files.map(({ label }) => label).join(", ");
+  return `${files.length === 1 ? labels : `one of ${labels}`}: ${reason}`;
 }
 
 /**
- * Report a tool file that is there but would not load. A blank file has nothing
- * to load, so it is no failure. Several features read one config file, so inside
- * {@link collectToolLoadFailures} each reason, which names the file, is logged
- * once. With `--json` it is not logged at all: the logger prints its one
- * document at the first error, before the rest of the run, so the command puts
- * the reasons in the error it ends with (see {@link describeToolLoadFailures}).
+ * Report a tool file that is there but would not load. A load that read only
+ * blank config files is no failure: there was nothing to load. Several features read
+ * one config file, so inside {@link collectToolLoadFailures} each reason, which
+ * names the file, is logged once. With `--json` it is not logged at all: the
+ * logger prints its one document at the first error, before the rest of the run,
+ * so the command puts the reasons in the error it ends with (see
+ * {@link describeToolLoadFailures}).
  */
 export function reportToolLoadError({
   logger,
@@ -175,13 +144,12 @@ export function reportToolLoadError({
     logger.error(`${message}: ${reason}`);
     return;
   }
-  const failed = findFailedRead(reason);
-  if (failed?.isBlank) {
-    logger.debug(`${message}: the file is blank`);
+  const reads = getRecordedReads();
+  if (holdsOnlyBlankConfigs(reads)) {
+    logger.debug(`${message}: ${reason}`);
     return;
   }
-  const namedReason =
-    failed === undefined || failed.isNamed ? reason : `${failed.label}: ${reason}`;
+  const namedReason = withReadFile({ reason, reads });
   const known = run.failures.find((failure) => failure.reason === namedReason);
   if (known) {
     known.features = uniq([...known.features, run.feature]);
