@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import { AiassistantRule } from "./aiassistant-rule.js";
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
 import { CodebuddyRule } from "./codebuddy-rule.js";
@@ -120,5 +121,42 @@ describe("importing a glob text without a glob", () => {
     (await rule.fromFile({ outputRoot: testDir, relativeFilePath })).toRulesyncRule();
 
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("contains no glob"));
+  });
+
+  it("warns for AI Assistant when apply is 'by file patterns' and patterns holds only separators", async () => {
+    const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const importAiassistantRule = async (fileName: string, header: string) => {
+      await writeFileContent(
+        join(testDir, ".aiassistant", "rules", fileName),
+        `---\n${header}\n---\nBody\n`,
+      );
+      return (
+        await AiassistantRule.fromFile({ outputRoot: testDir, relativeFilePath: fileName })
+      ).toRulesyncRule();
+    };
+
+    await importAiassistantRule("valid.md", "apply: by file patterns\npatterns: *.kt");
+    await importAiassistantRule("blank.md", "apply: by file patterns\npatterns:");
+    await importAiassistantRule("missing.md", "apply: by file patterns");
+    await importAiassistantRule("always.md", "apply: always\npatterns: ,");
+    await importAiassistantRule("manual.md", "apply: manually\npatterns: ,");
+    await importAiassistantRule("model.md", "apply: by model decision\npatterns: ,");
+    await importAiassistantRule("off.md", "apply: off\npatterns: ,");
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    const imported = await importAiassistantRule(
+      "comma.md",
+      "apply: by file patterns\npatterns: ,",
+    );
+    expect(imported.getFrontmatter()).toMatchObject({
+      globs: [],
+      aiassistant: { apply: "by file patterns" },
+    });
+    expect(warnSpy).toHaveBeenCalledOnce();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `The patterns value "," in ".aiassistant/rules/comma.md" contains no glob, so the AI Assistant rule`,
+      ),
+    );
   });
 });

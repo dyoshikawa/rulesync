@@ -6,6 +6,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { expandBraceAlternations, splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import { readFileContent } from "../../utils/file.js";
 import { warnWithFallback } from "../../utils/logger.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -82,6 +83,8 @@ export type AiassistantRuleParams = Omit<
   body: string;
   /** Omitted when the file carried no `apply:` line. */
   metadata?: AiassistantRuleMetadata | undefined;
+  /** Raw `patterns:` line value kept from `fromFile` to warn on separator-only text. */
+  rawPatterns?: string | undefined;
 };
 
 /**
@@ -112,14 +115,16 @@ export type AiassistantRuleParams = Omit<
 export class AiassistantRule extends ToolRule {
   private readonly body: string;
   private readonly metadata: AiassistantRuleMetadata | undefined;
+  private readonly rawPatterns: string | undefined;
 
-  constructor({ body, metadata, ...rest }: AiassistantRuleParams) {
+  constructor({ body, metadata, rawPatterns, ...rest }: AiassistantRuleParams) {
     super({
       ...rest,
       fileContent: AiassistantRule.buildFileContent({ body, metadata }),
     });
     this.body = body;
     this.metadata = metadata;
+    this.rawPatterns = rawPatterns;
   }
 
   static getSettablePaths(
@@ -183,6 +188,15 @@ export class AiassistantRule extends ToolRule {
     metadata: AiassistantRuleMetadata | undefined;
     body: string;
   } {
+    const { metadata, body } = this.parseContent(fileContent);
+    return { metadata, body };
+  }
+
+  private static parseContent(fileContent: string): {
+    metadata: AiassistantRuleMetadata | undefined;
+    body: string;
+    rawPatterns?: string | undefined;
+  } {
     const content = fileContent.replace(/^\uFEFF/, "").trimStart();
     const lines = content.split(LINE_SPLIT_REGEX);
     const closingIndex =
@@ -222,6 +236,7 @@ export class AiassistantRule extends ToolRule {
           patterns && { patterns: splitBraceAwareList(patterns) }),
       },
       body,
+      rawPatterns: patterns,
     };
   }
 
@@ -325,6 +340,13 @@ export class AiassistantRule extends ToolRule {
         : metadata?.apply === "always"
           ? ["**/*"]
           : [];
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "AI Assistant",
+      field: "patterns",
+      value: metadata?.apply === "by file patterns" ? this.rawPatterns : undefined,
+      globs,
+      filePath: this.getFilePath(),
+    });
     const description = metadata?.apply === "by model decision" ? metadata.instructions : undefined;
     const frontmatter: RulesyncRuleFrontmatter = {
       root: false,
@@ -379,7 +401,7 @@ export class AiassistantRule extends ToolRule {
   }: ToolRuleFromFileParams): Promise<AiassistantRule> {
     const relativeDirPath = this.getSettablePaths().nonRoot.relativeDirPath;
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
-    const { metadata, body } = this.parseFileContent(fileContent);
+    const { metadata, body, rawPatterns } = this.parseContent(fileContent);
 
     return new AiassistantRule({
       outputRoot,
@@ -387,6 +409,7 @@ export class AiassistantRule extends ToolRule {
       relativeFilePath,
       body,
       metadata,
+      rawPatterns,
       validate,
       root: false,
     });
