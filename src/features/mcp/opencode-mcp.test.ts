@@ -1845,16 +1845,29 @@ describe("OpencodeMcp", () => {
           },
         },
       });
+    });
 
-      // OpenCode 1.x falls back to SSE, so its remote server stays `sse`.
-      const v1Mcp = new Opencodev1Mcp({
+    it.each([
+      { url: "https://example.com/mcp", v1: "http" },
+      { url: "https://example.com/sse", v1: "sse" },
+      { url: "https://example.com/SSE/?token=a", v1: "sse" },
+      { url: "{env:MCP_BASE}/sse", v1: "sse" },
+      { url: "https://example.com/mcp?next=/sse", v1: "http" },
+      { url: "https://example.com/sse/mcp", v1: "http" },
+      { url: "https://example.com/assets-sse", v1: "http" },
+    ])("should import the remote server $url as $v1 from OpenCode 1.x", ({ url, v1 }) => {
+      const params = {
         relativeDirPath: ".",
         relativeFilePath: "opencode.json",
-        fileContent: JSON.stringify(jsonData),
-      });
-      expect(
-        JSON.parse(v1Mcp.toRulesyncMcp().getFileContent()).mcpServers["remote-server"].type,
-      ).toBe("sse");
+        fileContent: JSON.stringify({ mcp: { srv: { type: "remote", url } } }),
+      };
+      const importedType = (mcp: OpencodeMcp) =>
+        JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers.srv.type;
+
+      // OpenCode 1.x tries Streamable HTTP first and falls back to SSE.
+      expect(importedType(new Opencodev1Mcp(params))).toBe(v1);
+      // OpenCode 2.x connects a remote server over Streamable HTTP only.
+      expect(importedType(new OpencodeMcp(params))).toBe("http");
     });
 
     it("should convert disabled servers (enabled: false -> disabled: true)", () => {
