@@ -2,7 +2,7 @@ import { uniq } from "./array.js";
 import * as v from "./valibot.js";
 
 /**
- * The frontmatter fields a command, subagent or skill fetched from a declared
+ * The frontmatter fields a rule, command, subagent or skill fetched from a declared
  * source keeps. Only the canonical, tool-neutral fields of the rulesync schema are
  * listed: none of them grants tools, permissions, hooks or MCP servers.
  *
@@ -13,6 +13,16 @@ import * as v from "./valibot.js";
  * Kiro `toolsSettings`, Codex `notify` or `sandbox_mode`, OpenCode
  * `permission` / `tools`, ...), so no list of forbidden keys can keep up.
  */
+export const CURATED_RULE_FRONTMATTER_KEYS = [
+  "root",
+  "localRoot",
+  "targets",
+  "description",
+  "globs",
+  // Not a tool's settings: `agentsmd.subprojectPath` is the directory every tool
+  // that reads nested `AGENTS.md` files places the rule in.
+  "agentsmd",
+] as const;
 export const CURATED_COMMAND_FRONTMATTER_KEYS = ["targets", "description"] as const;
 export const CURATED_SUBAGENT_FRONTMATTER_KEYS = ["targets", "name", "description"] as const;
 /**

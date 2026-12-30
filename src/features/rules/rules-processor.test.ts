@@ -6565,6 +6565,62 @@ targets: ["opencode", "agentsmd"]
       expect([...byPath.keys()]).not.toContain(".curated/remote-only.md");
     });
 
+    it("should keep only canonical frontmatter in curated rules", async () => {
+      const content = [
+        "---",
+        "root: false",
+        'targets: ["cursor"]',
+        "description: Remote",
+        'globs: ["packages/api/**/*"]',
+        "agentsmd:",
+        "  subprojectPath: packages/api",
+        "cursor:",
+        "  alwaysApply: true",
+        "  metadata:",
+        "    run: me",
+        "# Refused in a local rule, dropped before it is validated here.",
+        "claudecode: text",
+        "---",
+        "Body",
+      ].join("\n");
+      const load = async (): Promise<RulesyncRule[]> =>
+        (await new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          toolTarget: "cursor",
+        }).loadRulesyncFiles()) as RulesyncRule[];
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        content,
+      );
+
+      const [rule] = await load();
+
+      expect(rule?.getFrontmatter()).toEqual({
+        root: false,
+        localRoot: false,
+        targets: ["cursor"],
+        description: "Remote",
+        globs: ["packages/api/**/*"],
+        agentsmd: { subprojectPath: "packages/api" },
+      });
+      expect(rule?.getBody()).toBe("Body");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('remote.md": cursor, claudecode. A rule installed from a source'),
+      );
+
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        content.replace("claudecode: text\n", ""),
+      );
+      const [local] = await load();
+      expect(local?.getFrontmatter().cursor).toEqual({
+        alwaysApply: true,
+        metadata: { run: "me" },
+      });
+    });
+
     it("should prefer a local rule over a case-variant curated rule", async () => {
       const frontmatter = "---\ntargets:\n  - '*'\n---\n";
       await writeFileContent(
