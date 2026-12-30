@@ -25,7 +25,7 @@ import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
 import { collectToolLoadFailures, hasToolLoadFailure, type ToolLoadFailure } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
@@ -131,6 +131,10 @@ async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
   // Diagnostics are reported once per run, so a run that follows another in the
   // same process starts from a clean slate.
   resetRunWarningState();
+  // The source's only: a loader reads them to say what another feature would have
+  // carried. A destination's writer would take them for the features of a `generate`.
+  recordRunFeatures(params.fromTool, params.config.getFeatures(params.fromTool));
+
   const packagingTarget = [params.fromTool, ...params.toTools].find(isPackagingToolTarget);
   if (packagingTarget) {
     throw new Error(

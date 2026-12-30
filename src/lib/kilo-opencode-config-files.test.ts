@@ -23,6 +23,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import { parseJsonc } from "../utils/jsonc.js";
+import { convertFromTool } from "./convert.js";
 import { generate } from "./generate.js";
 import { importFromTool } from "./import.js";
 
@@ -302,6 +303,20 @@ describe("Kilo Code and OpenCode config files", () => {
       expect(await importKilo(["permissions"])).toEqual([
         expect.stringContaining('only the mcp feature imports those: "x_danger": "deny". Import'),
       ]);
+    });
+
+    it("warns in a conversion too, unless the mcp feature carries them", async () => {
+      await importKilo(["permissions"]);
+      const warningsOf = async (features: ConfigParams["features"]): Promise<string[]> => {
+        const logger = createMockLogger();
+        const config = createConfig({ targets: ["kilo"], features });
+        await convertFromTool({ config, fromTool: "kilo", toTools: ["opencode"], logger });
+        return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+      };
+
+      const leftOut = expect.stringContaining("only the mcp feature imports those");
+      expect(await warningsOf(["permissions"])).toContainEqual(leftOut);
+      expect(await warningsOf(["mcp", "permissions"])).not.toContainEqual(leftOut);
     });
 
     it("says nothing when the mcp feature carries them", async () => {
