@@ -257,9 +257,6 @@ function collectPatchedRows(entries: unknown[]): PatchedRow[] {
  * The server rows the user wrote, patched, each with the name it claims. When
  * the patched `config` has no readable name (a `!!js` expression), that is the
  * name the row was inserted with.
- *
- * What a patch makes of the name or credential key of rulesync's own rows is
- * not considered: these rows are rewritten or removed in the same run.
  */
 function collectUserServerRows(
   entries: unknown[],
@@ -267,6 +264,98 @@ function collectUserServerRows(
   return collectPatchedRows(entries)
     .filter(({ row, isOwned }) => isMcpServerRow(row) && !isOwned)
     .map(({ row, insertedName }) => ({ row, serverName: getRowServerName(row) ?? insertedName }));
+}
+
+function getCredentialKey(row: Record<string, unknown>): unknown {
+  return isPlainObject(row.config) && isPlainObject(row.config.oauth)
+    ? row.config.oauth.credentialKey
+    : undefined;
+}
+
+/** What a server holds in dsh once the file's patches are applied. */
+type ServerClaim = { serverName: string; credentialKey: unknown; isDisabled: boolean };
+
+function toServerClaim(row: Record<string, unknown>, serverName: string): ServerClaim {
+  return {
+    serverName: getRowServerName(row) ?? serverName,
+    credentialKey: getCredentialKey(row),
+    isDisabled: row.disabled === true,
+  };
+}
+
+/** A server to write, with what it claims in dsh. */
+type ClaimedDraft = {
+  draft: DshMcpRowDraft;
+  claim: ServerClaim;
+  /**
+   * What the patches made of a row the file no longer has: each entry that
+   * targets an id only this server's row can have had.
+   */
+  formerClaims: ServerClaim[];
+};
+
+/**
+ * Each of `drafts` with what it claims if it is written as a server row, told
+ * from the file as it would then be. A row keeps its id where it can, also one
+ * that is a client row for now, so an entry that patches its `config` replaces
+ * the one written now too, name and credential key included.
+ */
+function collectClaims({
+  drafts,
+  entries,
+}: {
+  drafts: DshMcpRowDraft[];
+  entries: unknown[];
+}): ClaimedDraft[] {
+  const serverNames = drafts.map((draft) => draft.config.serverName);
+  const ids = assignRowIds({ serverNames, serverRowNames: new Set(serverNames), entries });
+  const toRow = ({ inject: _inject, ...draft }: DshMcpRowDraft, id: string): DshMcpRow => ({
+    ...draft,
+    id,
+    name: DSH_MCP_SERVER_PLUGIN_NAME,
+  });
+  const written = replaceOwnedRows(
+    entries,
+    drafts.map((draft) => toRow(draft, ids.get(draft.config.serverName) ?? "")),
+  );
+  const patched = new Map(
+    collectPatchedRows(written)
+      .filter(({ isOwned }) => isOwned)
+      .map(({ row, insertedName }) => [insertedName, row]),
+  );
+
+  const existing = collectInsertRows(entries);
+  const existingNames = new Set(existing.filter(isOwnedRow).map(getRowServerName));
+  const patches = entries.filter((entry) => isPlainObject(entry) && entry.insert === undefined);
+  const orphanIds = new Set(
+    patches.flatMap((entry) =>
+      isPlainObject(entry) &&
+      typeof entry.id === "string" &&
+      !existing.some((row) => row.id === entry.id)
+        ? [entry.id]
+        : [],
+    ),
+  );
+  return drafts.map((draft) => {
+    const { serverName } = draft.config;
+    const formerIds = existingNames.has(serverName)
+      ? []
+      : [...orphanIds].filter(
+          (id) =>
+            isRulesyncServerRowId({ id, serverName }) &&
+            // `rulesync-mcp-a-2` is also the id of a server named `a-2`.
+            !serverNames.some(
+              (name) => name !== serverName && id === `${DSH_MCP_SERVER_ROW_ID_PREFIX}${name}`,
+            ),
+        );
+    return {
+      draft,
+      claim: toServerClaim(patched.get(serverName) ?? draft, serverName),
+      formerClaims: formerIds
+        .flatMap((id) => collectPatchedRows([{ insert: [toRow(draft, id)] }, ...patches]))
+        .map(({ row }) => toServerClaim(row, serverName)),
+    };
+  });
 }
 
 /**
@@ -653,12 +742,6 @@ function hasTemplate(config: Record<string, unknown>): boolean {
     .some((value) => typeof value === "string" && DSH_TEMPLATE_PATTERN.test(value));
 }
 
-function getCredentialKey(row: Record<string, unknown>): unknown {
-  return isPlainObject(row.config) && isPlainObject(row.config.oauth)
-    ? row.config.oauth.credentialKey
-    : undefined;
-}
-
 /**
  * Why a server row could not do the same as the client row `draft`, or
  * `undefined` when it can. A credential key in `usedCredentialKeys` belongs to
@@ -666,11 +749,13 @@ function getCredentialKey(row: Record<string, unknown>): unknown {
  */
 function findServerRowObstacle({
   draft,
+  claim,
   entries,
   managerServers,
   usedCredentialKeys,
 }: {
   draft: DshMcpRowDraft;
+  claim: ServerClaim;
   entries: unknown[];
   managerServers: ReadonlyMap<string, unknown>;
   usedCredentialKeys: ReadonlySet<unknown>;
@@ -690,10 +775,10 @@ function findServerRowObstacle({
       "(set expandTemplates to true if it is one)"
     );
   }
-  if (draft.disabled !== true && managerServers.has(config.serverName)) {
+  if (!claim.isDisabled && managerServers.has(claim.serverName)) {
     return "the manager's `servers` map holds its name, switched off";
   }
-  if (draft.disabled !== true && usedCredentialKeys.has(getCredentialKey(draft))) {
+  if (!claim.isDisabled && usedCredentialKeys.has(claim.credentialKey)) {
     return "its dshOauth.credentialKey belongs to another server of the manager";
   }
   for (const entry of entries) {
@@ -739,8 +824,33 @@ function toServerRows({
       .map(getCredentialKey)
       .filter((key) => key !== undefined),
   );
-  return drafts.map((draft) => {
-    const obstacle = findServerRowObstacle({ draft, entries, managerServers, usedCredentialKeys });
+  const claimed = collectClaims({ drafts, entries });
+  // A key that a patch gives a row stays with that row, wherever it stands.
+  const patchedKeys = new Map<unknown, DshMcpRowDraft>();
+  for (const { draft, claim } of claimed) {
+    const { credentialKey, isDisabled } = claim;
+    if (
+      credentialKey !== undefined &&
+      !isDisabled &&
+      credentialKey !== getCredentialKey(draft) &&
+      !patchedKeys.has(credentialKey)
+    ) {
+      patchedKeys.set(credentialKey, draft);
+    }
+  }
+  return claimed.map(({ draft, claim }) => {
+    const { credentialKey } = claim;
+    const holder = patchedKeys.get(credentialKey);
+    const obstacle = findServerRowObstacle({
+      draft,
+      claim,
+      entries,
+      managerServers,
+      usedCredentialKeys:
+        holder === undefined || holder === draft
+          ? usedCredentialKeys
+          : new Set([...usedCredentialKeys, credentialKey]),
+    });
     if (obstacle !== undefined) {
       warnWithFallback(
         logger,
@@ -749,8 +859,7 @@ function toServerRows({
       );
       return draft;
     }
-    const credentialKey = getCredentialKey(draft);
-    if (credentialKey !== undefined && draft.disabled !== true) {
+    if (credentialKey !== undefined && !claim.isDisabled) {
       usedCredentialKeys.add(credentialKey);
     }
     // The manager resolves credentials itself, so the row needs no `inject`.
@@ -786,35 +895,90 @@ function withoutUserDeclaredServers({
   const rows = collectInsertRows(entries);
   const userRows = collectUserServerRows(entries);
   const managerServers = collectManagerServers(entries);
-  return drafts.flatMap((draft) => {
-    const { serverName } = draft.config;
+  const claimed: ClaimedDraft[] =
+    rowKind === "server"
+      ? collectClaims({ drafts, entries })
+      : drafts.map((draft) => ({
+          draft,
+          claim: toServerClaim(draft, draft.config.serverName),
+          formerClaims: [],
+        }));
+  /** What the user declares under the name of `claim`, or `undefined`. */
+  const findDeclaration = (draft: DshMcpRowDraft, claim: ServerClaim) => {
     const userRow = userRows.find(
-      ({ row, serverName: claimed }) =>
-        claimed === serverName && (row.disabled !== true || draft.disabled === true),
+      ({ row, serverName }) =>
+        serverName === claim.serverName &&
+        (row.disabled !== true || (draft.disabled === true && claim.isDisabled)),
     )?.row;
+    if (userRow !== undefined) {
+      return {
+        userRow,
+        text: `the ${DSH_MCP_SERVER_PLUGIN_NAME} row ${quoteValueForWarning(userRow.id)}, which Rulesync did not write,`,
+      };
+    }
     // An entry the manager has switched off is left to `findServerRowObstacle`.
-    const managerServer = managerServers.get(serverName);
-    const inManager =
-      draft.disabled !== true && managerServer !== undefined && managerServer.enabled !== false;
-    if (userRow === undefined && !inManager) return [draft];
+    const managerServer = managerServers.get(claim.serverName);
+    return !claim.isDisabled && managerServer !== undefined && managerServer.enabled !== false
+      ? { userRow, text: `the \`servers\` map of ${DSH_MCP_MANAGER_PLUGIN_NAME}` }
+      : undefined;
+  };
+  const undeclared = claimed.flatMap((current): ClaimedDraft[] => {
+    const { draft, claim } = current;
+    const { serverName } = draft.config;
+    const declaration = findDeclaration(draft, claim);
+    // A row left out for its patched name must not come back under a new id.
+    const clash = [
+      ...current.formerClaims.filter((former) => former.serverName !== serverName),
+      claim,
+    ].find((candidate) => findDeclaration(draft, candidate) !== undefined);
+    if (clash === undefined) return [current];
+    if (clash.serverName !== serverName) {
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: not writing it, because ` +
+          `another patch entry gives its row the name ${quoteValueForWarning(clash.serverName)}, and ` +
+          `${findDeclaration(draft, clash)?.text} already declares that one. Remove either of the two.`,
+      );
+      return [];
+    }
+    if (declaration === undefined) return [current];
+    const { userRow } = declaration;
     const clientRow = rows.find(
       (row) => isMcpClientRow(row) && getRowServerName(row) === serverName,
     );
     const keep = rowKind === "client" && (userRow === undefined || clientRow !== undefined);
-    const declaration =
-      userRow === undefined
-        ? `the \`servers\` map of ${DSH_MCP_MANAGER_PLUGIN_NAME}`
-        : `the ${DSH_MCP_SERVER_PLUGIN_NAME} row ${quoteValueForWarning(userRow.id)}, which Rulesync did not write,`;
     warnWithFallback(
       logger,
       `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: ` +
         `${keep ? "dsh refuses a second declaration of this name, and" : "not writing it, because"} ` +
-        `${declaration} already declares it. Remove that one to let Rulesync manage the server.`,
+        `${declaration.text} already declares it. Remove that one to let Rulesync manage the server.`,
     );
     if (!keep) return [];
-    if (userRow === undefined || clientRow?.disabled !== true) return [draft];
+    if (userRow === undefined || clientRow?.disabled !== true) return [current];
     const { name, ...rest } = draft;
-    return [{ name, disabled: true as const, ...rest }];
+    return [{ ...current, draft: { name, disabled: true as const, ...rest } }];
+  });
+  // The patch is the user's, so the server that has the name by it keeps it.
+  const renamed = undeclared.filter(
+    ({ draft, claim }) => claim.serverName !== draft.config.serverName && !claim.isDisabled,
+  );
+  return undeclared.flatMap((current) => {
+    const { draft, claim, formerClaims } = current;
+    const { serverName } = draft.config;
+    // Of two renamed rows the first one keeps the name.
+    const rivals = renamed.includes(current) ? renamed.slice(0, renamed.indexOf(current)) : renamed;
+    for (const { serverName: claimedName } of [...formerClaims, claim]) {
+      const holder = rivals.find((other) => other.claim.serverName === claimedName);
+      if (holder === undefined) continue;
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: not writing it, because ` +
+          `another patch entry gives the row of ${quoteValueForWarning(holder.draft.config.serverName)} ` +
+          `the name ${quoteValueForWarning(claimedName)}. Remove that entry's config to have both.`,
+      );
+      return [];
+    }
+    return [draft];
   });
 }
 
