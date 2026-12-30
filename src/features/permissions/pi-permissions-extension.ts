@@ -264,6 +264,10 @@ const MAX_LINKS = 40;
 // a line with more of them, only the first can be.
 const MAX_GREP_MARKS = 16;
 
+// What Pi's grep cuts a long line to, and adds to it then.
+const GREP_LINE_LENGTH = 500;
+const GREP_LINE_CUT = "... [truncated]";
+
 // What Pi's grep answers when nothing matches.
 const NO_MATCHES = "No matches found";
 
@@ -821,13 +825,15 @@ function isDirectory(path: string): boolean {
 // <text>" for context, with the file relative to the searched directory. Either
 // mark can also be part of the name or the text, so every place that could end
 // the name is checked. When all but one of these names are known not to exist,
-// that one is the file, and the others are only text. Pi prints only the last
-// name of a file whose relative path starts with "..", such as one in a
-// directory "..data": a line whose file is not there is left out, and so is one
-// with a bare name when the searched directory holds such a directory. A line
-// with too many marks to look up is judged by its first one, if the directory
-// shows that no name goes on past it. Pi also prints "\" as "/", so a line that
-// may name a file with a backslash in its path is left out.
+// that one is the file, and the others are only text. A name that does not exist
+// may also be of a file deleted since the search, so the line is then kept only
+// if a file that is there, and not denied, holds its text at that number. A line
+// with too many marks to look up is judged by its first one, in the same way. Pi
+// prints only the last name of a file whose relative path starts with "..", such
+// as one in a directory "..data": a line whose file is not there is left out, and
+// so is one with a bare name when the searched directory holds such a directory.
+// Pi also prints "\" as "/", so a line that may name a file with a backslash in
+// its path is left out.
 function grepFilter(directories: string[], check: PathCheck): (text: string) => string {
   const bareNames = !directories.some((directory) =>
     readdirSync(directory, { withFileTypes: true }).some(
@@ -864,19 +870,37 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
     }
     return names;
   };
-  // Whether a line can only be of the file its first mark ends: a longer name
-  // would start with everything up to the end of that mark, and no entry of the
-  // directory does. False when a directory cannot be read.
-  const endsAtFirstMark = (line: string, end: number) => {
-    const slash = line.lastIndexOf("/", end - 1) + 1;
-    const start = line.slice(slash, end);
-    try {
-      return directories.every((directory) =>
-        listing(resolve(directory, line.slice(0, slash))).every((name) => !name.startsWith(start)),
-      );
-    } catch {
-      return false;
+  const contents = new Map<string, string[]>();
+  const linesOf = (path: string) => {
+    let lines = contents.get(path);
+    if (lines === undefined) {
+      try {
+        // Anything else, such as a pipe, could block the read.
+        lines = statSync(path).isFile() ? readFileSync(path, "utf8").split("\n") : [];
+      } catch {
+        lines = [];
+      }
+      contents.set(path, lines);
     }
+    return lines;
+  };
+  // Whether the file a mark of the line ends holds the text after that mark.
+  const holdsText = (line: string, mark: RegExpExecArray) => {
+    const plain = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r/g, "");
+    const printed = plain(line.slice(mark.index + mark[0].length));
+    const number = Number(/\d+/.exec(mark[0])?.[0]);
+    return directories.some((directory) => {
+      const held = linesOf(resolve(directory, line.slice(0, mark.index)))[number - 1];
+      if (held === undefined) return false;
+      if (plain(held) === printed) return true;
+      const start = printed.slice(0, -GREP_LINE_CUT.length);
+      // Pi does not cut a character in two, so one unit may be missing.
+      return (
+        printed.endsWith(GREP_LINE_CUT) &&
+        start.length >= GREP_LINE_LENGTH - 1 &&
+        plain(held).startsWith(start)
+      );
+    });
   };
   // The entries of a directory with a backslash in the name, as Pi prints them;
   // null when there is no such directory.
@@ -926,12 +950,14 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       const many = marks.length > MAX_GREP_MARKS;
       const names = (many ? [first] : marks).map((mark) => look(line.slice(0, mark.index)));
       const present = names.filter((name) => !name.absent);
+      const certain = !many && present.length === names.length;
       const possible = bareNames && present.length === 1 ? present : names;
       const allowed =
         possible.some((name) => name.found) &&
         !possible.some((name) => name.denied) &&
         !mayHoldBackslash(line) &&
-        (!many || endsAtFirstMark(line, first.index + first[0].length));
+        (certain ||
+          names.some((name, at) => name.found && !name.denied && holdsText(line, marks[at] ?? first)));
       if (allowed) kept = true;
       else left = true;
       return allowed;
@@ -1014,7 +1040,7 @@ export function generatePiPermissionsExtensionCode(rules: PiDenyRules): string {
   return [
     `${GENERATED_HEADER}\n`,
     "// A guard for the deny rules of .rulesync/permissions.jsonc, not a sandbox.\n",
-    'import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";\n',
+    'import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";\n',
     'import { homedir } from "node:os";\n',
     'import { basename, dirname, join, resolve } from "node:path";\n',
     'import { fileURLToPath } from "node:url";\n',

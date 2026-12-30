@@ -78,6 +78,15 @@ describe("pi permissions extension", () => {
     await writeFile(path, "x");
   }
 
+  /** Write a file of the project that holds these texts at these line numbers. */
+  async function putLines(file: string, texts: Record<number, string>): Promise<void> {
+    const lines: string[] = [];
+    for (const [number, text] of Object.entries(texts)) lines[Number(number) - 1] = text;
+    const path = join(testDir, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, Array.from(lines, (line) => line ?? "").join("\n"));
+  }
+
   describe("path rules", () => {
     it("should deny a bare name at any depth however the path is written", async () => {
       const guard = await load({ read: { ".env": "deny" } });
@@ -263,6 +272,7 @@ describe("pi permissions extension", () => {
 
       it("should leave lines of denied files out without saying so", async () => {
         const guard = await load(permission);
+        await putLines("src/a.ts", { 3: "KEY", 4: "see .env:1: x" });
         const kept = "src/a.ts:3: KEY\nsrc/a.ts-4- see .env:1: x\nb.ts:1: KEY";
         const denied = ".env:1: KEY=1\napp/.env-2- B=2\nsecrets/k:12: KEY\n";
         const details = { matchLimitReached: 3, truncation: { content: denied + kept, x: 1 } };
@@ -290,7 +300,9 @@ describe("pi permissions extension", () => {
 
       it("should judge a line with long text by its file", async () => {
         const guard = await load(permission);
-        const line = `src/a.ts:3: ${"x".repeat(300)}:4: \0 y:5: z`;
+        const text = `${"x".repeat(300)}:4: \0 y:5: z`;
+        await putLines("src/a.ts", { 3: text });
+        const line = `src/a.ts:3: ${text}`;
         expect(await guard.grepResult(line)).toBeUndefined();
         const result = await guard.grepResult(`${line}\n.env:3: ${"x".repeat(300)}:4: y`);
         expect(result.content[0].text).toBe(line);
@@ -298,6 +310,7 @@ describe("pi permissions extension", () => {
 
       it("should not judge a line by a file its text names", async () => {
         const guard = await load(permission);
+        await putLines("b.ts", { 5: "see app/.env:1: KEY" });
         const line = "b.ts:5: see app/.env:1: KEY";
         expect(await guard.grepResult(line)).toBeUndefined();
         // Both names exist now, so either could be the file.
@@ -305,9 +318,41 @@ describe("pi permissions extension", () => {
         expect((await guard.grepResult(line)).content[0].text).toBe("No matches found");
       });
 
+      it("should drop a line that may be of a denied file deleted since the search", async () => {
+        const guard = await load(permission);
+        await put(join(testDir, "x:1: y.ts"));
+        const other = "src/a.ts:1: x";
+        for (const line of [
+          "b.ts:1: see app/.env:7: KEY=1",
+          "b.ts-1- x/.env-7- KEY=1",
+          "b.ts:9: /.env:7: KEY=1",
+          `b.ts:1: ${"1:2: ".repeat(17)}/.env:7: KEY=1`,
+          // The deleted file has the shorter name.
+          "x:1: y.ts:1: KEY=1",
+        ]) {
+          const result = await guard.grepResult(`${line}\n${other}`);
+          expect(result.content[0].text, line).toBe(other);
+        }
+      });
+
+      it("should know a line of a file as Pi prints it", async () => {
+        const guard = await load(permission);
+        const long = `:4: ${"é".repeat(495)}😀 and more`;
+        await putLines("b.ts", { 1: "\uFEFFa:1: b\r", 2: long, 3: `${long.slice(0, 480)}!` });
+        const cut = `${long.slice(0, 499)}... [truncated]`;
+        for (const line of ["b.ts:1: a:1: b", `b.ts:2: ${cut}`]) {
+          expect(await guard.grepResult(line), line).toBeUndefined();
+        }
+        for (const line of [`b.ts:3: ${cut}`, "b.ts:2: :4: é... [truncated]"]) {
+          expect((await guard.grepResult(line)).content[0].text).toBe("No matches found");
+        }
+      });
+
       it("should judge a line with more marks than it looks up by its first name", async () => {
         const guard = await load(permission);
         const marks = "1:2: ".repeat(17);
+        await putLines("b.ts", { 1: marks });
+        await putLines("src/a.ts", { 3: marks, 4: `${marks}a/b` });
         const kept = [`b.ts:1: ${marks}`, `src/a.ts:3: ${marks}`, `src/a.ts-4- ${marks}a/b`];
         for (const line of kept) expect(await guard.grepResult(line), line).toBeUndefined();
         const denied = [`.env:1: ${marks}`, `src/.env:1: ${marks}`, `gone.ts:1: ${marks}`];
@@ -326,8 +371,10 @@ describe("pi permissions extension", () => {
             ["src/a.ts", `src/a.ts:1: ${marks}x/deep/.env`],
           ] as const) {
             const line = `${file}:7: KEY`;
+            await putLines(allowed, { 1: line.slice(`${allowed}:1: `.length) });
             expect(await guard.grepResult(line), line).toBeUndefined();
             await put(join(testDir, file));
+            await put(join(testDir, allowed));
             const result = await guard.grepResult(`${line}\n${allowed}:2: x`);
             expect(result.content[0].text, line).toBe(`${allowed}:2: x`);
           }
@@ -344,13 +391,21 @@ describe("pi permissions extension", () => {
             `dir/x:1: secret:1: ${marks}KEY`,
             `dir/sub/x-1- secret:1: ${marks}KEY`,
           ]);
+          const hold = (line: string) =>
+            putLines(line.slice(0, line.indexOf("x") + 1), {
+              1: line.slice(line.indexOf("secret")),
+            });
           const other = "src/a.ts:1: dir/x:1: secret";
-          for (const line of [...lines, other]) {
+          await putLines("src/a.ts", { 1: "dir/x:1: secret" });
+          expect(await guard.grepResult(other)).toBeUndefined();
+          for (const line of lines) {
+            await hold(line);
             expect(await guard.grepResult(line), line).toBeUndefined();
           }
           await put(join(testDir, "dir\\x:1: secret"));
           await put(join(testDir, "dir", "sub\\x-1- secret"));
           for (const line of lines) {
+            await hold(line);
             const result = await guard.grepResult(`${line}\n${other}`);
             expect(result.content[0].text, line).toBe(other);
           }
@@ -361,6 +416,7 @@ describe("pi permissions extension", () => {
         const guard = await load({ read: { "..data/**": "deny" } });
         await put(join(testDir, "..data", "b.ts"));
         const marks = "1:2: ".repeat(17);
+        await putLines("src/a.ts", { 1: marks });
         const result = await guard.grepResult(`b.ts:1: ${marks}\nsrc/a.ts:1: ${marks}`);
         expect(result.content[0].text).toBe(`src/a.ts:1: ${marks}`);
       });
