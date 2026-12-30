@@ -40,7 +40,15 @@ export function withCanonicalFrontmatterOnly(
   });
 }
 
+/** A command file left after merging the input roots. */
+export type EffectiveCommand = {
+  readonly root: string;
+  readonly relativeDirPath: string;
+  readonly relativeFilePath: string;
+};
+
 type CommandSourceCache = {
+  effectiveCommands: Map<string, Promise<readonly EffectiveCommand[]>>;
   relativeFilePaths: Map<string, Promise<readonly string[]>>;
   commands: Map<string, Promise<RulesyncCommand>>;
 };
@@ -102,7 +110,28 @@ export async function loadCommandSource(params: {
   });
 }
 
+/**
+ * The commands `load` merges from `inputRoots`. In a cache scope they are the
+ * same objects on every call, so callers can key what they derive on them.
+ */
+export async function rememberEffectiveCommands({
+  inputRoots,
+  load,
+}: {
+  inputRoots: readonly string[];
+  load: () => Promise<readonly EffectiveCommand[]>;
+}): Promise<readonly EffectiveCommand[]> {
+  return await remember({
+    cache: commandSources.getStore()?.effectiveCommands,
+    key: JSON.stringify(inputRoots),
+    load,
+  });
+}
+
 /** Run `operation` with each command source listed and read at most once by the functions above. */
 export async function withCommandSourceCache<T>(operation: () => Promise<T>): Promise<T> {
-  return await commandSources.run({ relativeFilePaths: new Map(), commands: new Map() }, operation);
+  return await commandSources.run(
+    { effectiveCommands: new Map(), relativeFilePaths: new Map(), commands: new Map() },
+    operation,
+  );
 }

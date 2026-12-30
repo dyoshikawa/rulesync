@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, type Stats } from "node:fs";
 import { rmdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import {
   CODEXCLI_OPENAI_YAML_RELATIVE_PATH,
@@ -26,6 +26,7 @@ import {
   commandSlug,
   type OnCommandMatch,
 } from "./command-skill-ownership.js";
+import { zedSkillName } from "./zed-command-skill-name.js";
 
 /** The frontmatter keys a command writes into a `SKILL.md` of `.agents/skills/`. */
 const COMMAND_SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
@@ -377,7 +378,7 @@ export async function listOrphanCodexcliCommandSkillDirs({
       inputRoots,
       dirName,
       toolTarget: "zed",
-      toSkillName: (relativeFilePath) => basename(relativeFilePath, ".md"),
+      toSkillName: zedSkillName,
       countUnreadable: true,
     });
     const isAntigravityCommand =

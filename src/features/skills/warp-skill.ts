@@ -4,6 +4,7 @@ import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { WARP_SKILLS_DIR_PATH } from "../../constants/warp-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -250,12 +251,14 @@ export class WarpSkill extends ToolSkill {
     relativeDirPath,
     dirName,
     inputRoots,
+    flattenedCommandNaming = "basename",
     onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
+    flattenedCommandNaming?: FlattenedCommandNaming;
     onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== WARP_SKILLS_DIR_PATH) {
@@ -266,6 +269,7 @@ export class WarpSkill extends ToolSkill {
       skillsDirPath: join(outputRoot, relativeDirPath),
       dirName,
       toolTarget: "warp",
+      flattenedCommandNaming,
       onCommandMatch,
     }));
   }

@@ -3208,19 +3208,26 @@ Global skill content`;
         join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, path),
         `---\ntargets: ["${target}"]\n---\n${body}\n`,
       );
-    const createProcessor = (toolTarget: (typeof targets)[number]) => {
+    const createProcessor = (
+      toolTarget: (typeof targets)[number],
+      flattenedCommandNaming?: "basename" | "path",
+    ) => {
       const logger = createMockLogger();
       const processor = new SkillsProcessor({
         logger,
         outputRoot: testDir,
         inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
         toolTarget,
+        flattenedCommandNaming,
       });
       return { logger, processor };
     };
     /** What `generate --delete` does with a source that has no skills. */
-    const sweep = async (toolTarget: (typeof targets)[number]) => {
-      const { processor } = createProcessor(toolTarget);
+    const sweep = async (
+      toolTarget: (typeof targets)[number],
+      flattenedCommandNaming?: "basename" | "path",
+    ) => {
+      const { processor } = createProcessor(toolTarget, flattenedCommandNaming);
       await processor.removeOrphanAiDirs(await processor.loadToolDirsToDelete(), []);
     };
     const existing = async (toolTarget: (typeof targets)[number], dirNames: string[]) => {
@@ -3250,19 +3257,50 @@ Global skill content`;
       },
     );
 
-    it.each(targets)("should keep the path-named %s output of a nested command", async (target) => {
-      await writeCommand("git/commit.md", target);
+    describe.each(targets)("the directories of a nested %s command", (target) => {
       const base = skillsDirPaths[target];
-      for (const dirName of ["git-commit", "git-orphan"]) {
-        await writeSkill({ testDir, base, dirName, body: "Do it." });
-      }
+      const importedNames = async (naming: "basename" | "path") => {
+        const { processor, logger } = createProcessor(target, naming);
+        const names = (await processor.loadToolDirs()).map((dir) => dir.getDirName());
+        return { names, warnings: logger.warn.mock.calls.length };
+      };
 
-      const { processor } = createProcessor(target);
-      expect((await processor.loadToolDirs()).map((dir) => dir.getDirName())).toEqual([
-        "git-orphan",
-      ]);
-      await sweep(target);
-      expect(await existing(target, ["git-commit", "git-orphan"])).toEqual(["git-commit"]);
+      beforeEach(async () => {
+        await writeCommand("git/commit.md", target);
+      });
+
+      it.each([
+        ["basename", "commit", "git-commit"],
+        ["path", "git-commit", "commit"],
+      ] as const)("should own only the %s name", async (naming, ownName, otherName) => {
+        for (const dirName of [ownName, otherName]) {
+          await writeSkill({ testDir, base, dirName, body: "Do it." });
+        }
+
+        // Output from before the setting was changed is no skill of the user's.
+        expect(await importedNames(naming)).toEqual({ names: [], warnings: 0 });
+
+        await sweep(target, naming);
+        expect(await existing(target, ["commit", "git-commit"])).toEqual([ownName]);
+      });
+
+      it.each([
+        ["basename", "git-commit"],
+        ["path", "commit"],
+      ] as const)("should import a skill of the other name under %s", async (naming, otherName) => {
+        await writeSkill({ testDir, base, dirName: otherName, body: "Edited." });
+        expect(await importedNames(naming)).toEqual({ names: [otherName], warnings: 0 });
+
+        // Even what the command says, when a rulesync skill has the name.
+        await writeSkill({ testDir, base, dirName: otherName, body: "Do it." });
+        await writeSkill({
+          testDir,
+          base: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+          dirName: otherName,
+          body: "Do it.",
+        });
+        expect(await importedNames(naming)).toEqual({ names: [otherName], warnings: 0 });
+      });
     });
 
     it.each(targets)(
@@ -3320,6 +3358,28 @@ Global skill content`;
         ["Skipped 2 skill directories of kimi-code that rulesync generated from commands."],
       ]);
     });
+
+    it.each([
+      ["as Antigravity writes it", "Do it."],
+      ["as Zed writes it", "---\nold: x\n---\nDo it."],
+    ])(
+      "should not warn about a command with a frontmatter block in its body, %s",
+      async (_label, body) => {
+        await writeCommand("deploy.md", "*", "---\nold: x\n---\nDo it.");
+        const base = join(".agents", "skills");
+        await writeSkill({ testDir, base, dirName: "deploy", body });
+
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          toolTarget: "agentsskills",
+        });
+        expect(await processor.loadToolDirs()).toEqual([]);
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
 
     it("should not follow a link out of the project when judging a skipped directory", async () => {
       await writeCommand("deploy.md", "kimi-code");

@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { chmod, lstat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -17,6 +17,9 @@ import {
   type MatchingCommand,
   rulesyncCommandSlugExists as slugExists,
 } from "./command-skill-ownership.js";
+
+/** Root and Windows read what a mode forbids. */
+const ignoresFileModes = process.platform === "win32" || process.getuid?.() === 0;
 
 describe("commandSlug", () => {
   it("should strip the .md extension and keep safe characters", () => {
@@ -58,7 +61,12 @@ describe("rulesyncCommandSlugExists", () => {
     params: Pick<Parameters<typeof slugExists>[0], "inputRoots" | "dirName"> &
       Partial<Parameters<typeof slugExists>[0]>,
   ): Promise<boolean> =>
-    slugExists({ skillsDirPath: skillsDir(), toolTarget: "kimi-code", ...params });
+    slugExists({
+      skillsDirPath: skillsDir(),
+      toolTarget: "kimi-code",
+      flattenedCommandNaming: "basename",
+      ...params,
+    });
 
   it("should return true when a command file matches the slug", async () => {
     await writeFileContent(
@@ -321,6 +329,19 @@ describe("rulesyncCommandSlugExists", () => {
       expect(await deployExists("deploy")).toBe(true);
     });
 
+    it.skipIf(ignoresFileModes)(
+      "should match when the parent cannot be listed to show both names",
+      async () => {
+        await ensureDir(join(skillsDir(), "deploy"));
+        await chmod(skillsDir(), 0o311);
+        try {
+          expect(await deployExists("Deploy")).toBe(true);
+        } finally {
+          await chmod(skillsDir(), 0o755);
+        }
+      },
+    );
+
     it("should match beside a file of the exact name", async () => {
       await writeFileContent(
         join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "notes.md"),
@@ -349,17 +370,34 @@ describe("rulesyncCommandSlugExists", () => {
     });
   });
 
-  it("should match a nested command by both flattened spellings", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "git", "commit.md"),
-      "---\ndescription: d\n---\nCommit.",
-    );
-    const inputRoots = [join(testDir, RULESYNC_RELATIVE_DIR_PATH)];
+  it.each([
+    ["basename", "commit", "git-commit"],
+    ["path", "git-commit", "commit"],
+  ] as const)(
+    "should match a nested command by its %s name and only report the other",
+    async (flattenedCommandNaming, ownName, otherName) => {
+      const filePath = join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "git", "commit.md");
+      await writeFileContent(filePath, "---\ndescription: d\n---\nCommit.");
+      const check = async (dirName: string) => {
+        const commands: MatchingCommand[] = [];
+        const exists = await rulesyncCommandSlugExists({
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          dirName,
+          flattenedCommandNaming,
+          onCommandMatch: (command) => commands.push(command),
+        });
+        return { exists, commands };
+      };
 
-    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "commit" })).toBe(true);
-    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "git-commit" })).toBe(true);
-    expect(await rulesyncCommandSlugExists({ inputRoots, dirName: "git" })).toBe(false);
-  });
+      const match = { filePath, bodies: ["Commit."] };
+      expect(await check(ownName)).toEqual({ exists: true, commands: [match] });
+      expect(await check(otherName)).toEqual({
+        exists: false,
+        commands: [{ ...match, byOtherNaming: true }],
+      });
+      expect(await check("git")).toEqual({ exists: false, commands: [] });
+    },
+  );
 
   it("should report every matching command, one that cannot be read without a body", async () => {
     const commandsDir = join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH);
@@ -374,8 +412,8 @@ describe("rulesyncCommandSlugExists", () => {
     });
 
     expect(commands.toSorted((a, b) => a.filePath.localeCompare(b.filePath))).toEqual([
-      { filePath: join(commandsDir, "a", "x.md"), body: "One." },
-      { filePath: join(commandsDir, "b", "x.md"), body: undefined },
+      { filePath: join(commandsDir, "a", "x.md"), bodies: ["One."] },
+      { filePath: join(commandsDir, "b", "x.md"), bodies: undefined },
     ]);
   });
 });
@@ -413,10 +451,28 @@ describe("holdsOnlyCommandOutput", () => {
       await holdsOnlyCommandOutput({
         skillDirPath,
         commands: [
-          { filePath: "a.md", body: undefined },
-          { filePath: "b.md", body: "Deploy.\n\nNow." },
+          { filePath: "a.md", bodies: undefined },
+          { filePath: "b.md", bodies: ["Deploy.\n\nNow."] },
         ],
       }),
     ).toBe(expected);
+  });
+
+  it.skipIf(ignoresFileModes).each([
+    ["", 0o000],
+    ["", 0o311],
+    ["agents", 0o000],
+    ["agents", 0o311],
+  ])("should not count a directory whose %j part has mode %o", async (subdir, mode) => {
+    const skillDirPath = join(testDir, "deploy");
+    await writeFileContent(join(skillDirPath, "SKILL.md"), skillFile);
+    await writeFileContent(join(skillDirPath, "agents", "mine.md"), "x");
+    const commands = [{ filePath: "b.md", bodies: ["Deploy.\n\nNow."] }];
+    await chmod(join(skillDirPath, subdir), mode);
+    try {
+      expect(await holdsOnlyCommandOutput({ skillDirPath, commands })).toBe(false);
+    } finally {
+      await chmod(join(skillDirPath, subdir), 0o755);
+    }
   });
 });

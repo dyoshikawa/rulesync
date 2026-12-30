@@ -18,6 +18,7 @@ import {
   mergeByCaseInsensitiveIdentity,
   sweepRefusalReason,
 } from "../../types/feature-processor.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
@@ -159,7 +160,8 @@ import { ZoocodeSkill } from "./zoocode-skill.js";
 
 /** The feature a directory in a skills tree belongs to. */
 type SkillDirOwner =
-  | { feature: "skills" }
+  /** `otherNamingCommands` would claim it under the other `flattenedCommandNaming`. */
+  | { feature: "skills"; otherNamingCommands: readonly MatchingCommand[] }
   /** `commands` are those that claim it, if any does. */
   | { feature: "other"; commands: readonly MatchingCommand[] };
 
@@ -247,6 +249,8 @@ type ToolSkillFactory = {
        * keeps an unreadable personal skill a skill, and says so).
        */
       logger?: Logger;
+      /** The name a nested command's directory gets; see `CommandsProcessor`. */
+      flattenedCommandNaming?: FlattenedCommandNaming;
       /** For a hook that finds a command to be the owner, so an import can name it. */
       onCommandMatch?: OnCommandMatch;
     }): Promise<boolean>;
@@ -1235,6 +1239,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private readonly getFactory: GetFactory;
   private settablePathsPromise: Promise<ToolSkillSettablePaths> | undefined;
   private skippedDirCount = 0;
+  private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly loadRetiredCommandDirPaths: (() => Promise<ReadonlySet<string>>) | undefined;
   private readonly sweptCommandDirPaths = new Set<string>();
 
@@ -1246,6 +1251,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     getFactory = defaultGetFactory,
     dryRun = false,
     loadRetiredCommandDirPaths,
+    flattenedCommandNaming = "basename",
     logger,
   }: {
     outputRoot?: string;
@@ -1262,6 +1268,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
      * Asked at most once, and only when there is a directory to sweep.
      */
     loadRetiredCommandDirPaths?: () => Promise<ReadonlySet<string>>;
+    /** The setting the commands feature runs with, to know its directories. */
+    flattenedCommandNaming?: FlattenedCommandNaming;
     logger: Logger;
   }) {
     super({
@@ -1283,6 +1291,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.loadRetiredCommandDirPaths = loadRetiredCommandDirPaths;
+    this.flattenedCommandNaming = flattenedCommandNaming;
   }
 
   /**
@@ -1923,18 +1932,51 @@ export class SkillsProcessor extends DirFeatureProcessor {
     ownershipRoots: readonly (readonly string[])[];
   }): Promise<ImportSkillDirOwnership> {
     let leftover = true;
+    const otherNamingCommands: MatchingCommand[] = [];
     for (const inputRoots of ownershipRoots) {
       const owner = await this.findSkillDirOwner({ factory, ...skill, inputRoots });
       if (owner.feature === "other") {
         return { kind: "other-feature", commands: owner.commands };
       }
+      otherNamingCommands.push(...owner.otherNamingCommands);
       leftover &&= await isLeftoverCodexcliCommandSkillDir({
         ...skill,
         inputRoots,
         global: this.global,
       });
     }
+    // Left from before `flattenedCommandNaming` was changed: not a skill, unless
+    // it holds something else or came from a rulesync skill.
+    const { outputRoot, relativeDirPath, dirName } = skill;
+    if (
+      otherNamingCommands.length > 0 &&
+      (await holdsOnlyCommandOutput({
+        skillDirPath: join(outputRoot, relativeDirPath, dirName),
+        commands: otherNamingCommands,
+      })) &&
+      !(await this.rulesyncSkillExists({ dirName, inputRoots: ownershipRoots.flat() }))
+    ) {
+      return { kind: "other-feature", commands: otherNamingCommands };
+    }
     return { kind: leftover ? "leftover" : "skill" };
+  }
+
+  /** Whether one of `inputRoots` holds a local or curated skill of this name, in any case. */
+  private async rulesyncSkillExists({
+    dirName,
+    inputRoots,
+  }: {
+    dirName: string;
+    inputRoots: readonly string[];
+  }): Promise<boolean> {
+    const identity = caseFoldIdentity(dirName);
+    for (const root of inputRoots) {
+      for (const subdir of [SKILLS_FEATURE_SUBDIR, CURATED_SKILLS_FEATURE_SUBDIR]) {
+        const names = await listDirectoryEntryNames(join(root, subdir));
+        if (names.some((name) => caseFoldIdentity(name) === identity)) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1967,7 +2009,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     }
     const { commands } = ownership;
     const skillDirPath = join(skillsDirPath, dirName);
-    const unreadable = commands.find(({ body }) => body === undefined);
+    const unreadable = commands.find(({ bodies }) => bodies === undefined);
     const command = unreadable ?? commands.at(-1);
     if (command === undefined) {
       return false;
@@ -1982,7 +2024,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
         `${quoteForLog(displayPath({ filePath: command.filePath }))}, ` +
         (unreadable === undefined
           ? "but it does not hold what that command generates. If it is a skill of your own, " +
-            "rename the directory to import it; otherwise make the change in the command."
+            "rename the directory to import it; if it is only out of date, `rulesync generate` " +
+            "updates it; otherwise make the change in the command."
           : "which could not be read, so rulesync cannot tell whether that command generated it. " +
             "Fix the command, or rename the directory if it is a skill of your own."),
     );
@@ -2086,7 +2129,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     }
     commands = [];
     if (factory.class.isDirOwned === undefined) {
-      return { feature: "skills" };
+      return { feature: "skills", otherNamingCommands: [] };
     }
     const isOwned = await factory.class.isDirOwned({
       outputRoot,
@@ -2095,9 +2138,15 @@ export class SkillsProcessor extends DirFeatureProcessor {
       inputRoots,
       global: this.global,
       logger: this.logger,
+      flattenedCommandNaming: this.flattenedCommandNaming,
       onCommandMatch,
     });
-    return isOwned ? { feature: "skills" } : { feature: "other", commands };
+    return isOwned
+      ? {
+          feature: "skills",
+          otherNamingCommands: commands.filter(({ byOtherNaming }) => byOtherNaming),
+        }
+      : { feature: "other", commands: commands.filter(({ byOtherNaming }) => !byOtherNaming) };
   }
 
   protected override sweepsThroughInRootLinks(): boolean {

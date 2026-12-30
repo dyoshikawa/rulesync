@@ -83,6 +83,7 @@ describe("importFromTool", () => {
     getConfigFileFeatureOptions: ReturnType<typeof vi.fn>;
     getGlobal: ReturnType<typeof vi.fn>;
     getInputRoots: ReturnType<typeof vi.fn>;
+    getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getDeriveSubprojectPathFromGlobs: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     isConfigFileGlobal: ReturnType<typeof vi.fn>;
@@ -98,6 +99,7 @@ describe("importFromTool", () => {
       getConfigFileFeatureOptions: vi.fn().mockReturnValue(undefined),
       getGlobal: vi.fn().mockReturnValue(false),
       getInputRoots: vi.fn().mockReturnValue(["."]),
+      getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       isConfigFileGlobal: vi.fn().mockReturnValue(false),

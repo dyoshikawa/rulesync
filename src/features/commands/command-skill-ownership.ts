@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import {
@@ -11,15 +11,23 @@ import {
   CURATED_COMMANDS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import {
+  isFileNotFoundError,
   isSameFileOnDisk,
   listDirectoryEntryNames,
   readFileContentOrNull,
 } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { getPreviewWrite } from "../../utils/preview-write-overlay.js";
-import { listCommandSources, loadCommandSource } from "./command-source-cache.js";
+import { isReadRefused } from "../../utils/read-confinement.js";
+import {
+  type EffectiveCommand,
+  listCommandSources,
+  loadCommandSource,
+  rememberEffectiveCommands,
+} from "./command-source-cache.js";
 
 /**
  * Slug used for the per-command `<slug>/SKILL.md` directory when a tool's
@@ -46,31 +54,40 @@ export function commandSlug(relativeFilePath: string): string {
  * `<sourceTree>/commands/`, or under `<sourceTree>/commands/.curated/` when
  * they were installed from a source.
  */
-export async function listEffectiveCommands(inputRoots: readonly string[]) {
-  const commandsByPath = new Map<
-    string,
-    { root: string; relativeDirPath: string; relativeFilePath: string }
-  >();
-  for (const root of inputRoots) {
-    // Curated commands come first, so that a local one replaces them.
-    for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
-      for (const relativeFilePath of await listCommandSources(join(root, relativeDirPath))) {
-        commandsByPath.set(caseFoldIdentity(relativeFilePath), {
-          root,
-          relativeDirPath,
-          relativeFilePath,
-        });
+export async function listEffectiveCommands(
+  inputRoots: readonly string[],
+): Promise<readonly EffectiveCommand[]> {
+  return await rememberEffectiveCommands({
+    inputRoots,
+    load: async () => {
+      const commandsByPath = new Map<string, EffectiveCommand>();
+      for (const root of inputRoots) {
+        // Curated commands come first, so that a local one replaces them.
+        for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
+          for (const relativeFilePath of await listCommandSources(join(root, relativeDirPath))) {
+            commandsByPath.set(caseFoldIdentity(relativeFilePath), {
+              root,
+              relativeDirPath,
+              relativeFilePath,
+            });
+          }
+        }
       }
-    }
-  }
-  return [...commandsByPath.values()];
+      return [...commandsByPath.values()];
+    },
+  });
 }
 
 /** A rulesync command an ownership check matched with a skill directory. */
 export type MatchingCommand = {
   filePath: string;
-  /** `undefined` when the command could not be read. */
-  body: string | undefined;
+  /** What a target writes below the frontmatter, or `undefined` when the command could not be read. */
+  bodies: readonly string[] | undefined;
+  /**
+   * The directory has the name the command would get under the other
+   * `flattenedCommandNaming`. The command does not own it for that.
+   */
+  byOtherNaming?: true;
 };
 
 /**
@@ -83,9 +100,10 @@ export type OnCommandMatch = (command: MatchingCommand) => void;
 /**
  * Whether `dirName` and `skillName`, which differ only in case, are certain to
  * be two directories of `skillsDirPath`: on a case-insensitive file system
- * (macOS, Windows) both names lead to one, the command's own output. Without
- * a directory of the exact name, or when that cannot be told, the answer is
- * `false`, which protects `dirName`.
+ * (macOS, Windows) both names lead to one, the command's own output. Both must
+ * be listed, as such a file system may give each name an inode of its own.
+ * Without a directory of the exact name, or when that cannot be told, the
+ * answer is `false`, which protects `dirName`.
  */
 async function isSeparateDirectory({
   skillsDirPath,
@@ -106,7 +124,10 @@ async function isSeparateDirectory({
   }
   const exactStats = await lstat(exactDirPath).catch(() => undefined);
   if (exactStats !== undefined) {
-    return exactStats.isDirectory();
+    const listedNames = await listDirectoryEntryNames(skillsDirPath);
+    return (
+      exactStats.isDirectory() && listedNames.includes(dirName) && listedNames.includes(skillName)
+    );
   }
   // Nothing has the exact name, so the file system tells the two apart. A
   // preview that would write the command there would create the directory.
@@ -134,12 +155,16 @@ async function isSeparateDirectory({
  * Names are compared case-insensitively: on macOS and Windows, `deploy.md` is
  * written into an existing `Deploy/`. Where `deploy/` is a directory of its
  * own, `Deploy/` is not the command's.
+ *
+ * A nested command counts under the name `flattenedCommandNaming` gives it. One
+ * whose other name is `dirName` is only reported to `onCommandMatch`.
  */
 export async function rulesyncCommandSlugExists(params: {
   inputRoots: readonly string[];
   skillsDirPath: string;
   dirName: string;
   toolTarget: ToolTarget;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   return await commandSkillNameExists({
@@ -149,13 +174,41 @@ export async function rulesyncCommandSlugExists(params: {
   });
 }
 
+type SkillNames = Record<FlattenedCommandNaming, string>;
+
+const skillNamesByNamer = new WeakMap<
+  (relativeFilePath: string) => string,
+  WeakMap<EffectiveCommand, SkillNames>
+>();
+
+/** The skill names of `command` under either flattening, computed once per command object. */
+function skillNamesOf({
+  command,
+  toSkillName,
+}: {
+  command: EffectiveCommand;
+  toSkillName: (relativeFilePath: string) => string;
+}): SkillNames {
+  const namesByCommand = skillNamesByNamer.get(toSkillName) ?? new WeakMap();
+  skillNamesByNamer.set(toSkillName, namesByCommand);
+  const known = namesByCommand.get(command);
+  if (known !== undefined) return known;
+  const names = {
+    basename: toSkillName(basename(command.relativeFilePath)),
+    path: toSkillName(command.relativeFilePath.split("/").join("-")),
+  };
+  namesByCommand.set(command, names);
+  return names;
+}
+
 /**
  * Whether a rulesync command targeting `toolTarget` is emitted under the skill
  * name `dirName`, where `toSkillName` names a flattened command file for that
  * target. Input roots are merged as in the commands feature. Nested commands
  * are flattened before they are named, either to their basename or to their
- * dash-joined path depending on configuration, so both spellings count. A
- * command that cannot be read has no known targets: it counts only with
+ * dash-joined path depending on configuration, so both spellings count unless
+ * `flattenedCommandNaming` tells which one is written. A command that cannot be
+ * read has no known targets: it counts only with
  * `countUnreadable`, for a caller that would otherwise treat its output as an
  * orphan. Import uses the same checks and can also skip a matching directory.
  *
@@ -170,6 +223,7 @@ export async function commandSkillNameExists({
   toSkillName,
   countUnreadable = false,
   skillsDirPath,
+  flattenedCommandNaming,
   onCommandMatch,
 }: {
   inputRoots: readonly string[];
@@ -178,6 +232,7 @@ export async function commandSkillNameExists({
   toSkillName: (relativeFilePath: string) => string;
   countUnreadable?: boolean;
   skillsDirPath?: string;
+  flattenedCommandNaming?: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   // macOS can return a directory name decomposed (NFD).
@@ -190,15 +245,19 @@ export async function commandSkillNameExists({
       !(await isSeparateDirectory({ skillsDirPath, dirName, skillName })));
 
   let exists = false;
-  for (const { root, relativeDirPath, relativeFilePath } of await listEffectiveCommands(
-    inputRoots,
-  )) {
-    const [byBasename, byPath] = [
-      basename(relativeFilePath),
-      relativeFilePath.split("/").join("-"),
-    ].map(toSkillName) as [string, string];
-    if (!(await isNameOfDir(byBasename)) && !(await isNameOfDir(byPath))) {
-      continue;
+  for (const command of await listEffectiveCommands(inputRoots)) {
+    const { root, relativeDirPath, relativeFilePath } = command;
+    const names = skillNamesOf({ command, toSkillName });
+    const isOwner =
+      flattenedCommandNaming === undefined
+        ? (await isNameOfDir(names.basename)) || (await isNameOfDir(names.path))
+        : await isNameOfDir(names[flattenedCommandNaming]);
+    if (!isOwner) {
+      const isOtherName =
+        flattenedCommandNaming !== undefined &&
+        onCommandMatch !== undefined &&
+        (await isNameOfDir(names[flattenedCommandNaming === "path" ? "basename" : "path"]));
+      if (!isOtherName) continue;
     }
     // An unreadable command is reported by the commands feature itself.
     const rulesyncCommand = await loadCommandSource({
@@ -212,11 +271,12 @@ export async function commandSkillNameExists({
       const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
       if (!targets.includes("*") && !targets.includes(toolTarget)) continue;
     }
-    exists = true;
+    exists ||= isOwner;
     if (onCommandMatch === undefined) break;
     onCommandMatch({
       filePath: join(root, relativeDirPath, relativeFilePath),
-      body: rulesyncCommand?.getBody(),
+      bodies: rulesyncCommand && [rulesyncCommand.getBody()],
+      ...(!isOwner && { byOtherNaming: true }),
     });
   }
   return exists;
@@ -227,7 +287,8 @@ export async function commandSkillNameExists({
  * written as: the body of the command in its `SKILL.md`, beside at most the
  * `agents/openai.yaml` of a Codex CLI command. The frontmatter is not compared,
  * as each target writes its own. Hidden entries are left out, and an empty
- * directory counts, since there is nothing in it to lose.
+ * directory counts, since there is nothing in it to lose. What cannot be read
+ * may be anything, so it does not count.
  */
 export async function holdsOnlyCommandOutput({
   skillDirPath,
@@ -236,27 +297,37 @@ export async function holdsOnlyCommandOutput({
   skillDirPath: string;
   commands: readonly MatchingCommand[];
 }): Promise<boolean> {
-  const listVisible = async (dirPath: string): Promise<string[]> =>
-    (await listDirectoryEntryNames(dirPath)).filter((name) => !name.startsWith("."));
+  const listVisible = async (dirPath: string): Promise<string[]> => {
+    // The read confinement reports what it refuses.
+    if (await isReadRefused(dirPath)) return [];
+    let names: string[];
+    try {
+      names = await readdir(dirPath);
+    } catch (error) {
+      if (isFileNotFoundError(error)) return [];
+      throw error;
+    }
+    return names.filter((name) => !name.startsWith("."));
+  };
+  const comparable = (body: string): string => body.replaceAll("\r\n", "\n").trim();
 
-  const entries = await listVisible(skillDirPath);
-  if (entries.length === 0) {
-    return true;
-  }
-  for (const entry of entries) {
-    if (entry === SKILL_FILE_NAME) continue;
-    if (entry !== CODEXCLI_SIDECAR_DIR_NAME) return false;
-    const sidecarEntries = await listVisible(join(skillDirPath, entry));
-    if (sidecarEntries.some((name) => name !== CODEXCLI_OPENAI_YAML_FILE_NAME)) return false;
-  }
   try {
+    const entries = await listVisible(skillDirPath);
+    if (entries.length === 0) {
+      return true;
+    }
+    for (const entry of entries) {
+      if (entry === SKILL_FILE_NAME) continue;
+      if (entry !== CODEXCLI_SIDECAR_DIR_NAME) return false;
+      const sidecarEntries = await listVisible(join(skillDirPath, entry));
+      if (sidecarEntries.some((name) => name !== CODEXCLI_OPENAI_YAML_FILE_NAME)) return false;
+    }
     const content = await readFileContentOrNull(join(skillDirPath, SKILL_FILE_NAME));
     if (content === null) return false;
-    const comparable = (body: string): string => body.replaceAll("\r\n", "\n").trim();
     const skillBody = comparable(parseFrontmatter(content).body);
-    return commands.some(({ body }) => body !== undefined && comparable(body) === skillBody);
+    return commands.some(({ bodies }) => bodies?.some((body) => comparable(body) === skillBody));
   } catch {
-    // Malformed, so not what a command writes.
+    // Unreadable, or malformed and so not what a command writes.
     return false;
   }
 }

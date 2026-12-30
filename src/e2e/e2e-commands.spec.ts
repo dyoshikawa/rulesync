@@ -1,4 +1,4 @@
-import { readdir, symlink } from "node:fs/promises";
+import { readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -447,6 +447,50 @@ Skill body.
       await expect(
         readFileContent(join(testDir, skillsDir, "orphan-skill", "SKILL.md")),
       ).rejects.toThrow();
+    },
+  );
+
+  it.each([
+    { target: "devin", dir: ".devin", naming: "basename", own: "commit", other: "git-commit" },
+    { target: "devin", dir: ".devin", naming: "path", own: "git-commit", other: "commit" },
+    { target: "warp", dir: ".warp", naming: "path", own: "git-commit", other: "commit" },
+    { target: "kimi-code", dir: ".kimi-code", naming: "path", own: "git-commit", other: "commit" },
+  ])(
+    "should tell a $target skill from a nested command written under $naming naming",
+    async ({ target, dir, naming, own, other }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ flattenedCommandNaming: naming }),
+      );
+      await writeFileContent(
+        join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "git", "commit.md"),
+        '---\ntargets: ["*"]\n---\nCommit.\n',
+      );
+      const skillSource = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, other);
+      await writeFileContent(
+        join(skillSource, "SKILL.md"),
+        `---\nname: ${other}\ndescription: d\ntargets: ["*"]\n---\nMy skill.\n`,
+      );
+      const run = { target, features: "commands,skills", env: { NODE_ENV: "e2e" } };
+      await runGenerate(run);
+      const ownFile = join(testDir, dir, "skills", own, "SKILL.md");
+      const otherFile = join(testDir, dir, "skills", other, "SKILL.md");
+      expect(await fileExists(ownFile)).toBe(true);
+
+      await writeFileContent(
+        otherFile,
+        (await readFileContent(otherFile)).replace("My skill.", "Edited."),
+      );
+      const { stderr } = await runImport({ ...run, features: "skills" });
+      expect(stderr).not.toContain("belongs to the command");
+      expect(await readFileContent(join(skillSource, "SKILL.md"))).toContain("Edited.");
+      expect(await fileExists(join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, own))).toBe(false);
+
+      await rm(skillSource, { recursive: true });
+      await runGenerate({ ...run, features: "skills", deleteFiles: true });
+      expect(await fileExists(otherFile)).toBe(false);
+      expect(await fileExists(ownFile)).toBe(true);
     },
   );
 

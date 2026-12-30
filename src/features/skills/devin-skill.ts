@@ -6,6 +6,7 @@ import {
 } from "../../constants/devin-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import * as v from "../../utils/valibot.js";
 import {
@@ -244,12 +245,14 @@ export class DevinSkill extends ToolSkill {
     relativeDirPath,
     dirName,
     inputRoots,
+    flattenedCommandNaming = "basename",
     onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
+    flattenedCommandNaming?: FlattenedCommandNaming;
     onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     return !(await rulesyncCommandSlugExists({
@@ -257,6 +260,7 @@ export class DevinSkill extends ToolSkill {
       skillsDirPath: join(outputRoot, relativeDirPath),
       dirName,
       toolTarget: "devin",
+      flattenedCommandNaming,
       onCommandMatch,
     }));
   }

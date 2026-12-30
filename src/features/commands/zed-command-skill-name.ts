@@ -9,12 +9,17 @@ import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.j
 import { commandSkillNameExists, type OnCommandMatch } from "./command-skill-ownership.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 
+/** The skill name of the flattened command file `relativeFilePath`. */
+export function zedSkillName(relativeFilePath: string): string {
+  return basename(relativeFilePath, ".md");
+}
+
 /**
  * The skill directory name (and `/<name>` slash command) a Zed command is
  * emitted under: the command's file name without `.md`, unchanged.
  */
 export function resolveZedCommandSkillName(rulesyncCommand: RulesyncCommand): string {
-  return basename(rulesyncCommand.getRelativeFilePath(), ".md");
+  return zedSkillName(rulesyncCommand.getRelativeFilePath());
 }
 
 /**
@@ -91,7 +96,7 @@ export async function zedCommandSkillNameExists({
       inputRoots,
       dirName,
       toolTarget: "zed",
-      toSkillName: (path) => basename(path, ".md"),
+      toSkillName: zedSkillName,
       countUnreadable: true,
       onCommandMatch,
     })) &&
