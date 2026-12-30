@@ -384,7 +384,9 @@ describe("QoderRule", () => {
         expect(rule.getFrontmatter().trigger).toBe("always_on");
       }
       expect(warn).toHaveBeenCalledTimes(5);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaves the project"));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Rule "topic.md" sets agentsmd.subprojectPath "C:\\\\outside"'),
+      );
     });
 
     it("should report legacy subdirectory .qoder/rules files at generate time", async () => {
@@ -396,7 +398,7 @@ describe("QoderRule", () => {
       );
       const warnings = await QoderRule.getGenerateWarnings({ outputRoot: testDir });
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain("packages/app/.qoder/rules/app.md");
+      expect(warnings[0]).toContain('"packages/app/.qoder/rules/app.md"');
       expect(warnings[0]).not.toContain("root.md");
       expect(await QoderRule.getGenerateWarnings({ outputRoot: testDir, global: true })).toEqual(
         [],
@@ -527,7 +529,12 @@ describe("QoderRule", () => {
         relativeDirPath: join("packages", "app", ".qoder", "rules", "sub"),
         relativeFilePath: "app.md",
       });
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("no longer loads"));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Qoder rule "packages/app/.qoder/rules/sub/app.md"'),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('writes it under ".qoder/rules/packages/app/"'),
+      );
       expect(rule.isRoot()).toBe(false);
       expect(rule.getRelativeDirPath()).toBe(join("packages", "app", ".qoder", "rules"));
       expect(rule.getRelativeFilePath()).toBe(join("sub", "app.md"));
