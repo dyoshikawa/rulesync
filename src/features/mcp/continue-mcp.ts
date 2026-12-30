@@ -18,6 +18,7 @@ import {
   resolveHttpOrSseRemoteType,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -82,13 +83,15 @@ function convertToContinueFormat(mcpServers: McpServers, logger?: Logger): Conti
   for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
 
-    if (serverConfig.disabled === true) {
-      warnAndSkipMcpServer({
+    if (
+      skipDisabledMcpServer({
         toolName: "Continue",
         serverName,
+        serverConfig,
         reason: "disabled: true, which Continue does not read (the server would still run)",
         logger,
-      });
+      })
+    ) {
       continue;
     }
 
