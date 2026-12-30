@@ -1,5 +1,6 @@
 import { McpServers } from "../../types/mcp.js";
 import type { Logger } from "../../utils/logger.js";
+import { warnWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 
 export type McpServerConfig = McpServers[string];
@@ -103,6 +104,9 @@ export function resolveLocalMcpCommand(serverConfig: McpServerConfig): string[] 
  * The server name comes straight from the user's config, so it is quoted
  * through `quoteValueForWarning` rather than interpolated: a crafted name could
  * otherwise carry a line break or control characters into the log.
+ *
+ * Without a `logger` the warning goes to the fallback logger, so a server is
+ * never left out silently.
  */
 export function warnAndSkipMcpServer({
   toolName,
@@ -115,10 +119,31 @@ export function warnAndSkipMcpServer({
   reason: string;
   logger?: Logger;
 }): null {
-  logger?.warn(
+  warnWithFallback(
+    logger,
     `${toolName} MCP: skipping ${quoteValueForWarning(serverName)} because it declares ${reason}.`,
   );
   return null;
+}
+
+/**
+ * Whether a `disabled: true` server has to be left out, warning when it does,
+ * for a tool whose config has no off switch: written there, the server would
+ * still run. `reason` completes the `warnAndSkipMcpServer` message.
+ */
+export function skipDisabledMcpServer({
+  serverConfig,
+  ...warning
+}: {
+  serverConfig: Pick<McpServerConfig, "disabled">;
+  toolName: string;
+  serverName: string;
+  reason: string;
+  logger?: Logger;
+}): boolean {
+  if (serverConfig.disabled !== true) return false;
+  warnAndSkipMcpServer(warning);
+  return true;
 }
 
 /**

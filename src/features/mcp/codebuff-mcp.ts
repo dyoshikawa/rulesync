@@ -17,6 +17,7 @@ import {
   isRemoteMcpServer,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -119,13 +120,16 @@ function toCodebuffServer({
   server: McpServers[string];
   logger?: Logger;
 }): Record<string, unknown> | null {
-  if (server.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName: name,
+      serverConfig: server,
       reason: "disabled: true, which Codebuff has no per-server switch for",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const transport = server.type ?? server.transport;

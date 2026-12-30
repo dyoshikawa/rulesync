@@ -17,7 +17,7 @@ import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { blankBom, parseJsonc } from "../../utils/jsonc.js";
-import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { DiscardingLogger, type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import {
@@ -943,10 +943,11 @@ async function readCopilotCliSettings({
  * The names of the servers rulesync actually writes for this target: one
  * `addTypeField` skips (no transport, WebSocket, missing url or command) is
  * not managed, so its name neither gains a toggle nor strips a same-named
- * user-authored entry from the settings file.
+ * user-authored entry from the settings file. The conversion that writes the
+ * servers warns about a skipped one, so this pass reports nothing.
  */
 function managedServerNames(mcpServers: McpServers): string[] {
-  return Object.keys(addTypeField(mcpServers) ?? {});
+  return Object.keys(addTypeField(mcpServers, new DiscardingLogger()) ?? {});
 }
 
 /**

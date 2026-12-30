@@ -33,6 +33,7 @@ import {
   resolveHttpOrSseRemoteType,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
@@ -88,13 +89,16 @@ function toFreehandServer({
       logger,
     });
   }
-  if (serverConfig.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName,
+      serverConfig,
       reason: "disabled: true, and Freehand has no switch that keeps a listed server off",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   if (isRemoteMcpServer(serverConfig)) {

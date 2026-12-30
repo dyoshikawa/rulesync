@@ -14,6 +14,7 @@ import { isRecord } from "../../utils/type-guards.js";
 import {
   isRemoteMcpServer,
   resolveLocalMcpCommand,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -311,14 +312,17 @@ function toDeepagentsServer({
   // server viewer's `[mcp].disabled_servers` list in `config.toml` — and
   // FastMCP ignores unknown keys, so writing `disabled: true` would leave the
   // server running. Leaving it out is the only form "disabled" has here.
-  if (server.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName: name,
+      serverConfig: server,
       reason:
         "disabled: true, which deepagents does not read from .mcp.json (the server would still run)",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const rawTransport = server.transport ?? server.type;
