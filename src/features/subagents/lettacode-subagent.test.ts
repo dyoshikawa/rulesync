@@ -73,6 +73,23 @@ describe("LettacodeSubagent", () => {
     );
   });
 
+  it.each([
+    ["a nested string ending in blank lines", { metadata: { a: "x\n\n" }, tools: "Read" }],
+    ["a top-level string that starts with a space", { note: " x\n\n", tools: "Read" }],
+    ["a string with a carriage return", { note: "foo\rsandbox: none", tools: "Read" }],
+  ])("round-trips %s", (_, lettacode) => {
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({ name: "reviewer", lettacode }),
+    });
+
+    expect(parseFrontmatter(subagent.getFileContent()).frontmatter).toEqual({
+      name: "reviewer",
+      ...lettacode,
+    });
+  });
+
   it("writes a string YAML would quote as a block scalar, since Letta Code never unquotes", () => {
     const subagent = LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,
