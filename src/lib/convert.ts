@@ -14,6 +14,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { assertClaudecodeConfigDirOutsideInputRoots } from "../utils/claudecode-config-dir.js";
 import { assertCodexHomeOutsideInputRoots, checkCodexHomeForRun } from "../utils/codex-home.js";
@@ -22,7 +23,7 @@ import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
-import { collectToolLoadFailures, type ToolLoadFailure } from "../utils/tool-load-failure.js";
+import { collectToolLoadFailures, hasToolLoadFailure, type ToolLoadFailure } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
@@ -116,7 +117,13 @@ type ConvertParams = {
  * listed in `loadFailures`.
  */
 export async function convertFromTool(params: ConvertParams): Promise<ConvertResult> {
-  const { result, failures } = await collectToolLoadFailures(() => convertFeatures(params));
+  const { result, failures } = await collectToolLoadFailures({
+    operation: () => convertFeatures(params),
+    tool: params.fromTool,
+    participle: "converted",
+    errorCode: ErrorCodes.CONVERT_FAILED,
+    logger: params.logger,
+  });
   return failures.length > 0 ? { ...result, loadFailures: failures } : result;
 }
 
@@ -124,7 +131,6 @@ async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
   // Diagnostics are reported once per run, so a run that follows another in the
   // same process starts from a clean slate.
   resetRunWarningState();
-
   const packagingTarget = [params.fromTool, ...params.toTools].find(isPackagingToolTarget);
   if (packagingTarget) {
     throw new Error(
@@ -241,7 +247,9 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
     load: () => loadSource(sourceProcessor),
   });
   if (sourceItems.length === 0) {
-    logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    if (!hasToolLoadFailure(feature)) {
+      logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    }
     return 0;
   }
 

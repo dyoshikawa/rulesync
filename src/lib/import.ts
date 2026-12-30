@@ -26,6 +26,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { PermissionAction } from "../types/permissions.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
 import type { ToolFile } from "../types/tool-file.js";
@@ -45,7 +46,7 @@ import {
   resolveRulesyncSourceWritePath,
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
-import { collectToolLoadFailures, type ToolLoadFailure } from "../utils/tool-load-failure.js";
+import { collectToolLoadFailures, hasToolLoadFailure, type ToolLoadFailure } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
 import { claimWarnOnce, recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -218,7 +219,13 @@ type ImportParams = { config: Config; tool: ToolTarget; logger: Logger };
  * stop the rest: it is reported and listed in `loadFailures`.
  */
 export async function importFromTool(params: ImportParams): Promise<ImportResult> {
-  const { result, failures } = await collectToolLoadFailures(() => importFeatures(params));
+  const { result, failures } = await collectToolLoadFailures({
+    operation: () => importFeatures(params),
+    tool: params.tool,
+    participle: "imported",
+    errorCode: ErrorCodes.IMPORT_FAILED,
+    logger: params.logger,
+  });
   return failures.length > 0 ? { ...result, loadFailures: failures } : result;
 }
 
@@ -357,7 +364,9 @@ async function importRulesCore(params: {
     load: () => rulesProcessor.loadToolFiles(),
   });
   if (loadedToolFiles.length === 0) {
-    logger.warn(`No rule files found for ${tool}. Skipping import.`);
+    if (!hasToolLoadFailure("rules")) {
+      logger.warn(`No rule files found for ${tool}. Skipping import.`);
+    }
     return 0;
   }
 
@@ -765,7 +774,9 @@ async function runFeatureImport({
     load: () => processor.loadToolFiles(),
   });
   if (toolFiles.length === 0) {
-    logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
+    if (!hasToolLoadFailure(strategy.feature)) {
+      logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
+    }
     return 0;
   }
 

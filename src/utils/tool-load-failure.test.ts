@@ -121,6 +121,37 @@ describe("tool files that would not load", () => {
     ).toMatchObject({ ...failure, result: { rulesCount: 1 } });
   });
 
+  it("keeps the failures when a later feature stops the run", async () => {
+    // Hooks read back from a malformed settings file stop the run.
+    await writeFileContent(join(testDir, ".mcp.json"), '{ "x');
+    await writeFileContent(join(testDir, ".claude", "settings.json"), '{ "x');
+    const logger: Logger = { ...createMockLogger(), jsonMode: true };
+
+    const error = await failureOf(
+      importCommand(logger, { targets: ["claudecode"], features: ["mcp", "hooks"] }),
+    );
+
+    expect(error).toMatchObject({ code: "IMPORT_FAILED", exitCode: 1 });
+    expect(error.message).toContain("Failed to parse Claude hooks content");
+    expect(error.details).toEqual({
+      loadFailures: [{ reason: expect.stringMatching(/^\.mcp\.json: /), features: ["mcp"] }],
+    });
+    // The MCP file was found, but it would not load.
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    const converted = await failureOf(
+      convertCommand(logger, { from: "claudecode", to: ["cursor"], features: ["mcp", "hooks"] }),
+    );
+    expect(converted).toMatchObject({
+      code: "CONVERT_FAILED",
+      details: { loadFailures: [{ features: ["mcp"] }] },
+    });
+    // The MCP server's result has no details.
+    expect(await executeImport({ target: "claudecode", features: ["mcp", "hooks"] })).toMatchObject(
+      { success: false, error: expect.stringContaining("\n.mcp.json: ") },
+    );
+  });
+
   it("reports two files that fail for the same reason apart", async () => {
     await writeFileContent(join(testDir, ".mcp.json"), '{ "x');
     await writeFileContent(join(testDir, ".claude", "settings.json"), '{ "x');
