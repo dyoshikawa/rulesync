@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -339,6 +341,7 @@ describe("pi permissions extension", () => {
       it("should drop a line of a denied file whose directory .. is gone since the search", async () => {
         const guard = await load({ read: { "..data/**": "deny" } });
         // Pi printed "..data/b.ts" as "b.ts", which is there as well.
+        await putLines("src/a.ts", { 1: "c" });
         const text = "b.ts:1: KEY=1\nsrc/a.ts:1: c";
         expect((await guard.grepResult(text)).content[0].text).toBe("src/a.ts:1: c");
       });
@@ -359,6 +362,73 @@ describe("pi permissions extension", () => {
           expect(await guard.grepResult("b.ts:2: é:1: 😀 KEY")).toBeUndefined();
           expect(await guard.grepResult("b.ts:1: a")).toBeUndefined();
           expect((await guard.grepResult("b.ts:2: KEY")).content[0].text).toBe("No matches found");
+        }
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "should drop a line of a denied file with a backslash deleted since the search",
+        async () => {
+          const guard = await load({ read: { "**/*secret*": "deny" } });
+          // Pi printed "src\\a.ts", a link to a denied file, as "src/a.ts".
+          const text = "src/a.ts:1: KEY=1\nb.ts:1: x";
+          expect((await guard.grepResult(text)).content[0].text).toBe("b.ts:1: x");
+        },
+      );
+
+      it("should cut a line where Pi does when it holds carriage returns", async () => {
+        const guard = await load(permission);
+        const long = `a\rb\rc\r${"x".repeat(600)}`;
+        await putLines("b.ts", { 1: long, 2: long.replace("c", "d") });
+        const printed = `${long.slice(0, 500)}... [truncated]`;
+        expect(await guard.grepResult(`b.ts:1: ${printed}`)).toBeUndefined();
+        const other = await guard.grepResult(`b.ts:2: ${printed}`);
+        expect(other.content[0].text).toBe("No matches found");
+      });
+
+      it("should read a file once, and no further than its last line in the result", async () => {
+        const guard = await load(permission);
+        const filler = "y".repeat(1023);
+        await writeFile(join(testDir, "b.ts"), `one\ntwo\n${`${filler}\n`.repeat(4096)}end`);
+        const readSync = vi.spyOn(fs, "readSync");
+        syncBuiltinESMExports();
+        const readBytes = () =>
+          readSync.mock.results.reduce((sum, { value }) => sum + Number(value), 0);
+        try {
+          const early = "b.ts:1: one\nb.ts:2: two";
+          const details = { truncation: { content: early } };
+          expect(await guard.grepResult(early, { details })).toBeUndefined();
+          expect(readBytes()).toBeGreaterThan(0);
+          expect(readBytes()).toBeLessThanOrEqual(64 * 1024);
+          readSync.mockClear();
+          const all = `${early}\nb.ts:3: ${filler.slice(0, 500)}... [truncated]\nb.ts:4099: end`;
+          expect(await guard.grepResult(all)).toBeUndefined();
+          expect(readBytes()).toBe(8 + 4 * 1024 * 1024 + 3);
+        } finally {
+          readSync.mockRestore();
+          syncBuiltinESMExports();
+        }
+      });
+
+      it("should keep only lines with one mark when a result needs too much read", async () => {
+        const guard = await load(permission);
+        const filler = `${"y".repeat(1023)}\n`.repeat(17 * 1024);
+        const files = ["b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
+        for (const file of files) await writeFile(join(testDir, file), `${filler}a:1: b\nend`);
+        await writeFile(join(testDir, "z.ts"), "a:1: b\nend");
+        const readSync = vi.spyOn(fs, "readSync");
+        syncBuiltinESMExports();
+        try {
+          const kept = files.map((file) => `${file}:17410: end`);
+          const left = files.map((file) => `${file}:17409: a:1: b`);
+          // Nothing is left to read of the last file.
+          const last = ["z.ts:2: end", "z.ts:1: a:1: b"];
+          const result = await guard.grepResult([...kept, ...left, ...last].join("\n"));
+          expect(result.content[0].text).toBe([...kept, last[0]].join("\n"));
+          const bytes = readSync.mock.results.reduce((sum, { value }) => sum + Number(value), 0);
+          expect(bytes).toBe(64 * 1024 * 1024);
+        } finally {
+          readSync.mockRestore();
+          syncBuiltinESMExports();
         }
       });
 
@@ -450,6 +520,7 @@ describe("pi permissions extension", () => {
 
       it("should drop only the line whose file cannot be checked", async () => {
         await symlink("loop", join(testDir, "loop"));
+        await putLines("src/a.ts", { 1: "b" });
         const guard = await load(permission);
         const result = await guard.grepResult("loop/x:1: a\nsrc/a.ts:1: b");
         expect(result.content[0].text).toBe("src/a.ts:1: b");
@@ -458,6 +529,7 @@ describe("pi permissions extension", () => {
       it("should drop a bare name that may come from a directory starting with ..", async () => {
         const guard = await load({ read: { "..data/**": "deny" } });
         await putLines("b.ts", { 1: "b" });
+        await putLines("src/a.ts", { 1: "c" });
         const text = "key:1: a\nb.ts:1: b\nsrc/a.ts:1: c";
         expect((await guard.grepResult(text)).content[0].text).toBe("b.ts:1: b\nsrc/a.ts:1: c");
         await put(join(testDir, "..data", "b.ts"));
@@ -670,6 +742,18 @@ describe("pi permissions extension", () => {
           expect(performance.now() - started, start + run).toBeLessThan(2000);
         }
       }
+    });
+
+    it("should not read the blanks around a PowerShell line", async () => {
+      const guard = await load({ bash: { "rm *": "deny" } });
+      const blanks = " ".repeat(5_000_000);
+      const started = performance.now();
+      const command = `${blanks}${"<#".repeat(4990)}${blanks}`;
+      expect(await guard.call("powershell", { command })).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(
+        await guard.call("powershell", { command: `${blanks}<# c #> rm x${blanks}` }),
+      ).toBeDefined();
     });
 
     it("should refuse a hash literal with too many places a value may start", async () => {
