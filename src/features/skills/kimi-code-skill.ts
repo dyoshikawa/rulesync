@@ -8,6 +8,7 @@ import {
 } from "../../constants/kimi-code-paths.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import type { ValidationResult } from "../../types/ai-dir.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { getHomeDirectory, readFileContent } from "../../utils/file.js";
@@ -18,7 +19,10 @@ import {
   getKimiCodeRulesyncOutputRoot,
 } from "../../utils/kimi-code.js";
 import * as v from "../../utils/valibot.js";
-import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
+import {
+  type OnCommandMatch,
+  rulesyncCommandSlugExists,
+} from "../commands/command-skill-ownership.js";
 import {
   RulesyncSkill,
   type RulesyncSkillFrontmatterInput,
@@ -223,21 +227,33 @@ export class KimiCodeSkill extends ToolSkill {
    * skill in it stays a skill.
    */
   static async isDirOwned({
+    outputRoot,
     relativeDirPath,
     dirName,
     inputRoots,
     global,
+    flattenedCommandNaming = "basename",
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
     global: boolean;
+    flattenedCommandNaming?: FlattenedCommandNaming;
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== this.getSettablePaths({ global }).relativeDirPath) {
       return true;
     }
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, toolTarget: "kimi-code" }));
+    return !(await rulesyncCommandSlugExists({
+      inputRoots,
+      skillsDirPath: join(outputRoot, relativeDirPath),
+      dirName,
+      toolTarget: "kimi-code",
+      flattenedCommandNaming,
+      onCommandMatch,
+    }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<KimiCodeSkill> {

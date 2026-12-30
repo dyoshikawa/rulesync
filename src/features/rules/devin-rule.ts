@@ -10,6 +10,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent, toKebabCaseFilename } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -22,6 +23,7 @@ import {
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
 import {
+  triggerReadsGlobs,
   TriggerRuleFrontmatter,
   TriggerRuleFrontmatterSchema,
   createTriggerStrategies,
@@ -334,6 +336,13 @@ export class DevinRule extends ToolRule {
       strategies: STRATEGIES,
       key: "devin",
       frontmatter: this.frontmatter,
+    });
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "Devin",
+      field: "globs",
+      value: triggerReadsGlobs(this.frontmatter.trigger) ? this.frontmatter.globs : undefined,
+      globs: rulesyncData.globs,
+      filePath: this.getFilePath(),
     });
 
     return new RulesyncRule({

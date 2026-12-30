@@ -12,6 +12,7 @@ import {
 } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
 import {
+  antigravityCommandBody,
   resolveAntigravityCommandSkillName,
   rulesyncSkillTakesPrecedence,
 } from "./antigravity-command-skill-name.js";
@@ -177,10 +178,7 @@ export class AntigravitySharedCommand extends ToolCommand {
   }: ToolCommandFromRulesyncCommandParams): AntigravitySharedCommand {
     const name = resolveAntigravityCommandSkillName(rulesyncCommand);
 
-    const body = rulesyncCommand
-      .getBody()
-      .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-      .trim();
+    const body = antigravityCommandBody(rulesyncCommand.getBody());
 
     // Antigravity skills require a description; it is what the agent sees
     // when deciding whether to apply the skill.

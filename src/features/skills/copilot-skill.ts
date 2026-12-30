@@ -6,6 +6,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
+import type { OnCommandMatch } from "../commands/command-skill-ownership.js";
 import { isCopilotCommandSkillDir } from "../commands/copilot-command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -211,6 +212,7 @@ export class CopilotSkill extends ToolSkill {
     inputRoots,
     global,
     logger,
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
@@ -218,6 +220,7 @@ export class CopilotSkill extends ToolSkill {
     inputRoots: readonly string[];
     global: boolean;
     logger?: Logger;
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     return !(await isCopilotCommandSkillDir({
       outputRoot,
@@ -226,6 +229,7 @@ export class CopilotSkill extends ToolSkill {
       inputRoots,
       global,
       logger,
+      onCommandMatch,
     }));
   }
 

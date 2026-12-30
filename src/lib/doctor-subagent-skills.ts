@@ -100,6 +100,7 @@ async function loadToolSkillNames({
         inputRoots: config.getInputRoots(),
         toolTarget,
         global,
+        flattenedCommandNaming: config.getFlattenedCommandNaming(),
         logger,
       }).listToolSkillNames();
       for (const name of dirNames) {

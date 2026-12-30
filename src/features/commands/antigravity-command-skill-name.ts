@@ -10,8 +10,12 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { directoryExists } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
-import { listEffectiveCommands } from "./command-skill-ownership.js";
-import { loadCommandSource, withCanonicalFrontmatterOnly } from "./command-source-cache.js";
+import { listEffectiveCommands, type OnCommandMatch } from "./command-skill-ownership.js";
+import {
+  type EffectiveCommand,
+  loadCommandSource,
+  withCanonicalFrontmatterOnly,
+} from "./command-source-cache.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 
 /**
@@ -166,6 +170,68 @@ export async function rulesyncSkillTakesPrecedence({
 }
 
 /**
+ * The body an Antigravity command writes: without a frontmatter block of its
+ * own, such as one kept from a legacy workflow.
+ */
+export function antigravityCommandBody(body: string): string {
+  return body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
+}
+
+type CommandDescription = {
+  targets: readonly string[];
+  /** The case-folded skill names, under either flattening of a nested command. */
+  nameIdentities: ReadonlySet<string>;
+  /** See `MatchingCommand`; Zed and Codex CLI write the body as it is. */
+  bodies: readonly string[] | undefined;
+};
+
+const descriptions = new WeakMap<EffectiveCommand, Promise<CommandDescription>>();
+
+/** What the ownership check needs of a command, worked out once per command object. */
+async function describeEffectiveCommand(command: EffectiveCommand): Promise<CommandDescription> {
+  let description = descriptions.get(command);
+  if (description === undefined) {
+    description = loadCommandDescription(command);
+    descriptions.set(command, description);
+  }
+  return await description;
+}
+
+async function loadCommandDescription({
+  root,
+  relativeDirPath,
+  relativeFilePath,
+}: EffectiveCommand): Promise<CommandDescription> {
+  const loadedCommand = await loadCommandSource({
+    outputRoot: root,
+    relativeDirPath,
+    relativeFilePath,
+  }).catch(() => undefined);
+  const command =
+    loadedCommand && relativeDirPath === CURATED_COMMANDS_FEATURE_SUBDIR
+      ? withCanonicalFrontmatterOnly(loadedCommand)
+      : loadedCommand;
+  const nameIdentities = new Set<string>();
+  for (const flat of new Set([basename(relativeFilePath), relativeFilePath.split("/").join("-")])) {
+    try {
+      // With an unreadable command, only the filename trigger can protect its output or skip import.
+      const name = command
+        ? resolveAntigravityCommandSkillName(command.withRelativeFilePath(flat))
+        : sanitizeTrigger(`/${basename(flat, ".md")}`);
+      nameIdentities.add(caseFoldIdentity(name));
+    } catch {
+      // Antigravity skips a command whose trigger sanitizes to nothing.
+    }
+  }
+  const body = command?.getBody();
+  return {
+    targets: command?.getFrontmatter().targets ?? ["*"],
+    nameIdentities,
+    bodies: body === undefined ? undefined : [antigravityCommandBody(body), body],
+  };
+}
+
+/**
  * Whether the commands feature emits a skill directory named `dirName` into
  * `skillsRelativeDirPath` for one of `toolTargets`, i.e. a rulesync command
  * targeting them resolves to that name and no rulesync skill of the same name
@@ -182,50 +248,36 @@ export async function antigravityCommandSkillNameExists({
   toolTargets,
   skillsRelativeDirPath,
   global,
+  onCommandMatch,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   toolTargets: readonly ToolTarget[];
   skillsRelativeDirPath: string;
   global: boolean;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   const dirIdentity = caseFoldIdentity(dirName);
-  for (const { root, relativeDirPath, relativeFilePath } of await listEffectiveCommands(
-    inputRoots,
-  )) {
-    const loadedCommand = await loadCommandSource({
-      outputRoot: root,
-      relativeDirPath,
-      relativeFilePath,
-    }).catch(() => undefined);
-    const command =
-      loadedCommand && relativeDirPath === CURATED_COMMANDS_FEATURE_SUBDIR
-        ? withCanonicalFrontmatterOnly(loadedCommand)
-        : loadedCommand;
-    const targets = command?.getFrontmatter().targets ?? ["*"];
+  let exists = false;
+  for (const effectiveCommand of await listEffectiveCommands(inputRoots)) {
+    const { targets, nameIdentities, bodies } = await describeEffectiveCommand(effectiveCommand);
     if (!targets.includes("*") && !toolTargets.some((target) => targets.includes(target))) {
       continue;
     }
-    const flatSpellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
-    const matches = flatSpellings.some((flat) => {
-      try {
-        // With an unreadable command, only the filename trigger can protect its output or skip import.
-        const name = command
-          ? resolveAntigravityCommandSkillName(command.withRelativeFilePath(flat))
-          : sanitizeTrigger(`/${basename(flat, ".md")}`);
-        return caseFoldIdentity(name) === dirIdentity;
-      } catch {
-        return false;
-      }
-    });
-    if (matches) {
-      return !(await rulesyncSkillTakesPrecedence({
-        inputRoots,
-        dirName,
-        skillsRelativeDirPath,
-        global,
-      }));
+    if (nameIdentities.has(dirIdentity)) {
+      exists = true;
+      if (onCommandMatch === undefined) break;
+      const { root, relativeDirPath, relativeFilePath } = effectiveCommand;
+      onCommandMatch({ filePath: join(root, relativeDirPath, relativeFilePath), bodies });
     }
   }
-  return false;
+  return (
+    exists &&
+    !(await rulesyncSkillTakesPrecedence({
+      inputRoots,
+      dirName,
+      skillsRelativeDirPath,
+      global,
+    }))
+  );
 }

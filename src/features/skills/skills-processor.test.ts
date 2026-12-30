@@ -12,6 +12,7 @@ import {
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { TAKT_SKILLS_DIR_PATH } from "../../constants/takt-paths.js";
+import { loadInsideOutputRoot } from "../../lib/tool-file-containment.js";
 import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
@@ -3193,6 +3194,255 @@ Global skill content`;
       }
     },
   );
+
+  describe("directories that share a name with a command", () => {
+    const skillsDirPaths = {
+      devin: join(".devin", "skills"),
+      warp: join(".warp", "skills"),
+      "kimi-code": KIMI_CODE_SKILLS_DIR_PATH,
+    };
+    const targets = ["devin", "warp", "kimi-code"] as const;
+
+    const writeCommand = (path: string, target: string, body = "Do it.") =>
+      writeFileContent(
+        join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, path),
+        `---\ntargets: ["${target}"]\n---\n${body}\n`,
+      );
+    const createProcessor = (
+      toolTarget: (typeof targets)[number],
+      flattenedCommandNaming?: "basename" | "path",
+    ) => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        toolTarget,
+        flattenedCommandNaming,
+      });
+      return { logger, processor };
+    };
+    /** What `generate --delete` does with a source that has no skills. */
+    const sweep = async (
+      toolTarget: (typeof targets)[number],
+      flattenedCommandNaming?: "basename" | "path",
+    ) => {
+      const { processor } = createProcessor(toolTarget, flattenedCommandNaming);
+      await processor.removeOrphanAiDirs(await processor.loadToolDirsToDelete(), []);
+    };
+    const existing = async (toolTarget: (typeof targets)[number], dirNames: string[]) => {
+      const kept: string[] = [];
+      for (const dirName of dirNames) {
+        if (await directoryExists(join(testDir, skillsDirPaths[toolTarget], dirName))) {
+          kept.push(dirName);
+        }
+      }
+      return kept;
+    };
+
+    it.each(targets)(
+      "should import and sweep a %s skill named like a command for other tools",
+      async (toolTarget) => {
+        await writeCommand("foo.md", "claudecode");
+        await writeCommand("bar.md", toolTarget);
+        const base = skillsDirPaths[toolTarget];
+        await writeSkill({ testDir, base, dirName: "foo", body: "Mine." });
+        await writeSkill({ testDir, base, dirName: "bar", body: "Do it." });
+
+        const { processor, logger } = createProcessor(toolTarget);
+        expect((await processor.loadToolDirs()).map((dir) => dir.getDirName())).toEqual(["foo"]);
+        expect(logger.warn).not.toHaveBeenCalled();
+        await sweep(toolTarget);
+        expect(await existing(toolTarget, ["foo", "bar"])).toEqual(["bar"]);
+      },
+    );
+
+    describe.each(targets)("the directories of a nested %s command", (target) => {
+      const base = skillsDirPaths[target];
+      const importedNames = async (naming: "basename" | "path") => {
+        const { processor, logger } = createProcessor(target, naming);
+        const names = (await processor.loadToolDirs()).map((dir) => dir.getDirName());
+        return { names, warnings: logger.warn.mock.calls.length };
+      };
+
+      beforeEach(async () => {
+        await writeCommand("git/commit.md", target);
+      });
+
+      it.each([
+        ["basename", "commit", "git-commit"],
+        ["path", "git-commit", "commit"],
+      ] as const)("should own only the %s name", async (naming, ownName, otherName) => {
+        for (const dirName of [ownName, otherName]) {
+          await writeSkill({ testDir, base, dirName, body: "Do it." });
+        }
+
+        // Output from before the setting was changed is no skill of the user's,
+        // but only the body tells, and the sweep below removes it.
+        expect(await importedNames(naming)).toEqual({ names: [], warnings: 1 });
+
+        await sweep(target, naming);
+        expect(await existing(target, ["commit", "git-commit"])).toEqual([ownName]);
+      });
+
+      it.each([
+        ["basename", "git-commit"],
+        ["path", "commit"],
+      ] as const)("should import a skill of the other name under %s", async (naming, otherName) => {
+        await writeSkill({ testDir, base, dirName: otherName, body: "Edited." });
+        expect(await importedNames(naming)).toEqual({ names: [otherName], warnings: 0 });
+
+        // Even what the command says, when a rulesync skill has the name.
+        await writeSkill({ testDir, base, dirName: otherName, body: "Do it." });
+        await writeSkill({
+          testDir,
+          base: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+          dirName: otherName,
+          body: "Do it.",
+        });
+        expect(await importedNames(naming)).toEqual({ names: [otherName], warnings: 0 });
+      });
+    });
+
+    it.each(targets)(
+      "should sweep a %s directory that differs in case only beside the exact one",
+      async (target) => {
+        await writeCommand("deploy.md", target);
+        await writeCommand("review.md", target);
+        const base = skillsDirPaths[target];
+        // "Review" has no exact counterpart, as after a rename on macOS.
+        for (const dirName of ["Deploy", "Review", "deploy"]) {
+          await writeSkill({ testDir, base, dirName, body: "Do it." });
+        }
+        const [upper, lower] = await Promise.all(
+          ["Deploy", "deploy"].map((name) => stat(join(testDir, base, name))),
+        );
+
+        await sweep(target);
+        // Where both names are one directory, it must survive.
+        expect(await existing(target, ["Deploy", "Review", "deploy"])).toEqual(
+          upper?.ino === lower?.ino ? ["Deploy", "Review", "deploy"] : ["Review", "deploy"],
+        );
+      },
+    );
+
+    it("should warn once about each skipped directory that is not the command's output", async () => {
+      for (const name of ["one", "two", "own", "extended"]) {
+        await writeCommand(`${name}.md`, "kimi-code");
+      }
+      await writeFileContent(
+        join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "broken.md"),
+        "No frontmatter.",
+      );
+      const base = KIMI_CODE_SKILLS_DIR_PATH;
+      for (const dirName of ["one", "two", "extended"]) {
+        await writeSkill({ testDir, base, dirName, body: "Do it." });
+      }
+      for (const dirName of ["own", "broken"]) {
+        await writeSkill({ testDir, base, dirName, body: "Mine." });
+      }
+      await writeFileContent(join(testDir, base, "extended", "notes.md"), "Mine.");
+
+      const { processor, logger } = createProcessor("kimi-code");
+      expect(await processor.loadToolDirs()).toEqual([]);
+
+      const warnings = logger.warn.mock.calls.map(([message]) => message).toSorted();
+      expect(warnings).toHaveLength(3);
+      for (const [index, name] of ["broken", "extended", "own"].entries()) {
+        expect(warnings[index]).toContain(JSON.stringify(join(base, name)));
+        expect(warnings[index]).toContain(`".rulesync/commands/${name}.md"`);
+        expect(warnings[index]).toContain(
+          name === "broken" ? "could not be read" : "does not hold what that command generates",
+        );
+      }
+      expect(logger.info.mock.calls).toEqual([
+        ["Skipped 2 skill directories of kimi-code that rulesync generated from commands."],
+      ]);
+    });
+
+    it.each([
+      ["as Antigravity writes it", "Do it."],
+      ["as Zed writes it", "---\nold: x\n---\nDo it."],
+    ])(
+      "should not warn about a command with a frontmatter block in its body, %s",
+      async (_label, body) => {
+        await writeCommand("deploy.md", "*", "---\nold: x\n---\nDo it.");
+        const base = join(".agents", "skills");
+        await writeSkill({ testDir, base, dirName: "deploy", body });
+
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          toolTarget: "agentsskills",
+        });
+        expect(await processor.loadToolDirs()).toEqual([]);
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it("should not follow a link out of the project when judging a skipped directory", async () => {
+      await writeCommand("deploy.md", "kimi-code");
+      const base = KIMI_CODE_SKILLS_DIR_PATH;
+      const project = join(testDir, "project");
+      await writeSkill({ testDir: project, base, dirName: "deploy", body: "Do it." });
+      await writeFileContent(join(testDir, "outside", "secret.md"), "secret");
+      await symlink(join(testDir, "outside"), join(project, base, "deploy", "agents"));
+
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: project,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        toolTarget: "kimi-code",
+      });
+      const loaded = await loadInsideOutputRoot({
+        outputRoot: project,
+        global: false,
+        operation: "import",
+        logger,
+        load: () => processor.loadToolDirs(),
+      });
+
+      expect(loaded).toEqual([]);
+      // Only the refused link is reported: what it leads to was not listed.
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Not reading"));
+    });
+
+    it("should name the command that claims a directory of the shared .agents/skills tree", async () => {
+      const markers = `# Generated by Rulesync from the command "codex"\npolicy: {}\n`;
+      await writeCommand("codex.md", "codexcli");
+      await writeCommand("agy.md", "antigravity-cli");
+      await writeCommand("zed.md", "zed");
+      const base = join(".agents", "skills");
+      for (const dirName of ["codex", "agy", "zed"]) {
+        await writeFileContent(
+          join(testDir, base, dirName, "SKILL.md"),
+          `---\nname: ${dirName}\ndescription: d\ndisable-model-invocation: true\n---\nMine.\n`,
+        );
+      }
+      await writeFileContent(join(testDir, base, "codex", "agents", "openai.yaml"), markers);
+
+      const logger = createMockLogger();
+      for (const toolTarget of ["codexcli", "agentsskills"] as const) {
+        await new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          toolTarget,
+        }).loadToolDirs();
+      }
+
+      // Both targets read the tree; each directory is reported once.
+      const warnings = logger.warn.mock.calls.map(([message]) => message).toSorted();
+      expect(warnings).toHaveLength(3);
+      for (const [index, name] of ["agy", "codex", "zed"].entries()) {
+        expect(warnings[index]).toContain(`".rulesync/commands/${name}.md"`);
+      }
+    });
+  });
 
   describe("loadToolDirsToDelete", () => {
     it("keeps effective Zed command output when sweeping skills from two input roots", async () => {
