@@ -221,7 +221,7 @@ describe("GooseMcp", () => {
           relativeFilePath: ".mcp.json",
           fileContent: JSON.stringify({
             mcpServers: {
-              "remote\n\u001b[31mfake": { type: "http", url: "https://example.com/mcp" },
+              "remote\n\u001b[31m fake": { type: "http", url: "https://example.com/mcp" },
               "off\nfake": { command: "x", disabled: true },
             },
           }),
