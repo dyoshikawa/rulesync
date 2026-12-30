@@ -1,13 +1,12 @@
 import { basename, join } from "node:path";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
-import { COMMANDS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import { isTargetedByTargets, type ToolTarget } from "../../types/tool-targets.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { collectSkillNameViolations } from "../skills/skills-utils.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { listCommandSources, loadCommandSource } from "./command-source-cache.js";
+import { commandSkillNameExists } from "./command-skill-ownership.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 
 /**
@@ -85,42 +84,21 @@ export async function zedCommandSkillNameExists({
     return false;
   }
 
-  const commandsByPath = new Map<string, { root: string; relativeFilePath: string }>();
-  for (const root of inputRoots) {
-    const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-    for (const relativeFilePath of await listCommandSources(commandsDirPath)) {
-      commandsByPath.set(relativeFilePath, { root, relativeFilePath });
-    }
-  }
-
-  for (const { root, relativeFilePath } of commandsByPath.values()) {
-    const flatSpellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
-    if (!flatSpellings.some((flat) => basename(flat, ".md") === dirName)) {
-      continue;
-    }
-    let rulesyncCommand: RulesyncCommand;
-    try {
-      rulesyncCommand = await loadCommandSource({
-        outputRoot: root,
-        relativeDirPath: COMMANDS_FEATURE_SUBDIR,
-        relativeFilePath,
-      });
-    } catch {
-      // An unreadable command is reported by the commands feature itself.
-      continue;
-    }
-    const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
-    if (!targets.includes("*") && !targets.includes("zed")) {
-      continue;
-    }
-    return !(await rulesyncSkillTakesPrecedence({
+  return (
+    (await commandSkillNameExists({
+      inputRoots,
+      dirName,
+      toolTarget: "zed",
+      toSkillName: (path) => basename(path, ".md"),
+      countUnreadable: true,
+    })) &&
+    !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,
       skillsRelativeDirPath,
       global,
-    }));
-  }
-  return false;
+    }))
+  );
 }
 
 /**

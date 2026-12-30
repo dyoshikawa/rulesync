@@ -33,7 +33,7 @@ export function commandSlug(relativeFilePath: string): string {
  * `<sourceTree>/commands/`, or under `<sourceTree>/commands/.curated/` when
  * they were installed from a source.
  */
-async function listEffectiveCommands(inputRoots: readonly string[]) {
+export async function listEffectiveCommands(inputRoots: readonly string[]) {
   const commandsByPath = new Map<
     string,
     { root: string; relativeDirPath: string; relativeFilePath: string }
@@ -61,9 +61,8 @@ async function listEffectiveCommands(inputRoots: readonly string[]) {
  * emitted as `<slug>/SKILL.md` into the skills tree: a directory matching a
  * current command slug is owned by the commands feature, so the skills
  * feature must neither import it as a skill nor delete it as an orphan
- * skill. Once the command is removed from every source tree's `commands/`
- * directory, the directory stops matching and the skills feature cleans
- * it up as a regular orphan.
+ * skill. It stops matching when no effective command claims the slug, for
+ * example when a later root overrides the command with different targets.
  *
  * When `toolTarget` is given, only commands whose `targets` include it (or
  * `*`) count: a command aimed at other tools never reaches this tool's skills
@@ -132,7 +131,7 @@ export async function rulesyncCommandSlugExists({
  * dash-joined path depending on configuration, so both spellings count. A
  * command that cannot be read has no known targets: it counts only with
  * `countUnreadable`, for a caller that would otherwise treat its output as an
- * orphan.
+ * orphan. Import uses the same checks and can also skip a matching directory.
  */
 export async function commandSkillNameExists({
   inputRoots,

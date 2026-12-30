@@ -19,10 +19,6 @@ import { ToolFile } from "../../types/tool-file.js";
 import { commandsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
-import {
-  CURATED_COMMAND_FRONTMATTER_KEYS,
-  keepCuratedFrontmatterKeys,
-} from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
 import {
   checkPathTraversal,
@@ -48,6 +44,7 @@ import { ClineCommand } from "./cline-command.js";
 import { CodebuddyCommand } from "./codebuddy-command.js";
 import { CodewhaleCommand } from "./codewhale-command.js";
 import { CodexcliCommand } from "./codexcli-command.js";
+import { withCanonicalFrontmatterOnly } from "./command-source-cache.js";
 import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
@@ -1658,42 +1655,16 @@ export class CommandsProcessor extends FeatureProcessor {
         }),
       ),
       ...curatedRelativePaths.map(async (relativeFilePath) =>
-        this.withCanonicalFrontmatterOnly(
+        withCanonicalFrontmatterOnly(
           await RulesyncCommand.fromFile({
             outputRoot: treeParent,
             relativeDirPath: treeCuratedCommandsDirPath,
             relativeFilePath,
           }),
+          this.logger,
         ),
       ),
     ]);
-  }
-
-  /**
-   * A command fetched from a declared source, keeping only the canonical,
-   * tool-neutral frontmatter fields and dropping every tool section, since
-   * those are copied into the generated files and can grant tools,
-   * permissions, hooks or MCP servers. A local command of the same name keeps
-   * its tool-specific settings.
-   */
-  private withCanonicalFrontmatterOnly(command: RulesyncCommand): RulesyncCommand {
-    const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
-      frontmatter: command.getFrontmatter(),
-      allowedKeys: CURATED_COMMAND_FRONTMATTER_KEYS,
-    });
-    if (droppedKeys.length === 0) {
-      return command;
-    }
-    this.logger.warn(
-      `Dropped frontmatter from source-installed command ${quoteForLog(join(command.getRelativeDirPath(), command.getRelativeFilePath()))}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A command installed from a source keeps only these frontmatter fields: ${CURATED_COMMAND_FRONTMATTER_KEYS.join(", ")}. It cannot grant tools, permissions, hooks or MCP servers; copy it into .rulesync/ locally to keep tool-specific settings.`,
-    );
-    return new RulesyncCommand({
-      outputRoot: command.getOutputRoot(),
-      relativeDirPath: command.getRelativeDirPath(),
-      relativeFilePath: command.getRelativeFilePath(),
-      frontmatter,
-      body: command.getBody(),
-    });
   }
 
   /**

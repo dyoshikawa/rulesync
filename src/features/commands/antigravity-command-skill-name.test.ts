@@ -52,10 +52,10 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     await cleanup();
   });
 
-  const writeCommand = async (relativeFilePath: string, frontmatter: string) => {
+  const writeCommand = async (relativeFilePath: string, frontmatter: string, body = "Body") => {
     await writeFileContent(
       join(inputRoot, "commands", relativeFilePath),
-      `---\n${frontmatter}\n---\nBody\n`,
+      `---\n${frontmatter}\n---\n${body}\n`,
     );
   };
 
@@ -87,14 +87,47 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     );
   };
 
-  const projectOwned = (dirName: string) =>
+  const projectOwned = (dirName: string, inputRoots = [inputRoot]) =>
     antigravityCommandSkillNameExists({
-      inputRoots: [inputRoot],
+      inputRoots,
       dirName,
       toolTargets: ["antigravity-ide"],
       skillsRelativeDirPath: join(".agents", "skills"),
       global: false,
     });
+
+  it("matches curated commands by body trigger or filename after filtering targets", async () => {
+    await writeCommand(join(".curated", "a.md"), 'targets: ["claudecode"]', "trigger: /deploy");
+    await writeCommand(
+      join(".curated", "b.md"),
+      'targets: ["antigravity-ide"]\ntrigger: /ignored',
+      "trigger: /deploy",
+    );
+    await writeCommand(join(".curated", "review.md"), 'targets: ["*"]\ntrigger: /ignored');
+    expect(await projectOwned("deploy")).toBe(true);
+    expect(await projectOwned("review")).toBe(true);
+    expect(await projectOwned("ignored")).toBe(false);
+  });
+
+  it("matches an existing skill directory when the later command changes case", async () => {
+    const localRoot = join(testDir, ".rulesync.local");
+    await writeCommand("deploy.md", 'targets: ["*"]');
+    await writeFileContent(
+      join(localRoot, "commands", "DEPLOY.md"),
+      '---\ntargets: ["antigravity-ide"]\n---\nBody\n',
+    );
+
+    expect(await projectOwned("deploy", [inputRoot, localRoot])).toBe(true);
+  });
+
+  it("uses only the filename trigger when a command cannot be read", async () => {
+    await writeFileContent(join(inputRoot, "commands", "deploy.md"), "trigger: /custom\n");
+
+    expect(await projectOwned("deploy")).toBe(true);
+    expect(await projectOwned("custom")).toBe(false);
+    await writeSkill("deploy", '["*"]');
+    expect(await projectOwned("deploy")).toBe(false);
+  });
 
   it("should leave the directory to a rulesync skill written to the same tree", async () => {
     await writeCommand("deploy.md", 'targets: ["*"]');
@@ -129,7 +162,7 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     const localRoot = join(testDir, ".rulesync.local");
     await writeCommand("deploy.md", 'targets: ["antigravity-ide"]');
     await writeFileContent(
-      join(localRoot, "commands", "deploy.md"),
+      join(localRoot, "commands", "DEPLOY.md"),
       '---\ntargets: ["claudecode"]\n---\nBody\n',
     );
 
