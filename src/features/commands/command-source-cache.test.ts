@@ -1,9 +1,10 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { writeFileContent } from "../../utils/file.js";
+import { ensureDir, writeFileContent } from "../../utils/file.js";
 import {
   listCommandSources,
   loadCommandSource,
@@ -39,6 +40,16 @@ describe("command source cache", () => {
 
     expect(await listCommandSources(join(testDir, "commands"))).toEqual(["a.md", "nested/b.md"]);
     expect(await listCommandSources(join(testDir, "missing"))).toEqual([]);
+  });
+
+  it.each(["commands", "commands/.curated"])("rejects a dangling link at %s", async (path) => {
+    const commandsDir = join(testDir, path);
+    await ensureDir(join(commandsDir, ".."));
+    await symlink(join(testDir, "missing"), commandsDir, "junction");
+
+    await expect(listCommandSources(commandsDir)).rejects.toThrow(
+      "is a symbolic link whose target does not exist",
+    );
   });
 
   it("should read each source once within a scope", async () => {

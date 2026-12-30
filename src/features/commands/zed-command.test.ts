@@ -242,6 +242,23 @@ describe("zedCommandSkillNameExists", () => {
     expect(await exists("missing")).toBe(false);
   });
 
+  it("matches a curated command after skipping a matching command for another tool", async () => {
+    await writeCommand(join(".curated", "a", "deploy.md"), '["claudecode"]');
+    await writeCommand(join(".curated", "b", "deploy.md"), '["zed"]');
+    expect(await exists("deploy")).toBe(true);
+  });
+
+  it("matches the filename when a command cannot be read", async () => {
+    await writeFileContent(join(inputRoot, "commands", "deploy.md"), "Missing frontmatter\n");
+
+    expect(await exists("deploy")).toBe(true);
+    await writeFileContent(
+      join(inputRoot, "skills", "deploy", "SKILL.md"),
+      "---\nname: deploy\ndescription: d\ntargets: ['zed']\n---\nbody\n",
+    );
+    expect(await exists("deploy")).toBe(false);
+  });
+
   it("should not claim a name the command is never written under", async () => {
     // `v1.2.md` is skipped for Zed rather than renamed to `v1-2`, and
     // `Deploy.md` is a name Zed does not load.

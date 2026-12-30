@@ -38,7 +38,7 @@ async function importGlobally(params: { tool: ToolTarget; features: Feature[] })
   return { result, warnings: logger.warn.mock.calls.map(([message]) => String(message)) };
 }
 
-describe("global import destination", () => {
+describe("import destination", () => {
   let projectDir: string;
   let homeDir: string;
   let cleanups: (() => Promise<void>)[];
@@ -100,6 +100,100 @@ describe("global import destination", () => {
       expect(await directoryExists(projectSource)).toBe(false);
     },
   );
+
+  it.each([false, true])(
+    "checks global Kimi Code command ownership (destination configured: %s)",
+    async (destinationConfigured) => {
+      const source = join(projectDir, ".rulesync");
+      const destination = join(homeDir, ".rulesync");
+      const inputRoots = destinationConfigured ? [destination, source] : [source];
+      await writeFileContent(
+        join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ global: true, inputRoots }),
+      );
+      await writeFileContent(
+        join(source, "commands", "deploy.md"),
+        '---\ntargets: ["kimi-code"]\n---\nDeploy.\n',
+      );
+      await writeFileContent(
+        join(destination, "commands", "deploy.md"),
+        '---\ntargets: ["claudecode"]\n---\nDeploy in Claude.\n',
+      );
+      await generate({ targets: ["kimi-code"], features: ["commands"], global: true });
+      await writeFileContent(
+        join(destination, "commands", "review.md"),
+        '---\ntargets: ["kimi-code"]\n---\nReview.\n',
+      );
+      if (destinationConfigured) {
+        await writeFileContent(
+          join(source, "commands", "review.md"),
+          '---\ntargets: ["claudecode"]\n---\nReview in Claude.\n',
+        );
+      }
+      await writeFileContent(
+        join(homeDir, ".kimi-code", "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review\n---\nReview.\n",
+      );
+
+      expect(await fileExists(join(homeDir, ".kimi-code", "skills", "deploy", "SKILL.md"))).toBe(
+        true,
+      );
+      const { result } = await importGlobally({ tool: "kimi-code", features: ["skills"] });
+
+      expect(result.skillsCount).toBe(destinationConfigured ? 1 : 0);
+      expect(await fileExists(join(destination, "skills", "deploy", "SKILL.md"))).toBe(false);
+      expect(await fileExists(join(destination, "skills", "review", "SKILL.md"))).toBe(
+        destinationConfigured,
+      );
+    },
+  );
+
+  it("checks the destination when a missing input root differs from it only in case", async () => {
+    await writeFileContent(
+      join(projectDir, ".rulesync", "commands", "deploy.md"),
+      '---\ntargets: ["kimi-code"]\n---\nDeploy.\n',
+    );
+    await writeFileContent(
+      join(projectDir, ".kimi-code", "skills", "deploy", "SKILL.md"),
+      "---\nname: deploy\ndescription: Deploy\n---\nDeploy.\n",
+    );
+    const tool = "kimi-code";
+    const config = await ConfigResolver.resolve({
+      targets: [tool],
+      features: ["skills"],
+      inputRoots: [".Rulesync"],
+    });
+
+    const result = await importFromTool({ config, tool, logger: createMockLogger() });
+
+    expect(result.skillsCount).toBe(0);
+  });
+
+  it("imports a project skill that takes precedence over the destination's command", async () => {
+    const skill = '---\nname: deploy\ndescription: Deploy\ntargets: ["*"]\n---\nDeploy.\n';
+    await writeFileContent(
+      join(projectDir, ".rulesync", "commands", "deploy.md"),
+      '---\ntargets: ["*"]\n---\nDeploy command.\n',
+    );
+    await writeFileContent(
+      join(projectDir, ".rulesync.local", "skills", "deploy", "SKILL.md"),
+      skill,
+    );
+    await writeFileContent(join(projectDir, ".agents", "skills", "deploy", "SKILL.md"), skill);
+    const tool = "antigravity-ide";
+    const config = await ConfigResolver.resolve({
+      targets: [tool],
+      features: ["skills"],
+      inputRoots: [".rulesync", ".rulesync.local"],
+    });
+
+    const result = await importFromTool({ config, tool, logger: createMockLogger() });
+
+    expect(result.skillsCount).toBe(1);
+    expect(await fileExists(join(projectDir, ".rulesync", "skills", "deploy", "SKILL.md"))).toBe(
+      true,
+    );
+  });
 
   describe("warning about the directory generate reads", () => {
     const HINT = "The imported sources are in";
