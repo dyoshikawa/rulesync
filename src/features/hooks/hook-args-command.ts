@@ -92,3 +92,15 @@ export function withArgsInCommandLine(
 export function needsShellDespiteArgs(def: unknown): boolean {
   return isExecFormHook(def) && NEEDS_SHELL_PATTERN.test(def.command.trim());
 }
+
+/**
+ * Whether a hook with `args` has a `command` that starts with `~`, which only a
+ * shell expands. With `allowsEmpty` an empty list does not count.
+ */
+export function startsWithTildeDespiteArgs(
+  def: unknown,
+  { allowsEmpty }: { allowsEmpty: boolean },
+): boolean {
+  if (!isExecFormHook(def) || (allowsEmpty && def.args.length === 0)) return false;
+  return def.command.trimStart().startsWith("~");
+}

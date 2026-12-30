@@ -113,6 +113,7 @@ import { HermesagentHooks } from "./hermesagent-hooks.js";
 import {
   isExecFormHook,
   needsShellDespiteArgs,
+  startsWithTildeDespiteArgs,
   withArgsInCommandLine,
 } from "./hook-args-command.js";
 import { JcodeHooks } from "./jcode-hooks.js";
@@ -286,6 +287,13 @@ type ToolHooksFactory = {
    * anything in it, so a `command` that needs a shell cannot start.
    */
   startsArgsHooksVerbatim?: boolean;
+  /**
+   * Set where the tool is known to leave a `~` at the start of `command` as it
+   * is in a hook with `args`, though it does replace variables there:
+   * `"always"`, or `"non-empty"` when an empty list still goes to a shell. Not
+   * set for a tool whose behavior is not known.
+   */
+  keepsTildeOfArgsHooks?: "always" | "non-empty";
   /** Whether the target writes the Windows-only `commandWindows` of a command hook. */
   supportsCommandWindows?: boolean;
   /**
@@ -788,6 +796,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(ClaudecodeHooks.getConverterConfig()),
+      // Seen with Claude Code 2.1.358: spawning `~/x.sh` fails with ENOENT.
+      // https://code.claude.com/docs/en/hooks#exec-form-and-shell-form
+      keepsTildeOfArgsHooks: "always",
       supportsMatcher: true,
     },
   ],
@@ -801,6 +812,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(ClaudecodePluginHooks.getConverterConfig()),
+      keepsTildeOfArgsHooks: "always",
       supportsMatcher: true,
     },
   ],
@@ -1540,6 +1552,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       ...converterCapabilities(AUGMENTCODE_CONVERTER_CONFIG),
+      // Auggie 1.3.1 expands only `${VAR}` before it spawns `command`, and runs
+      // a hook with an empty list through the shell.
+      // https://docs.augmentcode.com/cli/hooks#running-a-program-with-args
+      keepsTildeOfArgsHooks: "non-empty",
       supportsMatcher: true,
     },
   ],
@@ -1800,6 +1816,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // all of them faithfully (including per-type fields like `url`).
       supportedHookTypes: ["command", "prompt", "http", "function"],
       supportsPerHookArgs: true,
+      // Only the project directory placeholders are replaced in `command`.
+      // https://github.com/QwenLM/qwen-code/blob/4d23c38/packages/core/src/hooks/hookRunner.ts
+      keepsTildeOfArgsHooks: "always",
       supportsMatcher: true,
       // Qwen Code v0.29.9+ reads the per-hook `if` permission rule on
       // command, http and prompt hooks; the adapter skips a `function` hook
@@ -1855,6 +1874,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       ...converterCapabilities(GROKBUILD_CONVERTER_CONFIG),
       // Tool-name events honor `matcher`; the adapter drops it (with a warning)
       // on the matcher-less lifecycle events.
+      // Seen with Grok 1.0.116: "command not found: ~/x.sh". Not documented.
+      keepsTildeOfArgsHooks: "always",
       supportsMatcher: true,
     },
   ],
@@ -2477,6 +2498,20 @@ export class HooksProcessor extends FeatureProcessor {
       if (eventsWithShellCommands.length > 0) {
         this.logger.warn(
           `Hook(s) for ${this.toolTarget} have "args" and a "command" that only a shell can run: ${eventsWithShellCommands.map(stripControlCharacters).join(", ")}. With "args", "command" must be the executable alone: "~", variables and further arguments in it are not expanded, so the hook cannot start.`,
+        );
+      }
+    }
+
+    const { keepsTildeOfArgsHooks } = factory;
+    if (keepsTildeOfArgsHooks !== undefined) {
+      const eventsWithTilde = emittedEventsWithHook({
+        canonicalHooks: effectiveHooks,
+        predicate: (def) =>
+          startsWithTildeDespiteArgs(def, { allowsEmpty: keepsTildeOfArgsHooks === "non-empty" }),
+      });
+      if (eventsWithTilde.length > 0) {
+        this.logger.warn(
+          `Hook(s) for ${this.toolTarget} have "args" and a "command" that starts with "~": ${eventsWithTilde.map(stripControlCharacters).join(", ")}. With "args", ${this.toolTarget} does not expand "~", so the hook cannot start. Write the full path, or leave out "args" and write the whole command line in "command".`,
         );
       }
     }

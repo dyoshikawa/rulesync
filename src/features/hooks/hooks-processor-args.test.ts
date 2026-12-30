@@ -182,4 +182,30 @@ describe("command hooks with args", () => {
       expect(executable.warnings).not.toContain("only a shell can run");
     },
   );
+
+  it.each(["claudecode", "claudecode-plugin", "augmentcode", "qwencode", "grokbuild"] as const)(
+    "warns for %s about a command that starts with ~ next to args",
+    async (target) => {
+      const warningsOf = async (hook: Record<string, unknown>) =>
+        (await generate(target, { hooks: { preToolUse: [hook] } })).warnings;
+      const warning = 'a "command" that starts with "~": preToolUse';
+
+      expect(await warningsOf({ command: "~/guard.sh", args: ["x"] })).toContain(warning);
+      expect(await warningsOf({ command: "~/guard.sh" })).not.toContain(warning);
+      expect(await warningsOf({ command: "guard.sh", args: ["~/x"] })).not.toContain(warning);
+      // Auggie runs a hook with an empty list through the shell.
+      const empty = await warningsOf({ command: "~/guard.sh", args: [] });
+      expect(empty.includes(warning)).toBe(target !== "augmentcode");
+    },
+  );
+
+  it.each(["qoder", "qodercn", "copilotcli"] as const)(
+    "does not claim that %s leaves ~ as it is, which is not known",
+    async (target) => {
+      const { warnings } = await generate(target, {
+        hooks: { preToolUse: [{ command: "~/guard.sh", args: ["x"] }] },
+      });
+      expect(warnings).not.toContain("~");
+    },
+  );
 });

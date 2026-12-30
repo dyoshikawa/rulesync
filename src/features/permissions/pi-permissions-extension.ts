@@ -264,6 +264,17 @@ const MAX_LINKS = 40;
 // a line with more of them, only the first can be.
 const MAX_GREP_MARKS = 16;
 
+// What Pi's grep cuts a long line to, and adds to it then.
+const GREP_LINE_LENGTH = 500;
+const GREP_LINE_CUT = "... [truncated]";
+
+// How many bytes of one file, and of all files of a result, are read to look up
+// the lines of a grep, and how many of a line are kept: more than Pi prints.
+const MAX_GREP_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_GREP_RESULT_BYTES = 64 * 1024 * 1024;
+const GREP_LINE_BYTES = 16 * 1024;
+const GREP_READ_BYTES = 64 * 1024;
+
 // What Pi's grep answers when nothing matches.
 const NO_MATCHES = "No matches found";
 
@@ -678,12 +689,43 @@ const POWERSHELL_PREFIX =
 // A quote inside a quoted key is doubled.
 const POWERSHELL_HASH_KEY = /^\s*(?:[^\s"'=]+|"(?:[^"]|"")*"|'(?:[^']|'')*')\s*(?==)/;
 
+// How many "=" of one part of a hash literal are read as the end of its key. A
+// part with more of them is refused, as each one is a command to check.
+const MAX_HASH_VALUES = 64;
+
+// What may be the value of a hash literal entry whose key POWERSHELL_HASH_KEY
+// does not recognize: a separator between the quotes of a key ("'a;b' = rm x")
+// or in a comment after it cuts the key in two. Where the quotes and comments
+// are is not worked out, so in all parts from the first "@{" on, the text from
+// each "=" is read, one between quotes included.
+function hashValues(line: string): string[] {
+  const start = line.indexOf("@{");
+  if (start === -1) return [];
+  return line
+    .slice(start)
+    .split(/[;|&{}()\r\n]/)
+    .flatMap((part) => {
+      const ends = [...part.matchAll(/=+/g)];
+      if (ends.length > MAX_HASH_VALUES) throw new Error("a hash literal has too many \"=\"");
+      return ends.map((end) => part.slice(end.index));
+    });
+}
+
 // A quoted name after a call operator, which may hold blanks and parentheses.
 const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 
+// A block comment, which may stand before a command.
+const POWERSHELL_COMMENT = /<#[\s\S]*?#>/g;
+
+// A quoted index or member of a variable ("$h['a;b']", "$h.'a b'"), which may
+// hold blanks and separators.
+const POWERSHELL_QUOTED_MEMBER =
+  /(?<=[\w\]})"'])(?:\[\s*(?:"(?:[^"]|"")*"|'(?:[^']|'')*')\s*\]|\.(?:"(?:[^"]|"")*"|'(?:[^']|'')*'))/g;
+
 // The commands of a PowerShell line, added to those the shell reading finds:
 // split also at the braces of a script block, without the escaping backticks
-// (one that ends a line joins it to the next), and each without what stands
+// (one that ends a line joins it to the next), also read without its block
+// comments and the quoted members of variables, and each without what stands
 // before it, its directory and its ".exe". The value of a hash literal entry is
 // read in addition to the whole entry, never instead of it, so "rm *" also
 // denies "@{rm = 1}". That is on purpose: after an escaped "@", or one that ends
@@ -691,14 +733,23 @@ const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 function powershellCandidates(command: string): string[] {
   const forms = new Set<string>();
   const joined = command.replace(/\x60\r?\n/g, " ").replace(/\x60/g, "");
-  const named = joined.replace(
-    POWERSHELL_QUOTED_NAME,
-    (_match, operator: string, double?: string, single?: string) =>
-      operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
-  );
-  const segments = [joined, named]
+  // Both are read in addition, as what looks like one may be part of a string.
+  const plain = [joined, joined.replace(POWERSHELL_COMMENT, " ")].flatMap((line) => [
+    line,
+    line.replace(POWERSHELL_QUOTED_MEMBER, ""),
+  ]);
+  const lines = [...new Set(plain)].flatMap((line) => [
+    line,
+    line.replace(
+      POWERSHELL_QUOTED_NAME,
+      (_match, operator: string, double?: string, single?: string) =>
+        operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
+    ),
+  ]);
+  const segments = lines
     .flatMap((line) => line.split(/[;|&{}()\r\n]/))
-    .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")]);
+    .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")])
+    .concat(lines.flatMap(hashValues));
   for (const segment of new Set(segments)) {
     let text = segment.trim();
     for (;;) {
@@ -724,7 +775,7 @@ function deniedCommand(tool: string, command: unknown): string | null {
     throw new Error("the command is longer than " + MAX_VALUE_LENGTH + " characters");
   }
   const forms = new Set(shellCandidates(command));
-  if (tool === "powershell") for (const form of powershellCandidates(command)) forms.add(form);
+  if (tool === "powershell") for (const form of powershellCandidates(command.trim())) forms.add(form);
   for (const form of forms) {
     if (form.length > MAX_VALUE_LENGTH) {
       throw new Error("a reading of the command is longer than " + MAX_VALUE_LENGTH + " characters");
@@ -792,18 +843,92 @@ function isDirectory(path: string): boolean {
   }
 }
 
+// Lines of files by number, each read up to a limit, with the bytes that may
+// still be read. A line that is not known is not in the map; null stands for one
+// the file does not have.
+function lineReader(): (path: string, numbers: Set<number>) => Map<number, string | null> {
+  let left = MAX_GREP_RESULT_BYTES;
+  let buffer: Buffer | undefined;
+  return (path, numbers) => {
+    const found = new Map<number, string | null>();
+    let file: number | undefined;
+    try {
+      // Anything else, such as a pipe, could block the read.
+      if (!statSync(path).isFile()) throw new Error("not a file");
+      buffer ??= Buffer.allocUnsafe(MAX_GREP_FILE_BYTES);
+      file = openSync(path, "r");
+      const last = Math.max(...numbers);
+      const limit = Math.min(MAX_GREP_FILE_BYTES, left);
+      let size = 0;
+      let ended = false;
+      // As ripgrep does: UTF-8, or UTF-16 when the file starts with its mark.
+      let unit = 1;
+      let bigEndian = false;
+      let start = 0;
+      let number = 1;
+      let searched = 0;
+      const take = (end: number) => {
+        if (numbers.has(number)) {
+          const bytes = (buffer as Buffer).subarray(start, Math.min(end, start + GREP_LINE_BYTES));
+          const even = bytes.subarray(0, bytes.length - (bytes.length % unit));
+          const text = bigEndian ? Buffer.from(even).swap16() : even;
+          found.set(number, text.toString(unit === 1 ? "utf8" : "utf16le"));
+        }
+        number += 1;
+        start = end + unit;
+      };
+      while (!ended && size < limit && number <= last) {
+        const read = readSync(file, buffer, size, Math.min(GREP_READ_BYTES, limit - size), null);
+        ended = read === 0;
+        if (size === 0 && read > 1) {
+          const mark = buffer.readUInt16BE(0);
+          if (mark === 0xfffe || mark === 0xfeff) unit = 2;
+          bigEndian = mark === 0xfeff;
+        }
+        size += read;
+        left -= read;
+        const text = buffer.subarray(0, size);
+        while (number <= last) {
+          const end = text.indexOf(10, searched);
+          // Of UTF-16 the other byte of the unit has to be there too.
+          if (end === -1 || (unit === 2 && end - (end % 2) + 1 >= size)) break;
+          searched = end + 1;
+          if (unit === 1) take(end);
+          else if (end % 2 === (bigEndian ? 1 : 0) && text[bigEndian ? end - 1 : end + 1] === 0) {
+            take(end - (end % 2));
+          }
+        }
+        if (searched < size && text.indexOf(10, searched) === -1) searched = size;
+      }
+      if (ended) {
+        if (start < size) take(size);
+        for (const wanted of numbers) if (!found.has(wanted)) found.set(wanted, null);
+      }
+    } catch {
+      for (const wanted of numbers) found.set(wanted, null);
+    } finally {
+      if (file !== undefined) closeSync(file);
+    }
+    return found;
+  };
+}
+
 // A filter for the text of a grep over directories, which leaves out the lines
 // of denied files. A line is "<file>:<number>: <text>", or "<file>-<number>-
 // <text>" for context, with the file relative to the searched directory. Either
 // mark can also be part of the name or the text, so every place that could end
 // the name is checked. When all but one of these names are known not to exist,
-// that one is the file, and the others are only text. Pi prints only the last
-// name of a file whose relative path starts with "..", such as one in a
-// directory "..data": a line whose file is not there is left out, and so is one
-// with a bare name when the searched directory holds such a directory. A line
-// with too many marks to look up is judged by its first one, if the directory
-// shows that no name goes on past it. Pi also prints "\" as "/", so a line that
-// may name a file with a backslash in its path is left out.
+// that one is the file, and the others are only text. The file may also have been
+// deleted since the search, so a line is kept only if a file that is there, and
+// not denied, holds its text at that number; on Windows, one with a single mark
+// and a directory can be of no other file. When the file is too large to look the
+// line up, one with a single mark is kept and any other left out. A line
+// with too many marks to look up is judged by its first one, in the same way. Pi
+// prints only the last name of a file whose relative path starts with "..", such
+// as one in a directory "..data": a line whose file is not there is left out, and
+// so is one with a bare name when the searched directory holds such a directory.
+// Pi also prints "\" as "/", so a line that may name a file with a backslash in
+// its path is left out.
 function grepFilter(directories: string[], check: PathCheck): (text: string) => string {
   const bareNames = !directories.some((directory) =>
     readdirSync(directory, { withFileTypes: true }).some(
@@ -840,19 +965,23 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
     }
     return names;
   };
-  // Whether a line can only be of the file its first mark ends: a longer name
-  // would start with everything up to the end of that mark, and no entry of the
-  // directory does. False when a directory cannot be read.
-  const endsAtFirstMark = (line: string, end: number) => {
-    const slash = line.lastIndexOf("/", end - 1) + 1;
-    const start = line.slice(slash, end);
-    try {
-      return directories.every((directory) =>
-        listing(resolve(directory, line.slice(0, slash))).every((name) => !name.startsWith(start)),
-      );
-    } catch {
-      return false;
-    }
+  const readLines = lineReader();
+  const contents = new Map<string, Map<number, string | null>>();
+  // Whether a file holds a line as Pi printed it; null when that is not known.
+  const holds = (path: string, number: number, printed: string): boolean | null => {
+    const held = contents.get(path)?.get(number);
+    if (held === undefined) return null;
+    if (held === null) return false;
+    const plain = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r/g, "");
+    if (plain(held) === plain(printed)) return true;
+    const start = printed.slice(0, -GREP_LINE_CUT.length);
+    // Pi does not cut a character in two, so one unit may be missing. It counts
+    // the carriage returns, so they are only removed after that.
+    return (
+      printed.endsWith(GREP_LINE_CUT) &&
+      start.length >= GREP_LINE_LENGTH - 1 &&
+      plain(held).startsWith(plain(start))
+    );
   };
   // The entries of a directory with a backslash in the name, as Pi prints them;
   // null when there is no such directory.
@@ -893,12 +1022,11 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
     }
   };
   return (text) => {
-    let left = false;
-    let kept = false;
-    const lines = text.split("\n").filter((line) => {
+    // For each line: whether it may be kept, and where its text would have to be.
+    const judged = text.split("\n").map((line) => {
       const marks = [...line.matchAll(/[:-]\d+[:-] /g)];
       const [first] = marks;
-      if (first === undefined) return true;
+      if (first === undefined) return { line, allowed: true, single: true, places: [] };
       const many = marks.length > MAX_GREP_MARKS;
       const names = (many ? [first] : marks).map((mark) => look(line.slice(0, mark.index)));
       const present = names.filter((name) => !name.absent);
@@ -906,11 +1034,45 @@ function grepFilter(directories: string[], check: PathCheck): (text: string) => 
       const allowed =
         possible.some((name) => name.found) &&
         !possible.some((name) => name.denied) &&
-        !mayHoldBackslash(line) &&
-        (!many || endsAtFirstMark(line, first.index + first[0].length));
-      if (allowed) kept = true;
-      else left = true;
-      return allowed;
+        !mayHoldBackslash(line);
+      const single = marks.length === 1;
+      // Pi prints "\" as "/", which is part of a name except on Windows.
+      const certain = WINDOWS && single && line.lastIndexOf("/", first.index) !== -1;
+      const places =
+        !allowed || certain
+          ? []
+          : names.flatMap((name, at) => {
+              const mark = marks[at] ?? first;
+              if (!name.found || name.denied) return [];
+              return directories.map((directory) => ({
+                path: resolve(directory, line.slice(0, mark.index)),
+                number: Number(/\d+/.exec(mark[0])?.[0]),
+                printed: line.slice(mark.index + mark[0].length),
+              }));
+            });
+      return { line, allowed: allowed && (certain || places.length > 0), single, places };
+    });
+    // Each file is read once for all its lines, and only these are kept.
+    const wanted = new Map<string, Set<number>>();
+    for (const { path, number } of judged.flatMap(({ places }) => places)) {
+      if (contents.get(path)?.has(number)) continue;
+      const numbers = wanted.get(path);
+      if (numbers === undefined) wanted.set(path, new Set([number]));
+      else numbers.add(number);
+    }
+    for (const [path, numbers] of wanted) {
+      contents.set(path, new Map([...(contents.get(path) ?? []), ...readLines(path, numbers)]));
+    }
+    let left = false;
+    let kept = false;
+    const lines = judged.flatMap(({ line, allowed, single, places }) => {
+      const results = places.map(({ path, number, printed }) => holds(path, number, printed));
+      const isKept =
+        allowed &&
+        (places.length === 0 || results.includes(true) || (single && results.includes(null)));
+      if (!isKept) left = true;
+      else if (/[:-]\d+[:-] /.test(line)) kept = true;
+      return isKept ? [line] : [];
     });
     if (!left) return text;
     return kept ? lines.join("\n") : NO_MATCHES;
@@ -990,7 +1152,7 @@ export function generatePiPermissionsExtensionCode(rules: PiDenyRules): string {
   return [
     `${GENERATED_HEADER}\n`,
     "// A guard for the deny rules of .rulesync/permissions.jsonc, not a sandbox.\n",
-    'import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";\n',
+    'import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, statSync, type Stats } from "node:fs";\n',
     'import { homedir } from "node:os";\n',
     'import { basename, dirname, join, resolve } from "node:path";\n',
     'import { fileURLToPath } from "node:url";\n',

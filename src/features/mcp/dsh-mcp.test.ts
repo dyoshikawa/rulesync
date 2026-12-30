@@ -1274,6 +1274,211 @@ describe("DshMcp", () => {
       ]);
     });
 
+    describe("with a patched config on a row of Rulesync's own", () => {
+      const own = (name: string, extra: object = {}) => ({
+        id: `rulesync-mcp-${name}`,
+        name: SERVER,
+        config: stdio(name),
+        ...extra,
+      });
+      const run = { command: "run" };
+      const namesOf = (content: string) =>
+        rowsOf(content).map((row) => [row.name, row.config.serverName]);
+
+      const url = "https://example.com/mcp";
+      const http = (name: string, key: string) => ({
+        serverName: name,
+        transport: "streamable-http",
+        url,
+        oauth: { credentialKey: `mcp-client/${key}` },
+      });
+      const remote = (key: string) => ({
+        type: "http",
+        url,
+        dshOauth: { credentialKey: `mcp-client/${key}` },
+      });
+      const mine = (config: object, extra: object = {}) => ({
+        id: "mine",
+        name: SERVER,
+        ...extra,
+        config,
+      });
+      const patchA = (extra: object) => ({ id: "rulesync-mcp-a", ...extra });
+      const manager = (server: object) => ({
+        id: "mcp-manager",
+        config: { servers: { b: { transport: "stdio", command: "x", ...server } } },
+      });
+
+      // Per case: the servers, the file, the rows of every run, its warnings.
+      it.each<[string, Record<string, unknown>, unknown[], [string, string][], RegExp[]]>([
+        [
+          "the user's row has the patched name",
+          { a: run },
+          [{ insert: [mine(stdio("b")), own("a")] }, patchA({ config: stdio("b") })],
+          [["mine", SERVER]],
+          [/"a": not writing it, because .* gives its row the name "b", and .*"mine"/],
+        ],
+        [
+          "the user's rows have the patched name and its own",
+          { a: run },
+          [
+            { insert: [mine(stdio("a")), mine(stdio("b"), { id: "m2" }), own("a")] },
+            patchA({ config: stdio("b") }),
+          ],
+          [
+            ["mine", SERVER],
+            ["m2", SERVER],
+          ],
+          [/"a": not writing it, because .* gives its row the name "b", and .*"m2"/],
+        ],
+        [
+          "the manager declares the patched name",
+          { a: run },
+          [{ insert: [own("a")] }, manager({}), patchA({ config: stdio("b") })],
+          [],
+          [/"a": not writing it, because .* the name "b", and the `servers` map/],
+        ],
+        [
+          "the manager has the patched name switched off",
+          { a: run },
+          [{ insert: [own("a")] }, manager({ enabled: false }), patchA({ config: stdio("b") })],
+          [["rulesync-mcp-a", CLIENT]],
+          [/"a": writing a .* because the manager's `servers` map holds its name/],
+        ],
+        [
+          "two rows are patched to one name",
+          { a: run, b: run },
+          [
+            { insert: [own("a"), own("b")] },
+            patchA({ config: stdio("x") }),
+            { id: "rulesync-mcp-b", config: stdio("x") },
+          ],
+          [["rulesync-mcp-a", SERVER]],
+          [/"b": not writing it, because .* the row of "a" the name "x"/],
+        ],
+        [
+          "the patched key is the user's",
+          { a: remote("old") },
+          [
+            { insert: [mine(http("m", "k")), own("a", { config: http("a", "old") })] },
+            patchA({ config: http("a", "k") }),
+          ],
+          [
+            ["mine", SERVER],
+            ["rulesync-mcp-a", CLIENT],
+          ],
+          [/"a": writing a .* because its dshOauth.credentialKey belongs/],
+        ],
+        [
+          "a client row that becomes a server row is patched to a name",
+          { a: run, b: run },
+          [{ insert: [own("a", { name: CLIENT }), own("b")] }, patchA({ config: stdio("b") })],
+          [["rulesync-mcp-a", SERVER]],
+          [/"b": not writing it, because .* the row of "a" the name "b"/],
+        ],
+        [
+          "a client row that becomes a server row is patched to a key",
+          { a: remote("old"), b: remote("k") },
+          [
+            { insert: [own("a", { name: CLIENT, config: http("a", "old") })] },
+            patchA({ config: http("a", "k") }),
+          ],
+          [
+            ["rulesync-mcp-a", SERVER],
+            ["mcp-b", CLIENT],
+          ],
+          [/"b": writing a .* because its dshOauth.credentialKey belongs/],
+        ],
+        [
+          "the user's row and the patched one are both disabled",
+          { a: run },
+          [
+            { insert: [mine(stdio("a"), { disabled: true }), own("a")] },
+            patchA({ disabled: true }),
+          ],
+          [
+            ["mine", SERVER],
+            ["rulesync-mcp-a", SERVER],
+          ],
+          [],
+        ],
+      ])("give the same result in every run when %s", async (_label, servers, entries, ...want) => {
+        await writeEntries(entries);
+        const [rows, warnings] = want;
+        const contents = new Set<string>();
+        for (let count = 0; count < 4; count += 1) {
+          const logger = createMockLogger();
+          const content = await generate({ servers, rowKind: "server", logger });
+          contents.add(content);
+          expect(rowsOf(content).map((row) => [row.id, row.name])).toEqual(rows);
+          const clashes = logger.warn.mock.calls
+            .map(([message]) => String(message))
+            .filter((message) => !message.includes("rows connect only in a profile"));
+          expect(clashes).toEqual(warnings.map((pattern) => expect.stringMatching(pattern)));
+        }
+        expect(contents.size).toBe(1);
+      });
+
+      it("write a server again once the patch or the other row is gone", async () => {
+        const patch = patchA({ config: stdio("b") });
+        await writeEntries([patch]);
+        // The id the patch targets is not given to a new row.
+        const again = await generate({ servers: { a: run }, rowKind: "server" });
+        expect(rowsOf(again).map((row) => row.id)).toEqual(["rulesync-mcp-a-2"]);
+        await writeEntries([{ insert: [mine(stdio("b"))] }]);
+        const free = await generate({ servers: { a: run }, rowKind: "server" });
+        expect(rowsOf(free).map((row) => row.id)).toEqual(["mine", "rulesync-mcp-a"]);
+      });
+
+      it("do not take the name the patch gives that row", async () => {
+        const patch = { id: "rulesync-mcp-a", config: stdio("b") };
+        await writeEntries([{ insert: [own("a"), own("b")] }, patch]);
+        const logger = createMockLogger();
+        const servers = { b: run, a: run, c: run };
+        const content = await generate({ servers, rowKind: "server", logger });
+        expect(load(content)).toEqual([{ insert: [own("a"), own("c")] }, patch]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/"b": not writing it, because .* the row of "a" the name "b"/),
+        );
+      });
+
+      it("may swap names, or free one with a patch that does not count", async () => {
+        const insert = [own("a"), own("b")];
+        for (const patches of [
+          [
+            { id: "rulesync-mcp-a", config: stdio("b") },
+            { id: "rulesync-mcp-b", config: stdio("a") },
+          ],
+          [{ id: "rulesync-mcp-a", disabled: true, config: stdio("b") }],
+          [{ id: "rulesync-mcp-a", name: CLIENT, config: stdio("b") }],
+        ]) {
+          await writeEntries([{ insert }, ...patches]);
+          const content = await generate({ servers: { a: run, b: run }, rowKind: "server" });
+          expect(load(content)).toEqual([{ insert }, ...patches]);
+        }
+      });
+
+      it("give way to the user's row of the patched name", async () => {
+        const theirs = { id: "mine", name: SERVER, config: stdio("b") };
+        const patch = { id: "rulesync-mcp-a", config: stdio("b") };
+        await writeEntries([{ insert: [theirs, own("a")] }, patch]);
+        const content = await generate({ servers: { a: run }, rowKind: "server" });
+        expect(load(content)).toEqual([{ insert: [theirs] }, patch]);
+      });
+
+      it("do not take the credential key the patch gives that row", async () => {
+        const config = http("a", "new");
+        await writeEntries([{ insert: [own("a")] }, { id: "rulesync-mcp-a", config }]);
+        const servers = { b: remote("new"), a: remote("old"), c: remote("old") };
+        const content = await generate({ servers, rowKind: "server" });
+        expect(namesOf(content)).toEqual([
+          [SERVER, "a"],
+          [CLIENT, "b"],
+          [SERVER, "c"],
+        ]);
+      });
+    });
+
     it("tell the user's row from Rulesync's by the row, not by its id", async () => {
       const ours = { id: "rulesync-mcp-a", name: SERVER, config: stdio("a") };
       const theirs = {
