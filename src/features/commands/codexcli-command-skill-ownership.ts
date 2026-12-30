@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 
 import {
   CODEXCLI_OPENAI_YAML_RELATIVE_PATH,
+  CODEXCLI_SIDECAR_DIR_NAME,
   CODEXCLI_SKILLS_DIR_PATH,
 } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
@@ -20,9 +21,11 @@ import {
   antigravityCommandSkillNameExists,
   rulesyncSkillTakesPrecedence,
 } from "./antigravity-command-skill-name.js";
-import { commandSkillNameExists, commandSlug } from "./command-skill-ownership.js";
-
-const CODEXCLI_SIDECAR_DIR_NAME = "agents";
+import {
+  commandSkillNameExists,
+  commandSlug,
+  type OnCommandMatch,
+} from "./command-skill-ownership.js";
 
 /** The frontmatter keys a command writes into a `SKILL.md` of `.agents/skills/`. */
 const COMMAND_SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
@@ -250,6 +253,7 @@ function isSameSkillContent({
 async function codexcliCommandExists(params: {
   inputRoots: readonly string[];
   dirName: string;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   return await commandSkillNameExists({
     ...params,
@@ -282,7 +286,8 @@ export async function isCodexcliCommandSkillDir({
   dirName,
   inputRoots,
   global,
-}: SkillDirOwnershipParams): Promise<boolean> {
+  onCommandMatch,
+}: SkillDirOwnershipParams & { onCommandMatch?: OnCommandMatch }): Promise<boolean> {
   if (relativeDirPath !== CODEXCLI_SKILLS_DIR_PATH) {
     return false;
   }
@@ -294,7 +299,7 @@ export async function isCodexcliCommandSkillDir({
     return false;
   }
   return (
-    (await codexcliCommandExists({ inputRoots, dirName })) &&
+    (await codexcliCommandExists({ inputRoots, dirName, onCommandMatch })) &&
     !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,

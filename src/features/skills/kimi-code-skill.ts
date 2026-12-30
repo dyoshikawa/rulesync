@@ -18,7 +18,10 @@ import {
   getKimiCodeRulesyncOutputRoot,
 } from "../../utils/kimi-code.js";
 import * as v from "../../utils/valibot.js";
-import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
+import {
+  type OnCommandMatch,
+  rulesyncCommandSlugExists,
+} from "../commands/command-skill-ownership.js";
 import {
   RulesyncSkill,
   type RulesyncSkillFrontmatterInput,
@@ -223,21 +226,30 @@ export class KimiCodeSkill extends ToolSkill {
    * skill in it stays a skill.
    */
   static async isDirOwned({
+    outputRoot,
     relativeDirPath,
     dirName,
     inputRoots,
     global,
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
     global: boolean;
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== this.getSettablePaths({ global }).relativeDirPath) {
       return true;
     }
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, toolTarget: "kimi-code" }));
+    return !(await rulesyncCommandSlugExists({
+      inputRoots,
+      skillsDirPath: join(outputRoot, relativeDirPath),
+      dirName,
+      toolTarget: "kimi-code",
+      onCommandMatch,
+    }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<KimiCodeSkill> {

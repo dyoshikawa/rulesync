@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import {
   DEVIN_GLOBAL_SKILLS_DIR_PATH,
   DEVIN_SKILLS_DIR_PATH,
@@ -6,7 +8,10 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import * as v from "../../utils/valibot.js";
-import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
+import {
+  type OnCommandMatch,
+  rulesyncCommandSlugExists,
+} from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -229,20 +234,31 @@ export class DevinSkill extends ToolSkill {
 
   /**
    * Commands are emitted into this same skills tree as `<slug>/SKILL.md`
-   * (see `DevinCommand`), so a directory matching a current rulesync command
-   * slug is owned by the commands feature: it must not be imported as a
-   * skill nor deleted as an orphan skill.
+   * (see `DevinCommand`), so a directory matching the slug of a current rulesync
+   * command that targets `devin` is owned by the commands feature: it must not
+   * be imported as a skill nor deleted as an orphan skill. A command aimed only
+   * at other tools leaves a same-named skill alone.
    */
   static async isDirOwned({
+    outputRoot,
+    relativeDirPath,
     dirName,
     inputRoots,
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, curatedToolTarget: "devin" }));
+    return !(await rulesyncCommandSlugExists({
+      inputRoots,
+      skillsDirPath: join(outputRoot, relativeDirPath),
+      dirName,
+      toolTarget: "devin",
+      onCommandMatch,
+    }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<DevinSkill> {

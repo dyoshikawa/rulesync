@@ -226,7 +226,9 @@ Example:
   // Note: switching from "basename" to "path" renames the generated files
   // (e.g. `test.md` -> `pj-test.md`); run `rulesync generate` with
   // `delete: true` (or `--delete`) once after switching, otherwise the
-  // stale old flat-named files remain alongside the new ones.
+  // stale old flat-named files remain alongside the new ones. For a tool
+  // that gets commands as skills (e.g. Devin, Copilot), `--delete` keeps
+  // the directories of both namings, so remove the old ones by hand.
   "flattenedCommandNaming": "basename",
 
   // Language the AI should answer in. Omit it to say nothing about language.

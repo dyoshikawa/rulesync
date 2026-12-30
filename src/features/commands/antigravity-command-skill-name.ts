@@ -10,7 +10,7 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { directoryExists } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
-import { listEffectiveCommands } from "./command-skill-ownership.js";
+import { listEffectiveCommands, type OnCommandMatch } from "./command-skill-ownership.js";
 import { loadCommandSource, withCanonicalFrontmatterOnly } from "./command-source-cache.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
 
@@ -182,14 +182,17 @@ export async function antigravityCommandSkillNameExists({
   toolTargets,
   skillsRelativeDirPath,
   global,
+  onCommandMatch,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   toolTargets: readonly ToolTarget[];
   skillsRelativeDirPath: string;
   global: boolean;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   const dirIdentity = caseFoldIdentity(dirName);
+  let exists = false;
   for (const { root, relativeDirPath, relativeFilePath } of await listEffectiveCommands(
     inputRoots,
   )) {
@@ -219,13 +222,21 @@ export async function antigravityCommandSkillNameExists({
       }
     });
     if (matches) {
-      return !(await rulesyncSkillTakesPrecedence({
-        inputRoots,
-        dirName,
-        skillsRelativeDirPath,
-        global,
-      }));
+      exists = true;
+      if (onCommandMatch === undefined) break;
+      onCommandMatch({
+        filePath: join(root, relativeDirPath, relativeFilePath),
+        body: command?.getBody(),
+      });
     }
   }
-  return false;
+  return (
+    exists &&
+    !(await rulesyncSkillTakesPrecedence({
+      inputRoots,
+      dirName,
+      skillsRelativeDirPath,
+      global,
+    }))
+  );
 }

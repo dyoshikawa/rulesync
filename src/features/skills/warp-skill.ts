@@ -7,7 +7,10 @@ import { ValidationResult } from "../../types/ai-dir.js";
 import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
-import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
+import {
+  type OnCommandMatch,
+  rulesyncCommandSlugExists,
+} from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   ToolSkill,
@@ -234,26 +237,37 @@ export class WarpSkill extends ToolSkill {
 
   /**
    * Commands are emitted into the `.warp/skills/` tree as `<slug>/SKILL.md`
-   * (see `WarpCommand`), so a directory there matching a current rulesync
-   * command slug is owned by the commands feature: it must not be imported as
-   * a skill nor deleted as an orphan skill. The import-only `.agents/skills/`
-   * root never receives Warp commands, so a same-named skill in it stays a
-   * skill (Antigravity commands emitted there are handled by the processor).
+   * (see `WarpCommand`), so a directory there matching the slug of a current
+   * rulesync command that targets `warp` is owned by the commands feature: it
+   * must not be imported as a skill nor deleted as an orphan skill. A command
+   * aimed only at other tools leaves a same-named skill alone. The import-only
+   * `.agents/skills/` root never receives Warp commands, so a same-named skill
+   * in it stays a skill (Antigravity commands emitted there are handled by the
+   * processor).
    */
   static async isDirOwned({
+    outputRoot,
     relativeDirPath,
     dirName,
     inputRoots,
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== WARP_SKILLS_DIR_PATH) {
       return true;
     }
-    return !(await rulesyncCommandSlugExists({ inputRoots, dirName, curatedToolTarget: "warp" }));
+    return !(await rulesyncCommandSlugExists({
+      inputRoots,
+      skillsDirPath: join(outputRoot, relativeDirPath),
+      dirName,
+      toolTarget: "warp",
+      onCommandMatch,
+    }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {

@@ -513,17 +513,20 @@ describe("generate with retireTargets", () => {
       expect(await fileExists(join(testDir, ".warp", "skills", "deploy", "SKILL.md"))).toBe(true);
     });
 
-    it("keeps a directory named after a command the retired tool does not get", async () => {
+    it("treats a directory named after a command for other tools like any other skill", async () => {
       await writeFileContent(
         join(testDir, ".rulesync", "commands", "other.md"),
         COMMAND.replace('"*"', '"claudecode"'),
       );
       const otherSkill = join(testDir, ".warp", "skills", "other", "SKILL.md");
       await writeFileContent(otherSkill, SKILL);
+      const retire: Partial<ConfigParams> = { targets: ["claudecode"], retireTargets: ["warp"] };
 
-      await generateWith({ targets: ["claudecode"], retireTargets: ["warp"] });
-
+      await generateWith({ ...retire, preserveUnownedSkills: true });
       expect(await fileExists(otherSkill)).toBe(true);
+
+      await generateWith(retire);
+      expect(await fileExists(otherSkill)).toBe(false);
     });
 
     it.each([[true], [["manual", "deploy", "release"]]])(
