@@ -38,6 +38,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
@@ -2374,7 +2375,11 @@ below, in addition to the built-in functions.`;
         ...nonRootToolRules,
       ];
     } catch (error) {
-      this.logger.error(`Failed to load tool files for ${this.toolTarget}: ${formatError(error)}`);
+      reportToolLoadError({
+        logger: this.logger,
+        message: `Failed to load tool files for ${this.toolTarget}`,
+        reason: formatError(error),
+      });
       return [];
     }
   }

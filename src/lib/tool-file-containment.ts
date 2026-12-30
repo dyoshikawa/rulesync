@@ -1,10 +1,12 @@
 import { join, resolve } from "node:path";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import type { Feature } from "../types/features.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
+import { withLoadedFeature } from "../utils/tool-load-failure.js";
 
 /**
  * Load a tool's files or skill directories for `import` or `convert`, reading
@@ -31,18 +33,21 @@ import { withReadConfinement } from "../utils/read-confinement.js";
 export async function loadInsideOutputRoot<T>({
   outputRoot,
   global,
+  feature,
   operation,
   logger,
   load,
 }: {
   outputRoot: string;
   global: boolean;
+  /** The feature the files are loaded for, named when one of them would not load. */
+  feature: Feature;
   operation: "import" | "convert";
   logger: Logger;
   load: () => Promise<T[]>;
 }): Promise<T[]> {
   if (global) {
-    return await load();
+    return await withLoadedFeature({ feature, load });
   }
   const { result, refusedPaths } = await withReadConfinement({
     rootPath: outputRoot,
@@ -59,7 +64,7 @@ export async function loadInsideOutputRoot<T>({
         `Not reading ${quoteForLog(displayPath({ filePath }))} on ${operation}: ${reason}, so its content is not ${operation === "import" ? "imported" : "converted"}.`,
       );
     },
-    operation: load,
+    operation: () => withLoadedFeature({ feature, load }),
   });
   if (refusedPaths.size === 0) {
     return result;

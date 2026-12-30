@@ -44,6 +44,7 @@ import {
   resolveRulesyncSourceWritePath,
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
+import { collectToolLoadFailures, type ToolLoadFailure } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
 import { claimWarnOnce, recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -80,7 +81,10 @@ async function applyRulesyncSourcePath<T extends RulesyncFile>({
   );
 }
 
-export type ImportResult = FeatureCounts;
+export type ImportResult = FeatureCounts & {
+  /** The tool files that would not load; absent when every file loaded. */
+  loadFailures?: ToolLoadFailure[];
+};
 
 function getConfiguredOutputRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
   return config.getOutputRoots(tool)[0] ?? ".";
@@ -195,14 +199,18 @@ function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }
   return items.map((item) => item.withOutputRoot(destination));
 }
 
+type ImportParams = { config: Config; tool: ToolTarget; logger: Logger };
+
 /**
- * Import configuration files from AI tools.
+ * Import configuration files from AI tools. A file that would not load does not
+ * stop the rest: it is reported and listed in `loadFailures`.
  */
-export async function importFromTool(params: {
-  config: Config;
-  tool: ToolTarget;
-  logger: Logger;
-}): Promise<ImportResult> {
+export async function importFromTool(params: ImportParams): Promise<ImportResult> {
+  const { result, failures } = await collectToolLoadFailures(() => importFeatures(params));
+  return failures.length > 0 ? { ...result, loadFailures: failures } : result;
+}
+
+async function importFeatures(params: ImportParams): Promise<FeatureCounts> {
   const { config, tool, logger } = params;
 
   // "Once per run" means once per import, not once per process: the MCP server
@@ -331,6 +339,7 @@ async function importRulesCore(params: {
   const loadedToolFiles = await loadInsideOutputRoot({
     outputRoot,
     global,
+    feature: "rules",
     operation: "import",
     logger,
     load: () => rulesProcessor.loadToolFiles(),
@@ -421,6 +430,7 @@ async function importSkillsCore(params: {
   const toolDirs = await loadInsideOutputRoot({
     outputRoot,
     global,
+    feature: "skills",
     operation: "import",
     logger,
     load: () => skillsProcessor.loadToolDirs(),
@@ -732,6 +742,7 @@ async function runFeatureImport({
       ? strategy.getOutputRoot({ config, tool })
       : getToolOutputRoot({ config, tool, feature: strategy.feature }),
     global,
+    feature: strategy.feature,
     operation: "import",
     logger,
     load: () => processor.loadToolFiles(),

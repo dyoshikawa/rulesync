@@ -61,6 +61,7 @@ import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -2095,14 +2096,15 @@ export class HooksProcessor extends FeatureProcessor {
       this.logger.debug(`Successfully loaded 1 ${this.toolTarget} hooks file`);
       return [toolHooks];
     } catch (error) {
-      const msg = `Failed to load hooks files for tool target: ${this.toolTarget}: ${formatError(error)}`;
+      const message = `Failed to load hooks files for tool target: ${this.toolTarget}`;
+      const reason = formatError(error);
       // The tool's own config simply not being there yet is the normal first
       // run, so it stays at debug. Matching on `code` rather than on the
       // message keeps a wrapped or localized error from being read as absence.
       if (isFileNotFoundError(error)) {
-        this.logger.debug(msg);
+        this.logger.debug(`${message}: ${reason}`);
       } else {
-        this.logger.error(msg);
+        reportToolLoadError({ logger: this.logger, message, reason });
         // What it would have removed stays, so the run must not pass for done.
         if (forDeletion) this.recordFailedRemoval();
       }

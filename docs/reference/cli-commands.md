@@ -552,6 +552,8 @@ In global mode (`--global`), the tool files are read from your home directory an
 
 With `--json`, `destination` holds the path of the `.rulesync/` directory the sources were written to, in both modes.
 
+A tool file that is there but cannot be loaded (a malformed `opencode.json`, for example) does not stop the import. It is reported once, however many features read it, everything else is imported, and the command then exits with code 1 and names the features that are incomplete. With `--json`, `success` is `false`, `error.message` holds the reasons, and `error.details` holds what `data` holds for a successful import, with a `loadFailures` list of each `reason` and its `features`. The MCP server's import reports `success: false` in the same case.
+
 ## Gitignore Command
 
 The `gitignore` command adds generated AI tool configuration files to `.gitignore`. By default, it emits entries only for the tools listed in the `targets` of your `rulesync.jsonc` (controlled by the `gitignoreTargetsOnly` option, which defaults to `true`). Set `gitignoreTargetsOnly` to `false` to emit entries for all supported tools instead. You can also filter the output per-invocation with `--targets` / `--features`, which take precedence over the config.
@@ -879,7 +881,7 @@ This is useful when you want to translate a one-shot tool-to-tool conversion (e.
 
 `convert` reads `rulesync.jsonc` for the options that shape the destination files: `preserveUnmanagedRuleContent`, `preserveUnownedMcpServers` and `preserveUnownedHooks` apply as they do for `generate`. With `preserveUnownedHooks` on, the destination's `.rulesync-hooks-lock.json` ownership record is written or updated too.
 
-The source tool's files are read as `import` reads them. Two checks matter for what reaches the destination:
+The source tool's files are read as `import` reads them, and a file that cannot be loaded makes `convert` exit with code 1 after everything else is converted, in a `--dry-run` too. Two checks matter for what reaches the destination:
 
 - **Hooks.** A hook whose `failClosed` is not a boolean stops the conversion with an error that names the source file and the event, before the destination hooks file is written, rather than drop it and leave the hook to the destination's default on a failure (failing open, for most tools). This holds for every source tool that spells the flag as a boolean: Cursor's and Grok Build's `failClosed`, Devin's and Hermes Agent's `fail_closed` and Junie's `blockOnError` (where, but for Cursor, a `null` reads as unset, and Hermes Agent's YAML 1.1 spellings such as `yes` and `off` read as the booleans Hermes reads them as). `import` refuses such a hook too, with the same error, before it writes `.rulesync/hooks.jsonc`. A source tool that spells the flag as a keyword instead (Claude Code's `onFailure`, Goose's `on_failure`, and so on) has a value it does not document dropped with a warning, by `convert` and `import` alike. The features converted before hooks (rules, ignore, MCP, models, commands, subagents and skills) are already written by then. Hooks are not otherwise checked against the `.rulesync/hooks.jsonc` schema.
 - **Models.** A provider whose base URL may hold a key is skipped with a warning, as `import` skips it (see [Credentials are never written](./file-formats.md#rulesyncmodelsjsonc)), so a destination whose provider list Rulesync owns, such as OpenCode's or Pi's, loses that provider, and a default model that names it is dropped too, with a warning.

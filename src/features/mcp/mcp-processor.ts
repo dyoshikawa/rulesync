@@ -11,6 +11,7 @@ import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
@@ -1635,14 +1636,15 @@ export class McpProcessor extends FeatureProcessor {
       this.logger.debug(`Successfully loaded ${toolMcps.length} ${this.toolTarget} MCP files`);
       return toolMcps;
     } catch (error) {
-      const errorMessage = `Failed to load MCP files for tool target: ${this.toolTarget}: ${formatError(error)}`;
+      const message = `Failed to load MCP files for tool target: ${this.toolTarget}`;
+      const reason = formatError(error);
       // The tool's own config simply not being there yet is the normal first
       // run, so it stays at debug. Matching on `code` rather than on the
       // message keeps a wrapped or localized error from being read as absence.
       if (isFileNotFoundError(error)) {
-        this.logger.debug(errorMessage);
+        this.logger.debug(`${message}: ${reason}`);
       } else {
-        this.logger.error(errorMessage);
+        reportToolLoadError({ logger: this.logger, message, reason });
       }
       return [];
     }

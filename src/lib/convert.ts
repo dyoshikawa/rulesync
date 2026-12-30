@@ -22,6 +22,7 @@ import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
+import { collectToolLoadFailures, type ToolLoadFailure } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
@@ -34,6 +35,8 @@ export type ConvertResult = FeatureCounts & {
    * refused nothing is absent.
    */
   refusedPathsByFeature: Partial<Record<Feature, readonly string[]>>;
+  /** The source tool's files that would not load; absent when every file loaded. */
+  loadFailures?: ToolLoadFailure[];
 };
 
 /** The refused writes of a conversion, listed as `generate` lists its own. */
@@ -99,16 +102,25 @@ function assertHomesOutsideInputRoots({
   }
 }
 
-/**
- * Convert configuration files between AI tools without writing intermediate
- * `.rulesync/` files to disk. Rulesync file instances live in memory only.
- */
-export async function convertFromTool(params: {
+type ConvertParams = {
   config: Config;
   fromTool: ToolTarget;
   toTools: ToolTarget[];
   logger: Logger;
-}): Promise<ConvertResult> {
+};
+
+/**
+ * Convert configuration files between AI tools without writing intermediate
+ * `.rulesync/` files to disk. Rulesync file instances live in memory only.
+ * A source file that would not load does not stop the rest: it is reported and
+ * listed in `loadFailures`.
+ */
+export async function convertFromTool(params: ConvertParams): Promise<ConvertResult> {
+  const { result, failures } = await collectToolLoadFailures(() => convertFeatures(params));
+  return failures.length > 0 ? { ...result, loadFailures: failures } : result;
+}
+
+async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
   // Diagnostics are reported once per run, so a run that follows another in the
   // same process starts from a clean slate.
   resetRunWarningState();
@@ -223,6 +235,7 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
       global,
     }),
     global,
+    feature,
     operation: "convert",
     logger,
     load: () => loadSource(sourceProcessor),

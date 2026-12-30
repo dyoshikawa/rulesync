@@ -1,0 +1,138 @@
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { convertCommand } from "../cli/commands/convert.js";
+import { importCommand } from "../cli/commands/import.js";
+import { executeConvert } from "../mcp/convert.js";
+import { executeImport } from "../mcp/import.js";
+import { createMockLogger } from "../test-utils/mock-logger.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { CLIError } from "../types/json-output.js";
+import { fileExists, writeFileContent } from "./file.js";
+import type { Logger } from "./logger.js";
+import { reportToolLoadError } from "./tool-load-failure.js";
+
+const TOOLS = [
+  { tool: "opencode", path: "opencode.json" },
+  { tool: "mimocode", path: join(".mimocode", "mimocode.json") },
+] as const;
+
+describe("tool files that would not load", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    await writeFileContent(join(testDir, "AGENTS.md"), "Overview\n");
+    for (const { path } of TOOLS) {
+      await writeFileContent(join(testDir, path), '{ "permission": { "bash": "deny" }, "x');
+    }
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const features = ["rules", "mcp", "commands", "subagents", "skills", "permissions"] as const;
+  const failed = "mcp, commands, subagents, skills, permissions";
+
+  const failureOf = async (run: Promise<void>): Promise<CLIError> => {
+    const error: unknown = await run.then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    if (!(error instanceof CLIError)) throw new Error("expected a CLIError", { cause: error });
+    return error;
+  };
+
+  it.each(TOOLS)(
+    "logs a malformed $path once, imports the rest and fails",
+    async ({ tool, path }) => {
+      const logger = createMockLogger();
+
+      const error = await failureOf(
+        importCommand(logger, { targets: [tool], features: [...features] }),
+      );
+
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(join(testDir, path)));
+      expect(await fileExists(join(testDir, ".rulesync", "rules", "overview.md"))).toBe(true);
+      expect(error).toMatchObject({
+        message: `Some ${tool} files could not be loaded, so ${failed} could not be fully imported.`,
+        code: "IMPORT_FAILED",
+        exitCode: 1,
+      });
+    },
+  );
+
+  it("fails with the reason, the counts and the features under --json", async () => {
+    const logger: Logger = { ...createMockLogger(), jsonMode: true };
+
+    const error = await failureOf(
+      importCommand(logger, { targets: ["opencode"], features: [...features] }),
+    );
+
+    // The JSON logger prints its document at the first error, so nothing may
+    // be logged before the command fails.
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(error.message).toContain(join(testDir, "opencode.json"));
+    expect(error.details).toMatchObject({
+      tool: "opencode",
+      totalFiles: 1,
+      loadFailures: [{ features: failed.split(", ") }],
+    });
+  });
+
+  it("makes a conversion fail the same way", async () => {
+    const logger = createMockLogger();
+    const options = {
+      from: "opencode",
+      to: ["claudecode"],
+      features: ["rules", "mcp", "permissions"] as const,
+    };
+
+    const error = await failureOf(
+      convertCommand(logger, { ...options, features: [...options.features] }),
+    );
+
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(await fileExists(join(testDir, "CLAUDE.md"))).toBe(true);
+    expect(error).toMatchObject({
+      message:
+        "Some opencode files could not be loaded, so mcp, permissions could not be fully converted.",
+      code: "CONVERT_FAILED",
+      exitCode: 1,
+    });
+  });
+
+  it("makes the MCP import and convert report a failure beside the counts", async () => {
+    const failure = { success: false, error: expect.stringContaining("opencode.json") };
+
+    expect(await executeImport({ target: "opencode", features: ["rules", "mcp"] })).toMatchObject({
+      ...failure,
+      result: { rulesCount: 1 },
+    });
+    expect(
+      await executeConvert({ from: "opencode", to: ["claudecode"], features: ["rules", "mcp"] }),
+    ).toMatchObject({ ...failure, result: { rulesCount: 1 } });
+  });
+
+  it("does not fail when a tool simply has no config", async () => {
+    const logger = createMockLogger();
+    await importCommand(logger, { targets: ["claudecode"], features: ["mcp", "permissions"] });
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("logs every report outside an import or a conversion", () => {
+    const logger: Logger = { ...createMockLogger(), jsonMode: true };
+    reportToolLoadError({ logger, message: "Failed to load", reason: "why" });
+    reportToolLoadError({ logger, message: "Failed to load", reason: "why" });
+    expect(vi.mocked(logger.error).mock.calls).toEqual([
+      ["Failed to load: why"],
+      ["Failed to load: why"],
+    ]);
+  });
+});

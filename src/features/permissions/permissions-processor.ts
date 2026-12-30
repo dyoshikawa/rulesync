@@ -12,6 +12,7 @@ import { formatError } from "../../utils/error.js";
 import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from "../../utils/file.js";
 import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { AmpPermissions } from "./amp-permissions.js";
@@ -949,14 +950,15 @@ export class PermissionsProcessor extends FeatureProcessor {
       });
       return [toolPermissions];
     } catch (error) {
-      const msg = `Failed to load permissions files for tool target: ${this.toolTarget}: ${formatError(error)}`;
+      const message = `Failed to load permissions files for tool target: ${this.toolTarget}`;
+      const reason = formatError(error);
       // The tool's own config simply not being there yet is the normal first
       // run, so it stays at debug. Matching on `code` rather than on the
       // message keeps a wrapped or localized error from being read as absence.
       if (isFileNotFoundError(error)) {
-        this.logger.debug(msg);
+        this.logger.debug(`${message}: ${reason}`);
       } else {
-        this.logger.error(msg);
+        reportToolLoadError({ logger: this.logger, message, reason });
       }
       return [];
     }
