@@ -52,8 +52,8 @@ import { kebabCase } from "./kebab-case.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
-import { isEnvTest } from "./vitest.js";
 import { recordRead } from "./read-recorder.js";
+import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
 // Most functions here that look up a path, or read or write one file, do so

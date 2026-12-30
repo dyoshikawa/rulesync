@@ -1034,7 +1034,9 @@ Deploy content`,
         expect(skills.map((skill) => skill.getDirName())).toEqual(["other"]);
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringMatching(
-            new RegExp(`^Skipped source-installed skill .*deploy": invalid frontmatter \\(${key}`),
+            new RegExp(
+              `^Skipped source-installed skill .*deploy": invalid frontmatter \\(${key}.*\\. Output already generated from it is kept`,
+            ),
           ),
         );
       });

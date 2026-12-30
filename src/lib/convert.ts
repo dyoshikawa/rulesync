@@ -23,7 +23,11 @@ import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
-import { collectToolLoadFailures, hasToolLoadFailure, type ToolLoadFailure } from "../utils/tool-load-failure.js";
+import {
+  collectToolLoadFailures,
+  hasToolLoadFailure,
+  type ToolLoadFailure,
+} from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";

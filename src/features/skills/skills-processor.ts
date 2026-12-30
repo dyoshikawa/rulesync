@@ -1218,6 +1218,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private skippedDirCount = 0;
   private readonly loadRetiredCommandDirPaths: (() => Promise<ReadonlySet<string>>) | undefined;
   private readonly sweptCommandDirPaths = new Set<string>();
+  /** What a fetched skill that was left out would be named: some tools use its `name`. */
+  private readonly leftOutSkillNames = new Set<string>();
 
   constructor({
     outputRoot = process.cwd(),
@@ -1517,9 +1519,13 @@ export class SkillsProcessor extends DirFeatureProcessor {
       schema: RulesyncSkillFrontmatterSchema,
     });
     if (invalidKeys.some((key) => CURATED_SKILL_ESSENTIAL_KEYS.includes(key))) {
+      this.leftOutSkillNames.add(skill.getDirName());
+      if (typeof frontmatter.name === "string" && !invalidKeys.includes("name")) {
+        this.leftOutSkillNames.add(frontmatter.name);
+      }
       warnOnceWithFallback(
         this.logger,
-        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
+        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Output already generated from it is kept as it is. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
       );
       return undefined;
     }
@@ -1591,6 +1597,25 @@ export class SkillsProcessor extends DirFeatureProcessor {
     this.logger.debug(`Successfully loaded ${allSkills.length} rulesync skills`);
 
     return allSkills;
+  }
+
+  /**
+   * Where the tool has the skills {@link withCanonicalFrontmatterOnly} left out:
+   * they could not be read, which does not make them unwanted.
+   */
+  override async listUnreadableSourceDirs(): Promise<AiDir[]> {
+    if (this.leftOutSkillNames.size === 0) return [];
+    const { class: skillClass } = this.getFactory(this.toolTarget);
+    return toolSkillSearchRoots(await this.getToolSettablePaths()).flatMap((relativeDirPath) =>
+      [...this.leftOutSkillNames].map((dirName) =>
+        skillClass.forDeletion({
+          outputRoot: this.outputRoot,
+          relativeDirPath,
+          dirName,
+          global: this.global,
+        }),
+      ),
+    );
   }
 
   /**

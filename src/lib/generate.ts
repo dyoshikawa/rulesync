@@ -419,7 +419,11 @@ async function processDirFeatureGeneration(params: {
   // output directory (see `claimsOwnDirTree`): a `.claude/skills/foo -> $HOME`
   // link would otherwise claim the whole home directory, and `-> ..` all of
   // `.claude`, silencing the sweeps of everything underneath.
-  const ownedTrees = toolDirs.filter((d) => d.ownsDirTree());
+  //
+  // The output of a source that could not be read is claimed the same way, so
+  // that no feature's sweep takes it for one whose source is gone.
+  const unreadableDirs = await processor.listUnreadableSourceDirs();
+  const ownedTrees = [...toolDirs, ...unreadableDirs].filter((d) => d.ownsDirTree());
   const claimedTrees = await Promise.all(ownedTrees.map((d) => claimsOwnDirTree(d)));
   sweepPlan.registerGeneratedTree({
     paths: ownedTrees.filter((_, index) => claimedTrees[index]).map((d) => d.getDirPath()),
@@ -428,6 +432,9 @@ async function processDirFeatureGeneration(params: {
   // Claim the directory and the files inside it by name as well, so a feature
   // that flattens into a shared root — and therefore gets no tree claim — still
   // has the files this run wrote protected individually.
+  sweepPlan.registerGenerated({
+    paths: unreadableDirs.map((d) => d.getFlatFilePath() ?? d.getDirPath()),
+  });
   sweepPlan.registerGenerated({
     paths: toolDirs.flatMap((d) => {
       const dirPath = d.getDirPath();

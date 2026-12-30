@@ -46,7 +46,11 @@ import {
   resolveRulesyncSourceWritePath,
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
-import { collectToolLoadFailures, hasToolLoadFailure, type ToolLoadFailure } from "../utils/tool-load-failure.js";
+import {
+  collectToolLoadFailures,
+  hasToolLoadFailure,
+  type ToolLoadFailure,
+} from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
 import { claimWarnOnce, recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
