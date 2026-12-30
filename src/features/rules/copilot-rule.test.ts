@@ -218,6 +218,21 @@ describe("CopilotRule", () => {
       expect(rulesyncRule.getRelativeFilePath()).toBe("test.md");
     });
 
+    it("should keep a comma inside braces when splitting applyTo", () => {
+      const copilotRule = new CopilotRule({
+        outputRoot: testDir,
+        relativeDirPath: ".github/instructions",
+        relativeFilePath: "ts.instructions.md",
+        frontmatter: { applyTo: "src/**/*.{ts,tsx}, docs/**" },
+        body: "TypeScript rules",
+      });
+
+      expect(copilotRule.toRulesyncRule().getFrontmatter().globs).toEqual([
+        "src/**/*.{ts,tsx}",
+        "docs/**",
+      ]);
+    });
+
     it("should strip .instructions.md extension when converting to RulesyncRule", () => {
       const copilotRule = new CopilotRule({
         outputRoot: testDir,
