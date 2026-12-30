@@ -925,6 +925,31 @@ describe("importFromTool", () => {
     });
   });
 
+  describe("unread opencode.json", () => {
+    it.each([false, true])("warns once per import (global: %s)", async (global) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const dir = global ? join(testDir, ".config", "opencode") : testDir;
+        await writeFileContent(join(dir, "opencode.json"), '{ "permission": { "bash": "deny" } }');
+        await writeFileContent(join(dir, "opencode.jsonc"), '{ "model": "a/b" }');
+        vi.mocked(McpProcessor.getToolTargets).mockReturnValue(["opencode"]);
+        vi.mocked(PermissionsProcessor.getToolTargets).mockReturnValue(["opencode"]);
+        mockConfig.getFeatures.mockReturnValue(["mcp", "permissions"]);
+        mockConfig.getOutputRoots.mockReturnValue([testDir]);
+        mockConfig.getGlobal.mockReturnValue(global);
+
+        await importFromTool({ logger, config: mockConfig as never, tool: "opencode" });
+
+        const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+        expect(warnings.filter((message) => message.includes("left out"))).toEqual([
+          expect.stringContaining('These keys are left out: "permission".'),
+        ]);
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
   describe("hooks feature", () => {
     it("should warn and return 0 when tool is not importable (e.g. opencode)", async () => {
       mockConfig.getFeatures.mockReturnValue(["hooks"]);

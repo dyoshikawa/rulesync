@@ -12,6 +12,7 @@ import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
+import { warnUnreadOpencodeJson } from "../features/opencode-config.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import {
   type KeptBlock,
@@ -260,6 +261,14 @@ async function importFeatures(params: ImportParams): Promise<FeatureCounts> {
   await assertPluginRootSafe({
     toolTarget: tool,
     outputRoot: getConfiguredOutputRoot({ config, tool }),
+  });
+
+  await warnUnreadOpencodeJson({
+    tool,
+    features: config.getFeatures(tool),
+    outputRoot: getToolOutputRoot({ config, tool, feature: "mcp" }),
+    global: config.getGlobal(),
+    logger,
   });
 
   const rulesCount = await importRulesCore({ config, tool, logger });
