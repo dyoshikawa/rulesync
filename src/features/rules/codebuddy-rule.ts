@@ -426,7 +426,7 @@ export class CodebuddyRule extends ToolRule {
     warnOnImportedGlobsWithoutPattern({
       toolName: "CodeBuddy",
       field: "paths",
-      value: this.frontmatter.paths,
+      value: this.frontmatter.alwaysApply === true ? undefined : this.frontmatter.paths,
       globs: sourcePaths,
       filePath: this.getFilePath(),
     });

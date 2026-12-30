@@ -31,7 +31,7 @@ export type TriggerRuleFrontmatter = v.InferOutput<typeof TriggerRuleFrontmatter
  * @param globs - Comma-separated globs string (e.g., "*.ts,*.js") or array of globs
  * @returns Array of glob patterns
  */
-function parseGlobsString(globs: string | string[] | undefined): string[] {
+export function parseGlobsString(globs: string | string[] | undefined): string[] {
   if (!globs) {
     return [];
   }

@@ -38,7 +38,11 @@ import {
   ToolRuleNestedFilePatterns,
   ToolRuleParams,
 } from "./tool-rule.js";
-import { toTriggerRulesyncData, toTriggerToolFrontmatter } from "./trigger-rule-strategies.js";
+import {
+  parseGlobsString,
+  toTriggerRulesyncData,
+  toTriggerToolFrontmatter,
+} from "./trigger-rule-strategies.js";
 
 /**
  * Parameters for creating an AntigravityIdeRule instance.
@@ -351,7 +355,7 @@ export class AntigravityIdeRule extends ToolRule {
       toolName: "Antigravity",
       field: "globs",
       value: this.frontmatter.globs,
-      globs: rulesyncData.globs,
+      globs: parseGlobsString(this.frontmatter.globs),
       filePath: this.getFilePath(),
     });
     // A nested rule carries its directory back through `agentsmd.subprojectPath`

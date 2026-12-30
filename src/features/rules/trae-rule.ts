@@ -358,7 +358,7 @@ export class TraeRule extends ToolRule {
     warnOnImportedGlobsWithoutPattern({
       toolName: "Trae",
       field: "globs",
-      value: this.frontmatter.globs,
+      value: this.frontmatter.alwaysApply === true ? undefined : this.frontmatter.globs,
       globs: sourceGlobs,
       filePath: this.getFilePath(),
     });

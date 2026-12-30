@@ -23,6 +23,7 @@ import {
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
 import {
+  parseGlobsString,
   TriggerRuleFrontmatter,
   TriggerRuleFrontmatterSchema,
   createTriggerStrategies,
@@ -340,7 +341,7 @@ export class DevinRule extends ToolRule {
       toolName: "Devin",
       field: "globs",
       value: this.frontmatter.globs,
-      globs: rulesyncData.globs,
+      globs: parseGlobsString(this.frontmatter.globs),
       filePath: this.getFilePath(),
     });
 

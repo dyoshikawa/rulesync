@@ -8,6 +8,9 @@ import { quoteGlobsForLog } from "./cursor-style-globs.js";
  * such as `applyTo: ","`. The rule is imported without globs, which most
  * targets read as "always loaded", so its scope widens. A missing or blank
  * value declares no scope and is not warned about.
+ *
+ * `globs` are the globs read from `value` itself, not the scope of the imported
+ * rule: a mode such as `trigger: manual` imports none however valid the text is.
  */
 export function warnOnImportedGlobsWithoutPattern({
   toolName,

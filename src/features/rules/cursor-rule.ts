@@ -354,7 +354,7 @@ export class CursorRule extends ToolRule {
     warnOnImportedGlobsWithoutPattern({
       toolName: "Cursor",
       field: "globs",
-      value: rawGlobs,
+      value: isAlways ? undefined : rawGlobs,
       globs: sourceGlobs,
       filePath: this.getFilePath(),
     });

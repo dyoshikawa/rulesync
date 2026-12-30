@@ -38,7 +38,11 @@ import {
   ToolRuleSettablePaths,
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
-import { toTriggerRulesyncData, toTriggerToolFrontmatter } from "./trigger-rule-strategies.js";
+import {
+  parseGlobsString,
+  toTriggerRulesyncData,
+  toTriggerToolFrontmatter,
+} from "./trigger-rule-strategies.js";
 
 export type AntigravityCliRuleSettablePaths = ToolRuleSettablePaths & {
   root: {
@@ -231,7 +235,7 @@ export class AntigravityCliRule extends ToolRule {
       toolName: "Antigravity",
       field: "globs",
       value: frontmatter.globs,
-      globs: rulesyncData.globs,
+      globs: parseGlobsString(frontmatter.globs),
       filePath: this.getFilePath(),
     });
 
