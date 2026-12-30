@@ -23,6 +23,7 @@ import {
   resolveHttpOrSseRemoteType,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -66,13 +67,16 @@ function toQwencodeTransport({
   // Qwen Code reads no per-server `disabled`, only the `mcp.excluded` list,
   // which also holds names the user put there.
   // https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/core/src/config/config.ts#L9389
-  if (serverConfig.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: "Qwen Code",
       serverName,
+      serverConfig,
       reason: "disabled: true, which Qwen Code does not read (the server would still run)",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const stated = type ?? transport;

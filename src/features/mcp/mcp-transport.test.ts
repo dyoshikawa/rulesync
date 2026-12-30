@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { Logger } from "../../utils/logger.js";
+import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import {
   declaresNoTransport,
   isRemoteMcpServer,
@@ -8,6 +8,7 @@ import {
   resolveLocalMcpCommand,
   resolveHttpOrSseRemoteType,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 
@@ -139,10 +140,29 @@ describe("warnAndSkipMcpServer", () => {
     );
   });
 
-  it("still skips when no logger is passed", () => {
+  it("warns through the fallback logger when no logger is passed", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+
     expect(
       warnAndSkipMcpServer({ toolName: "Kilo", serverName: "broken", reason: "nothing" }),
     ).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("skipDisabledMcpServer", () => {
+  it("skips only a server that is disabled: true, with a warning", () => {
+    const logger = { warn: vi.fn() } as unknown as Logger;
+    const warning = { toolName: "Goose", serverName: "off", reason: "disabled: true", logger };
+
+    expect(skipDisabledMcpServer({ ...warning, serverConfig: {} })).toBe(false);
+    expect(skipDisabledMcpServer({ ...warning, serverConfig: { disabled: false } })).toBe(false);
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(skipDisabledMcpServer({ ...warning, serverConfig: { disabled: true } })).toBe(true);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Goose MCP: skipping "off" because it declares disabled: true.',
+    );
   });
 });
 
