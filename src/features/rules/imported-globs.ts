@@ -9,8 +9,8 @@ import { quoteGlobsForLog } from "./cursor-style-globs.js";
  * targets read as "always loaded", so its scope widens. A missing or blank
  * value declares no scope and is not warned about.
  *
- * `globs` are the globs read from `value` itself, not the scope of the imported
- * rule: a mode such as `trigger: manual` imports none however valid the text is.
+ * A caller passes no `value` for a mode that ignores the text, such as
+ * `trigger: manual` or `alwaysApply: true`.
  */
 export function warnOnImportedGlobsWithoutPattern({
   toolName,

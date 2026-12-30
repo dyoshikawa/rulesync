@@ -92,7 +92,7 @@ function warnAboutRejectedAgentName({
 
 /** Control characters that YAML allows only as escapes, so not in a block scalar. */
 // oxlint-disable-next-line no-control-regex
-const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffe\uffff]/;
 
 /**
  * Serialize the frontmatter for Letta Code's simplified frontmatter parser
@@ -135,6 +135,7 @@ function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string,
         .trimEnd()
         .slice(0, -2);
       if (dumped !== `${keyPrefix}${value}`) {
+        endsWithKeptBlankLines = false;
         lines.push(`${keyPrefix}|-`, ...value.split("\n").map((line) => (line ? `  ${line}` : "")));
         continue;
       }

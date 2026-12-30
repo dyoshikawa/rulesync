@@ -39,7 +39,7 @@ import {
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
 import {
-  parseGlobsString,
+  triggerReadsGlobs,
   toTriggerRulesyncData,
   toTriggerToolFrontmatter,
 } from "./trigger-rule-strategies.js";
@@ -234,8 +234,8 @@ export class AntigravityCliRule extends ToolRule {
     warnOnImportedGlobsWithoutPattern({
       toolName: "Antigravity",
       field: "globs",
-      value: frontmatter.globs,
-      globs: parseGlobsString(frontmatter.globs),
+      value: triggerReadsGlobs(frontmatter.trigger) ? frontmatter.globs : undefined,
+      globs: rulesyncData.globs,
       filePath: this.getFilePath(),
     });
 

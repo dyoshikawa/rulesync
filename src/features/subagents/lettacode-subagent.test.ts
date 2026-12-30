@@ -106,6 +106,16 @@ describe("LettacodeSubagent", () => {
     expect(subagent.getFileContent()).toContain("note: |-\n  a: b\n  c\n");
   });
 
+  it("adds no blank line after a block scalar that drops the trailing ones", () => {
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({ name: "reviewer", lettacode: { note: "x\n\n" } }),
+    });
+
+    expect(subagent.getFileContent()).toContain("note: |-\n  x\n\n\n---\n");
+  });
+
   it("writes a string YAML would quote as a block scalar, since Letta Code never unquotes", () => {
     const subagent = LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,

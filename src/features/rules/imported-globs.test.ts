@@ -84,6 +84,20 @@ describe("importing a glob text without a glob", () => {
 
   it.each([
     { rule: DevinRule, path: ".devin/rules/a.md", mode: "trigger: manual", globs: "src/**" },
+    { rule: DevinRule, path: ".devin/rules/a.md", mode: "trigger: manual", globs: "," },
+    { rule: DevinRule, path: ".devin/rules/a.md", mode: "trigger: always_on", globs: "," },
+    {
+      rule: AntigravityIdeRule,
+      path: ".agents/rules/a.md",
+      mode: "trigger: always_on",
+      globs: ",",
+    },
+    {
+      rule: AntigravityCliRule,
+      path: ".agents/rules/b.md",
+      mode: "trigger: always_on",
+      globs: ",",
+    },
     { rule: DevinRule, path: ".devin/rules/a.md", mode: "trigger: model_decision", globs: "a/**" },
     {
       rule: AntigravityIdeRule,
