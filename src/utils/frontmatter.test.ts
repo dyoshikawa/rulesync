@@ -257,6 +257,20 @@ describe("frontmatter utilities", () => {
 
       expect(output).toBe("---\na: 1\n'---x':\n  ---n: 2\nb: ---z\n---\nbody\n");
     });
+
+    it.each([
+      ["... x", "'... x'"],
+      ["... it's", "'... it''s'"],
+      ["... x:y", "'... x:y'"],
+      ["...", "..."],
+      ["...x", "...x"],
+    ])("round-trips document-end-like key %j in default mode", (key, yamlKey) => {
+      const frontmatter = { a: 1, [key]: 2, b: 3 };
+      const output = stringifyFrontmatter("body\n", frontmatter);
+
+      expect(parseFrontmatter(output).frontmatter).toEqual(frontmatter);
+      expect(output).toContain(`\n${yamlKey}: 2\n`);
+    });
   });
 
   describe("parseFrontmatter", () => {

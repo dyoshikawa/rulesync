@@ -261,7 +261,7 @@ export function stringifyFrontmatter(
   const yaml = (
     avoidBlockScalars
       ? dump(cleanFrontmatter, { lineWidth: -1, transform: quoteFenceLikeKeys })
-      : dumpYamlV4(cleanFrontmatter)
+      : quoteDocumentEndLikeKeys(dumpYamlV4(cleanFrontmatter))
   ).trim();
 
   // The body is carried through byte-for-byte and never re-parsed. A body that
@@ -275,6 +275,18 @@ export function stringifyFrontmatter(
   const head =
     yaml === "{}" ? (bodyOpensWithFence(body) ? "---\n---\n" : "") : `---\n${yaml}\n---\n`;
   return head + withTrailingNewline(body);
+}
+
+/**
+ * Quote plain top-level keys that js-yaml 4 would read as a document end marker.
+ * Nested keys and block content are indented, and v4 already quotes keys with
+ * a trailing colon, a colon followed by a space, or tabs and line breaks.
+ */
+function quoteDocumentEndLikeKeys(yaml: string): string {
+  return yaml.replace(
+    /^(\.\.\. .*?):(?= |$)/gm,
+    (_, key: string) => `'${key.replaceAll("'", "''")}':`,
+  );
 }
 
 /**

@@ -7,7 +7,11 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
-import { parseFrontmatter, validateFrontmatterSchema } from "../../utils/frontmatter.js";
+import {
+  parseFrontmatter,
+  quoteFenceLikeKeys,
+  validateFrontmatterSchema,
+} from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
@@ -94,26 +98,29 @@ function warnAboutRejectedAgentName({
  * value is written the way YAML would write it, except a list: Letta Code reads
  * `tools` and `skills` only as comma-separated strings and treats a YAML list
  * as absent (which for `tools` means every tool), so a list is joined with
- * `, ` instead.
+ * `, ` instead. It takes a key verbatim too, but YAML quotes none of the keys
+ * it knows.
  */
 function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string, unknown>): string {
+  const options = { lineWidth: -1, transform: quoteFenceLikeKeys };
   const lines: string[] = [];
   for (const [key, rawValue] of Object.entries(frontmatter)) {
     if (rawValue === undefined || rawValue === null) {
       continue;
     }
     const value = Array.isArray(rawValue) ? rawValue.map(String).join(", ") : rawValue;
-    const dumped = dump({ [key]: value }, { lineWidth: -1 }).trimEnd();
-    const needsBlockScalar =
-      typeof value === "string" &&
-      dumped !== `${key}: ${value}` &&
-      value.trim() !== "" &&
-      value === value.trimStart();
-    if (needsBlockScalar) {
-      lines.push(`${key}: |-`, ...value.split("\n").map((line) => (line ? `  ${line}` : "")));
-    } else {
-      lines.push(dumped);
+    const dumped = dump({ [key]: value }, options).trimEnd();
+    if (typeof value === "string" && value.trim() !== "" && value === value.trimStart()) {
+      // Remove the empty scalar ('') to keep the YAML key and its value separator.
+      const keyPrefix = dump({ [key]: "" }, options)
+        .trimEnd()
+        .slice(0, -2);
+      if (dumped !== `${keyPrefix}${value}`) {
+        lines.push(`${keyPrefix}|-`, ...value.split("\n").map((line) => (line ? `  ${line}` : "")));
+        continue;
+      }
     }
+    lines.push(dumped);
   }
   return `---\n${lines.join("\n")}\n---\n${body}${body.endsWith("\n") ? "" : "\n"}`;
 }
