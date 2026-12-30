@@ -1,3 +1,6 @@
+import { uniq } from "./array.js";
+import * as v from "./valibot.js";
+
 /**
  * The frontmatter fields a command, subagent or skill fetched from a declared
  * source keeps. Only the canonical, tool-neutral fields of the rulesync schema are
@@ -33,6 +36,19 @@ export const CURATED_SKILL_FRONTMATTER_KEYS = [
 ] as const;
 
 /**
+ * The fields of a fetched skill that are not dropped when their value is
+ * invalid: the skill is left out instead. It has no name or description without
+ * the first two, and dropping the others would offer it to tools, or let the
+ * model load it, where its author meant to say otherwise.
+ */
+export const CURATED_SKILL_ESSENTIAL_KEYS: readonly string[] = [
+  "name",
+  "description",
+  "targets",
+  "disable-model-invocation",
+];
+
+/**
  * `metadata` keys a tool reads as configuration: OpenClaw's `metadata.openclaw`
  * (`install`, `always`, `requires`, ...) and Hermes Agent's `metadata.hermes`
  * (`requires_toolsets`, ...). A skill fetched from a source loses them.
@@ -59,4 +75,21 @@ export function keepCuratedFrontmatterKeys<T extends Record<string, unknown>>(pa
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only keys were removed; the required fields are allowed
   return { frontmatter: kept as T, droppedKeys };
+}
+
+/**
+ * The top-level fields of `frontmatter` that `schema` refuses, missing ones
+ * included, with the reason.
+ */
+export function findInvalidFrontmatterKeys(params: {
+  frontmatter: Record<string, unknown>;
+  schema: v.GenericSchema;
+}): { invalidKeys: string[]; reason: string } {
+  const result = v.safeParse(params.schema, params.frontmatter);
+  return result.success
+    ? { invalidKeys: [], reason: "" }
+    : {
+        invalidKeys: uniq(result.error.issues.map(({ path }) => String(path[0]))),
+        reason: result.error.message,
+      };
 }

@@ -23,7 +23,9 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_SKILL_DROPPED_METADATA_KEYS,
+  CURATED_SKILL_ESSENTIAL_KEYS,
   CURATED_SKILL_FRONTMATTER_KEYS,
+  findInvalidFrontmatterKeys,
   keepCuratedFrontmatterKeys,
 } from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
@@ -39,6 +41,7 @@ import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
+import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import {
@@ -121,7 +124,7 @@ import { ReplitSkill } from "./replit-skill.js";
 import { RooSkill } from "./roo-skill.js";
 import { RovoSkill } from "./rovo-skill.js";
 import { RovodevSkill } from "./rovodev-skill.js";
-import { RulesyncSkill } from "./rulesync-skill.js";
+import { RulesyncSkill, RulesyncSkillFrontmatterSchema } from "./rulesync-skill.js";
 import { SimulatedSkill } from "./simulated-skill.js";
 import { getLocalSkillDirNames, isAddressableSkillName } from "./skills-utils.js";
 import { TabnineSkill } from "./tabnine-skill.js";
@@ -1468,7 +1471,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         return false;
       });
 
-      curatedSkills = await Promise.all(
+      const loadedSkills = await Promise.all(
         nonConflicting.map(async (dirName) =>
           this.withCanonicalFrontmatterOnly(
             await RulesyncSkill.fromDir({
@@ -1476,10 +1479,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
               relativeDirPath: treeCuratedSkillsDirPath,
               dirName,
               global: this.global,
+              validate: false,
             }),
           ),
         ),
       );
+      curatedSkills = loadedSkills.filter((skill) => skill !== undefined);
     }
 
     return [...localSkills, ...curatedSkills];
@@ -1495,15 +1500,37 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * invocation policy and MCP dependencies) go too. The body and the other
    * companion files are kept. A local skill of the same name keeps its
    * tool-specific settings.
+   *
+   * `skill` was loaded without validation, since nobody here can fix a remote
+   * file: a kept field with an invalid value is dropped with a warning, or
+   * leaves the skill out (`undefined`) when it is an essential one, rather than
+   * stopping the run.
    */
-  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill {
-    const kept = keepCuratedFrontmatterKeys({
-      frontmatter: skill.getFrontmatter(),
+  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill | undefined {
+    const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
+      frontmatter: skill.getMainFile()?.frontmatter ?? {},
       allowedKeys: CURATED_SKILL_FRONTMATTER_KEYS,
     });
-    const frontmatter = kept.frontmatter;
-    const droppedKeys = [...kept.droppedKeys];
-    if (frontmatter.metadata !== undefined) {
+    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
+    const { invalidKeys, reason } = findInvalidFrontmatterKeys({
+      frontmatter,
+      schema: RulesyncSkillFrontmatterSchema,
+    });
+    if (invalidKeys.some((key) => CURATED_SKILL_ESSENTIAL_KEYS.includes(key))) {
+      warnOnceWithFallback(
+        this.logger,
+        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
+      );
+      return undefined;
+    }
+    if (invalidKeys.length > 0) {
+      warnOnceWithFallback(
+        this.logger,
+        `Ignored invalid frontmatter of source-installed skill ${skillPath}: ${reason}. The skill is generated without ${invalidKeys.join(", ")}.`,
+      );
+      for (const key of invalidKeys) delete frontmatter[key];
+    }
+    if (isRecord(frontmatter.metadata)) {
       const metadata = { ...frontmatter.metadata };
       for (const key of CURATED_SKILL_DROPPED_METADATA_KEYS) {
         if (Object.hasOwn(metadata, key)) {
@@ -1518,10 +1545,6 @@ export class SkillsProcessor extends DirFeatureProcessor {
       (file) => !isCodexOpenaiYaml(file.relativeFilePathToDirPath),
     );
     const droppedFiles = otherFiles.length - keptFiles.length;
-    if (droppedKeys.length === 0 && droppedFiles === 0) {
-      return skill;
-    }
-    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
     if (droppedKeys.length > 0) {
       this.logger.warn(
         `Dropped frontmatter from source-installed skill ${skillPath}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")} (without ${CURATED_SKILL_DROPPED_METADATA_KEYS.map((key) => `metadata.${key}`).join(" or ")}). It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
@@ -1536,7 +1559,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       outputRoot: skill.getOutputRoot(),
       relativeDirPath: skill.getRelativeDirPath(),
       dirName: skill.getDirName(),
-      frontmatter,
+      frontmatter: v.parse(RulesyncSkillFrontmatterSchema, frontmatter),
       body: skill.getBody(),
       otherFiles: keptFiles,
       global: skill.getGlobal(),

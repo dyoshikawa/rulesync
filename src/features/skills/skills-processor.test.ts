@@ -987,6 +987,78 @@ Deploy content`,
       );
     });
 
+    describe("invalid frontmatter in curated skills", () => {
+      const load = async (dirPath: string, fields: string): Promise<RulesyncSkill[]> => {
+        await writeFileContent(
+          join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "other", "SKILL.md"),
+          "---\nname: other\ndescription: Other\n---\nBody",
+        );
+        await writeFileContent(
+          join(testDir, dirPath, "deploy", "SKILL.md"),
+          `---\n${fields}\n---\nBody`,
+        );
+        return (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+      };
+      const valid = "name: deploy\ndescription: Deploy";
+
+      it.each([
+        ["paths", "paths: 5"],
+        ["user-invocable", "user-invocable: sure"],
+        ["license", "license: [MIT]"],
+        ["compatibility", "compatibility: 1"],
+        ["metadata", "metadata: text"],
+      ])("should drop an invalid %s and keep the skill", async (key, line) => {
+        const skills = await load(RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, `${valid}\n${line}`);
+
+        const skill = skills.find((entry) => entry.getDirName() === "deploy");
+        expect(skill?.getFrontmatter()).toEqual({
+          name: "deploy",
+          description: "Deploy",
+          targets: ["*"],
+        });
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            new RegExp(`^Ignored invalid frontmatter .*deploy": ${key}: .* without ${key}\\.$`),
+          ),
+        );
+      });
+
+      it.each([
+        ["targets", `${valid}\ntargets: [no-such-tool]`],
+        ["disable-model-invocation", `${valid}\ndisable-model-invocation: "true"`],
+        ["name", "name: ../deploy\ndescription: Deploy"],
+        ["description", "name: deploy"],
+      ])("should leave out a skill whose %s is invalid", async (key, fields) => {
+        const skills = await load(RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, fields);
+
+        expect(skills.map((skill) => skill.getDirName())).toEqual(["other"]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            new RegExp(`^Skipped source-installed skill .*deploy": invalid frontmatter \\(${key}`),
+          ),
+        );
+      });
+
+      it("should not validate a tool section that is dropped anyway", async () => {
+        const skills = await load(
+          RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
+          `${valid}\nclaudecode: text`,
+        );
+
+        expect(skills).toHaveLength(2);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('deploy": claudecode. '));
+      });
+
+      it.each(["paths: 5", "claudecode: text"])(
+        "should still refuse %s in a local skill",
+        async (line) => {
+          await expect(
+            load(RULESYNC_SKILLS_RELATIVE_DIR_PATH, `${valid}\n${line}`),
+          ).rejects.toThrow(/Invalid frontmatter in .*SKILL\.md: /);
+        },
+      );
+    });
+
     it("should drop tool metadata blocks and agents/openai.yaml from curated skills", async () => {
       const curatedSkillDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "deploy");
       await ensureDir(join(curatedSkillDir, "agents"));
