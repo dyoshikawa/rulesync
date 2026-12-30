@@ -6636,12 +6636,15 @@ targets: ["opencode", "agentsmd"]
       ["continue", "regex: TODO", true],
       ["qoder", "glob: src/**", true],
       ["aiassistant", "apply: off", true],
-      ["trae", "scene: git_message", true],
       ["roo", "mode: architect", true],
       ["omp", "modelInstructions: { models: [x] }", true],
       ["takt", "facet: output-contracts", true],
       ["claudecode", "name: x", false],
       ["claudecode", "type: x", false],
+      ["trae", "scene: git_message", false],
+      ["augmentcode", "type: always_apply", false],
+      ["aiassistant", "apply: always", false],
+      ["takt", "facet: policies", false],
     ])("should say whether dropping %s with %s may widen the rule", async (tool, line, widens) => {
       await writeFileContent(
         join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "remote.md"),

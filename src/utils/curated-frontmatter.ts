@@ -50,7 +50,13 @@ const RULE_SCOPE_KEYS_BY_SECTION: Readonly<Record<string, readonly string[]>> = 
   omp: ["modelInstructions"],
   roo: ["mode"],
   takt: ["facet"],
-  trae: ["scene"],
+};
+
+/** The values of the keys above that do not narrow a rule, so that losing one widens nothing. */
+const UNSCOPED_VALUES: Readonly<Record<string, unknown>> = {
+  type: "always_apply",
+  apply: "always",
+  facet: "policies",
 };
 
 /** The scope keys below the dropped sections, as `section.key`. */
@@ -65,7 +71,7 @@ export function listDroppedRuleScopeKeys(params: {
       : [];
     return isRecord(value)
       ? [...RULE_SCOPE_KEYS, ...sectionKeys]
-          .filter((key) => Object.hasOwn(value, key))
+          .filter((key) => Object.hasOwn(value, key) && value[key] !== UNSCOPED_VALUES[key])
           .map((key) => `${section}.${key}`)
       : [];
   });
