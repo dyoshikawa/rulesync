@@ -1002,8 +1002,6 @@ Deploy content`,
       const valid = "name: deploy\ndescription: Deploy";
 
       it.each([
-        ["paths", "paths: 5"],
-        ["user-invocable", "user-invocable: sure"],
         ["license", "license: [MIT]"],
         ["compatibility", "compatibility: 1"],
         ["metadata", "metadata: text"],
@@ -1026,6 +1024,8 @@ Deploy content`,
       it.each([
         ["targets", `${valid}\ntargets: [no-such-tool]`],
         ["disable-model-invocation", `${valid}\ndisable-model-invocation: "true"`],
+        ["user-invocable", `${valid}\nuser-invocable: sure`],
+        ["paths", `${valid}\npaths: ["src/**", 1]`],
         ["name", "name: ../deploy\ndescription: Deploy"],
         ["description", "name: deploy"],
       ])("should leave out a skill whose %s is invalid", async (key, fields) => {

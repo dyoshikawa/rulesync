@@ -48,14 +48,17 @@ export const CURATED_SKILL_FRONTMATTER_KEYS = [
 /**
  * The fields of a fetched skill that are not dropped when their value is
  * invalid: the skill is left out instead. It has no name or description without
- * the first two, and dropping the others would offer it to tools, or let the
- * model load it, where its author meant to say otherwise.
+ * the first two, and the others only narrow it: dropping one would offer the
+ * skill to every tool or file, or let the model or the user invoke it, where
+ * its author meant to say otherwise.
  */
 export const CURATED_SKILL_ESSENTIAL_KEYS: readonly string[] = [
   "name",
   "description",
   "targets",
   "disable-model-invocation",
+  "user-invocable",
+  "paths",
 ];
 
 /**
