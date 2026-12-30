@@ -678,6 +678,28 @@ const POWERSHELL_PREFIX =
 // A quote inside a quoted key is doubled.
 const POWERSHELL_HASH_KEY = /^\s*(?:[^\s"'=]+|"(?:[^"]|"")*"|'(?:[^']|'')*')\s*(?==)/;
 
+// How many "=" of one part of a hash literal are read as the end of its key. A
+// part with more of them is refused, as each one is a command to check.
+const MAX_HASH_VALUES = 64;
+
+// What may be the value of a hash literal entry whose key POWERSHELL_HASH_KEY
+// does not recognize: a separator between the quotes of a key ("'a;b' = rm x")
+// or in a comment after it cuts the key in two. Where the quotes and comments
+// are is not worked out, so in all parts from the first "@{" on, the text from
+// each "=" is read, one between quotes included.
+function hashValues(line: string): string[] {
+  const start = line.indexOf("@{");
+  if (start === -1) return [];
+  return line
+    .slice(start)
+    .split(/[;|&{}()\r\n]/)
+    .flatMap((part) => {
+      const ends = [...part.matchAll(/=+/g)];
+      if (ends.length > MAX_HASH_VALUES) throw new Error("a hash literal has too many \"=\"");
+      return ends.map((end) => part.slice(end.index));
+    });
+}
+
 // A quoted name after a call operator, which may hold blanks and parentheses.
 const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 
@@ -696,9 +718,11 @@ function powershellCandidates(command: string): string[] {
     (_match, operator: string, double?: string, single?: string) =>
       operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
   );
-  const segments = [joined, named]
+  const lines = [joined, named];
+  const segments = lines
     .flatMap((line) => line.split(/[;|&{}()\r\n]/))
-    .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")]);
+    .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")])
+    .concat(lines.flatMap(hashValues));
   for (const segment of new Set(segments)) {
     let text = segment.trim();
     for (;;) {

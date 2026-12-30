@@ -511,10 +511,24 @@ describe("pi permissions extension", () => {
         "@{a = 1\nb = rm x}",
         "icm `@{rm = 1}",
         "icm x@{rm = 1}",
+        // A separator or "=" in a quoted key, and a comment after the key.
+        "@{'a;b' = rm x}",
+        '@{"a|b" = rm x}',
+        "@{'a}b' = rm x}",
+        "@{'a&(b)' = & 'rm' x}",
+        "@{'a=b;c' = rm x}",
+        "@{'a;b'=rm x}",
+        "@{b = 1; 'a;b' = rm x}",
+        "@{'@{;' = rm x}",
+        "@{a <# c #> = rm x}",
+        "@{'a' <# c; d = e #> = rm x}",
+        "@{a <# c\n d #> = rm x}",
+        "@{'a;b' <# c #> = $(rm x)}",
+        "[pscustomobject]@{'a;b' = & \"C:\\my tools\\rm.exe\" x}",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeDefined();
       }
-      for (const command of ["@{a = 'rm'}", "@{a = 1; b = 2}"]) {
+      for (const command of ["@{a = 'rm'}", "@{a = 1; b = 2}", "@{'a;b' = 'rm'}"]) {
         expect(await guard.call("powershell", { command }), command).toBeUndefined();
       }
     });
@@ -532,12 +546,26 @@ describe("pi permissions extension", () => {
         "''",
         '""',
         "' ",
+        "@{",
+        "@{a = b ",
+        "@{a = 1; ",
+        "=x ",
+        "'=;' ",
       ]) {
-        const command = run.repeat(Math.floor(9000 / run.length));
-        const started = performance.now();
-        await guard.call("powershell", { command: `${command} x` });
-        expect(performance.now() - started, run).toBeLessThan(2000);
+        for (const start of ["", "@{"]) {
+          const command = start + run.repeat(Math.floor(9000 / run.length));
+          const started = performance.now();
+          await guard.call("powershell", { command: `${command} x` });
+          expect(performance.now() - started, start + run).toBeLessThan(2000);
+        }
       }
+    });
+
+    it("should refuse a hash literal with too many places a value may start", async () => {
+      const guard = await load({ bash: { "rm *": "deny" } });
+      const command = (equals: number) => `@{'a;b' = '${"x=".repeat(equals)}'}`;
+      expect(await guard.call("powershell", { command: command(60) })).toBeUndefined();
+      expect(await guard.call("powershell", { command: command(70) })).toContain("too many");
     });
 
     it("should apply an all-tools pattern to commands as well", async () => {
