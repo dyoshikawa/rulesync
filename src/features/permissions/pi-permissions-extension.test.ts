@@ -580,7 +580,7 @@ describe("pi permissions extension", () => {
         "@{'a' <# c; d = e #> = rm x}",
         "@{a <# c\n d #> = rm x}",
         "@{'a;b' <# c #> = $(rm x)}",
-        "[pscustomobject]@{'a;b' = & \"C:\\my tools\\rm.exe\" x}",
+        "[PSCustomObject]@{'a;b' = & \"C:\\my tools\\rm.exe\" x}",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeDefined();
       }
