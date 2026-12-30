@@ -707,9 +707,18 @@ function hashValues(line: string): string[] {
 // A quoted name after a call operator, which may hold blanks and parentheses.
 const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 
+// A block comment, which may stand before a command.
+const POWERSHELL_COMMENT = /<#[\s\S]*?#>/g;
+
+// A quoted index or member of a variable ("$h['a;b']", "$h.'a b'"), which may
+// hold blanks and separators.
+const POWERSHELL_QUOTED_MEMBER =
+  /(?<=[\w\]})"'])(?:\[\s*(?:"(?:[^"]|"")*"|'(?:[^']|'')*')\s*\]|\.(?:"(?:[^"]|"")*"|'(?:[^']|'')*'))/g;
+
 // The commands of a PowerShell line, added to those the shell reading finds:
 // split also at the braces of a script block, without the escaping backticks
-// (one that ends a line joins it to the next), and each without what stands
+// (one that ends a line joins it to the next), also read without its block
+// comments and the quoted members of variables, and each without what stands
 // before it, its directory and its ".exe". The value of a hash literal entry is
 // read in addition to the whole entry, never instead of it, so "rm *" also
 // denies "@{rm = 1}". That is on purpose: after an escaped "@", or one that ends
@@ -717,12 +726,19 @@ const POWERSHELL_QUOTED_NAME = /([&.]\s*)(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 function powershellCandidates(command: string): string[] {
   const forms = new Set<string>();
   const joined = command.replace(/\x60\r?\n/g, " ").replace(/\x60/g, "");
-  const named = joined.replace(
-    POWERSHELL_QUOTED_NAME,
-    (_match, operator: string, double?: string, single?: string) =>
-      operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
-  );
-  const lines = [joined, named];
+  // Both are read in addition, as what looks like one may be part of a string.
+  const plain = [joined, joined.replace(POWERSHELL_COMMENT, " ")].flatMap((line) => [
+    line,
+    line.replace(POWERSHELL_QUOTED_MEMBER, ""),
+  ]);
+  const lines = [...new Set(plain)].flatMap((line) => [
+    line,
+    line.replace(
+      POWERSHELL_QUOTED_NAME,
+      (_match, operator: string, double?: string, single?: string) =>
+        operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
+    ),
+  ]);
   const segments = lines
     .flatMap((line) => line.split(/[;|&{}()\r\n]/))
     .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")])

@@ -541,10 +541,32 @@ describe("pi permissions extension", () => {
         "$a.b[0].c = rm y",
         "$a,$b=rm y",
         "[int]$a[1], [int]$b = rm y",
+        "$h['a;b'] = rm x",
+        '$h["a|b"]=rm x',
+        "$h.'a b' = rm x",
+        "$h.x['a;b'].\"c d\" += & 'rm' x",
+        "${h}['a;b'] = rm x",
+        "<# c #> rm x",
+        "<# a; b\n c #>rm x",
+        "$x = <# c #> rm x",
+        "@{a = <# c #> rm x}",
+        "ls; & <# c #> 'rm' x",
+        "$h['<#'] = rm x # '#>'",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeDefined();
       }
-      for (const command of ["if(1){ls x}", "$x = 'rm'", ".\\rmdir.ps1 x", "$rm = 1"]) {
+      for (const command of [
+        "if(1){ls x}",
+        "$x = 'rm'",
+        ".\\rmdir.ps1 x",
+        "$rm = 1",
+        "$h['rm x'] = 1",
+        "$h.'rm' = 'rm x'",
+        "ls $h['a;b'] rm x",
+        "$x = <# c #> 'rm x'",
+        "git commit -m '<# c #> rm x'",
+        "git commit -m \"$h['a'] = rm x\"",
+      ]) {
         expect(await guard.call("powershell", { command }), command).toBeUndefined();
       }
     });
@@ -607,6 +629,11 @@ describe("pi permissions extension", () => {
         "@{a = 1; ",
         "=x ",
         "'=;' ",
+        "<#",
+        "<# #>",
+        "$h['a']",
+        "$h['",
+        "a.'",
       ]) {
         for (const start of ["", "@{"]) {
           const command = start + run.repeat(Math.floor(9000 / run.length));
