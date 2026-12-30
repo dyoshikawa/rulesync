@@ -6,15 +6,20 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { collectSkillNameViolations } from "../skills/skills-utils.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { commandSkillNameExists } from "./command-skill-ownership.js";
+import { commandSkillNameExists, type OnCommandMatch } from "./command-skill-ownership.js";
 import type { RulesyncCommand } from "./rulesync-command.js";
+
+/** The skill name of the flattened command file `relativeFilePath`. */
+export function zedSkillName(relativeFilePath: string): string {
+  return basename(relativeFilePath, ".md");
+}
 
 /**
  * The skill directory name (and `/<name>` slash command) a Zed command is
  * emitted under: the command's file name without `.md`, unchanged.
  */
 export function resolveZedCommandSkillName(rulesyncCommand: RulesyncCommand): string {
-  return basename(rulesyncCommand.getRelativeFilePath(), ".md");
+  return zedSkillName(rulesyncCommand.getRelativeFilePath());
 }
 
 /**
@@ -74,11 +79,13 @@ export async function zedCommandSkillNameExists({
   dirName,
   skillsRelativeDirPath,
   global,
+  onCommandMatch,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   skillsRelativeDirPath: string;
   global: boolean;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   if (collectZedCommandSkillNameViolations(dirName).length > 0) {
     return false;
@@ -89,8 +96,9 @@ export async function zedCommandSkillNameExists({
       inputRoots,
       dirName,
       toolTarget: "zed",
-      toSkillName: (path) => basename(path, ".md"),
+      toSkillName: zedSkillName,
       countUnreadable: true,
+      onCommandMatch,
     })) &&
     !(await rulesyncSkillTakesPrecedence({
       inputRoots,

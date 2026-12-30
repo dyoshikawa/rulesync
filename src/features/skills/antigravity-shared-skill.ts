@@ -10,6 +10,7 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
+import type { OnCommandMatch } from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveMetadata } from "./skills-utils.js";
 import {
@@ -227,12 +228,14 @@ export class AntigravitySharedSkill extends ToolSkill {
     dirName,
     inputRoots,
     global,
+    onCommandMatch,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
     global: boolean;
+    onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== this.getSettablePaths({ global }).relativeDirPath) {
       return true;
@@ -246,6 +249,7 @@ export class AntigravitySharedSkill extends ToolSkill {
       toolTargets,
       skillsRelativeDirPath: relativeDirPath,
       global,
+      onCommandMatch,
     }));
   }
 

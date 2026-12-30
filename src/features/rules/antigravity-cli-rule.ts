@@ -27,6 +27,7 @@ import {
   toSubprojectRelativeGlobs,
   warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -37,7 +38,11 @@ import {
   ToolRuleSettablePaths,
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
-import { toTriggerRulesyncData, toTriggerToolFrontmatter } from "./trigger-rule-strategies.js";
+import {
+  triggerReadsGlobs,
+  toTriggerRulesyncData,
+  toTriggerToolFrontmatter,
+} from "./trigger-rule-strategies.js";
 
 export type AntigravityCliRuleSettablePaths = ToolRuleSettablePaths & {
   root: {
@@ -225,6 +230,13 @@ export class AntigravityCliRule extends ToolRule {
       strategies: STRATEGIES,
       key: "antigravity",
       frontmatter,
+    });
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "Antigravity",
+      field: "globs",
+      value: triggerReadsGlobs(frontmatter.trigger) ? frontmatter.globs : undefined,
+      globs: rulesyncData.globs,
+      filePath: this.getFilePath(),
     });
 
     // A nested rule carries its directory back the same way the IDE's does.

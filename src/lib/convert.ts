@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import { Config } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
+import { withCommandSourceCache } from "../features/commands/command-source-cache.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -536,9 +537,10 @@ function buildSkillsStrategy(ctx: ConvertContext) {
         toolTarget,
         global,
         dryRun,
+        flattenedCommandNaming: config.getFlattenedCommandNaming(),
         logger,
       }),
-    loadSource: (p) => p.loadToolDirs(),
+    loadSource: (p) => withCommandSourceCache(() => p.loadToolDirs()),
     toRulesync: (p, dirs) => p.convertToolDirsToRulesyncDirs(dirs),
     fromRulesync: async (p, dirs) => {
       const toolDirs = await p.convertRulesyncDirsToToolDirs(dirs);

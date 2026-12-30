@@ -17,6 +17,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -422,6 +423,13 @@ export class CodebuddyRule extends ToolRule {
     // carried over as written — materializing `true` there would turn the
     // scope into an always-on rule on the next generate.
     const sourcePaths = normalizeCodebuddyPaths(this.frontmatter.paths) ?? [];
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "CodeBuddy",
+      field: "paths",
+      value: this.frontmatter.alwaysApply === true ? undefined : this.frontmatter.paths,
+      globs: sourcePaths,
+      filePath: this.getFilePath(),
+    });
     const isAlways =
       this.frontmatter.alwaysApply === true ||
       (sourcePaths.length === 0 && this.frontmatter.alwaysApply !== false);

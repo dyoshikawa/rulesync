@@ -14,7 +14,12 @@ export const CODEXCLI_MCP_FILE_NAME = "config.toml";
 // https://github.com/openai/codex/blob/main/codex-rs/config/defaults.toml
 export const CODEXCLI_PROJECT_DOC_MAX_BYTES = 32 * 1024;
 export const CODEXCLI_BASH_RULES_FILE_NAME = "rulesync.rules";
-export const CODEXCLI_OPENAI_YAML_RELATIVE_PATH = join("agents", "openai.yaml");
+export const CODEXCLI_SIDECAR_DIR_NAME = "agents";
+export const CODEXCLI_OPENAI_YAML_FILE_NAME = "openai.yaml";
+export const CODEXCLI_OPENAI_YAML_RELATIVE_PATH = join(
+  CODEXCLI_SIDECAR_DIR_NAME,
+  CODEXCLI_OPENAI_YAML_FILE_NAME,
+);
 
 // Top-level `.codex/config.toml` keys the `codexcli` permission override may
 // author and round-trip (see computeCodexcliOverridePatch in

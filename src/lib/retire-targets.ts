@@ -121,6 +121,7 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     create: (params, config) =>
       new SkillsProcessor({
         ...params,
+        flattenedCommandNaming: config.getFlattenedCommandNaming(),
         // Only when the tool's commands are retired too: otherwise the
         // directories its commands are written as are still in use.
         ...(config.getRetireFeatures().includes("commands") && {
