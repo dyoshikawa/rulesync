@@ -39,17 +39,34 @@ const RULE_SCOPE_KEYS: readonly string[] = [
   "inclusion",
   "fileMatchPattern",
   "excludeAgent",
+  "glob",
+  "regex",
 ];
 
-/** The {@link RULE_SCOPE_KEYS} below the dropped sections, as `section.key`. */
+/** The same for keys that mean something else, or could, in another tool's section. */
+const RULE_SCOPE_KEYS_BY_SECTION: Readonly<Record<string, readonly string[]>> = {
+  aiassistant: ["apply"],
+  augmentcode: ["type"],
+  omp: ["modelInstructions"],
+  roo: ["mode"],
+  takt: ["facet"],
+  trae: ["scene"],
+};
+
+/** The scope keys below the dropped sections, as `section.key`. */
 export function listDroppedRuleScopeKeys(params: {
   frontmatter: Record<string, unknown>;
   droppedKeys: readonly string[];
 }): string[] {
   return params.droppedKeys.flatMap((section) => {
     const value = params.frontmatter[section];
+    const sectionKeys = Object.hasOwn(RULE_SCOPE_KEYS_BY_SECTION, section)
+      ? (RULE_SCOPE_KEYS_BY_SECTION[section] ?? [])
+      : [];
     return isRecord(value)
-      ? RULE_SCOPE_KEYS.filter((key) => Object.hasOwn(value, key)).map((key) => `${section}.${key}`)
+      ? [...RULE_SCOPE_KEYS, ...sectionKeys]
+          .filter((key) => Object.hasOwn(value, key))
+          .map((key) => `${section}.${key}`)
       : [];
   });
 }
