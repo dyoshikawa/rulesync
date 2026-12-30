@@ -76,7 +76,10 @@ describe("LettacodeSubagent", () => {
   it.each([
     ["a nested string ending in blank lines", { metadata: { a: "x\n\n" }, tools: "Read" }],
     ["a top-level string that starts with a space", { note: " x\n\n", tools: "Read" }],
+    ["a nested string ending in blank lines as the last key", { metadata: { a: "x\n\n" } }],
+    ["a string that starts with a space as the last key", { note: " x\n\n" }],
     ["a string with a carriage return", { note: "foo\rsandbox: none", tools: "Read" }],
+    ["a string with another control character", { note: "a\u0007: b", tools: "Read" }],
   ])("round-trips %s", (_, lettacode) => {
     const subagent = LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,
@@ -88,6 +91,19 @@ describe("LettacodeSubagent", () => {
       name: "reviewer",
       ...lettacode,
     });
+  });
+
+  it("writes CRLF as LF, since Letta Code never decodes a quoted string", () => {
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        lettacode: { note: "a: b\r\nc" },
+      }),
+    });
+
+    expect(subagent.getFileContent()).toContain("note: |-\n  a: b\n  c\n");
   });
 
   it("writes a string YAML would quote as a block scalar, since Letta Code never unquotes", () => {
