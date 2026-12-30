@@ -19,6 +19,7 @@ import {
 import { isPlainObject, isRecord, isStringArray } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { warnAndSkipMcpServer } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -447,6 +448,8 @@ function buildGoosePluginStdioServer(config: Record<string, unknown>): Record<st
  * (http/sse/streamable_http) and `builtin` servers cannot be represented. They
  * are skipped with a warning rather than silently dropped — remote servers stay
  * global-config-only (sync them with `--global` to `~/.config/goose/config.yaml`).
+ * A `disabled: true` server is skipped with a warning as well: the manifest has no
+ * off switch, while the global config writes it as `enabled: false`.
  */
 function convertToGoosePluginMcpServers(
   mcpServers: McpServers,
@@ -465,6 +468,20 @@ function convertToGoosePluginMcpServers(
         `Goose open-plugin MCP manifest (${GOOSE_PLUGIN_MCP_RELATIVE_PATH}) is stdio-only; ` +
           `skipping "${name}" (${gooseType}). Sync it with --global to ~/.config/goose/config.yaml instead.`,
       );
+      continue;
+    }
+
+    // Goose starts every server of the manifest and reads no `disabled` there.
+    // https://github.com/aaif-goose/goose/blob/main/crates/goose/src/plugins/mcp_servers.rs
+    if (config.disabled === true) {
+      warnAndSkipMcpServer({
+        toolName: "Goose",
+        serverName: name,
+        reason:
+          `disabled: true, which Goose does not read from ${GOOSE_PLUGIN_MCP_RELATIVE_PATH} (the server would still run); ` +
+          "sync it with --global to keep it switched off in ~/.config/goose/config.yaml",
+        logger,
+      });
       continue;
     }
 

@@ -159,6 +159,31 @@ describe("GooseMcp", () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('"sse" (streamable_http)'));
     });
 
+    it("skips a disabled server, which Goose would start, with a warning", async () => {
+      const warn = vi.fn();
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            off: { command: "x", disabled: true },
+            on: { command: "y", disabled: false },
+          },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: false,
+        logger: { warn } as never,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({ on: { command: "y" } });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('skipping "off"'));
+    });
+
     it("strips prototype-pollution keys from a server's env in project mode", async () => {
       const rulesyncMcp = new RulesyncMcp({
         relativeDirPath: ".rulesync",

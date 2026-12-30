@@ -67,6 +67,9 @@ function parseContinueMcpConfig({
  * accepted by Continue's schema but ignored with a warning at load time, so
  * it is dropped here with a warning instead of being written as if it worked.
  *
+ * A `disabled: true` server is skipped with a warning, since Continue has no
+ * per-server off switch and would start it.
+ *
  * A server Continue cannot start or reach — no transport at all, a remote
  * transport without a URL, a WebSocket URL, or a stdio entry without a
  * command — is skipped with a warning rather than written in a form that
@@ -78,6 +81,16 @@ function convertToContinueFormat(mcpServers: McpServers, logger?: Logger): Conti
 
   for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
+
+    if (serverConfig.disabled === true) {
+      warnAndSkipMcpServer({
+        toolName: "Continue",
+        serverName,
+        reason: "disabled: true, which Continue does not read (the server would still run)",
+        logger,
+      });
+      continue;
+    }
 
     if (declaresNoTransport(serverConfig)) {
       warnAndSkipMcpServer({ toolName: "Continue", serverName, reason: "no transport", logger });
