@@ -27,6 +27,7 @@ import {
   warnOnGlobsReadAsNull,
   warnOnGlobsReadAsYamlList,
 } from "./cursor-style-globs.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -350,6 +351,13 @@ export class CursorRule extends ToolRule {
     // Cursor's own template arrives here with no patterns at all.
     const rawGlobs = this.frontmatter.globs;
     const sourceGlobs = rawGlobs && rawGlobs.trim() !== "" ? splitBraceAwareList(rawGlobs) : [];
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "Cursor",
+      field: "globs",
+      value: rawGlobs,
+      globs: sourceGlobs,
+      filePath: this.getFilePath(),
+    });
 
     // The canonical field has to describe the rule for every other tool, none
     // of which knows about `alwaysApply`, so an Always Apply rule becomes

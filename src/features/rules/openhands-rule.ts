@@ -71,6 +71,14 @@ export type OpenhandsRuleSettablePaths = Omit<ToolRuleSettablePaths, "root"> & {
   };
 };
 
+/**
+ * OpenHands splits a `paths` string on every comma, also inside a brace group,
+ * so `*.{ts,tsx}` is the two globs `*.{ts` and `tsx}` there. The import reads
+ * it the same way, so the rule keeps the scope it has in OpenHands. A `paths`
+ * list is not split.
+ *
+ * @see https://github.com/OpenHands/software-agent-sdk/blob/v1.73.1/openhands-sdk/openhands/sdk/skills/skill.py `Skill._parse_paths`
+ */
 function normalizePaths(paths: OpenhandsRuleFrontmatter["paths"]): string[] {
   const list = typeof paths === "string" ? paths.split(",") : (paths ?? []);
   return list.map((path) => path.trim()).filter((path) => path.length > 0);

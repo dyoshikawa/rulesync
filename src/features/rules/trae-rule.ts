@@ -28,6 +28,7 @@ import {
   warnOnGlobsReadAsNull,
   warnOnGlobsReadAsYamlList,
 } from "./cursor-style-globs.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
@@ -354,6 +355,13 @@ export class TraeRule extends ToolRule {
 
   toRulesyncRule(): RulesyncRule {
     const sourceGlobs = normalizeGlobs(this.frontmatter.globs);
+    warnOnImportedGlobsWithoutPattern({
+      toolName: "Trae",
+      field: "globs",
+      value: this.frontmatter.globs,
+      globs: sourceGlobs,
+      filePath: this.getFilePath(),
+    });
     const alwaysApply = this.frontmatter.alwaysApply ?? undefined;
     const description = this.frontmatter.description?.trim() || undefined;
     // `alwaysApply: true` with no globs is "every file" for the tools that
