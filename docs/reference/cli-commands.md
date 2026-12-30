@@ -552,7 +552,7 @@ In global mode (`--global`), the tool files are read from your home directory an
 
 With `--json`, `destination` holds the path of the `.rulesync/` directory the sources were written to, in both modes.
 
-A tool file that is there but cannot be loaded (a malformed `opencode.json`, for example) does not stop the import. It is reported once, however many features read it, everything else is imported, and the command then exits with code 1 and names the features that are incomplete. With `--json`, `success` is `false`, `error.message` holds the reasons, and `error.details` holds what `data` holds for a successful import, with a `loadFailures` list of each `reason` and its `features`. The MCP server's import reports `success: false` in the same case.
+A tool file that is there but cannot be loaded (a malformed `opencode.json`, for example) does not stop the import. It is reported once, with its path, however many features read it, everything else is imported, and the command then exits with code 1 and names the features that are incomplete. With `--json`, `success` is `false`, `error.message` holds the reasons, and `error.details` holds what `data` holds for a successful import, with a `loadFailures` list of each `reason` and its `features`. The MCP server's import reports `success: false` in the same case. A config file that is blank (empty, or nothing but whitespace) has nothing to import and is not an error.
 
 ## Gitignore Command
 

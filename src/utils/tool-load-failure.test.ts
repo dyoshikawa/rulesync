@@ -1,15 +1,16 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { convertCommand } from "../cli/commands/convert.js";
-import { importCommand } from "../cli/commands/import.js";
+import { importCommand, type ImportOptions } from "../cli/commands/import.js";
 import { executeConvert } from "../mcp/convert.js";
 import { executeImport } from "../mcp/import.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { CLIError } from "../types/json-output.js";
-import { fileExists, writeFileContent } from "./file.js";
+import { fileExists, readFileContent, writeFileContent } from "./file.js";
 import type { Logger } from "./logger.js";
 import { reportToolLoadError } from "./tool-load-failure.js";
 
@@ -118,6 +119,65 @@ describe("tool files that would not load", () => {
     expect(
       await executeConvert({ from: "opencode", to: ["claudecode"], features: ["rules", "mcp"] }),
     ).toMatchObject({ ...failure, result: { rulesCount: 1 } });
+  });
+
+  it("reports two files that fail for the same reason apart", async () => {
+    await writeFileContent(join(testDir, ".mcp.json"), '{ "x');
+    await writeFileContent(join(testDir, ".claude", "settings.json"), '{ "x');
+    const logger = createMockLogger();
+
+    const error = await failureOf(
+      importCommand(logger, { targets: ["claudecode"], features: ["mcp", "ignore"] }),
+    );
+
+    expect(vi.mocked(logger.error).mock.calls).toEqual([
+      [expect.stringContaining(": .claude/settings.json: SyntaxError")],
+      [expect.stringContaining(": .mcp.json: SyntaxError")],
+    ]);
+    expect(error.details).toMatchObject({
+      loadFailures: [{ features: ["ignore"] }, { features: ["mcp"] }],
+    });
+  });
+
+  it.each(["", " \n\t\n"])("takes nothing from a blank config file (%j)", async (content) => {
+    const source = '{ "mcpServers": { "kept": { "command": "npx" } } }';
+    await writeFileContent(join(testDir, ".rulesync", "mcp.json"), source);
+    for (const path of [".mcp.json", join(".claude", "settings.json"), "opencode.json"]) {
+      await writeFileContent(join(testDir, path), content);
+    }
+    const logger = createMockLogger();
+
+    // The MCP and ignore loaders parse the file, hooks and permissions do so later.
+    for (const tool of ["claudecode", "claudecode-legacy", "opencode"] as const) {
+      const params = { features: ["mcp", "ignore", "permissions", "hooks"] } satisfies Pick<
+        ImportOptions,
+        "features"
+      >;
+      await importCommand(logger, { ...params, targets: [tool] });
+      await convertCommand(logger, { ...params, from: tool, to: ["cursor"] });
+    }
+
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(await readFileContent(join(testDir, ".rulesync", "mcp.json"))).toBe(source);
+    expect(await fileExists(join(testDir, ".cursor", "mcp.json"))).toBe(false);
+  });
+
+  it("does not fail over a file a symbolic link leads out of the project to", async () => {
+    const outside = await setupTestDirectory();
+    try {
+      await writeFileContent(join(outside.testDir, "mcp.json"), '{ "x');
+      await symlink(join(outside.testDir, "mcp.json"), join(testDir, ".mcp.json"));
+      const logger = createMockLogger();
+
+      await importCommand(logger, { targets: ["claudecode"], features: ["mcp"] });
+
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Not reading ".mcp.json" on import'),
+      );
+    } finally {
+      await outside.cleanup();
+    }
   });
 
   it("does not fail when a tool simply has no config", async () => {

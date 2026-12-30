@@ -6,6 +6,7 @@ import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
+import { type RecordedReads, withRecordedReads } from "../utils/read-recorder.js";
 import { withLoadedFeature } from "../utils/tool-load-failure.js";
 
 /**
@@ -28,7 +29,7 @@ import { withLoadedFeature } from "../utils/tool-load-failure.js";
  *
  * A loaded file whose own path was refused is dropped as well: a loader that
  * answers a missing file with default content would otherwise have that
- * default replace the rulesync source.
+ * default replace the rulesync source. So is a blank config file, at every scope.
  */
 export async function loadInsideOutputRoot<T>({
   outputRoot,
@@ -46,8 +47,12 @@ export async function loadInsideOutputRoot<T>({
   logger: Logger;
   load: () => Promise<T[]>;
 }): Promise<T[]> {
+  const loadNonBlank = async (): Promise<T[]> => {
+    const { result, reads } = await withRecordedReads(() => withLoadedFeature({ feature, load }));
+    return result.filter((item) => !isBlankConfig({ item, reads }));
+  };
   if (global) {
-    return await withLoadedFeature({ feature, load });
+    return await loadNonBlank();
   }
   const { result, refusedPaths } = await withReadConfinement({
     rootPath: outputRoot,
@@ -64,7 +69,7 @@ export async function loadInsideOutputRoot<T>({
         `Not reading ${quoteForLog(displayPath({ filePath }))} on ${operation}: ${reason}, so its content is not ${operation === "import" ? "imported" : "converted"}.`,
       );
     },
-    operation: () => withLoadedFeature({ feature, load }),
+    operation: loadNonBlank,
   });
   if (refusedPaths.size === 0) {
     return result;
@@ -74,11 +79,31 @@ export async function loadInsideOutputRoot<T>({
   );
 }
 
-function isToolFile(item: unknown): item is { getFilePath(): string } {
+/**
+ * Whether `item` was loaded from a structured config file that is blank. There is
+ * nothing to import from one: some parsers would refuse it, and others read it as an
+ * empty document, which would then replace the rulesync source. Content the loader
+ * took from another file is kept.
+ */
+function isBlankConfig({ item, reads }: { item: unknown; reads: RecordedReads }): boolean {
+  if (!isToolFile(item) || !CONFIG_FILE_PATTERN.test(item.getFilePath())) return false;
+  const readFiles = [...reads].map(([filePath, { isBlank }]) => ({ filePath, isBlank }));
+  const path = resolve(item.getFilePath());
+  return (
+    readFiles.some(({ filePath, isBlank }) => isBlank && resolve(filePath) === path) &&
+    (item.getFileContent().trim() === "" || readFiles.every(({ isBlank }) => isBlank))
+  );
+}
+
+const CONFIG_FILE_PATTERN = /\.(?:jsonc?|json5|toml|ya?ml)$/;
+
+function isToolFile(item: unknown): item is { getFilePath(): string; getFileContent(): string } {
   return (
     typeof item === "object" &&
     item !== null &&
     "getFilePath" in item &&
-    typeof item.getFilePath === "function"
+    typeof item.getFilePath === "function" &&
+    "getFileContent" in item &&
+    typeof item.getFileContent === "function"
   );
 }
