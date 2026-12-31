@@ -6580,6 +6580,7 @@ targets: ["opencode", "agentsmd"]
       const generatePaths = async (params: {
         toolTarget: ToolTarget;
         featureOptions?: { include: string[] };
+        global?: boolean;
         sharesOutputRootWithAmp?: boolean;
       }) => {
         const processor = new RulesProcessor({
@@ -6651,14 +6652,40 @@ targets: ["opencode", "agentsmd"]
             '---\nroot: true\ntargets: ["*"]\n---\nOverview',
           );
 
-          for (const toolTarget of RulesProcessor.getToolTargets()) {
-            for (const sharesOutputRootWithAmp of [false, true]) {
-              const paths = await generatePaths({ toolTarget, sharesOutputRootWithAmp });
-              expect(paths.join("\n"), toolTarget).not.toContain("..");
+          for (const global of [false, true]) {
+            for (const toolTarget of RulesProcessor.getToolTargets({ global })) {
+              for (const sharesOutputRootWithAmp of [false, true]) {
+                const paths = await generatePaths({ toolTarget, global, sharesOutputRootWithAmp });
+                expect(paths.join("\n"), toolTarget).not.toContain("..");
+              }
             }
           }
         },
       );
+
+      it("should keep the body of a curated localRoot rule", async () => {
+        await writeRules(
+          RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
+          "../../out",
+          "localRoot: true\n",
+        );
+        const processor = new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+        });
+        await writeFileContent(
+          join(testDir, RULESYNC_RELATIVE_DIR_PATH, "rules", "overview.md"),
+          '---\nroot: true\ntargets: ["*"]\n---\nOverview',
+        );
+
+        const files = await processor.convertRulesyncFilesToToolFiles(
+          await processor.loadRulesyncFiles(),
+        );
+
+        expect(files.map((file) => file.getFileContent()).join("\n")).toContain("Nested");
+      });
 
       it("should accept the name of the left out rule in the include option", async () => {
         await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");

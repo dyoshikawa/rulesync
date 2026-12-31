@@ -2211,7 +2211,7 @@ below, in addition to the built-in functions.`;
       rootPaths.add(posix.join(normalizeRelativeDir(root.relativeDirPath), root.relativeFilePath));
     }
     for (const rulesyncRule of targetedRules.filter((rule) => rule.getFrontmatter().root)) {
-      const toolRule = this.toToolRuleForImportCheck({ factory, rulesyncRule });
+      const toolRule = this.toUnvalidatedToolRule({ factory, rulesyncRule });
       rootPaths.add(toolOutputPath(toolRule));
     }
 
@@ -2235,7 +2235,7 @@ below, in addition to the built-in functions.`;
         }
         continue;
       }
-      const toolRule = this.toToolRuleForImportCheck({ factory, rulesyncRule });
+      const toolRule = this.toUnvalidatedToolRule({ factory, rulesyncRule });
       if (rootPaths.size === 0 || rootPaths.has(toolOutputPath(toolRule))) {
         foldedRules.push(rulesyncRule);
       } else {
@@ -2350,11 +2350,17 @@ below, in addition to the built-in functions.`;
           body: rule.getBody(),
         });
       const convert = (rulesyncRule: RulesyncRule): ToolRule =>
-        this.toToolRuleForImportCheck({ factory, rulesyncRule });
-
-      // Whether the tool uses the path is up to its adapter, the scope and
-      // `root`, so compare what it makes of the rule with and without one.
+        this.toUnvalidatedToolRule({ factory, rulesyncRule });
       const withoutPath = withSubprojectPath("");
+
+      // No tool uses the path here, and some adapters refuse a global non-root rule.
+      const { root, localRoot } = rule.getFrontmatter();
+      if (this.global || root || localRoot) {
+        return [withoutPath];
+      }
+
+      // Otherwise it is up to the adapter, so compare what it makes of the rule
+      // with and without a path.
       const plain = convert(withoutPath);
       const nested = convert(withSubprojectPath("subproject"));
       if (
@@ -2372,7 +2378,7 @@ below, in addition to the built-in functions.`;
     });
   }
 
-  private toToolRuleForImportCheck({
+  private toUnvalidatedToolRule({
     factory,
     rulesyncRule,
   }: {
