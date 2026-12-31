@@ -84,7 +84,10 @@ describe("E2E: generate --watch", () => {
         message: `the regenerated output. Output so far:\n${output}`,
       });
 
-      expect(output).toContain("Change detected");
+      // The file can be seen on disk before the child's stdout arrives here.
+      await waitFor(() => output.includes("Change detected"), {
+        message: "the watcher to report the change",
+      });
     } finally {
       child.kill("SIGINT");
     }

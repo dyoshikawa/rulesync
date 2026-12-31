@@ -43,6 +43,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
@@ -532,6 +533,8 @@ export class RulesProcessor extends FeatureProcessor {
    * appended to the root file (`append-to-root`), if any.
    */
   private appendedLocalRootBody: string | undefined;
+  /** The source path of every loaded rule that was fetched from a source (`.curated/`). */
+  private readonly curatedRulePaths = new WeakMap<RulesyncRule, string>();
 
   constructor({
     outputRoot = process.cwd(),
@@ -1847,28 +1850,19 @@ below, in addition to the built-in functions.`;
           return rule;
         }
 
-        // A source must not stop every other rule from generating, and placing
-        // the rule somewhere else would widen where it applies, so leave it out.
-        const subprojectPath = rule.getFrontmatter().agentsmd?.subprojectPath;
-        if (subprojectPath?.split(/[/\\]/).includes("..")) {
-          warnOnceWithFallback(
-            this.logger,
-            `Skipping source-installed rule ${quoteForLog(join(treeRulesDirPath, sourceRelativeFilePath))}: agentsmd.subprojectPath ${quoteForLog(subprojectPath)} must not contain "..".`,
-          );
-          return undefined;
-        }
-
-        return new RulesyncRule({
+        const curatedRule = new RulesyncRule({
           outputRoot: treeParent,
           relativeDirPath: treeRulesDirPath,
           relativeFilePath,
           frontmatter: rule.getFrontmatter(),
           body: rule.getBody(),
         });
+        this.curatedRulePaths.set(curatedRule, join(treeRulesDirPath, sourceRelativeFilePath));
+        return curatedRule;
       }),
     );
 
-    return rules.filter((rule) => rule !== undefined);
+    return rules;
   }
 
   /**
@@ -1946,18 +1940,20 @@ below, in addition to the built-in functions.`;
     this.includeNarrowedSelection =
       rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
+    const usableRules = this.dropUnsafeSubprojectPaths({ rules: rulesyncRules, factory });
+
     // The root rule (and a `localRoot` rule, which belongs beside it) reaches
     // this tool through another target's file, so only non-root rules are
     // converted and a missing root rule is not reported. That other file is a
     // project file, so in global mode the root rule is converted as usual.
     if (factory.meta.skipsRootRule && !this.global) {
-      return rulesyncRules.filter(
+      return usableRules.filter(
         (rule) =>
           !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
       );
     }
 
-    const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
+    const rootRules = usableRules.filter((rule) => rule.getFrontmatter().root);
 
     // Filter roots to those targeting this tool
     const targetedRootRules = rootRules.filter((rule) =>
@@ -1970,16 +1966,16 @@ below, in addition to the built-in functions.`;
       (rule) =>
         rule.getFrontmatter().root &&
         factory.class.isTargetedByRulesyncRule(rule) &&
-        !rulesyncRules.includes(rule),
+        !usableRules.includes(rule),
     );
-    if (targetedRootRules.length === 0 && rulesyncRules.length > 0 && !rootRuleLeftOutByInclude) {
+    if (targetedRootRules.length === 0 && usableRules.length > 0 && !rootRuleLeftOutByInclude) {
       this.logger.warn(
         `No root rulesync rule file found for target '${this.toolTarget}'. Consider adding 'root: true' to one of your rule files in ${RULESYNC_RULES_RELATIVE_DIR_PATH}.`,
       );
     }
 
     // Validation for localRoot — scoped to this tool's target
-    const localRootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().localRoot);
+    const localRootRules = usableRules.filter((rule) => rule.getFrontmatter().localRoot);
     const targetedLocalRootRules = localRootRules.filter((rule) =>
       factory.class.isTargetedByRulesyncRule(rule),
     );
@@ -2003,7 +1999,7 @@ below, in addition to the built-in functions.`;
         ("nonRoot" in globalPaths && globalPaths.nonRoot !== null) ||
         (factory.meta.supportsGlobal && factory.meta.collisionPolicy === "fold");
 
-      const nonRootRules = rulesyncRules.filter(
+      const nonRootRules = usableRules.filter(
         (rule) =>
           !rule.getFrontmatter().root &&
           !rule.getFrontmatter().localRoot &&
@@ -2032,7 +2028,7 @@ below, in addition to the built-in functions.`;
     }
 
     // In project mode, exclude root rules not targeting this tool and filter non-root by target
-    const nonRootRules = rulesyncRules.filter(
+    const nonRootRules = usableRules.filter(
       (rule) => !rule.getFrontmatter().root && factory.class.isTargetedByRulesyncRule(rule),
     );
     return [...targetedRootRules, ...nonRootRules];
@@ -2176,7 +2172,10 @@ below, in addition to the built-in functions.`;
     } catch {
       // Keep every rule.
     }
-    const mergedRules = this.alignRulesyncRules(includedRules, { warn: false });
+    const mergedRules = this.alignRulesyncRules(
+      this.dropUnsafeSubprojectPaths({ rules: includedRules, factory }),
+      { warn: false },
+    );
     const targetedRules = mergedRules.filter((rule) =>
       factory.class.isTargetedByRulesyncRule(rule),
     );
@@ -2212,7 +2211,7 @@ below, in addition to the built-in functions.`;
       rootPaths.add(posix.join(normalizeRelativeDir(root.relativeDirPath), root.relativeFilePath));
     }
     for (const rulesyncRule of targetedRules.filter((rule) => rule.getFrontmatter().root)) {
-      const toolRule = this.toToolRuleForImportCheck({ factory, rulesyncRule });
+      const toolRule = this.toUnvalidatedToolRule({ factory, rulesyncRule });
       rootPaths.add(toolOutputPath(toolRule));
     }
 
@@ -2236,7 +2235,7 @@ below, in addition to the built-in functions.`;
         }
         continue;
       }
-      const toolRule = this.toToolRuleForImportCheck({ factory, rulesyncRule });
+      const toolRule = this.toUnvalidatedToolRule({ factory, rulesyncRule });
       if (rootPaths.size === 0 || rootPaths.has(toolOutputPath(toolRule))) {
         foldedRules.push(rulesyncRule);
       } else {
@@ -2294,6 +2293,7 @@ below, in addition to the built-in functions.`;
     } catch {
       // Keep every rule.
     }
+    sourceRules = this.dropUnsafeSubprojectPaths({ rules: sourceRules, factory });
     return toolFiles.filter((toolFile) => {
       if (!(toolFile instanceof ToolRule)) {
         return true;
@@ -2312,7 +2312,73 @@ below, in addition to the built-in functions.`;
     });
   }
 
-  private toToolRuleForImportCheck({
+  /**
+   * Keep an `agentsmd.subprojectPath` with a `..` segment that a source wrote
+   * out of the conversion, where it could stop every other rule from generating.
+   * A tool that places or scopes the rule by the path does not get the rule,
+   * since writing it without the path would widen where it applies. Any other
+   * tool gets it without the path. A local rule is left as it is and still
+   * fails, since its author can fix it.
+   */
+  private dropUnsafeSubprojectPaths({
+    rules,
+    factory,
+  }: {
+    rules: RulesyncRule[];
+    factory: ToolRuleFactory;
+  }): RulesyncRule[] {
+    return rules.flatMap((rule) => {
+      const curatedPath = this.curatedRulePaths.get(rule);
+      const subprojectPath = rule.getFrontmatter().agentsmd?.subprojectPath;
+      if (
+        curatedPath === undefined ||
+        !subprojectPath?.split(/[/\\]/).includes("..") ||
+        !factory.class.isTargetedByRulesyncRule(rule)
+      ) {
+        return [rule];
+      }
+
+      const withSubprojectPath = (value: string): RulesyncRule =>
+        new RulesyncRule({
+          outputRoot: rule.getOutputRoot(),
+          relativeDirPath: rule.getRelativeDirPath(),
+          relativeFilePath: rule.getRelativeFilePath(),
+          frontmatter: {
+            ...rule.getFrontmatter(),
+            agentsmd: { ...rule.getFrontmatter().agentsmd, subprojectPath: value },
+          },
+          body: rule.getBody(),
+        });
+      const convert = (rulesyncRule: RulesyncRule): ToolRule =>
+        this.toUnvalidatedToolRule({ factory, rulesyncRule });
+      const withoutPath = withSubprojectPath("");
+
+      // No tool uses the path here, and some adapters refuse a global non-root rule.
+      const { root, localRoot } = rule.getFrontmatter();
+      if (this.global || root || localRoot) {
+        return [withoutPath];
+      }
+
+      // Otherwise it is up to the adapter, so compare what it makes of the rule
+      // with and without a path.
+      const plain = convert(withoutPath);
+      const nested = convert(withSubprojectPath("subproject"));
+      if (
+        plain.getRelativePathFromCwd() === nested.getRelativePathFromCwd() &&
+        plain.getFileContent() === nested.getFileContent()
+      ) {
+        return [withoutPath];
+      }
+
+      warnOnceWithFallback(
+        this.logger,
+        `Skipping source-installed rule ${quoteForLog(toPosixPath(curatedPath))} for the tools that use its agentsmd.subprojectPath: ${quoteValueForWarning(subprojectPath)} must not contain "..".`,
+      );
+      return [];
+    });
+  }
+
+  private toUnvalidatedToolRule({
     factory,
     rulesyncRule,
   }: {
