@@ -264,6 +264,54 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       );
     });
 
+    describe("the check for an opencode.json that is left out", () => {
+      const importPermissions = async (): Promise<string[]> => {
+        const logger = createMockLogger();
+        await importFromTool({
+          config: createConfig({ targets: ["opencode"], features: ["permissions"] }),
+          tool: "opencode",
+          logger,
+        });
+        return warnings(logger);
+      };
+
+      beforeEach(async () => {
+        await writeFileContent(
+          join(outsideDir, "opencode.json"),
+          JSON.stringify({ permission: { bash: { [SECRET]: "deny" } } }),
+        );
+      });
+
+      it("does not read an opencode.json linked outside the project", async () => {
+        await writeFileContent(
+          join(projectDir, "opencode.jsonc"),
+          JSON.stringify({ permission: { bash: { "git *": "allow" } } }),
+        );
+        await symlink(join(outsideDir, "opencode.json"), join(projectDir, "opencode.json"));
+
+        expect((await importPermissions()).join("\n")).not.toContain("is not imported");
+        expect(await anyRulesyncFileHoldsText("git *")).toBe(true);
+        expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      });
+
+      it("does not call opencode.json left out when opencode.jsonc is linked outside the project", async () => {
+        await writeFileContent(
+          join(projectDir, "opencode.json"),
+          JSON.stringify({ permission: { bash: { "git *": "allow" } } }),
+        );
+        await symlink(join(outsideDir, "opencode.json"), join(projectDir, "opencode.jsonc"));
+
+        const messages = await importPermissions();
+
+        expect(messages.join("\n")).not.toContain("is not imported, because");
+        expect(messages.filter((message) => message.startsWith("Not reading"))).toEqual([
+          expect.stringMatching(/^Not reading "opencode\.jsonc" on import: .*symbolic link/),
+        ]);
+        expect(await anyRulesyncFileHoldsText("git *")).toBe(true);
+        expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      });
+    });
+
     it("does not read a Vibe agent's prompt file linked outside the project", async () => {
       await writeFileContent(
         join(projectDir, ".vibe", "agents", "research.toml"),

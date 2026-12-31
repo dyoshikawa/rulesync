@@ -2,7 +2,14 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { OPENCODE_LAYOUT, type OpencodeLayout } from "../constants/opencode-paths.js";
+import { MIMOCODE_LAYOUT } from "../constants/mimocode-paths.js";
+import {
+  OPENCODE_LAYOUT,
+  OPENCODEV1_LAYOUT,
+  type OpencodeLayout,
+} from "../constants/opencode-paths.js";
+import type { Feature } from "../types/features.js";
+import type { ToolTarget } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
@@ -68,6 +75,115 @@ export async function readOpencodeConfigFile({
       { relativeDirPath, relativeFilePath: layout.jsonFileName },
     ],
   });
+}
+
+/** The features whose import reads `opencode.json(c)`. */
+const CONFIG_FILE_FEATURES: ReadonlySet<Feature> = new Set<Feature>([
+  "mcp",
+  "models",
+  "commands",
+  "subagents",
+  "skills",
+  "permissions",
+]);
+
+/** Whether `value` is a map or list without entries, which imports nothing. */
+function isEmptyCollection(value: unknown): boolean {
+  return typeof value === "object" && value !== null && Object.keys(value).length === 0;
+}
+
+/** The top-level keys of `config` with settings that the import of `feature` would read. */
+function getImportedConfigKeys({
+  config,
+  feature,
+  global,
+  layout,
+}: {
+  config: Record<string, unknown>;
+  feature: Feature;
+  global: boolean;
+  layout: OpencodeLayout;
+}): string[] {
+  const isMimocode = layout.toolTarget === MIMOCODE_LAYOUT.toolTarget;
+  const v2Spelling = (key: string): string[] => (layout.readsV2ConfigSpellings ? [key] : []);
+  const keysByFeature: Partial<Record<Feature, string[]>> = {
+    mcp: ["mcp", "tools"],
+    // Rulesync has no models import for MiMo Code, and reads no skill paths from
+    // its global config.
+    models: isMimocode ? [] : ["model", "provider", "providers"],
+    commands: ["command", ...v2Spelling("commands")],
+    subagents: ["agent", ...v2Spelling("agents")],
+    skills:
+      (isMimocode && global) || getOpencodeSkillPaths({ config, layout }).length === 0
+        ? []
+        : ["skills"],
+    permissions: ["permission", ...(layout.configVersion === "v2" ? ["permissions"] : [])],
+  };
+  return (keysByFeature[feature] ?? []).filter(
+    (key) => Object.hasOwn(config, key) && !isEmptyCollection(config[key]),
+  );
+}
+
+/**
+ * Warns when `opencode.json` states settings that an import of `features`
+ * leaves out because it reads the `opencode.jsonc` beside it. OpenCode and MiMo
+ * Code load both files, `opencode.jsonc` last. An `opencode.json` that cannot
+ * be read or parsed is a warning too and never an error, because the import
+ * works without it.
+ *
+ * @see https://github.com/anomalyco/opencode/blob/v2.7.0/packages/core/src/config/discovery.ts
+ */
+export async function warnUnreadOpencodeJson({
+  tool,
+  features,
+  outputRoot,
+  global,
+  logger,
+}: {
+  tool: ToolTarget;
+  features: readonly Feature[];
+  outputRoot: string;
+  global: boolean;
+  logger: Logger;
+}): Promise<void> {
+  const layout = [OPENCODE_LAYOUT, OPENCODEV1_LAYOUT, MIMOCODE_LAYOUT].find(
+    ({ toolTarget }) => toolTarget === tool,
+  );
+  if (!layout || !features.some((feature) => CONFIG_FILE_FEATURES.has(feature))) return;
+  let relativeFilePath: string;
+  try {
+    const read = await readOpencodeConfigFile({ outputRoot, global, layout });
+    if (read.relativeFilePath !== layout.jsoncFileName) return;
+    relativeFilePath = join(read.relativeDirPath, layout.jsonFileName);
+  } catch (error) {
+    // The import of each feature reports the file that it reads itself.
+    logger.debug(`Could not read ${layout.jsoncFileName}: ${formatError(error)}`);
+    return;
+  }
+  const unread = quoteValueForWarning(toPosixPath(relativeFilePath));
+  const jsoncFile = quoteValueForWarning(layout.jsoncFileName);
+  let keys: string[];
+  try {
+    const filePath = join(outputRoot, relativeFilePath);
+    const fileContent = await readFileContentOrNull(filePath);
+    if (fileContent === null || fileContent.trim() === "") return;
+    const config = parseOpencodeConfig({ fileContent, filePath });
+    keys = features.flatMap((feature) =>
+      getImportedConfigKeys({ config, feature, global, layout }),
+    );
+  } catch (error) {
+    logger.warn(
+      `${unread} is not imported, because Rulesync reads the ${jsoncFile} beside it, and it could ` +
+        `not be checked for settings that are left out: ${formatError(error)}`,
+    );
+    return;
+  }
+  if (keys.length === 0) return;
+  logger.warn(
+    `${unread} is not imported, because Rulesync reads the ${jsoncFile} beside it, while the ` +
+      `tool loads both. These keys are left out: ${keys.map(quoteValueForWarning).join(", ")}. ` +
+      `Merge them into ${jsoncFile} if Rulesync should read them.`,
+  );
 }
 
 export async function readOpencodeConfig({

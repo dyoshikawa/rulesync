@@ -1,10 +1,11 @@
-import { symlink } from "node:fs/promises";
+import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { MIMOCODE_LAYOUT } from "../constants/mimocode-paths.js";
 import { OPENCODEV1_LAYOUT } from "../constants/opencode-paths.js";
+import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { writeFileContent } from "../utils/file.js";
 import {
@@ -24,6 +25,7 @@ import {
   readOpencodeDotDirConfigLayers,
   resolveOpencodeFileTemplate,
   warnOpencodeDotDirOverrides,
+  warnUnreadOpencodeJson,
 } from "./opencode-config.js";
 
 const { getHomeDirectoryMock } = vi.hoisted(() => {
@@ -72,6 +74,142 @@ describe("opencode-config", () => {
     it("returns an empty object when the config is not an object", async () => {
       await writeFileContent(join(testDir, "opencode.json"), "[1, 2, 3]");
       expect(await readOpencodeConfig({ outputRoot: testDir })).toEqual({});
+    });
+  });
+
+  describe("warnUnreadOpencodeJson", () => {
+    const warn = async (
+      params: Partial<Parameters<typeof warnUnreadOpencodeJson>[0]> = {},
+    ): Promise<string[]> => {
+      const logger = createMockLogger();
+      await warnUnreadOpencodeJson({
+        tool: "opencode",
+        features: ["mcp", "permissions"],
+        outputRoot: testDir,
+        global: false,
+        logger,
+        ...params,
+      });
+      return vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    };
+    const json = JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      agent: { review: { mode: "subagent" } },
+      command: {},
+      mcp: { docs: { type: "remote", url: "https://example.com" } },
+      permission: { bash: { "rm *": "deny" } },
+    });
+
+    it("names the keys of opencode.json that the import leaves out", async () => {
+      await writeFileContent(join(testDir, "opencode.json"), json);
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "permission": {} }');
+
+      expect(await warn()).toEqual([
+        '"opencode.json" is not imported, because Rulesync reads the "opencode.jsonc" beside it, ' +
+          'while the tool loads both. These keys are left out: "mcp", "permission". Merge them ' +
+          'into "opencode.jsonc" if Rulesync should read them.',
+      ]);
+      expect(await warn({ features: ["rules", "skills", "commands"] })).toEqual([]);
+      expect(await warn({ tool: "opencodev1", features: ["subagents"] })).toHaveLength(1);
+      expect(await warn({ tool: "kilo" })).toEqual([]);
+    });
+
+    it("looks in the global directory and in MiMo Code's own", async () => {
+      for (const file of [".config/opencode/opencode", ".mimocode/mimocode"]) {
+        await writeFileContent(join(testDir, `${file}.json`), json);
+        await writeFileContent(join(testDir, `${file}.jsonc`), '{ "model": "a/b" }');
+      }
+
+      expect((await warn({ global: true }))[0]).toContain('".config/opencode/opencode.json"');
+      expect((await warn({ tool: "mimocode" }))[0]).toContain('".mimocode/mimocode.json"');
+    });
+
+    it.each([
+      ["only opencode.json", json, null],
+      ["an opencode.jsonc with nothing but a comment", json, "// mine\n"],
+      ["an opencode.json without settings that are imported", '{ "theme": "x" }', '{ "mcp": {} }'],
+      ["a blank opencode.json", "", '{ "mcp": {} }'],
+    ])("says nothing for %s", async (_name, jsonContent, jsoncContent) => {
+      await writeFileContent(join(testDir, "opencode.json"), jsonContent);
+      if (jsoncContent !== null) {
+        await writeFileContent(join(testDir, "opencode.jsonc"), jsoncContent);
+      }
+
+      expect(await warn()).toEqual([]);
+    });
+
+    it("says so when opencode.json cannot be parsed or read", async () => {
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "mcp": {} }');
+      await writeFileContent(join(testDir, "opencode.json"), '{ "a": ], "permission": {} }');
+      const unchecked =
+        '"opencode.json" is not imported, because Rulesync reads the "opencode.jsonc"';
+
+      expect(await warn()).toEqual([expect.stringContaining(unchecked)]);
+      expect((await warn())[0]).toContain("could not be checked for settings that are left out");
+      expect(await warn({ features: ["rules"] })).toEqual([]);
+
+      await rm(join(testDir, "opencode.json"));
+      await writeFileContent(join(testDir, "opencode.json", "file"), "");
+      expect(await warn()).toEqual([expect.stringContaining(unchecked)]);
+    });
+
+    it("leaves an opencode.jsonc that cannot be read to the import itself", async () => {
+      await writeFileContent(join(testDir, "opencode.json"), json);
+      await writeFileContent(join(testDir, "opencode.jsonc", "file"), "");
+
+      expect(await warn()).toEqual([]);
+    });
+
+    it("reads neither file for features that do not import them", async () => {
+      // Reading a directory in place of the file would be logged.
+      await writeFileContent(join(testDir, "opencode.jsonc", "file"), "");
+      const logger = createMockLogger();
+
+      await warn({ features: ["rules", "hooks"], logger });
+      expect(logger.debug).not.toHaveBeenCalled();
+      await warn({ features: ["rules", "mcp"], logger });
+      expect(logger.debug).toHaveBeenCalledOnce();
+    });
+
+    it("names only the keys that the import of the tool reads", async () => {
+      const everyKey = JSON.stringify({
+        model: "a/b",
+        provider: { a: {} },
+        providers: { a: {} },
+        command: { a: {} },
+        commands: { a: {} },
+        agent: { a: {} },
+        agents: { a: {} },
+        skills: ["./team"],
+        permission: { bash: "ask" },
+        permissions: [{ action: "ask" }],
+      });
+      for (const file of ["opencode", ".config/opencode/opencode", ".mimocode/mimocode"]) {
+        await writeFileContent(join(testDir, `${file}.json`), everyKey);
+        await writeFileContent(join(testDir, `${file}.jsonc`), '{ "mcp": {} }');
+      }
+      const features = ["models", "commands", "subagents", "skills", "permissions"] as const;
+      const named = async (tool: "opencode" | "opencodev1" | "mimocode"): Promise<string> =>
+        (await warn({ tool, features }))[0]?.match(/left out: (.*?)\. Merge/)?.[1] ?? "";
+
+      const shared = '"model", "provider", "providers", "command", "commands", "agent", "agents"';
+      expect(await named("opencode")).toBe(`${shared}, "skills", "permission", "permissions"`);
+      expect(await named("opencodev1")).toBe(`${shared}, "skills", "permission"`);
+      expect(await named("mimocode")).toBe('"command", "agent", "permission"');
+    });
+
+    it("names the skill paths of MiMo Code in a project only", async () => {
+      const { configDir, globalDir } = MIMOCODE_LAYOUT;
+      for (const dir of [configDir, globalDir]) {
+        await writeFileContent(
+          join(testDir, dir, "mimocode.json"),
+          '{"skills":{"paths":["team"]}}',
+        );
+        await writeFileContent(join(testDir, dir, "mimocode.jsonc"), '{ "mcp": {} }');
+      }
+
+      expect(await warn({ tool: "mimocode", features: ["skills"] })).toHaveLength(1);
+      expect(await warn({ tool: "mimocode", features: ["skills"], global: true })).toEqual([]);
     });
   });
 
