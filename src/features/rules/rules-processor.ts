@@ -36,6 +36,7 @@ import {
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
+  pathEscapesRoot,
   readFileContent,
   readFileContentOrNull,
   relativePathHoldsBackslashName,
@@ -43,6 +44,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
@@ -532,6 +534,8 @@ export class RulesProcessor extends FeatureProcessor {
    * appended to the root file (`append-to-root`), if any.
    */
   private appendedLocalRootBody: string | undefined;
+  /** The source path of every loaded rule that was fetched from a source (`.curated/`). */
+  private readonly curatedRulePaths = new WeakMap<RulesyncRule, string>();
 
   constructor({
     outputRoot = process.cwd(),
@@ -703,6 +707,9 @@ export class RulesProcessor extends FeatureProcessor {
           validate: true,
           global: this.global,
         });
+        if (this.isEscapingCuratedRule({ toolRule, rulesyncRule })) {
+          return null;
+        }
         return { toolRule, rulesyncRule };
       })
       .filter((rule): rule is RuleConversion => rule !== null);
@@ -754,6 +761,37 @@ export class RulesProcessor extends FeatureProcessor {
     await this.warnForToolGenerationWarnings({ toolRules, factory });
     await this.warnForInstructionBudget({ toolRules, meta });
     return outputFiles;
+  }
+
+  /**
+   * Whether a rule fetched from a source would be written outside the output
+   * root, which its `agentsmd.subprojectPath` decides for the tools that nest by
+   * it. Such a rule is left out with a warning: a source must not stop every
+   * other rule from generating, and writing the rule somewhere else would widen
+   * where it applies. A local rule still fails, since its author can fix it.
+   */
+  private isEscapingCuratedRule({ toolRule, rulesyncRule }: RuleConversion): boolean {
+    const curatedPath = this.curatedRulePaths.get(rulesyncRule);
+    if (
+      curatedPath === undefined ||
+      !pathEscapesRoot(
+        relative(
+          resolve(toolRule.getOutputRoot()),
+          resolve(
+            toolRule.getOutputRoot(),
+            toolRule.getRelativeDirPath(),
+            toolRule.getRelativeFilePath(),
+          ),
+        ),
+      )
+    ) {
+      return false;
+    }
+    warnOnceWithFallback(
+      this.logger,
+      `Skipping source-installed rule ${quoteForLog(toPosixPath(curatedPath))} for the tools that write it to its agentsmd.subprojectPath: ${quoteValueForWarning(rulesyncRule.getFrontmatter().agentsmd?.subprojectPath ?? "")} points outside the project.`,
+    );
+    return true;
   }
 
   /**
@@ -1847,28 +1885,19 @@ below, in addition to the built-in functions.`;
           return rule;
         }
 
-        // A source must not stop every other rule from generating, and placing
-        // the rule somewhere else would widen where it applies, so leave it out.
-        const subprojectPath = rule.getFrontmatter().agentsmd?.subprojectPath;
-        if (subprojectPath?.split(/[/\\]/).includes("..")) {
-          warnOnceWithFallback(
-            this.logger,
-            `Skipping source-installed rule ${quoteForLog(join(treeRulesDirPath, sourceRelativeFilePath))}: agentsmd.subprojectPath ${quoteForLog(subprojectPath)} must not contain "..".`,
-          );
-          return undefined;
-        }
-
-        return new RulesyncRule({
+        const curatedRule = new RulesyncRule({
           outputRoot: treeParent,
           relativeDirPath: treeRulesDirPath,
           relativeFilePath,
           frontmatter: rule.getFrontmatter(),
           body: rule.getBody(),
         });
+        this.curatedRulePaths.set(curatedRule, join(treeRulesDirPath, sourceRelativeFilePath));
+        return curatedRule;
       }),
     );
 
-    return rules.filter((rule) => rule !== undefined);
+    return rules;
   }
 
   /**
@@ -2237,6 +2266,9 @@ below, in addition to the built-in functions.`;
         continue;
       }
       const toolRule = this.toToolRuleForImportCheck({ factory, rulesyncRule });
+      if (this.isEscapingCuratedRule({ toolRule, rulesyncRule })) {
+        continue;
+      }
       if (rootPaths.size === 0 || rootPaths.has(toolOutputPath(toolRule))) {
         foldedRules.push(rulesyncRule);
       } else {
