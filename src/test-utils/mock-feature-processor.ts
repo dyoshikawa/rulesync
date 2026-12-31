@@ -7,6 +7,7 @@ import { vi } from "vite-plus/test";
  * per mock literal.
  */
 export function mockProcessorBase(): {
+  listUnreadableSourceFilePaths: ReturnType<typeof vi.fn>;
   emitsToolFilesForEmptySource: ReturnType<typeof vi.fn>;
   hasRulesyncSourceLoadFailure: ReturnType<typeof vi.fn>;
   getRemovedPaths: ReturnType<typeof vi.fn>;
@@ -15,6 +16,7 @@ export function mockProcessorBase(): {
   warnForGenerate: ReturnType<typeof vi.fn>;
 } {
   return {
+    listUnreadableSourceFilePaths: vi.fn().mockReturnValue([]),
     emitsToolFilesForEmptySource: vi.fn().mockReturnValue(false),
     hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(false),
     getRemovedPaths: vi.fn().mockReturnValue([]),

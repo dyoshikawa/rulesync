@@ -36,13 +36,22 @@ import {
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
+  isRootDirPath,
+  normalizePosixDirPath,
+  posixRelativePathEscapesRoot,
   readFileContent,
   readFileContentOrNull,
   relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
 } from "../../utils/file.js";
-import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import {
+  DiscardingLogger,
+  type Logger,
+  warnOnceWithFallback,
+  withFallbackLoggerTarget,
+} from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
@@ -63,7 +72,7 @@ import {
   findProjectInstructionBudgetFindings,
 } from "./instruction-budget.js";
 import { extractRuleManagedBlock } from "./rule-managed-block.js";
-import { RulesyncRule, formatRulePaths } from "./rulesync-rule.js";
+import { AUTO_SUBPROJECT_PATH, RulesyncRule, formatRulePaths } from "./rulesync-rule.js";
 import {
   RulesProcessorToolTarget,
   RulesProcessorToolTargetSchema,
@@ -522,6 +531,12 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly preserveUnmanagedContent: boolean;
   private readonly claudecodeRulesCoTarget: ClaudecodeRulesCoTarget | undefined;
   private readonly sharesOutputRootWithAmp: boolean;
+  private readonly leftOutRules = new Map<
+    RulesyncRule,
+    { sourcePath: string; subprojectPath: string; outputPath: string }
+  >();
+  /** Default output paths of selected skipped rules to keep during the sweep. */
+  private unreadableSourceFilePaths: string[] = [];
   /**
    * Whether the last `loadRulesyncFiles` call's `include` option left out a
    * rule that targets this tool.
@@ -1739,7 +1754,10 @@ below, in addition to the built-in functions.`;
    * single-root implementation. See `loadRulesyncFiles` for how the
    * per-root results are combined into the effective set.
    */
-  private async loadRulesyncFilesForRoot(sourceTree: string): Promise<RulesyncRule[]> {
+  private async loadRulesyncFilesForRoot(
+    sourceTree: string,
+    factory: ToolRuleFactory,
+  ): Promise<RulesyncRule[]> {
     // Anchor `RulesyncRule` instances at the parent of the source tree so
     // that `getRelativePathFromCwd()` still renders paths like
     // `.rulesync/rules/foo.md` (or `.rulesync.local/rules/foo.md` for an
@@ -1847,23 +1865,11 @@ below, in addition to the built-in functions.`;
           return rule;
         }
 
-        // A source must not stop every other rule from generating, and placing
-        // the rule somewhere else would widen where it applies, so leave it out.
-        const subprojectPath = rule.getFrontmatter().agentsmd?.subprojectPath;
-        if (subprojectPath?.split(/[/\\]/).includes("..")) {
-          warnOnceWithFallback(
-            this.logger,
-            `Skipping source-installed rule ${quoteForLog(join(treeRulesDirPath, sourceRelativeFilePath))}: agentsmd.subprojectPath ${quoteForLog(subprojectPath)} must not contain "..".`,
-          );
-          return undefined;
-        }
-
-        return new RulesyncRule({
-          outputRoot: treeParent,
-          relativeDirPath: treeRulesDirPath,
+        return this.classifyCuratedRule({
+          rule,
           relativeFilePath,
-          frontmatter: rule.getFrontmatter(),
-          body: rule.getBody(),
+          sourcePath: join(rulesyncOutputRoot, sourceRelativeFilePath),
+          factory,
         });
       }),
     );
@@ -1915,16 +1921,121 @@ below, in addition to the built-in functions.`;
    * and must not trigger `loadRulesyncFiles`'s generate-time checks.
    */
   private async loadMergedRulesyncRules(): Promise<RulesyncRule[]> {
+    this.leftOutRules.clear();
+    this.unreadableSourceFilePaths = [];
+    const factory = this.getFactory(this.toolTarget);
     const perRoot = await Promise.all(
-      this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
+      this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root, factory)),
     );
-
     return mergeByCaseInsensitiveIdentity({
       perRoot,
       identity: (rule) => rule.getRelativeFilePath(),
       artifactName: "rule",
       logger: this.logger,
     });
+  }
+
+  private async classifyCuratedRule({
+    rule,
+    relativeFilePath,
+    sourcePath,
+    factory,
+  }: {
+    rule: RulesyncRule;
+    relativeFilePath: string;
+    sourcePath: string;
+    factory: ToolRuleFactory;
+  }): Promise<RulesyncRule | undefined> {
+    const frontmatter = rule.getFrontmatter();
+    const subprojectPath = frontmatter.agentsmd?.subprojectPath;
+    const rebuild = (resolved = frontmatter): RulesyncRule =>
+      new RulesyncRule({
+        outputRoot: rule.getOutputRoot(),
+        relativeDirPath: rule.getRelativeDirPath(),
+        relativeFilePath,
+        frontmatter: resolved,
+        body: rule.getBody(),
+      });
+
+    if (subprojectPath === undefined) return rebuild();
+    const posixPath = toPosixPath(subprojectPath);
+    if (!posixPath.split("/").includes("..")) return rebuild();
+
+    const withPath = (path?: string): RulesyncRule =>
+      rebuild({ ...frontmatter, agentsmd: { ...frontmatter.agentsmd, subprojectPath: path } });
+    const normalizedPath = normalizePosixDirPath(posixPath);
+    if (
+      !posixRelativePathEscapesRoot(normalizedPath) &&
+      !posix.isAbsolute(posixPath) &&
+      !/^[A-Za-z]:/.test(posixPath) &&
+      !/^[A-Za-z]:/.test(normalizedPath)
+    ) {
+      if (normalizedPath === AUTO_SUBPROJECT_PATH) return withPath(`./${AUTO_SUBPROJECT_PATH}`);
+      return withPath(isRootDirPath(normalizedPath) ? undefined : normalizedPath);
+    }
+
+    const unscoped = withPath();
+    // Local-root rules go through applyLocalRootRules instead of this conversion.
+    if (frontmatter.localRoot || !factory.class.isTargetedByRulesyncRule(unscoped)) return unscoped;
+
+    const defaultPath = await withFallbackLoggerTarget({
+      logger: new DiscardingLogger(),
+      operation: async () => {
+        const outputPath = (rulesyncRule: RulesyncRule): string =>
+          factory.class
+            .fromRulesyncRule({
+              outputRoot: this.outputRoot,
+              rulesyncRule,
+              validate: true,
+              global: this.global,
+            })
+            .getFilePath();
+        try {
+          const unscopedPath = outputPath(unscoped);
+          if (unscopedPath !== outputPath(withPath("rulesync-subproject"))) return unscopedPath;
+        } catch {
+          // Let generation report conversion errors.
+        }
+        return undefined;
+      },
+    });
+    if (defaultPath === undefined) return unscoped;
+
+    // Drop it before it can shadow a valid copy in another root.
+    this.leftOutRules.set(unscoped, { sourcePath, subprojectPath, outputPath: defaultPath });
+    return undefined;
+  }
+
+  override listUnreadableSourceFilePaths(): string[] {
+    return this.unreadableSourceFilePaths;
+  }
+
+  private async protectSelectedLeftOutRules(
+    mergedRules: RulesyncRule[],
+    factory: ToolRuleFactory,
+  ): Promise<void> {
+    if (this.leftOutRules.size === 0) return;
+    const names = resolveIncludedRuleNames(this.featureOptions);
+    const identities = new Set(
+      mergedRules.map((rule) => caseFoldIdentity(rule.getRelativeFilePath())),
+    );
+    const root = factory.class.getSettablePaths({ global: this.global }).root;
+    const rootPath = root && resolve(this.outputRoot, root.relativeDirPath, root.relativeFilePath);
+    for (const [rule, { sourcePath, subprojectPath, outputPath }] of this.leftOutRules) {
+      if (names !== undefined && !names.includes(getRuleSelectionName(rule))) continue;
+      let kept = "";
+      if (
+        !(rootPath && caseFoldIdentity(rootPath) === caseFoldIdentity(resolve(outputPath))) &&
+        !identities.has(caseFoldIdentity(rule.getRelativeFilePath()))
+      ) {
+        this.unreadableSourceFilePaths.push(outputPath);
+        if (await fileExists(outputPath)) kept = " The file already generated from it is kept.";
+      }
+      warnOnceWithFallback(
+        this.logger,
+        `Skipping source-installed rule ${quoteForLog(toPosixPath(sourcePath))} for ${this.toolTarget}: agentsmd.subprojectPath ${quoteValueForWarning(subprojectPath)} leads outside the project.${kept}`,
+      );
+    }
   }
 
   /**
@@ -1939,6 +2050,7 @@ below, in addition to the built-in functions.`;
 
     const mergedRules = await this.loadMergedRulesyncRules();
     const rulesyncRules = this.selectIncludedRules({ rules: mergedRules, factory });
+    await this.protectSelectedLeftOutRules(mergedRules, factory);
     // Measured against the rules targeting this tool, so a rule whose `targets`
     // frontmatter excludes it does not make the selection look narrowed.
     const isTargeted = (rule: RulesyncRule): boolean =>
@@ -2079,7 +2191,9 @@ below, in addition to the built-in functions.`;
       return rules;
     }
 
-    const availableNames = new Set(rules.map(getRuleSelectionName));
+    const availableNames = new Set(
+      [...rules, ...this.leftOutRules.keys()].map(getRuleSelectionName),
+    );
     const unknownNames = names.filter((name) => !availableNames.has(name));
     if (unknownNames.length > 0) {
       throw new Error(

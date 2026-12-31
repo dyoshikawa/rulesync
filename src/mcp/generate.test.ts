@@ -19,6 +19,7 @@ import {
   readFileContent,
   writeFileContent,
 } from "../utils/file.js";
+import { WarningCollectingLogger } from "../utils/logger.js";
 import { executeGenerate, type McpGenerateResult } from "./generate.js";
 
 describe("MCP Generate Tools", () => {
@@ -720,6 +721,95 @@ description: "Test rule"
         } finally {
           await chmod(rulesDir, 0o755);
         }
+      },
+    );
+
+    it("keeps earlier rule output when a fetched rule starts pointing outside the project", async () => {
+      const sourcePath = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "scoped.md");
+      const options = {
+        targets: ["agentsmd", "claudecode", "codexcli"],
+        features: ["rules"],
+        outputRoots: [".", "packages/app"],
+        delete: true,
+      };
+      const memory = join(testDir, ".agents", "memories", "scoped.md");
+      const claudeRule = join(testDir, ".claude", "rules", "scoped.md");
+      const sharedRule = join(testDir, "AGENTS.md");
+      const orphan = join(dirname(memory), "orphan.md");
+      const rootRule = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md");
+      await writeFileContent(
+        rootRule,
+        '---\nroot: true\ntargets: ["codexcli"]\n---\nOverview body',
+      );
+      await writeFileContent(sourcePath, '---\nglobs: ["src/**"]\n---\nEarlier body');
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await readFileContent(sharedRule)).toContain("Earlier body");
+      await writeFileContent(orphan, "Orphan");
+      await writeFileContent(
+        sourcePath,
+        '---\nglobs: ["src/**"]\nagentsmd:\n  subprojectPath: "../shared"\n---\nNew body',
+      );
+      const warn = vi.spyOn(WarningCollectingLogger.prototype, "warn");
+      const result = await executeGenerate(options);
+      expect(result.success).toBe(true);
+      expect(await readFileContent(memory)).toContain("Earlier body");
+      expect(await readFileContent(claudeRule)).toContain("New body");
+      expect((await readFileContent(sharedRule)).trim()).toBe("Overview body");
+      expect(await readFileContent(join(testDir, "packages/app/AGENTS.md"))).toContain(
+        "Overview body",
+      );
+      expect(await fileExists(orphan)).toBe(false);
+      const skipWarnings = warn.mock.calls
+        .map(([message]) => message)
+        .filter((message) => message.startsWith("Skipping source-installed rule"));
+      expect(skipWarnings).toHaveLength(2);
+      expect(skipWarnings).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/for agentsmd: .* The file already generated from it is kept\.$/),
+          expect.stringMatching(/for codexcli: .* leads outside the project\.$/),
+        ]),
+      );
+      await rm(rootRule);
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(sharedRule)).toBe(false);
+    });
+
+    it("generates an escaping fetched rule for claudecode alongside Amp", async () => {
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "scoped.md"),
+        '---\nagentsmd:\n  subprojectPath: "../shared"\n---\nFetched body',
+      );
+      const result = await executeGenerate({ targets: ["amp", "claudecode"], features: ["rules"] });
+      expect(result.success).toBe(true);
+      expect(await readFileContent(join(testDir, ".claude/rules/scoped.md"))).toContain(
+        "Fetched body",
+      );
+    });
+
+    it.each([false, true])(
+      "sweeps stale output with a case-folded override (reversed: %s)",
+      async (reverse) => {
+        const inputRoots = [RULESYNC_RELATIVE_DIR_PATH, ".rulesync.local"];
+        if (reverse) inputRoots.reverse();
+        await writeFileContent(
+          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "scoped.md"),
+          '---\nagentsmd:\n  subprojectPath: "../shared"\n---\nFetched body',
+        );
+        await writeFileContent(
+          join(testDir, ".rulesync.local/rules/Scoped.md"),
+          "---\nagentsmd:\n  subprojectPath: docs\n---\nOverride body",
+        );
+        const stale = join(testDir, ".agents/memories/scoped.md");
+        await writeFileContent(stale, "Stale body");
+        const result = await executeGenerate({
+          inputRoots,
+          targets: ["agentsmd"],
+          features: ["rules"],
+          delete: true,
+        });
+        expect(result.success).toBe(true);
+        expect(await readFileContent(join(testDir, "docs/AGENTS.md"))).toContain("Override body");
+        expect(await fileExists(stale)).toBe(false);
       },
     );
 
