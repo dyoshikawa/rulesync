@@ -93,6 +93,93 @@ describe("LettacodeSubagent", () => {
     });
   });
 
+  it.each(["tools\u3000", "tools:all"])("omits a key Letta Code reads as tools (%j)", (key) => {
+    const logger = createMockLogger();
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Reviews code",
+        lettacode: { tools: "Read", [key]: "all", memoryBlocks: "human" },
+      }),
+      logger,
+    });
+
+    const toolsLines = subagent
+      .getFileContent()
+      .split("\n")
+      .filter((line) => line.split(":", 1)[0]?.trim() === "tools");
+    expect(toolsLines).toEqual(["tools: Read"]);
+    expect(parseFrontmatter(subagent.getFileContent()).frontmatter).toEqual({
+      name: "reviewer",
+      description: "Reviews code",
+      tools: "Read",
+      memoryBlocks: "human",
+    });
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(JSON.stringify(key)),
+    );
+  });
+
+  it("keeps a key with a colon when no other key is read the same way", () => {
+    const logger = createMockLogger();
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Reviews code",
+        lettacode: {
+          "mcp:server": "foo",
+          "tools\u3000": "Read",
+          true: "a",
+          "true:b": "c",
+          "---x": "d",
+          "\u3000---x": "e",
+        },
+      }),
+      logger,
+    });
+
+    expect(parseFrontmatter(subagent.getFileContent()).frontmatter).toMatchObject({
+      "mcp:server": "foo",
+      "tools\u3000": "Read",
+      true: "a",
+      "true:b": "c",
+      "---x": "d",
+      "\u3000---x": "e",
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each(["x\ud800y", "x\udc00y"])("round-trips %j through a written file", async (note) => {
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Reviews code",
+        lettacode: { note, tools: "Read", emoji: "🙂" },
+      }),
+    });
+
+    await ensureDir(join(testDir, agentsDir));
+    await writeFileContent(subagent.getFilePath(), subagent.getFileContent());
+    const imported = await LettacodeSubagent.fromFile({
+      outputRoot: testDir,
+      relativeFilePath: "reviewer.md",
+    });
+
+    expect(imported.getFrontmatter()).toEqual({
+      name: "reviewer",
+      description: "Reviews code",
+      note,
+      tools: "Read",
+      emoji: "🙂",
+    });
+  });
+
   it("writes CRLF as LF, since Letta Code never decodes a quoted string", () => {
     const subagent = LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,
@@ -200,7 +287,7 @@ describe("LettacodeSubagent", () => {
     LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,
       relativeDirPath: agentsDir,
-      rulesyncSubagent: buildRulesyncSubagent({ name: "Code_Reviewer" }),
+      rulesyncSubagent: buildRulesyncSubagent({ name: "Code_Reviewer" }, "review\u202eer.md"),
       logger,
     });
     LettacodeSubagent.fromRulesyncSubagent({
@@ -212,9 +299,9 @@ describe("LettacodeSubagent", () => {
 
     const messages = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
     expect(messages).toEqual([
-      expect.stringContaining("must start with a lowercase letter"),
-      expect.stringContaining("requires a description"),
-      expect.stringContaining("reserved by Letta Code"),
+      expect.stringMatching(/^Letta Code subagent "reviewer\.md": .*must start/),
+      expect.stringMatching(/^Letta Code subagent "reviewer\.md": .*requires a description/),
+      expect.stringMatching(/^Letta Code subagent "reviewer\.md": .*reserved by Letta Code/),
     ]);
   });
 

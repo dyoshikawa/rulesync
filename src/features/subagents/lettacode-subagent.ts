@@ -5,6 +5,7 @@ import { dump } from "js-yaml";
 import { LETTACODE_AGENTS_DIR_PATH } from "../../constants/lettacode-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
@@ -12,7 +13,7 @@ import {
   quoteFenceLikeKeys,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import type { Logger } from "../../utils/logger.js";
+import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
@@ -75,7 +76,7 @@ function warnAboutRejectedAgentName({
 }): void {
   if (!LETTACODE_AGENT_NAME_PATTERN.test(name)) {
     logger?.warn(
-      `Letta Code subagent ${relativeFilePath}: the name ${quoteValueForWarning(name)} must start ` +
+      `Letta Code subagent ${quoteForLog(relativeFilePath)}: the name ${quoteValueForWarning(name)} must start ` +
         `with a lowercase letter and contain only lowercase letters, digits and hyphens, so ` +
         `Letta Code skips this subagent. Rename it for it to be available in Letta Code.`,
     );
@@ -83,7 +84,7 @@ function warnAboutRejectedAgentName({
   }
   if (LETTACODE_RESERVED_AGENT_NAMES.has(name)) {
     logger?.warn(
-      `Letta Code subagent ${relativeFilePath}: the name ${quoteValueForWarning(name)} is ` +
+      `Letta Code subagent ${quoteForLog(relativeFilePath)}: the name ${quoteValueForWarning(name)} is ` +
         `reserved by Letta Code, which skips a custom subagent by that name. Rename it for it ` +
         `to be available in Letta Code.`,
     );
@@ -94,6 +95,17 @@ function warnAboutRejectedAgentName({
 // oxlint-disable-next-line no-control-regex
 const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffe\uffff]/;
 
+const LETTACODE_DUMP_OPTIONS = { lineWidth: -1, transform: quoteFenceLikeKeys };
+
+/** Whether Letta Code finds this key in the file. A key that YAML quotes keeps its quotes there. */
+function isWrittenAsPlainKey(key: string, frontmatter: Record<string, unknown>): boolean {
+  return (
+    Object.hasOwn(frontmatter, key) &&
+    (frontmatter[key] ?? null) !== null &&
+    dump({ [key]: "" }, LETTACODE_DUMP_OPTIONS).startsWith(`${key}:`)
+  );
+}
+
 /**
  * Serialize the frontmatter for Letta Code's simplified frontmatter parser
  * (`src/utils/frontmatter.ts`), which takes a scalar verbatim after the first
@@ -102,11 +114,15 @@ const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\uf
  * value is written the way YAML would write it, except a list: Letta Code reads
  * `tools` and `skills` only as comma-separated strings and treats a YAML list
  * as absent (which for `tools` means every tool), so a list is joined with
- * `, ` instead. It takes a key verbatim too, but YAML quotes none of the keys
- * it knows. It reads CRLF as LF, so a top-level string is written with LF.
+ * `, ` instead. It trims the key before the first colon. It reads CRLF as LF,
+ * so a top-level string is written with LF.
  */
-function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string, unknown>): string {
-  const options = { lineWidth: -1, transform: quoteFenceLikeKeys };
+function stringifyLettacodeFrontmatter(
+  body: string,
+  frontmatter: Record<string, unknown>,
+  relativeFilePath: string,
+  logger: Logger | undefined,
+): string {
   const lines: string[] = [];
   let endsWithKeptBlankLines = false;
   for (const [key, rawValue] of Object.entries(frontmatter)) {
@@ -118,20 +134,28 @@ function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string,
     // Each key is dumped alone, so js-yaml closes a dump that ends in a `|+` block
     // with `...`. Left between two keys, it would split the frontmatter into two
     // documents. The blank lines before it belong to the value and are kept.
-    const yaml = dump({ [key]: value }, options);
+    const yaml = dump({ [key]: value }, LETTACODE_DUMP_OPTIONS);
+    const lettaKey = yaml.split(":", 1)[0]?.trim() ?? "";
+    if (lettaKey !== key && isWrittenAsPlainKey(lettaKey, frontmatter)) {
+      warnWithFallback(
+        logger,
+        `Letta Code subagent ${quoteForLog(relativeFilePath)}: omitting frontmatter key ${quoteForLog(key)} because Letta Code reads it as ${quoteForLog(lettaKey)}.`,
+      );
+      continue;
+    }
     const withoutMarker = yaml.replace(/\n\.\.\.\n$/, "\n");
     endsWithKeptBlankLines = withoutMarker !== yaml;
     const dumped = withoutMarker.replace(/\n$/, "");
-    // A block scalar cannot escape a control character, so such a string keeps
-    // the double-quoted form of the dump.
+    // Keep the dump's escapes for characters a block scalar cannot carry.
     if (
       typeof value === "string" &&
       value.trim() !== "" &&
       value === value.trimStart() &&
+      value.isWellFormed() &&
       !BLOCK_SCALAR_UNSAFE_PATTERN.test(value)
     ) {
       // Remove the empty scalar ('') to keep the YAML key and its value separator.
-      const keyPrefix = dump({ [key]: "" }, options)
+      const keyPrefix = dump({ [key]: "" }, LETTACODE_DUMP_OPTIONS)
         .trimEnd()
         .slice(0, -2);
       if (dumped !== `${keyPrefix}${value}`) {
@@ -151,6 +175,7 @@ function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string,
 type LettacodeSubagentParams = {
   frontmatter: LettacodeSubagentFrontmatter;
   body: string;
+  logger?: Logger;
 } & Omit<AiFileParams, "fileContent"> & { fileContent?: string };
 
 /**
@@ -165,7 +190,7 @@ export class LettacodeSubagent extends ToolSubagent {
   private readonly frontmatter: LettacodeSubagentFrontmatter;
   private readonly body: string;
 
-  constructor({ frontmatter, body, fileContent, ...rest }: LettacodeSubagentParams) {
+  constructor({ frontmatter, body, fileContent, logger, ...rest }: LettacodeSubagentParams) {
     if (rest.validate !== false) {
       const result = v.safeParse(LettacodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
@@ -177,7 +202,9 @@ export class LettacodeSubagent extends ToolSubagent {
 
     super({
       ...rest,
-      fileContent: fileContent ?? stringifyLettacodeFrontmatter(body, frontmatter),
+      fileContent:
+        fileContent ??
+        stringifyLettacodeFrontmatter(body, frontmatter, rest.relativeFilePath, logger),
     });
 
     this.frontmatter = frontmatter;
@@ -252,13 +279,12 @@ export class LettacodeSubagent extends ToolSubagent {
     // same name, which Letta Code loads without a description.
     if (!lettacodeSubagentFrontmatter.description && body.trim() !== "") {
       logger?.warn(
-        `Letta Code subagent ${rulesyncSubagent.getRelativeFilePath()}: Letta Code requires a ` +
+        `Letta Code subagent ${quoteForLog(rulesyncSubagent.getRelativeFilePath())}: Letta Code requires a ` +
           `description and skips a subagent without one. Add a description for it to be ` +
           `available in Letta Code.`,
       );
     }
 
-    const fileContent = stringifyLettacodeFrontmatter(body, lettacodeSubagentFrontmatter);
     const paths = this.getSettablePaths({ global });
 
     return new LettacodeSubagent({
@@ -267,7 +293,7 @@ export class LettacodeSubagent extends ToolSubagent {
       body,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
-      fileContent,
+      logger,
       validate,
       global,
     });

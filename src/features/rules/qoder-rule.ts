@@ -5,6 +5,7 @@ import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths
 import { ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   filterOutPathsInGitIgnoredDirectories,
@@ -463,7 +464,7 @@ export class QoderRule extends ToolRule {
     if (nested) {
       warnWithFallback(
         undefined,
-        `Qoder rule ${toPosixPath(join(relativeDirPath ?? ".", relativeFilePath))} sits in a subdirectory's .qoder/rules/, which Qoder no longer loads (it reads project rules only from the root .qoder/rules/). It is imported with agentsmd.subprojectPath "${nested.subprojectPath}"; the next generate writes it under .qoder/rules/${nested.subprojectPath}/, so delete the old file afterwards.`,
+        `Qoder rule ${quoteForLog(toPosixPath(join(relativeDirPath ?? ".", relativeFilePath)))} sits in a subdirectory's .qoder/rules/, which Qoder no longer loads (it reads project rules only from the root .qoder/rules/). It is imported with agentsmd.subprojectPath ${quoteForLog(nested.subprojectPath)}; the next generate writes it under ${quoteForLog(`.qoder/rules/${nested.subprojectPath}/`)}, so delete the old file afterwards.`,
       );
       return this.fromTopicRuleFile({
         outputRoot,
@@ -558,7 +559,7 @@ export class QoderRule extends ToolRule {
         this.warnIfOverLimit({
           content: body,
           limit: QODER_AGENTS_MD_MAX_BYTES,
-          label: `Root rule ${rulesyncRule.getRelativeFilePath()} (written to ${paths.root.relativeFilePath})`,
+          label: `Root rule ${quoteForLog(rulesyncRule.getRelativeFilePath())} (written to ${quoteForLog(paths.root.relativeFilePath)})`,
         });
       }
       return new this({
@@ -604,7 +605,7 @@ export class QoderRule extends ToolRule {
     this.warnIfOverLimit({
       content: rule.getFileContent(),
       limit: QODER_RULE_MAX_BYTES,
-      label: `Rule ${rulesyncRule.getRelativeFilePath()}`,
+      label: `Rule ${quoteForLog(rulesyncRule.getRelativeFilePath())}`,
     });
     return rule;
   }
@@ -686,15 +687,15 @@ export class QoderRule extends ToolRule {
       warnWithFallback(
         undefined,
         coversEverything
-          ? `Rule ${relativeFilePath} sets qoder.trigger "glob", but its globs include a match-everything glob, so the rule applies to every file. Writing it as "always_on" instead; remove the match-everything glob to scope it.`
-          : `Rule ${relativeFilePath} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
+          ? `Rule ${quoteForLog(relativeFilePath)} sets qoder.trigger "glob", but its globs include a match-everything glob, so the rule applies to every file. Writing it as "always_on" instead; remove the match-everything glob to scope it.`
+          : `Rule ${quoteForLog(relativeFilePath)} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
       );
       trigger = "always_on";
     }
     if (trigger === "model_decision" && (description === undefined || description === "")) {
       warnWithFallback(
         undefined,
-        `Rule ${relativeFilePath} sets qoder.trigger "model_decision" without a description, so Qoder will not apply it. Add a description.`,
+        `Rule ${quoteForLog(relativeFilePath)} sets qoder.trigger "model_decision" without a description, so Qoder will not apply it. Add a description.`,
       );
     }
 
@@ -752,7 +753,7 @@ export class QoderRule extends ToolRule {
     if (normalized !== undefined && isUnsafeSubprojectPath(normalized)) {
       warnWithFallback(
         undefined,
-        `Rule ${relativeFilePath} sets agentsmd.subprojectPath "${subprojectPath}", which leaves the project, so it is ignored and the rule is written to .qoder/rules/ without a directory scope.`,
+        `Rule ${quoteForLog(relativeFilePath)} sets agentsmd.subprojectPath ${quoteForLog(subprojectPath ?? normalized)}, which leaves the project, so it is ignored and the rule is written to .qoder/rules/ without a directory scope.`,
       );
       return undefined;
     }
@@ -816,7 +817,7 @@ export class QoderRule extends ToolRule {
     if (trigger === "glob" && fileGlobs.length === 0) {
       warnWithFallback(
         undefined,
-        `Qoder rule ${this.getRelativeFilePath()} has trigger "glob" without a glob list, so Qoder never applies it. It is imported with qoder.trigger "glob", which the next generate writes as "always_on"; add globs, or set qoder.trigger to "manual" to keep it inactive.`,
+        `Qoder rule ${quoteForLog(this.getRelativeFilePath())} has trigger "glob" without a glob list, so Qoder never applies it. It is imported with qoder.trigger "glob", which the next generate writes as "always_on"; add globs, or set qoder.trigger to "manual" to keep it inactive.`,
       );
     }
 
@@ -945,7 +946,7 @@ export class QoderRule extends ToolRule {
       return [];
     }
     return [
-      `Qoder no longer loads rules from subdirectory .qoder/rules/ folders (only the project-root .qoder/rules/), so these files are ignored: ${filePaths.join(", ")}. Import them with "rulesync import --targets qoder --features rules" to move them under the root .qoder/rules/, then delete them; generate --delete does not remove them.`,
+      `Qoder no longer loads rules from subdirectory .qoder/rules/ folders (only the project-root .qoder/rules/), so these files are ignored: ${filePaths.map(quoteForLog).join(", ")}. Import them with "rulesync import --targets qoder --features rules" to move them under the root .qoder/rules/, then delete them; generate --delete does not remove them.`,
     ];
   }
 
