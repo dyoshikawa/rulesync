@@ -320,11 +320,6 @@ export function canContinue(pattern: SearchPattern, state: MatchState): boolean 
   return state.some((position) => position < pattern.segments.length);
 }
 
-/** Whether the path read so far has reached a `**`. */
-export function entersAnyDepth(pattern: SearchPattern, state: MatchState): boolean {
-  return state.some((position) => pattern.segments[position]?.kind === "anyDepth");
-}
-
 /** Whether `pattern` is `dir/**`. */
 export function endsInAnyDepth(pattern: SearchPattern): boolean {
   return pattern.segments.at(-1)?.kind === "anyDepth";

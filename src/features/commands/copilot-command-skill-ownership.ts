@@ -12,7 +12,7 @@ import { isFileNotFoundError, isPermissionError } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { commandSkillNameExists } from "./command-skill-ownership.js";
+import { commandSkillNameExists, type OnCommandMatch } from "./command-skill-ownership.js";
 
 /** VS Code's documented maximum skill name length. */
 const COPILOT_SKILL_NAME_MAX_LENGTH = 64;
@@ -221,6 +221,7 @@ export async function isCopilotCommandSkillDir({
   inputRoots,
   global,
   logger,
+  onCommandMatch,
 }: {
   outputRoot: string;
   relativeDirPath: string;
@@ -228,6 +229,7 @@ export async function isCopilotCommandSkillDir({
   inputRoots: readonly string[];
   global: boolean;
   logger?: Logger;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   const skillsRelativeDirPath = global ? COPILOT_SKILLS_GLOBAL_DIR_PATH : COPILOT_SKILLS_DIR_PATH;
   if (relativeDirPath !== skillsRelativeDirPath) {
@@ -239,6 +241,8 @@ export async function isCopilotCommandSkillDir({
       dirName,
       toolTarget: "copilot",
       toSkillName: copilotCommandSkillName,
+      countUnreadable: true,
+      onCommandMatch,
     }))
   ) {
     return false;

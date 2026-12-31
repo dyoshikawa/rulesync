@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { parse as parseJsonc } from "jsonc-parser";
@@ -13,7 +12,6 @@ import type {
 } from "../../types/permissions.js";
 import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -26,6 +24,7 @@ import {
   setOwnEntry,
   toOpencodeV2PermissionAction,
   toOpencodeV2PermissionRules,
+  readOpencodeConfigFile,
   readOpencodeDotDirConfigLayers,
   warnOpencodeDotDirOverrides,
 } from "../opencode-config.js";
@@ -36,6 +35,7 @@ import {
 } from "../shared/opencode-family-mcp-tool-keys.js";
 import {
   applySharedConfigPatch,
+  parseSharedConfig,
   PERMISSION_MAP_ORDERED_KEYS,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
@@ -72,6 +72,8 @@ import {
   CATCH_ALL_PATTERN,
   honorAllToolsOnBash,
   MCP_CATEGORY_PREFIX,
+  warnAboutLegacyPrefixInToolBlock,
+  withOpencodeFamilyPrefixRestrictions,
 } from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
@@ -458,7 +460,10 @@ function toOpencodeSharedPermission({
   const allToolsOverride = lookupOwn({ record: override, key: ALL_TOOLS_PERMISSION_CATEGORY });
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
   for (const [category, value] of Object.entries(
-    honorAllToolsOnBash(permission, { allToolsOverride }),
+    honorAllToolsOnBash(
+      withOpencodeFamilyPrefixRestrictions({ permission, toolLabel: "OpenCode", logger }),
+      { allToolsOverride },
+    ),
   )) {
     if (OPENCODE_UNSUPPORTED_PERMISSION_CATEGORIES.has(category)) {
       logger?.warn(
@@ -685,20 +690,11 @@ export class OpencodePermissions extends ToolPermissions {
     global = false,
   }: ToolPermissionsFromFileParams): Promise<OpencodePermissions> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
-
-    const jsoncPath = join(jsonDir, this.layout.jsoncFileName);
-    const jsonPath = join(jsonDir, this.layout.jsonFileName);
-
-    let fileContent = await readFileContentOrNull(jsoncPath);
-    let relativeFilePath = this.layout.jsoncFileName;
-
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = this.layout.jsonFileName;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
+      outputRoot,
+      global,
+      layout: this.layout,
+    });
 
     // OpenCode merges `.opencode/opencode.json(c)` over the root config, so
     // their permission rules are imported too.
@@ -707,9 +703,16 @@ export class OpencodePermissions extends ToolPermissions {
       global,
       layout: this.layout,
     });
+    // Strict, so a malformed file is not imported without some of its rules.
+    const rootConfig: unknown = parseSharedConfig({
+      format: "jsonc",
+      fileContent: fileContent ?? "",
+      filePath,
+      jsoncParseErrors: "error",
+    });
     const parsed = overlays
       .map(({ config }): unknown => config)
-      .reduce(mergeOpencodeConfigValues, parseJsonc(fileContent ?? "{}"));
+      .reduce(mergeOpencodeConfigValues, rootConfig);
     return new this({
       outputRoot,
       relativeDirPath: basePaths.relativeDirPath,
@@ -813,20 +816,11 @@ export class OpencodePermissions extends ToolPermissions {
     global = false,
   }: ToolPermissionsFromRulesyncPermissionsParams): Promise<OpencodePermissions> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
-
-    const jsoncPath = join(jsonDir, this.layout.jsoncFileName);
-    const jsonPath = join(jsonDir, this.layout.jsonFileName);
-
-    let fileContent = await readFileContentOrNull(jsoncPath);
-    let relativeFilePath = this.layout.jsoncFileName;
-
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = this.layout.jsonFileName;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
+      outputRoot,
+      global,
+      layout: this.layout,
+    });
 
     const rulesyncJson = rulesyncPermissions.getJson();
     // Merge the shared canonical block with the OpenCode-only override. The
@@ -837,6 +831,12 @@ export class OpencodePermissions extends ToolPermissions {
     // category gets them at its end too.
     const sharedCategories = rulesyncJson.permission ?? {};
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
+
+    warnAboutLegacyPrefixInToolBlock({
+      permission: overridePermission,
+      toolTarget: this.layout.toolTarget,
+      logger,
+    });
 
     const isV2 = this.layout.configVersion === "v2";
     const sharedPermission = toOpencodeSharedPermission({
@@ -918,7 +918,12 @@ export class OpencodePermissions extends ToolPermissions {
       // OpenCode V2 appends an overlay's rules (from either spelling) after
       // the root config's, so they take precedence like a V1 overlay's keys.
       generated: isV2 ? { permission, permissions: patch.permissions } : { permission },
-      overlays: await readOpencodeDotDirConfigLayers({ outputRoot, global, layout: this.layout }),
+      overlays: await readOpencodeDotDirConfigLayers({
+        outputRoot,
+        global,
+        layout: this.layout,
+        jsoncParseErrors: "tolerate",
+      }),
       rootFileName: relativeFilePath,
       logger,
     });
@@ -932,7 +937,7 @@ export class OpencodePermissions extends ToolPermissions {
         feature: "permissions",
         existingContent: fileContent ?? "",
         patch,
-        filePath: join(jsonDir, relativeFilePath),
+        filePath,
         logger,
       }),
       validate: true,

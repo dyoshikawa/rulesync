@@ -10,6 +10,7 @@ import {
 } from "../constants/hermesagent-paths.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
+import { withCommandSourceCache } from "../features/commands/command-source-cache.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -44,6 +45,7 @@ import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
 import { intersection } from "../utils/array.js";
+import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
@@ -417,7 +419,11 @@ async function processDirFeatureGeneration(params: {
   // output directory (see `claimsOwnDirTree`): a `.claude/skills/foo -> $HOME`
   // link would otherwise claim the whole home directory, and `-> ..` all of
   // `.claude`, silencing the sweeps of everything underneath.
-  const ownedTrees = toolDirs.filter((d) => d.ownsDirTree());
+  //
+  // The output of a source that could not be read is claimed the same way, so
+  // that no feature's sweep takes it for one whose source is gone.
+  const unreadableDirs = await processor.listUnreadableSourceDirs();
+  const ownedTrees = [...toolDirs, ...unreadableDirs].filter((d) => d.ownsDirTree());
   const claimedTrees = await Promise.all(ownedTrees.map((d) => claimsOwnDirTree(d)));
   sweepPlan.registerGeneratedTree({
     paths: ownedTrees.filter((_, index) => claimedTrees[index]).map((d) => d.getDirPath()),
@@ -426,6 +432,9 @@ async function processDirFeatureGeneration(params: {
   // Claim the directory and the files inside it by name as well, so a feature
   // that flattens into a shared root — and therefore gets no tree claim — still
   // has the files this run wrote protected individually.
+  sweepPlan.registerGenerated({
+    paths: unreadableDirs.map((d) => d.getFlatFilePath() ?? d.getDirPath()),
+  });
   sweepPlan.registerGenerated({
     paths: toolDirs.flatMap((d) => {
       const dirPath = d.getDirPath();
@@ -1250,6 +1259,13 @@ export async function generate({
       ErrorCodes.VALIDATION_FAILED,
     );
   }
+  const { config } = params;
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets: config.getTargets(),
+    getFeatures: () => config.getFeatures("codexcli"),
+    logger: params.logger,
+  });
   // Every write is checked against links on its way, and those checks look up
   // the same ancestor directories over and over; one run shares what it found.
   // Every target loads the same source skills too, so the run loads each once.
@@ -1257,11 +1273,13 @@ export async function generate({
   // the same file decides the way it would after the real write.
   const run = (logger: Logger): Promise<GenerateResult> =>
     withWriteLandingCache(() =>
-      withRulesyncSkillCache(() => generateInWriteLandingScope({ ...params, logger })),
+      withRulesyncSkillCache(() =>
+        withCommandSourceCache(() => generateInWriteLandingScope({ ...params, logger })),
+      ),
     );
   return await withPreviewWriteOverlay(async () => {
     if (diff === undefined) return await run(params.logger);
-    const { config, logger } = params;
+    const { logger } = params;
     const { result, linkedSources } = await runPreviewFindingLinkedSources({
       inputRoots: config.getInputRoots(),
       namedInputRoots: diff.inputRoots ?? (diff.inputRoot === undefined ? [] : [diff.inputRoot]),
@@ -1691,7 +1709,12 @@ async function loadConfigFileSkills({
     if (!config.getConfigFileFeatures(toolTarget).includes("skills")) continue;
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
       const processor = new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global: config.getGlobal() }),
+        outputRoot: resolveToolOutputRoot({
+          outputRoot,
+          toolTarget,
+          feature: "skills",
+          global: config.getGlobal(),
+        }),
         inputRoots: config.getInputRoots(),
         toolTarget,
         global: config.getGlobal(),
@@ -1852,6 +1875,7 @@ async function generateRulesCore(params: {
       outputRoot: resolveToolOutputRoot({
         outputRoot,
         toolTarget,
+        feature: "rules",
         global: config.getGlobal(),
       }),
       inputRoots: config.getInputRoots(),
@@ -2037,7 +2061,7 @@ async function generateIgnoreCore(params: {
           // to pass the same `outputRoot` value the other processors receive.
           // `resolveToolOutputRoot` redirects a global ignore target with a home
           // override — today only `kiro-cli` through `KIRO_HOME`.
-          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "ignore", global }),
           inputRoots: config.getInputRoots(),
           toolTarget,
           global,
@@ -2137,6 +2161,7 @@ async function generateFileFeatureCore(params: {
         outputRoot: resolveToolOutputRoot({
           outputRoot,
           toolTarget,
+          feature: featureName,
           global: config.getGlobal(),
         }),
         inputRoots: config.getInputRoots(),
@@ -2239,13 +2264,15 @@ function getCommandsRunToolTargets({
   return intersection(config.getTargets(), supportedTargets).filter(
     (toolTarget) =>
       config.getFeatures(toolTarget).includes("commands") &&
-      config
-        .getOutputRoots(toolTarget)
-        .some(
-          (root) =>
-            resolveToolOutputRoot({ outputRoot: root, toolTarget, global: config.getGlobal() }) ===
-            outputRoot,
-        ),
+      config.getOutputRoots(toolTarget).some(
+        (root) =>
+          resolveToolOutputRoot({
+            outputRoot: root,
+            toolTarget,
+            feature: "commands",
+            global: config.getGlobal(),
+          }) === outputRoot,
+      ),
   );
 }
 
@@ -2334,12 +2361,14 @@ async function generateSkillsCore(params: {
         outputRoot: resolveToolOutputRoot({
           outputRoot,
           toolTarget,
+          feature: "skills",
           global: config.getGlobal(),
         }),
         inputRoots: config.getInputRoots(),
         toolTarget: toolTarget,
         global: config.getGlobal(),
         dryRun: config.isPreviewMode(),
+        flattenedCommandNaming: config.getFlattenedCommandNaming(),
         logger,
       });
 
@@ -2423,6 +2452,7 @@ async function generatePermissionsCore(params: {
           outputRoot: resolveToolOutputRoot({
             outputRoot,
             toolTarget,
+            feature: "permissions",
             global: config.getGlobal(),
           }),
           inputRoots: config.getInputRoots(),

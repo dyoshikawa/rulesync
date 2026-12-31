@@ -129,7 +129,12 @@ export abstract class ToolHooks extends ToolFile {
     throw new Error("Please implement this method in the subclass.");
   }
 
-  abstract toRulesyncHooks(options?: { logger?: Logger }): RulesyncHooks;
+  /**
+   * `forConversion` marks a `rulesync convert`, whose result goes to another
+   * tool's generator: a hook an import files under this tool's override block
+   * has to be in the shared block as well to reach that tool.
+   */
+  abstract toRulesyncHooks(options?: { logger?: Logger; forConversion?: boolean }): RulesyncHooks;
 
   protected toRulesyncHooksDefault({
     fileContent = undefined,

@@ -28,6 +28,7 @@ export default defineConfig({
       FREEHAND_HOME: "",
       KIRO_HOME: "",
       CLAUDE_CONFIG_DIR: "",
+      CODEX_HOME: "",
       // oh-my-pi's agent-directory overrides. An empty `OMP_PROFILE` also makes
       // oh-my-pi (and rulesync) ignore `PI_PROFILE`.
       OMP_PROFILE: "",

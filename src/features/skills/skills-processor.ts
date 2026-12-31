@@ -18,12 +18,15 @@ import {
   mergeByCaseInsensitiveIdentity,
   sweepRefusalReason,
 } from "../../types/feature-processor.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_SKILL_DROPPED_METADATA_KEYS,
+  CURATED_SKILL_ESSENTIAL_KEYS,
   CURATED_SKILL_FRONTMATTER_KEYS,
+  findInvalidFrontmatterKeys,
   keepCuratedFrontmatterKeys,
 } from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
@@ -31,20 +34,31 @@ import {
   assertWritablePathInsideRoot,
   directoryExists,
   directoryExistsStrict,
+  displayPath,
   listDirectoryEntryNames,
   listFileNames,
   listSubdirectoryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { warnOnceWithFallback } from "../../utils/logger.js";
+import {
+  DiscardingLogger,
+  warnOnceWithFallback,
+  withFallbackLoggerTarget,
+} from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
 import { encodeToonRecords } from "../../utils/toon.js";
+import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
 import {
   isCodexcliCommandSkillDir,
   isLeftoverCodexcliCommandSkillDir,
 } from "../commands/codexcli-command-skill-ownership.js";
+import {
+  holdsOnlyCommandOutput,
+  type MatchingCommand,
+  type OnCommandMatch,
+} from "../commands/command-skill-ownership.js";
 import {
   isZedCommandSkillFile,
   zedCommandSkillNameExists,
@@ -121,7 +135,7 @@ import { ReplitSkill } from "./replit-skill.js";
 import { RooSkill } from "./roo-skill.js";
 import { RovoSkill } from "./rovo-skill.js";
 import { RovodevSkill } from "./rovodev-skill.js";
-import { RulesyncSkill } from "./rulesync-skill.js";
+import { RulesyncSkill, RulesyncSkillFrontmatterSchema } from "./rulesync-skill.js";
 import { SimulatedSkill } from "./simulated-skill.js";
 import { getLocalSkillDirNames, isAddressableSkillName } from "./skills-utils.js";
 import { TabnineSkill } from "./tabnine-skill.js";
@@ -150,6 +164,21 @@ import { ZcodeSkill } from "./zcode-skill.js";
 import { ZedSkill } from "./zed-skill.js";
 import { ZeroSkill } from "./zero-skill.js";
 import { ZoocodeSkill } from "./zoocode-skill.js";
+
+/** The feature a directory in a skills tree belongs to. */
+type SkillDirOwner =
+  /** `otherNamingCommands` would claim it under the other `flattenedCommandNaming`. */
+  | { feature: "skills"; otherNamingCommands: readonly MatchingCommand[] }
+  /** `commands` are those that claim it, if any does. */
+  | { feature: "other"; commands: readonly MatchingCommand[] };
+
+/** What an import takes a directory in a skills tree for. */
+type ImportSkillDirOwnership =
+  | { kind: "skill" }
+  /** The output of a `codexcli` command that is no longer among the sources. */
+  | { kind: "leftover" }
+  /** `commands` are those that claim it, if any does. */
+  | { kind: "other-feature"; commands: readonly MatchingCommand[] };
 
 /**
  * Factory entry for each tool skill class.
@@ -227,6 +256,10 @@ type ToolSkillFactory = {
        * keeps an unreadable personal skill a skill, and says so).
        */
       logger?: Logger;
+      /** The name a nested command's directory gets; see `CommandsProcessor`. */
+      flattenedCommandNaming?: FlattenedCommandNaming;
+      /** For a hook that finds a command to be the owner, so an import can name it. */
+      onCommandMatch?: OnCommandMatch;
     }): Promise<boolean>;
     /**
      * Optional write-direction counterpart of `isDirOwned`: the reason this
@@ -1213,8 +1246,11 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private readonly getFactory: GetFactory;
   private settablePathsPromise: Promise<ToolSkillSettablePaths> | undefined;
   private skippedDirCount = 0;
+  private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly loadRetiredCommandDirPaths: (() => Promise<ReadonlySet<string>>) | undefined;
   private readonly sweptCommandDirPaths = new Set<string>();
+  /** A stand-in for each fetched skill that was left out, to tell where its output is. */
+  private readonly leftOutSkills: RulesyncSkill[] = [];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1224,6 +1260,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     getFactory = defaultGetFactory,
     dryRun = false,
     loadRetiredCommandDirPaths,
+    flattenedCommandNaming = "basename",
     logger,
   }: {
     outputRoot?: string;
@@ -1240,6 +1277,8 @@ export class SkillsProcessor extends DirFeatureProcessor {
      * Asked at most once, and only when there is a directory to sweep.
      */
     loadRetiredCommandDirPaths?: () => Promise<ReadonlySet<string>>;
+    /** The setting the commands feature runs with, to know its directories. */
+    flattenedCommandNaming?: FlattenedCommandNaming;
     logger: Logger;
   }) {
     super({
@@ -1261,6 +1300,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.loadRetiredCommandDirPaths = loadRetiredCommandDirPaths;
+    this.flattenedCommandNaming = flattenedCommandNaming;
   }
 
   /**
@@ -1468,7 +1508,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         return false;
       });
 
-      curatedSkills = await Promise.all(
+      const loadedSkills = await Promise.all(
         nonConflicting.map(async (dirName) =>
           this.withCanonicalFrontmatterOnly(
             await RulesyncSkill.fromDir({
@@ -1476,10 +1516,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
               relativeDirPath: treeCuratedSkillsDirPath,
               dirName,
               global: this.global,
+              validate: false,
             }),
           ),
         ),
       );
+      curatedSkills = loadedSkills.filter((skill) => skill !== undefined);
     }
 
     return [...localSkills, ...curatedSkills];
@@ -1495,15 +1537,61 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * invocation policy and MCP dependencies) go too. The body and the other
    * companion files are kept. A local skill of the same name keeps its
    * tool-specific settings.
+   *
+   * `skill` was loaded without validation, since nobody here can fix a remote
+   * file: a kept field with an invalid value is dropped with a warning, or
+   * leaves the skill out (`undefined`) when it is an essential one, rather than
+   * stopping the run.
    */
-  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill {
-    const kept = keepCuratedFrontmatterKeys({
-      frontmatter: skill.getFrontmatter(),
+  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill | undefined {
+    const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
+      frontmatter: skill.getMainFile()?.frontmatter ?? {},
       allowedKeys: CURATED_SKILL_FRONTMATTER_KEYS,
     });
-    const frontmatter = kept.frontmatter;
-    const droppedKeys = [...kept.droppedKeys];
-    if (frontmatter.metadata !== undefined) {
+    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
+    const { invalidKeys, reason } = findInvalidFrontmatterKeys({
+      frontmatter,
+      schema: RulesyncSkillFrontmatterSchema,
+    });
+    if (invalidKeys.some((key) => CURATED_SKILL_ESSENTIAL_KEYS.includes(key))) {
+      const dirName = skill.getDirName();
+      const name =
+        typeof frontmatter.name === "string" && !invalidKeys.includes("name")
+          ? frontmatter.name
+          : dirName;
+      const { targets } = v.parse(RulesyncSkillFrontmatterSchema, {
+        name,
+        description: "",
+        ...(!invalidKeys.includes("targets") && { targets: frontmatter.targets }),
+      });
+      this.leftOutSkills.push(
+        new RulesyncSkill({
+          outputRoot: skill.getOutputRoot(),
+          relativeDirPath: skill.getRelativeDirPath(),
+          dirName,
+          frontmatter: { name, description: dirName, targets },
+          body: "",
+        }),
+      );
+      const keptNames =
+        name === dirName
+          ? quoteForLog(dirName)
+          : `${quoteForLog(dirName)} (${quoteForLog(name)} for a tool that uses the skill's name)`;
+      const keptFor = targets.includes("*") ? "every tool" : targets.join(", ");
+      warnOnceWithFallback(
+        this.logger,
+        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Output already generated from it is kept for ${keptFor}, under the name ${keptNames}. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
+      );
+      return undefined;
+    }
+    if (invalidKeys.length > 0) {
+      warnOnceWithFallback(
+        this.logger,
+        `Ignored invalid frontmatter of source-installed skill ${skillPath}: ${reason}. The skill is generated without ${invalidKeys.join(", ")}.`,
+      );
+      for (const key of invalidKeys) delete frontmatter[key];
+    }
+    if (isRecord(frontmatter.metadata)) {
       const metadata = { ...frontmatter.metadata };
       for (const key of CURATED_SKILL_DROPPED_METADATA_KEYS) {
         if (Object.hasOwn(metadata, key)) {
@@ -1518,10 +1606,6 @@ export class SkillsProcessor extends DirFeatureProcessor {
       (file) => !isCodexOpenaiYaml(file.relativeFilePathToDirPath),
     );
     const droppedFiles = otherFiles.length - keptFiles.length;
-    if (droppedKeys.length === 0 && droppedFiles === 0) {
-      return skill;
-    }
-    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
     if (droppedKeys.length > 0) {
       this.logger.warn(
         `Dropped frontmatter from source-installed skill ${skillPath}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")} (without ${CURATED_SKILL_DROPPED_METADATA_KEYS.map((key) => `metadata.${key}`).join(" or ")}). It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
@@ -1536,7 +1620,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       outputRoot: skill.getOutputRoot(),
       relativeDirPath: skill.getRelativeDirPath(),
       dirName: skill.getDirName(),
-      frontmatter,
+      frontmatter: v.parse(RulesyncSkillFrontmatterSchema, frontmatter),
       body: skill.getBody(),
       otherFiles: keptFiles,
       global: skill.getGlobal(),
@@ -1571,10 +1655,56 @@ export class SkillsProcessor extends DirFeatureProcessor {
   }
 
   /**
+   * Where the tool has the skills {@link withCanonicalFrontmatterOnly} left out:
+   * they could not be read, which does not make them unwanted.
+   */
+  override async listUnreadableSourceDirs(): Promise<AiDir[]> {
+    const { class: skillClass } = this.getFactory(this.toolTarget);
+    const skills = this.leftOutSkills.filter((skill) =>
+      skillClass.isTargetedByRulesyncSkill(skill),
+    );
+    if (skills.length === 0) return [];
+    // Converted without a word, only to learn whether the tool names a skill
+    // after its directory or after its `name`.
+    const logger = new DiscardingLogger();
+    const names = await withFallbackLoggerTarget({
+      logger,
+      operation: async () =>
+        skills.flatMap((rulesyncSkill) => {
+          const dirName = rulesyncSkill.getDirName();
+          try {
+            const { outputRoot, global } = this;
+            const toolSkill = skillClass.fromRulesyncSkill({
+              outputRoot,
+              rulesyncSkill,
+              global,
+              logger,
+            });
+            return [dirName, toolSkill.getDirName()];
+          } catch {
+            return [dirName];
+          }
+        }),
+    });
+    return toolSkillSearchRoots(await this.getToolSettablePaths()).flatMap((relativeDirPath) =>
+      [...new Set(names)].map((dirName) =>
+        skillClass.forDeletion({
+          outputRoot: this.outputRoot,
+          relativeDirPath,
+          dirName,
+          global: this.global,
+        }),
+      ),
+    );
+  }
+
+  /**
    * Implementation of abstract method from DirFeatureProcessor
    * Load tool-specific skill configurations and parse them into ToolSkill instances
    */
-  async loadToolDirs(): Promise<AiDir[]> {
+  async loadToolDirs({
+    ownershipRoots = [this.inputRoots],
+  }: { ownershipRoots?: readonly (readonly string[])[] } = {}): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
     const paths = await this.getToolSettablePaths();
     const configuredRoots = factory.class.getConfiguredImportRoots
@@ -1641,6 +1771,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       warnOnceWithFallback(this.logger, emptyLoadedDescriptionWarning(emptyDescriptionFilePath));
     };
     const toolSkills: ToolSkill[] = [];
+    let commandOutputCount = 0;
     for (const root of roots) {
       const rootOutputRoot = typeof root === "string" ? this.outputRoot : root.outputRoot;
       const relativeDirPath = typeof root === "string" ? root : root.relativeDirPath;
@@ -1673,37 +1804,20 @@ export class SkillsProcessor extends DirFeatureProcessor {
         if (await isReadRefused(join(skillsDirPath, dirName, SKILL_FILE_NAME))) {
           continue;
         }
-        if (
-          !(await this.isOwnedSkillDir({
-            factory,
-            outputRoot: rootOutputRoot,
-            relativeDirPath,
-            dirName,
-          }))
-        ) {
-          this.skippedDirCount += 1;
+        const ownership = await this.getImportSkillDirOwnership({
+          factory,
+          skill: { outputRoot: rootOutputRoot, relativeDirPath, dirName },
+          ownershipRoots,
+        });
+        if (ownership.kind === "skill") {
+          ownedDirNames.push(dirName);
           continue;
         }
-        if (
-          await isLeftoverCodexcliCommandSkillDir({
-            outputRoot: rootOutputRoot,
-            relativeDirPath,
-            dirName,
-            inputRoots: this.inputRoots,
-            global: this.global,
-          })
-        ) {
-          this.skippedDirCount += 1;
-          warnOnceWithFallback(
-            this.logger,
-            `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: rulesync generated it from ` +
-              "a codexcli command whose source is missing here, and as an ordinary skill other " +
-              "tools could invoke it on their own. Restore the command in .rulesync/commands/, " +
-              "or delete the first line of its agents/openai.yaml to import it as a skill.",
-          );
-          continue;
+        this.skippedDirCount += 1;
+        const dir = { skillsDirPath, relativeDirPath, dirName };
+        if (await this.reportSkippedSkillDir({ ...dir, ownership })) {
+          commandOutputCount += 1;
         }
-        ownedDirNames.push(dirName);
       }
 
       const directorySkills = (
@@ -1806,6 +1920,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       }
     }
 
+    this.reportCommandOutputCount(commandOutputCount);
     this.logger.debug(
       `Successfully loaded ${toolSkills.length} skills from ${roots.length} root(s)`,
     );
@@ -1904,6 +2019,135 @@ export class SkillsProcessor extends DirFeatureProcessor {
     });
   }
 
+  private async getImportSkillDirOwnership({
+    factory,
+    skill,
+    ownershipRoots,
+  }: {
+    factory: ToolSkillFactory;
+    skill: { outputRoot: string; relativeDirPath: string; dirName: string };
+    ownershipRoots: readonly (readonly string[])[];
+  }): Promise<ImportSkillDirOwnership> {
+    let leftover = true;
+    const otherNamingCommands: MatchingCommand[] = [];
+    for (const inputRoots of ownershipRoots) {
+      const owner = await this.findSkillDirOwner({ factory, ...skill, inputRoots });
+      if (owner.feature === "other") {
+        return { kind: "other-feature", commands: owner.commands };
+      }
+      otherNamingCommands.push(...owner.otherNamingCommands);
+      leftover &&= await isLeftoverCodexcliCommandSkillDir({
+        ...skill,
+        inputRoots,
+        global: this.global,
+      });
+    }
+    // Left from before `flattenedCommandNaming` was changed: not a skill, unless
+    // it holds something else or came from a rulesync skill.
+    const { outputRoot, relativeDirPath, dirName } = skill;
+    if (
+      otherNamingCommands.length > 0 &&
+      (await holdsOnlyCommandOutput({
+        skillDirPath: join(outputRoot, relativeDirPath, dirName),
+        commands: otherNamingCommands,
+      })) &&
+      !(await this.rulesyncSkillExists({ dirName, inputRoots: ownershipRoots.flat() }))
+    ) {
+      return { kind: "other-feature", commands: otherNamingCommands };
+    }
+    return { kind: leftover ? "leftover" : "skill" };
+  }
+
+  /** Whether one of `inputRoots` holds a local or curated skill of this name, in any case. */
+  private async rulesyncSkillExists({
+    dirName,
+    inputRoots,
+  }: {
+    dirName: string;
+    inputRoots: readonly string[];
+  }): Promise<boolean> {
+    const identity = caseFoldIdentity(dirName);
+    for (const root of inputRoots) {
+      for (const subdir of [SKILLS_FEATURE_SUBDIR, CURATED_SKILLS_FEATURE_SUBDIR]) {
+        const names = await listDirectoryEntryNames(join(root, subdir));
+        if (names.some((name) => caseFoldIdentity(name) === identity)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Warn that an import leaves out a directory a command claims, unless it
+   * holds just what the command generates: a skill written by hand would
+   * otherwise go unnoticed until a `--delete` run removes it once the command
+   * is gone. Returns `true` for a command's own output, which the caller only
+   * counts. A directory another feature claims is left out quietly.
+   */
+  private async reportSkippedSkillDir({
+    skillsDirPath,
+    relativeDirPath,
+    dirName,
+    ownership,
+  }: {
+    skillsDirPath: string;
+    relativeDirPath: string;
+    dirName: string;
+    ownership: Exclude<ImportSkillDirOwnership, { kind: "skill" }>;
+  }): Promise<boolean> {
+    if (ownership.kind === "leftover") {
+      warnOnceWithFallback(
+        this.logger,
+        `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: rulesync generated it from ` +
+          "a codexcli command whose source is missing here, and as an ordinary skill other " +
+          "tools could invoke it on their own. Restore the command in .rulesync/commands/, " +
+          "or delete the first line of its agents/openai.yaml to import it as a skill.",
+      );
+      return false;
+    }
+    const { commands } = ownership;
+    const skillDirPath = join(skillsDirPath, dirName);
+    const unreadable = commands.find(({ bodies }) => bodies === undefined);
+    const command = unreadable ?? commands.at(-1);
+    if (command === undefined) {
+      return false;
+    }
+    if (command.byOtherNaming) {
+      // Only the body was compared, and nothing protects this name from a sweep.
+      warnOnceWithFallback(
+        this.logger,
+        `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: it has the body of the command ` +
+          `${quoteForLog(displayPath({ filePath: command.filePath }))}, which ` +
+          "`flattenedCommandNaming` now writes under another name, so `rulesync generate --delete` " +
+          "removes it. If it is a skill of your own, rename the directory to import it.",
+      );
+      return false;
+    }
+    if (await holdsOnlyCommandOutput({ skillDirPath, commands })) {
+      return true;
+    }
+    // Once per directory, as several targets read one `.agents/skills` tree.
+    warnOnceWithFallback(
+      this.logger,
+      `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: its name belongs to the command ` +
+        `${quoteForLog(displayPath({ filePath: command.filePath }))}, ` +
+        (unreadable === undefined
+          ? "but it does not hold what that command generates. If it is a skill of your own, " +
+            "rename the directory to import it; if it is only out of date, `rulesync generate` " +
+            "updates it; otherwise make the change in the command."
+          : "which could not be read, so rulesync cannot tell whether that command generated it. " +
+            "Fix the command, or rename the directory if it is a skill of your own."),
+    );
+    return false;
+  }
+
+  private reportCommandOutputCount(count: number): void {
+    if (count === 0) return;
+    this.logger.info(
+      `Skipped ${count} skill director${count === 1 ? "y" : "ies"} of ${this.toolTarget} that ` +
+        "rulesync generated from commands.",
+    );
+  }
+
   /**
    * Whether a skill directory in a shared root belongs to this feature at all,
    * via the optional `isDirOwned` factory hook. A tool without the hook owns
@@ -1913,17 +2157,30 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * `.reasonix/skills/`, a Devin command on the skills surface) is neither
    * imported as a skill nor deleted as an orphan one.
    */
-  private async isOwnedSkillDir({
+  private async isOwnedSkillDir(
+    params: Parameters<SkillsProcessor["findSkillDirOwner"]>[0],
+  ): Promise<boolean> {
+    return (await this.findSkillDirOwner(params)).feature === "skills";
+  }
+
+  /** {@link isOwnedSkillDir}, with the commands that claim a directory of another feature. */
+  private async findSkillDirOwner({
     factory,
     outputRoot,
     relativeDirPath,
     dirName,
+    inputRoots = this.inputRoots,
   }: {
     factory: ToolSkillFactory;
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
-  }): Promise<boolean> {
+    inputRoots?: readonly string[];
+  }): Promise<SkillDirOwner> {
+    let commands: MatchingCommand[] = [];
+    const onCommandMatch = (command: MatchingCommand): void => {
+      commands.push(command);
+    };
     // Antigravity commands are emitted into the project `.agents/skills/` tree
     // that several other tools share, so a directory one of them emits is not
     // a skill for any of those tools, even in a run without the commands
@@ -1932,15 +2189,18 @@ export class SkillsProcessor extends DirFeatureProcessor {
       !this.global &&
       relativeDirPath === ANTIGRAVITY_SKILLS_DIR_PATH &&
       (await antigravityCommandSkillNameExists({
-        inputRoots: this.inputRoots,
+        inputRoots,
         dirName,
         toolTargets: ["antigravity-ide", "antigravity-cli"],
         skillsRelativeDirPath: relativeDirPath,
         global: false,
+        onCommandMatch,
       }))
     ) {
-      return false;
+      return { feature: "other", commands };
     }
+    // A command matched by a check that then said no is not the owner.
+    commands = [];
     // Zed commands are emitted into the shared `.agents/skills/` tree in both
     // scopes (project and home directory), so the same applies there — but
     // only to a directory holding what a Zed command writes, so a same-named
@@ -1948,17 +2208,19 @@ export class SkillsProcessor extends DirFeatureProcessor {
     if (
       relativeDirPath === ZED_SKILLS_DIR_PATH &&
       (await zedCommandSkillNameExists({
-        inputRoots: this.inputRoots,
+        inputRoots,
         dirName,
         skillsRelativeDirPath: relativeDirPath,
         global: this.global,
+        onCommandMatch,
       })) &&
       (await isZedCommandSkillFile({
         skillDirPath: join(outputRoot, relativeDirPath, dirName),
       }))
     ) {
-      return false;
+      return { feature: "other", commands };
     }
+    commands = [];
     // Codex CLI commands are emitted into the same tree in both scopes. Their
     // directories carry a marker, so a same-named skill stays a skill.
     if (
@@ -1966,23 +2228,33 @@ export class SkillsProcessor extends DirFeatureProcessor {
         outputRoot,
         relativeDirPath,
         dirName,
-        inputRoots: this.inputRoots,
+        inputRoots,
         global: this.global,
+        onCommandMatch,
       })
     ) {
-      return false;
+      return { feature: "other", commands };
     }
+    commands = [];
     if (factory.class.isDirOwned === undefined) {
-      return true;
+      return { feature: "skills", otherNamingCommands: [] };
     }
-    return await factory.class.isDirOwned({
+    const isOwned = await factory.class.isDirOwned({
       outputRoot,
       relativeDirPath,
       dirName,
-      inputRoots: this.inputRoots,
+      inputRoots,
       global: this.global,
       logger: this.logger,
+      flattenedCommandNaming: this.flattenedCommandNaming,
+      onCommandMatch,
     });
+    return isOwned
+      ? {
+          feature: "skills",
+          otherNamingCommands: commands.filter(({ byOtherNaming }) => byOtherNaming),
+        }
+      : { feature: "other", commands: commands.filter(({ byOtherNaming }) => !byOtherNaming) };
   }
 
   protected override sweepsThroughInRootLinks(): boolean {

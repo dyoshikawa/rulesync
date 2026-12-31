@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import { Config } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
+import { withCommandSourceCache } from "../features/commands/command-source-cache.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -14,13 +15,22 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { AiDir } from "../types/ai-dir.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { assertClaudecodeConfigDirOutsideInputRoots } from "../utils/claudecode-config-dir.js";
+import { assertCodexHomeOutsideInputRoots, checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog } from "../utils/control-characters.js";
+import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
+import {
+  collectToolLoadFailures,
+  hasToolLoadFailure,
+  type ToolLoadFailure,
+} from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
@@ -31,6 +41,8 @@ export type ConvertResult = FeatureCounts & {
    * refused nothing is absent.
    */
   refusedPathsByFeature: Partial<Record<Feature, readonly string[]>>;
+  /** The source tool's files that would not load; absent when every file loaded. */
+  loadFailures?: ToolLoadFailure[];
 };
 
 /** The refused writes of a conversion, listed as `generate` lists its own. */
@@ -72,18 +84,61 @@ type ConvertStrategy<TProcessor, TSourceItem, TRulesyncItem> = {
 };
 
 /**
- * Convert configuration files between AI tools without writing intermediate
- * `.rulesync/` files to disk. Rulesync file instances live in memory only.
+ * Refuse a `KIRO_HOME`, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that overlaps an
+ * input root, for every tool of the conversion. Resolving the configuration
+ * checks this only for its own targets, and the JS API resolves it for the
+ * source tool alone.
  */
-export async function convertFromTool(params: {
+function assertHomesOutsideInputRoots({
+  config,
+  toolTargets,
+}: {
+  config: Config;
+  toolTargets: readonly ToolTarget[];
+}): void {
+  if (!config.getGlobal()) return;
+  if (toolTargets.includes("kiro-cli")) {
+    assertKiroHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+  if (toolTargets.includes("codexcli")) {
+    assertCodexHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+  if (toolTargets.includes("claudecode") || toolTargets.includes("claudecode-legacy")) {
+    assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
+  }
+}
+
+type ConvertParams = {
   config: Config;
   fromTool: ToolTarget;
   toTools: ToolTarget[];
   logger: Logger;
-}): Promise<ConvertResult> {
+};
+
+/**
+ * Convert configuration files between AI tools without writing intermediate
+ * `.rulesync/` files to disk. Rulesync file instances live in memory only.
+ * A source file that would not load does not stop the rest: it is reported and
+ * listed in `loadFailures`.
+ */
+export async function convertFromTool(params: ConvertParams): Promise<ConvertResult> {
+  const { result, failures } = await collectToolLoadFailures({
+    operation: () => convertFeatures(params),
+    tool: params.fromTool,
+    participle: "converted",
+    errorCode: ErrorCodes.CONVERT_FAILED,
+    logger: params.logger,
+  });
+  return failures.length > 0 ? { ...result, loadFailures: failures } : result;
+}
+
+async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
   // Diagnostics are reported once per run, so a run that follows another in the
   // same process starts from a clean slate.
   resetRunWarningState();
+  // The source's only: a loader reads them to say what another feature would have
+  // carried. A destination's writer would take them for the features of a `generate`.
+  recordRunFeatures(params.fromTool, params.config.getFeatures(params.fromTool));
 
   const packagingTarget = [params.fromTool, ...params.toTools].find(isPackagingToolTarget);
   if (packagingTarget) {
@@ -93,6 +148,17 @@ export async function convertFromTool(params: {
         "with it in outputRoots (--output-roots).",
     );
   }
+
+  const { config, fromTool, toTools, logger } = params;
+  const toolTargets = [fromTool, ...toTools];
+  assertHomesOutsideInputRoots({ config, toolTargets });
+  checkCodexHomeForRun({
+    global: config.getGlobal(),
+    toolTargets,
+    // The source tool's features decide what is converted.
+    getFeatures: () => config.getFeatures(fromTool),
+    logger,
+  });
 
   const refusedPaths = new Map<Feature, Set<string>>();
   const ctx: ConvertContext = { ...params, refusedPaths, commandSkillDirPaths: new Set() };
@@ -180,15 +246,19 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
     outputRoot: resolveToolOutputRoot({
       outputRoot: getOutputRoot(config),
       toolTarget: fromTool,
+      feature,
       global,
     }),
     global,
+    feature,
     operation: "convert",
     logger,
     load: () => loadSource(sourceProcessor),
   });
   if (sourceItems.length === 0) {
-    logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    if (!hasToolLoadFailure(feature)) {
+      logger.warn(`No ${feature} files found for ${fromTool}. Skipping ${feature} conversion.`);
+    }
     return 0;
   }
 
@@ -259,7 +329,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new RulesProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "rules", global }),
         toolTarget,
         global,
         dryRun,
@@ -296,7 +366,7 @@ function buildIgnoreStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new IgnoreProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "ignore", global }),
         toolTarget,
         global,
         dryRun,
@@ -326,7 +396,7 @@ function buildMcpStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new McpProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "mcp", global }),
         toolTarget,
         global,
         dryRun,
@@ -359,7 +429,7 @@ function buildModelsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new ModelsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "models", global }),
         toolTarget,
         global,
         dryRun,
@@ -382,7 +452,7 @@ function buildCommandsStrategy(ctx: ConvertContext) {
   const outputRoot = getOutputRoot(config);
   const allTargets = CommandsProcessor.getToolTargets({ global, includeSimulated: false });
   const resolvedRoot = (toolTarget: ToolTarget) =>
-    resolveToolOutputRoot({ outputRoot, toolTarget, global });
+    resolveToolOutputRoot({ outputRoot, toolTarget, feature: "commands", global });
 
   return {
     feature: "commands" as const,
@@ -439,7 +509,7 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SubagentsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "subagents", global }),
         toolTarget,
         global,
         dryRun,
@@ -492,13 +562,14 @@ function buildSkillsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SkillsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "skills", global }),
         toolTarget,
         global,
         dryRun,
+        flattenedCommandNaming: config.getFlattenedCommandNaming(),
         logger,
       }),
-    loadSource: (p) => p.loadToolDirs(),
+    loadSource: (p) => withCommandSourceCache(() => p.loadToolDirs()),
     toRulesync: (p, dirs) => p.convertToolDirsToRulesyncDirs(dirs),
     fromRulesync: async (p, dirs) => {
       const toolDirs = await p.convertRulesyncDirsToToolDirs(dirs);
@@ -527,13 +598,14 @@ function buildHooksStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new HooksProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "hooks", global }),
         toolTarget,
         global,
         dryRun,
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
         refuseNonBooleanFailClosed: true,
+        forConversion: true,
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
@@ -560,7 +632,12 @@ function buildPermissionsStrategy(ctx: ConvertContext) {
     importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new PermissionsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({
+          outputRoot,
+          toolTarget,
+          feature: "permissions",
+          global,
+        }),
         toolTarget,
         global,
         dryRun,
@@ -589,7 +666,7 @@ function buildChecksStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new ChecksProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "checks", global }),
         toolTarget,
         global,
         dryRun,
@@ -618,7 +695,7 @@ function buildWorkflowsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new WorkflowsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, feature: "workflows", global }),
         toolTarget,
         global,
         dryRun,

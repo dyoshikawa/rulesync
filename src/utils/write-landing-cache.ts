@@ -13,7 +13,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * check could never close that window anyway, since the write happens after it.
  *
  * Links and missing entries are never remembered, so every link is still
- * followed and every entry the run creates is looked up again.
+ * followed and every entry the run creates is looked up again. A walk remembers
+ * a path only after resolving every link on the way to it, so a path in here is
+ * also its own real path.
  *
  * This lives in its own module, importing nothing of rulesync's, so tests that
  * mock `file.js` wholesale still run their operation inside the scope.

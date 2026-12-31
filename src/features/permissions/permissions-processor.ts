@@ -12,6 +12,7 @@ import { formatError } from "../../utils/error.js";
 import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from "../../utils/file.js";
 import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { AmpPermissions } from "./amp-permissions.js";
@@ -96,6 +97,14 @@ type ToolPermissionsFactory = {
     getAuxiliaryFiles?(
       params: ToolPermissionsAuxiliaryFilesParams,
     ): ToolFile[] | Promise<ToolFile[]>;
+    /**
+     * The companion files rulesync alone owns that exist on disk, which
+     * `--delete` removes when the run does not generate them.
+     */
+    getDeletableAuxiliaryFiles?(params: {
+      outputRoot: string;
+      global: boolean;
+    }): Promise<ToolFile[]>;
     /**
      * What this tool alone cannot generate from the source, e.g. a Copilot CLI
      * sandbox key Rulesync does not know. The target then writes nothing and
@@ -583,6 +592,9 @@ export const toolPermissionsFactories = new Map<
         // `.pi/settings.json` (project) and `~/.pi/agent/settings.json`
         // (global); Pi layers a project `defaultTools` array on the global one
         // itself (plain names replace it, `+name` / `-name` entries adjust it).
+        // Under `pi.enforceDeny`, `deny` rules go to the generated
+        // `rulesync-permissions.ts` extension (`.pi/extensions/` /
+        // `~/.pi/agent/extensions/`).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -919,8 +931,16 @@ export class PermissionsProcessor extends FeatureProcessor {
       if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);
 
       // Permission settings live in shared config files that are never
-      // deleted outright (see `ToolPermissions.isDeletable`).
-      if (forDeletion) return [];
+      // deleted outright (see `ToolPermissions.isDeletable`); only a companion
+      // file of the tool's own can be.
+      if (forDeletion) {
+        return (
+          (await factory.class.getDeletableAuxiliaryFiles?.({
+            outputRoot: this.outputRoot,
+            global: this.global,
+          })) ?? []
+        );
+      }
 
       const toolPermissions = await factory.class.fromFile({
         outputRoot: this.outputRoot,
@@ -930,14 +950,15 @@ export class PermissionsProcessor extends FeatureProcessor {
       });
       return [toolPermissions];
     } catch (error) {
-      const msg = `Failed to load permissions files for tool target: ${this.toolTarget}: ${formatError(error)}`;
+      const message = `Failed to load permissions files for tool target: ${this.toolTarget}`;
+      const reason = formatError(error);
       // The tool's own config simply not being there yet is the normal first
       // run, so it stays at debug. Matching on `code` rather than on the
       // message keeps a wrapped or localized error from being read as absence.
       if (isFileNotFoundError(error)) {
-        this.logger.debug(msg);
+        this.logger.debug(`${message}: ${reason}`);
       } else {
-        this.logger.error(msg);
+        reportToolLoadError({ logger: this.logger, message, reason });
       }
       return [];
     }

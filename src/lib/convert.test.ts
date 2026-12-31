@@ -52,6 +52,7 @@ describe("convertFromTool", () => {
     getFeatures: ReturnType<typeof vi.fn>;
     getFeatureOptions: ReturnType<typeof vi.fn>;
     getGlobal: ReturnType<typeof vi.fn>;
+    getInputRoots: ReturnType<typeof vi.fn>;
     getDryRun: ReturnType<typeof vi.fn>;
     isPreviewMode: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
@@ -69,6 +70,7 @@ describe("convertFromTool", () => {
       getFeatures: vi.fn().mockReturnValue(["rules"]),
       getFeatureOptions: vi.fn().mockReturnValue(undefined),
       getGlobal: vi.fn().mockReturnValue(false),
+      getInputRoots: vi.fn().mockReturnValue(["/project/.rulesync"]),
       getDryRun: vi.fn().mockReturnValue(false),
       isPreviewMode: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
@@ -124,6 +126,33 @@ describe("convertFromTool", () => {
   });
 
   describe("validation", () => {
+    it.each([
+      { env: "KIRO_HOME", fromTool: "cursor" as const, toTools: ["kiro-cli" as const] },
+      { env: "CODEX_HOME", fromTool: "cursor" as const, toTools: ["codexcli" as const] },
+      { env: "CLAUDE_CONFIG_DIR", fromTool: "cursor" as const, toTools: ["claudecode" as const] },
+      {
+        env: "CLAUDE_CONFIG_DIR",
+        fromTool: "cursor" as const,
+        toTools: ["claudecode-legacy" as const],
+      },
+    ])(
+      "should refuse a destination whose $env is inside an input root ($toTools)",
+      async ({ env, fromTool, toTools }) => {
+        vi.stubEnv("HOME_DIR", "/home/user");
+        vi.stubEnv(env, "/project/.rulesync/sub");
+        // As the JS API does, the configuration is resolved for the source only.
+        mockConfig.getGlobal.mockReturnValue(true);
+        try {
+          await expect(
+            convertFromTool({ logger, config: mockConfig as never, fromTool, toTools }),
+          ).rejects.toThrow(new RegExp(`${env} .* overlaps the rulesync input root`));
+          expect(RulesProcessor).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it.each([
       { fromTool: "claudecode-plugin" as const, toTools: ["cursor" as const] },
       { fromTool: "cursor" as const, toTools: ["antigravity-plugin" as const] },

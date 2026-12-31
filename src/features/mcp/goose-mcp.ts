@@ -9,15 +9,18 @@ import {
 import { McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import {
   omitPrototypePollutionKeys,
   PROTOTYPE_POLLUTION_KEYS,
 } from "../../utils/prototype-pollution.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isRecord, isStringArray } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { skipDisabledMcpServer, warnAndSkipMcpServer } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -171,7 +174,7 @@ function convertServerToGooseExtension(
     if (typeof ext.cmd !== "string" || ext.cmd === "") {
       warnWithFallback(
         logger,
-        `Goose extension "${name}" has no command to run; skipping it rather than writing ` +
+        `Goose extension ${quoteValueForWarning(name)} has no command to run; skipping it rather than writing ` +
           `a stdio extension Goose cannot start to ~/.config/goose/config.yaml.`,
       );
       return undefined;
@@ -180,7 +183,7 @@ function convertServerToGooseExtension(
     if (canonicalTransport(config) === "sse") {
       warnWithFallback(
         logger,
-        `Goose extension "${name}" uses SSE, which Goose no longer supports; writing it as ` +
+        `Goose extension ${quoteValueForWarning(name)} uses SSE, which Goose no longer supports; writing it as ` +
           `streamable_http, which only works if the server also speaks Streamable HTTP.`,
       );
     }
@@ -327,7 +330,7 @@ function convertToGooseFormat({
     if (generated[name]?.type !== type) {
       warnWithFallback(
         logger,
-        `Goose extension "${name}" already exists in config.yaml as a non-MCP extension; ` +
+        `Goose extension ${quoteValueForWarning(name)} already exists in config.yaml as a non-MCP extension; ` +
           `the MCP server of the same name replaces it.`,
       );
     }
@@ -336,7 +339,7 @@ function convertToGooseFormat({
   if (retracted.length > 0) {
     warnWithFallback(
       logger,
-      `Removing MCP extension(s) ${retracted.map((name) => `"${name}"`).join(", ")} from ` +
+      `Removing MCP extension(s) ${retracted.map((name) => quoteValueForWarning(name)).join(", ")} from ` +
         `~/.config/goose/config.yaml: they are not in the generated rulesync MCP config. ` +
         `Import them first if they were added with \`goose configure\`.`,
     );
@@ -404,7 +407,7 @@ function convertFromGooseFormat(extensions: Record<string, unknown>): McpServers
     warnWithFallback(
       undefined,
       `Skipping ${skipped.length} non-MCP Goose extension(s) ` +
-        `(${skipped.map((name) => `"${name}"`).join(", ")}): they describe capabilities Goose ` +
+        `(${skipped.map((name) => quoteValueForWarning(name)).join(", ")}): they describe capabilities Goose ` +
         `provides itself and have no rulesync representation.`,
     );
   }
@@ -446,6 +449,8 @@ function buildGoosePluginStdioServer(config: Record<string, unknown>): Record<st
  * (http/sse/streamable_http) and `builtin` servers cannot be represented. They
  * are skipped with a warning rather than silently dropped — remote servers stay
  * global-config-only (sync them with `--global` to `~/.config/goose/config.yaml`).
+ * A `disabled: true` server is skipped with a warning as well: the manifest has no
+ * off switch, while the global config writes it as `enabled: false`.
  */
 function convertToGoosePluginMcpServers(
   mcpServers: McpServers,
@@ -459,11 +464,30 @@ function convertToGoosePluginMcpServers(
     const url = resolveGooseUrl(config);
     const gooseType = resolveGooseType(config, url);
     if (gooseType !== "stdio") {
-      warnWithFallback(
+      warnAndSkipMcpServer({
+        toolName: "Goose",
+        serverName: name,
+        reason:
+          `the ${gooseType} transport, which the stdio-only ${GOOSE_PLUGIN_MCP_RELATIVE_PATH} cannot express; ` +
+          "sync it with --global to ~/.config/goose/config.yaml instead",
         logger,
-        `Goose open-plugin MCP manifest (${GOOSE_PLUGIN_MCP_RELATIVE_PATH}) is stdio-only; ` +
-          `skipping "${name}" (${gooseType}). Sync it with --global to ~/.config/goose/config.yaml instead.`,
-      );
+      });
+      continue;
+    }
+
+    // Goose starts every server of the manifest and reads no `disabled` there.
+    // https://github.com/aaif-goose/goose/blob/main/crates/goose/src/plugins/mcp_servers.rs
+    if (
+      skipDisabledMcpServer({
+        toolName: "Goose",
+        serverName: name,
+        serverConfig: config,
+        reason:
+          `disabled: true, which Goose does not read from ${GOOSE_PLUGIN_MCP_RELATIVE_PATH} (the server would still run); ` +
+          "sync it with --global to keep it switched off in ~/.config/goose/config.yaml",
+        logger,
+      })
+    ) {
       continue;
     }
 
@@ -513,7 +537,7 @@ export class GooseMcp extends ToolMcp {
 
   private parsePluginManifest(fileContent: string): Record<string, unknown> {
     try {
-      const parsed: unknown = JSON.parse(fileContent);
+      const parsed: unknown = JSON.parse(blankBom(fileContent));
       return isRecord(parsed) ? parsed : {};
     } catch (error) {
       throw new Error(

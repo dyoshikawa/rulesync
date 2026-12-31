@@ -16,9 +16,9 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Single-quote a string for PowerShell. */
+/** Single-quote a string for PowerShell, which also ends one at a typographic quote. */
 function powerShellQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  return `'${value.replaceAll(/['\u2018-\u201B]/g, "$&$&")}'`;
 }
 
 export function collectClineHookCommands({
@@ -157,6 +157,10 @@ export function generateClineHookScript({
  * defined *and* false, rather than `-not $IsWindows`, which would be true on
  * 5.1 and would no-op the script on the one platform it exists for.
  *
+ * The output starts with a UTF-8 byte order mark (`\uFEFF`) so Windows
+ * PowerShell 5.1 reads non-ASCII commands as UTF-8 instead of falling back to
+ * the system code page; PowerShell 7 ignores the BOM cleanly.
+ *
  * @see https://github.com/cline/cline/blob/main/sdk/packages/core/src/hooks/hook-file-hooks.ts
  */
 export function generateClineHookPowerShellScript({
@@ -207,5 +211,5 @@ export function generateClineHookPowerShellScript({
     "",
   );
 
-  return lines.join("\n");
+  return `\uFEFF${lines.join("\n")}`;
 }

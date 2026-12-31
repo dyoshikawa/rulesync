@@ -14,7 +14,11 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import {
@@ -582,6 +586,14 @@ function extractZedOverride(agent: Record<string, unknown>): Record<string, unkn
 }
 
 /**
+ * The bare reason a shared config file did not parse, which `parseSharedConfig`
+ * carries as `cause`, so that the messages here name the file once.
+ */
+function parseReasonOf(error: unknown): unknown {
+  return error instanceof Error && error.cause instanceof Error ? error.cause : error;
+}
+
+/**
  * Permissions generator for the Zed editor.
  *
  * Zed maps tool permissions onto `agent.tool_permissions` inside its user
@@ -659,13 +671,17 @@ export class ZedPermissions extends ToolPermissions {
     // `private_files`, unrelated user settings) before writing tool permissions.
     // Read without initializing so this stays side-effect-free (e.g. under
     // `--dry-run`/`--check`); the actual write happens later in `writeAiFiles`.
-    const existingContent = (await readFileContentOrNull(filePath)) ?? "{}";
+    const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     let settings: Record<string, unknown>;
     try {
-      settings = JSON.parse(existingContent);
+      settings = parseSharedConfigFile({
+        fileKey: sharedConfigFileKey(paths),
+        fileContent: existingContent,
+        filePath,
+      });
     } catch (error) {
       throw new Error(
-        `Failed to parse existing Zed settings at ${filePath}: ${formatError(error)}`,
+        `Failed to parse existing Zed settings at ${filePath}: ${formatError(parseReasonOf(error))}`,
         {
           cause: error,
         },
@@ -760,6 +776,7 @@ export class ZedPermissions extends ToolPermissions {
           },
         },
         filePath,
+        logger,
       }),
       validate: true,
     });
@@ -768,10 +785,13 @@ export class ZedPermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: Record<string, unknown>;
     try {
-      settings = JSON.parse(this.getFileContent() || "{}");
+      settings = parseSharedConfigFile({
+        fileKey: sharedConfigFileKey(ZedPermissions.getSettablePaths()),
+        fileContent: this.getFileContent() || "{}",
+      });
     } catch (error) {
       throw new Error(
-        `Failed to parse Zed permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
+        `Failed to parse Zed permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(parseReasonOf(error))}`,
         { cause: error },
       );
     }

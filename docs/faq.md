@@ -149,3 +149,9 @@ A graphical front end can be built on top of Rulesync instead, from either of tw
 
 - The [Programmatic API](./api/programmatic-api.md) exports `generate`, `watch`, `importFromTool` and `convertFromTool`, so a desktop or web app can drive the same operations as the CLI from Node.js.
 - The [Rulesync MCP Server](./reference/mcp-server.md) lets an AI agent read, create, update and delete Rulesync files and run the CLI commands (`generate`, `import`, `convert`, `doctor`, `install` and the others; see [CLI parity](./reference/mcp-server.md#cli-parity)), which covers the "browse, edit and regenerate" part of a dashboard from inside your coding assistant.
+
+## Rulesync leaves files in its own `node_modules/.cache`
+
+On Node.js, the npm package keeps its compiled code between runs, which makes every command start faster. The files take a few megabytes, are in `node_modules/.cache/rulesync/` inside the installed package, and are removed together with it. You can delete them at any time.
+
+The cache holds nothing of your project. It is not written when `CI` is set or when the package belongs to another user (a global installation made with `sudo`, for example). Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off. The single-binary version does not need one.

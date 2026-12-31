@@ -269,6 +269,14 @@ describe("installCommand with npm-transport sources (happy path)", () => {
     fetchMock.mockClear();
     await installCommand(logger, {});
     expect(fetchMock).not.toHaveBeenCalled();
+
+    // A frozen install must still use the pin after an editor adds a UTF-8 BOM.
+    const lockPath = join(testDir, RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH);
+    const withBom = `\uFEFF${await readFileContent(lockPath)}`;
+    await writeFileContent(lockPath, withBom);
+    await installCommand(logger, { frozen: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await readFileContent(lockPath)).toBe(withBom);
   });
 
   it("removes a query token an earlier version wrote to the npm lockfile, on a plain install only", async () => {

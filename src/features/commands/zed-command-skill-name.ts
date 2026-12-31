@@ -1,20 +1,25 @@
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
-import { COMMANDS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import { isTargetedByTargets, type ToolTarget } from "../../types/tool-targets.js";
-import { findFilesByGlobs, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { collectSkillNameViolations } from "../skills/skills-utils.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { RulesyncCommand } from "./rulesync-command.js";
+import { commandSkillNameExists, type OnCommandMatch } from "./command-skill-ownership.js";
+import type { RulesyncCommand } from "./rulesync-command.js";
+
+/** The skill name of the flattened command file `relativeFilePath`. */
+export function zedSkillName(relativeFilePath: string): string {
+  return basename(relativeFilePath, ".md");
+}
 
 /**
  * The skill directory name (and `/<name>` slash command) a Zed command is
  * emitted under: the command's file name without `.md`, unchanged.
  */
 export function resolveZedCommandSkillName(rulesyncCommand: RulesyncCommand): string {
-  return basename(rulesyncCommand.getRelativeFilePath(), ".md");
+  return zedSkillName(rulesyncCommand.getRelativeFilePath());
 }
 
 /**
@@ -74,53 +79,34 @@ export async function zedCommandSkillNameExists({
   dirName,
   skillsRelativeDirPath,
   global,
+  onCommandMatch,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   skillsRelativeDirPath: string;
   global: boolean;
+  onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   if (collectZedCommandSkillNameViolations(dirName).length > 0) {
     return false;
   }
 
-  const commandsByPath = new Map<string, { root: string; relativeFilePath: string }>();
-  for (const root of inputRoots) {
-    const commandsDirPath = join(root, COMMANDS_FEATURE_SUBDIR);
-    for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-      const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
-      commandsByPath.set(relativeFilePath, { root, relativeFilePath });
-    }
-  }
-
-  for (const { root, relativeFilePath } of commandsByPath.values()) {
-    const flatSpellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
-    if (!flatSpellings.some((flat) => basename(flat, ".md") === dirName)) {
-      continue;
-    }
-    let rulesyncCommand: RulesyncCommand;
-    try {
-      rulesyncCommand = await RulesyncCommand.fromFile({
-        outputRoot: root,
-        relativeDirPath: COMMANDS_FEATURE_SUBDIR,
-        relativeFilePath,
-      });
-    } catch {
-      // An unreadable command is reported by the commands feature itself.
-      continue;
-    }
-    const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
-    if (!targets.includes("*") && !targets.includes("zed")) {
-      continue;
-    }
-    return !(await rulesyncSkillTakesPrecedence({
+  return (
+    (await commandSkillNameExists({
+      inputRoots,
+      dirName,
+      toolTarget: "zed",
+      toSkillName: zedSkillName,
+      countUnreadable: true,
+      onCommandMatch,
+    })) &&
+    !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,
       skillsRelativeDirPath,
       global,
-    }));
-  }
-  return false;
+    }))
+  );
 }
 
 /**

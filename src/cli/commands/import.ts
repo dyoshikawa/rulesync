@@ -7,6 +7,7 @@ import {
   calculateTotalCount,
   featureCountsByFeature,
 } from "../../utils/result.js";
+import { describeToolLoadFailures } from "../../utils/tool-load-failure.js";
 
 // `inputRoot` and `inputRoots` are intentionally excluded: they only affect
 // where source files are *read from* during `generate`, and `import` does not
@@ -47,26 +48,45 @@ export async function importCommand(logger: Logger, options: ImportOptions): Pro
 
   const totalImported = calculateTotalCount(result);
 
+  const { loadFailures = [] } = result;
+  const destination = getImportDestination({ config, tool });
+  const data = {
+    tool,
+    features: featureCountsByFeature(result),
+    totalFiles: totalImported,
+    destination,
+  };
+
   if (totalImported === 0) {
     const enabledFeatures = config.getFeatures().join(", ");
     logger.warn(`No files imported for enabled features: ${enabledFeatures}`);
-    return;
+  } else {
+    // Capture JSON data if in JSON mode
+    if (logger.jsonMode) {
+      for (const [key, value] of Object.entries(data)) logger.captureData(key, value);
+    }
+
+    const parts = buildFeatureCountSummaryParts(result);
+
+    // A global import writes to the home directory, not to the current one.
+    const location = config.getGlobal() ? ` to ${destination}` : "";
+
+    logger.success(`Imported ${totalImported} file(s) total (${parts.join(" + ")})${location}`);
   }
 
-  const destination = getImportDestination({ config, tool });
-
-  // Capture JSON data if in JSON mode
-  if (logger.jsonMode) {
-    logger.captureData("tool", tool);
-    logger.captureData("features", featureCountsByFeature(result));
-    logger.captureData("totalFiles", totalImported);
-    logger.captureData("destination", destination);
-  }
-
-  const parts = buildFeatureCountSummaryParts(result);
-
-  // A global import writes to the home directory, not to the current one.
-  const location = config.getGlobal() ? ` to ${destination}` : "";
-
-  logger.success(`Imported ${totalImported} file(s) total (${parts.join(" + ")})${location}`);
+  if (loadFailures.length === 0) return;
+  // Once everything else is written, as `generate` does for a source that would
+  // not load. A failing command's document carries no `data`, so it rides on
+  // `error.details`.
+  throw new CLIError(
+    describeToolLoadFailures({
+      tool,
+      participle: "imported",
+      failures: loadFailures,
+      withReasons: logger.jsonMode,
+    }),
+    ErrorCodes.IMPORT_FAILED,
+    1,
+    { ...data, loadFailures },
+  );
 }

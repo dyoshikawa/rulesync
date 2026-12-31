@@ -405,6 +405,25 @@ describe("ZedIgnore", () => {
       expect(jsonValue.private_files).toEqual(["*.log", ".env"]);
     });
 
+    it("should refuse a malformed settings.json instead of writing back what it could read", async () => {
+      await ensureDir(join(testDir, ".zed"));
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        '{ "theme": "One Dark", "private_files": [',
+      );
+
+      await expect(
+        ZedIgnore.fromRulesyncIgnore({
+          outputRoot: testDir,
+          rulesyncIgnore: new RulesyncIgnore({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+            fileContent: "*.log",
+          }),
+        }),
+      ).rejects.toThrow(/Failed to parse shared config at .*settings\.json/);
+    });
+
     it("should remove private_files entirely when no patterns remain", async () => {
       const zedDir = join(testDir, ".zed");
       await ensureDir(zedDir);
@@ -668,7 +687,7 @@ describe("ZedIgnore", () => {
           relativeFilePath: "settings.json",
           fileContent: "{ invalid json }",
         });
-      }).toThrow();
+      }).toThrow(`Failed to parse shared config at ${join(".zed", "settings.json")}: `);
     });
 
     it("should handle patterns with special characters", () => {
@@ -935,6 +954,38 @@ describe("ZedIgnore", () => {
 
       const rulesyncIgnore = zedIgnore.toRulesyncIgnore();
       expect(rulesyncIgnore.getFileContent()).toBe("**/*.secret\nprivate/**\n*.key");
+    });
+
+    it("should preserve JSONC comments and trailing commas on generate and read them on import", async () => {
+      const zedDir = join(testDir, ".zed");
+      await ensureDir(zedDir);
+      await writeFileContent(
+        join(zedDir, "settings.json"),
+        [
+          "// Zed settings",
+          "{",
+          '  "theme": "One Dark", // editor theme',
+          '  "private_files": ["stale.txt",],',
+          "}",
+        ].join("\n"),
+      );
+
+      const imported = await ZedIgnore.fromFile({ outputRoot: testDir });
+      expect(imported.toRulesyncIgnore().getFileContent()).toBe("stale.txt");
+
+      const rulesyncIgnore = new RulesyncIgnore({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+        fileContent: "*.log\n.env",
+      });
+      const generated = await ZedIgnore.fromRulesyncIgnore({
+        outputRoot: testDir,
+        rulesyncIgnore,
+      });
+
+      expect(generated.getFileContent()).toContain("// Zed settings");
+      expect(generated.getFileContent()).toContain("// editor theme");
+      expect(generated.getPatterns()).toEqual(["*.log", ".env"]);
     });
   });
 });

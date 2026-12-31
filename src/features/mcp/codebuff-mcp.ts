@@ -8,6 +8,7 @@ import {
 import type { McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -16,6 +17,7 @@ import {
   isRemoteMcpServer,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -118,13 +120,16 @@ function toCodebuffServer({
   server: McpServers[string];
   logger?: Logger;
 }): Record<string, unknown> | null {
-  if (server.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName: name,
+      serverConfig: server,
       reason: "disabled: true, which Codebuff has no per-server switch for",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const transport = server.type ?? server.transport;
@@ -224,7 +229,7 @@ async function readImportedOffNames(outputRoot: string): Promise<ReadonlySet<str
     return new Set();
   }
   try {
-    const parsed: unknown = JSON.parse(content);
+    const parsed: unknown = JSON.parse(blankBom(content));
     const names = isRecord(parsed) ? parsed.servers : undefined;
     return new Set(
       Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [],
@@ -286,7 +291,7 @@ export class CodebuffMcp extends ToolMcp {
     ...params
   }: ToolMcpParams & { importedOffNames?: ReadonlySet<string>; logger?: Logger }) {
     super(params);
-    this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.json = this.fileContent !== undefined ? JSON.parse(blankBom(this.fileContent)) : {};
     this.importedOffNames = importedOffNames;
     this.logger = logger;
   }
@@ -412,7 +417,7 @@ export class CodebuffMcp extends ToolMcp {
     }
     let existing: unknown;
     try {
-      existing = JSON.parse(content);
+      existing = JSON.parse(blankBom(content));
     } catch (error) {
       if (preserveUnowned) {
         throw new Error(

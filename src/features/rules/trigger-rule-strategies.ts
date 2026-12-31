@@ -1,3 +1,4 @@
+import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import * as v from "../../utils/valibot.js";
 
 /**
@@ -24,8 +25,14 @@ export type TriggerRuleFrontmatter = v.InferOutput<typeof TriggerRuleFrontmatter
 
 // --- Helper Functions for Globs Conversion ---
 
+/** Whether a rule with `trigger` takes its scope from `globs`. The other modes ignore the text. */
+export function triggerReadsGlobs(trigger: string | undefined): boolean {
+  return trigger !== "always_on" && trigger !== "manual" && trigger !== "model_decision";
+}
+
 /**
- * Converts a comma-separated globs string or array to an array of globs.
+ * Converts a comma-separated globs string or array to an array of globs. A
+ * comma inside a brace group (`*.{ts,tsx}`) belongs to its glob.
  * @param globs - Comma-separated globs string (e.g., "*.ts,*.js") or array of globs
  * @returns Array of glob patterns
  */
@@ -39,7 +46,7 @@ function parseGlobsString(globs: string | string[] | undefined): string[] {
   if (globs.trim() === "") {
     return [];
   }
-  return globs.split(",").map((g) => g.trim());
+  return splitBraceAwareList(globs);
 }
 
 /**

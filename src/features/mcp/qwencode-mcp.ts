@@ -8,6 +8,7 @@ import {
 import { McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
@@ -22,6 +23,7 @@ import {
   resolveHttpOrSseRemoteType,
   resolveLocalMcpCommand,
   resolveRemoteMcpUrl,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -65,13 +67,16 @@ function toQwencodeTransport({
   // Qwen Code reads no per-server `disabled`, only the `mcp.excluded` list,
   // which also holds names the user put there.
   // https://github.com/QwenLM/qwen-code/blob/v0.31.1/packages/core/src/config/config.ts#L9389
-  if (serverConfig.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: "Qwen Code",
       serverName,
+      serverConfig,
       reason: "disabled: true, which Qwen Code does not read (the server would still run)",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const stated = type ?? transport;
@@ -231,7 +236,7 @@ function buildMcpSettingsPatch({
   }
   let existingMcp: Record<string, unknown> = {};
   try {
-    const parsed: unknown = JSON.parse(existingContent);
+    const parsed: unknown = JSON.parse(blankBom(existingContent));
     if (isPlainObject(parsed) && isPlainObject(parsed.mcp)) {
       existingMcp = parsed.mcp;
     }
@@ -263,7 +268,7 @@ async function readProjectMcpJsonServers({
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch (error) {
     logger?.warn(`Skipping malformed ${filePath} for Qwen Code MCP import: ${formatError(error)}`);
     return {};
@@ -276,7 +281,7 @@ export class QwencodeMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = JSON.parse(blankBom(this.fileContent || "{}"));
   }
 
   getJson(): Record<string, unknown> {
@@ -307,7 +312,7 @@ export class QwencodeMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? '{"mcpServers":{}}';
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
     // In project scope Qwen Code also loads the Claude-parity `.mcp.json`
     // beneath `.qwen/settings.json`, so its servers are merged in underneath
     // and a same-named settings server wins. It has no global counterpart.

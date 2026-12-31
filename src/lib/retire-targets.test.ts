@@ -513,17 +513,50 @@ describe("generate with retireTargets", () => {
       expect(await fileExists(join(testDir, ".warp", "skills", "deploy", "SKILL.md"))).toBe(true);
     });
 
-    it("keeps a directory named after a command the retired tool does not get", async () => {
+    it.each([
+      ["warp", ".warp"],
+      ["devin", ".devin"],
+      ["kimi-code", ".kimi-code"],
+    ] as const)(
+      "removes the directory of a removed skill named like a nested command of a retired %s",
+      async (tool, dir) => {
+        await writeFileContent(join(testDir, ".rulesync", "commands", "git", "commit.md"), COMMAND);
+        for (const [naming, commandDir, skillDir] of [
+          ["basename", "commit", "git-commit"],
+          ["path", "git-commit", "commit"],
+        ] as const) {
+          await generateWith({ targets: [tool], flattenedCommandNaming: naming });
+          const skillFile = join(testDir, dir, "skills", skillDir, "SKILL.md");
+          await writeFileContent(skillFile, SKILL);
+
+          await generateWith({
+            targets: ["claudecode"],
+            retireTargets: [tool],
+            flattenedCommandNaming: naming,
+          });
+
+          expect(await fileExists(skillFile)).toBe(false);
+          expect(await fileExists(join(testDir, dir, "skills", commandDir, "SKILL.md"))).toBe(
+            false,
+          );
+        }
+      },
+    );
+
+    it("treats a directory named after a command for other tools like any other skill", async () => {
       await writeFileContent(
         join(testDir, ".rulesync", "commands", "other.md"),
         COMMAND.replace('"*"', '"claudecode"'),
       );
       const otherSkill = join(testDir, ".warp", "skills", "other", "SKILL.md");
       await writeFileContent(otherSkill, SKILL);
+      const retire: Partial<ConfigParams> = { targets: ["claudecode"], retireTargets: ["warp"] };
 
-      await generateWith({ targets: ["claudecode"], retireTargets: ["warp"] });
-
+      await generateWith({ ...retire, preserveUnownedSkills: true });
       expect(await fileExists(otherSkill)).toBe(true);
+
+      await generateWith(retire);
+      expect(await fileExists(otherSkill)).toBe(false);
     });
 
     it.each([[true], [["manual", "deploy", "release"]]])(

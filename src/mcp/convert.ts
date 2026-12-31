@@ -7,6 +7,7 @@ import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
+import { describeToolLoadFailures } from "../utils/tool-load-failure.js";
 import * as v from "../utils/valibot.js";
 import { runMcpOperation } from "./command-runner.js";
 import { assertOutputRootsOutsideRulesyncDir } from "./path-options.js";
@@ -126,12 +127,12 @@ export async function executeConvert(options: ConvertOptions): Promise<McpConver
 
       const convertResult = await convertFromTool({ config, fromTool, toTools, logger });
 
-      return buildSuccessResponse({ convertResult, config, fromTool, toTools, logger });
+      return buildResponse({ convertResult, config, fromTool, toTools, logger });
     },
   });
 }
 
-function buildSuccessResponse(params: {
+function buildResponse(params: {
   convertResult: ConvertResult;
   config: Config;
   fromTool: ToolTarget;
@@ -143,8 +144,21 @@ function buildSuccessResponse(params: {
   const totalCount = calculateTotalCount(convertResult);
   const refused = buildConvertRefusedWrites(convertResult);
 
+  const { loadFailures = [] } = convertResult;
+
   return {
-    success: true,
+    // The files that did load are written, so the counts are reported either way.
+    ...(loadFailures.length === 0
+      ? { success: true }
+      : {
+          success: false,
+          error: describeToolLoadFailures({
+            tool: fromTool,
+            participle: "converted",
+            failures: loadFailures,
+            withReasons: true,
+          }),
+        }),
     result: {
       ...pickFeatureCounts(convertResult),
       totalCount,

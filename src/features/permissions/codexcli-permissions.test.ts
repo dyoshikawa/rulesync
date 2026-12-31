@@ -1954,6 +1954,55 @@ enabled = true
       expect(warnings).toEqual([]);
     });
 
+    it("reads the user config from CODEX_HOME, where Codex reads it", async () => {
+      const codexHome = join(testDir, "codex-home");
+      vi.stubEnv("CODEX_HOME", codexHome);
+      try {
+        const options = {
+          webfetch: { "api.example.com": "allow" },
+          // Not read by Codex while CODEX_HOME is set.
+          userConfig: "[features]\nnetwork_proxy = true\n",
+        };
+        const warnings = await generate(options);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain(`(or in ${join(codexHome, "config.toml")})`);
+
+        await writeFileContent(join(codexHome, "config.toml"), options.userConfig);
+        expect(await generate({ webfetch: options.webfetch })).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("does not take the file being written for a user config beneath it", async () => {
+      vi.stubEnv("CODEX_HOME", join(testDir, ".codex"));
+      try {
+        await writeFileContent(
+          join(testDir, ".codex", "config.toml"),
+          '[permissions.rulesync]\nextends = ":workspace"\n\n[permissions.rulesync.filesystem]\n"/data" = "write"\n',
+        );
+        const logger = createMockLogger();
+        await CodexcliPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            outputRoot: testDir,
+            relativeDirPath: ".rulesync",
+            relativeFilePath: "permissions.json",
+            fileContent: JSON.stringify({
+              permission: { read: { "src/**": "allow" } },
+              codexcli: { base_permission_profile: "none" },
+            }),
+          }),
+          logger,
+        });
+        const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+        expect(warnings.filter((message) => message.includes("in force"))).toEqual([]);
+        expect(warnings.filter((message) => message.includes("still gets that base"))).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("lets the user config decide when the project table does not set enabled", async () => {
       const warnings = await generate({
         webfetch: { "api.example.com": "allow" },

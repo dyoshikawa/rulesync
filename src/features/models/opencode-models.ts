@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
-import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -16,11 +15,13 @@ import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import {
   lowerOpencodeV2ModelSelection,
+  readOpencodeConfigFile,
   readOpencodeDotDirConfigLayers,
   warnOpencodeDotDirOverrides,
 } from "../opencode-config.js";
 import {
   applySharedConfigPatch,
+  parseSharedConfig,
   parseSharedConfigFile,
   sharedConfigFileKey,
   undefinedWhenEmpty,
@@ -986,28 +987,6 @@ export class OpencodeModels extends ToolModels {
     };
   }
 
-  /** Reads the preferred `.jsonc` twin first, then the `.json` file. */
-  protected static async readExistingConfig({
-    outputRoot,
-    global,
-  }: {
-    outputRoot: string;
-    global: boolean;
-  }): Promise<{ fileContent: string | null; relativeFilePath: string }> {
-    const basePaths = this.getSettablePaths({ global });
-    const dir = join(outputRoot, basePaths.relativeDirPath);
-    const jsoncContent = await readFileContentOrNull(join(dir, this.layout.jsoncFileName));
-    if (jsoncContent) {
-      return { fileContent: jsoncContent, relativeFilePath: this.layout.jsoncFileName };
-    }
-    const jsonContent = await readFileContentOrNull(join(dir, this.layout.jsonFileName));
-    if (jsonContent) {
-      return { fileContent: jsonContent, relativeFilePath: this.layout.jsonFileName };
-    }
-    // Neither exists: a new file uses the preferred JSONC spelling.
-    return { fileContent: null, relativeFilePath: this.layout.jsoncFileName };
-  }
-
   static async fromFile({
     outputRoot = process.cwd(),
     validate = true,
@@ -1015,15 +994,23 @@ export class OpencodeModels extends ToolModels {
     logger,
   }: ToolModelsFromFileParams): Promise<OpencodeModels> {
     const basePaths = this.getSettablePaths({ global });
-    const { fileContent, relativeFilePath } = await this.readExistingConfig({
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
       outputRoot,
       global,
+      layout: this.layout,
+    });
+    // Strict, and naming the file when it is malformed.
+    const json = parseSharedConfig({
+      format: "jsonc",
+      fileContent: fileContent ?? "",
+      filePath,
+      jsoncParseErrors: "error",
     });
     return new this({
       outputRoot,
       relativeDirPath: basePaths.relativeDirPath,
       relativeFilePath,
-      fileContent: fileContent ?? "{}",
+      fileContent: JSON.stringify(json, null, 2),
       validate,
       global,
       logger,
@@ -1038,9 +1025,10 @@ export class OpencodeModels extends ToolModels {
     logger,
   }: ToolModelsFromRulesyncModelsParams): Promise<OpencodeModels> {
     const basePaths = this.getSettablePaths({ global });
-    const { fileContent, relativeFilePath } = await this.readExistingConfig({
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
       outputRoot,
       global,
+      layout: this.layout,
     });
 
     const config = rulesyncModels.getJson();
@@ -1052,7 +1040,6 @@ export class OpencodeModels extends ToolModels {
     // Keyed by the base settable paths: a resolved `.jsonc` twin shares the
     // `.json` ownership declaration.
     const fileKey = sharedConfigFileKey(basePaths);
-    const filePath = join(outputRoot, basePaths.relativeDirPath, relativeFilePath);
     const existingRoot = parseSharedConfigFile({
       fileKey,
       fileContent: fileContent ?? "",
@@ -1151,7 +1138,12 @@ export class OpencodeModels extends ToolModels {
   }): Promise<void> {
     warnOpencodeDotDirOverrides({
       generated,
-      overlays: await readOpencodeDotDirConfigLayers({ outputRoot, global, layout: this.layout }),
+      overlays: await readOpencodeDotDirConfigLayers({
+        outputRoot,
+        global,
+        layout: this.layout,
+        jsoncParseErrors: "tolerate",
+      }),
       rootFileName,
       logger,
     });

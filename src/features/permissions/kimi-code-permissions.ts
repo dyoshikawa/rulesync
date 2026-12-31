@@ -913,6 +913,24 @@ export class KimiCodePermissions extends ToolPermissions {
   }
 
   /**
+   * Project `.kimi-code/local.toml` holds only `[[permission.rules]]`, so a
+   * project-scope import keeps every other key in the existing `kimi-code`
+   * block (`dangerousCommandGuard`, `defaultPermissionMode`, `tools`, `skills`,
+   * and any other siblings) instead of dropping them.
+   */
+  override getOverrideValuesNotRead({
+    existingBlock,
+  }: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    if (this.global) {
+      return {};
+    }
+    const { rules: _rules, ...kept } = existingBlock;
+    return kept;
+  }
+
+  /**
    * `.kimi-code/local.toml` is a machine-local file Kimi never needs, so a
    * source with no rules for it does not bring one into existence.
    */

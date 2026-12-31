@@ -10,6 +10,7 @@ import {
 } from "../../types/hooks.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -273,7 +274,7 @@ export class ReasonixHooks extends ToolHooks {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let parsed: unknown;
     try {
-      parsed = JSON.parse(existingContent);
+      parsed = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Reasonix settings at ${filePath}: ${formatError(error)}`,
@@ -308,7 +309,7 @@ export class ReasonixHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const settings: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Reasonix",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = reasonixHooksToCanonical(settings.hooks);
     return this.toRulesyncHooksDefault({

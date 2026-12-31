@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { formatError } from "./error.js";
 import { readFileContentOrNull } from "./file.js";
+import { blankBom } from "./jsonc.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { quoteValueForWarning } from "./quote-value.js";
 import { isPlainObject } from "./type-guards.js";
@@ -71,7 +72,7 @@ export async function readSettingsWithLocalOverlay({
   /**
    * How the tool parses the pair on disk; strict `JSON.parse` unless the tool
    * documents something else (AugmentCode's files are JSON with Comments). It
-   * receives one file's content and throws the bare reason on failure — this
+   * receives one file's content, without a leading byte order mark, and throws the bare reason on failure — this
    * helper adds the tool label and path — and returns whatever it parsed; a
    * root that is not a plain object is refused here.
    */
@@ -105,7 +106,7 @@ export async function readSettingsWithLocalOverlay({
   const configPath = join(relativeDirPath, localFileName);
   let localParsed: unknown;
   try {
-    localParsed = parse(localContent);
+    localParsed = parse(blankBom(localContent));
   } catch (error) {
     throw new Error(
       `Failed to parse ${toolLabel} settings at ${configPath}: ${formatError(error)}`,
@@ -129,8 +130,17 @@ export async function readSettingsWithLocalOverlay({
   if (baseContent !== null) {
     let parsed: unknown;
     try {
-      parsed = parse(baseContent);
-    } catch {
+      parsed = parse(blankBom(baseContent));
+    } catch (error) {
+      // Some adapters read a blank file as an empty document, which would drop
+      // what the local file states without a word.
+      if (baseContent.trim() === "") {
+        const basePath = join(relativeDirPath, baseFileName);
+        throw new Error(
+          `Failed to parse ${toolLabel} settings at ${basePath}: ${formatError(error)}`,
+          { cause: error },
+        );
+      }
       // The base file is malformed. Leave it to the adapter's own (schema-aware)
       // parse to surface a descriptive error; returning the raw base content
       // here preserves the pre-existing error path and message.

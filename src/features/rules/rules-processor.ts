@@ -22,6 +22,11 @@ import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
+import {
+  CURATED_RULE_FRONTMATTER_KEYS,
+  keepCuratedFrontmatterKeys,
+  listDroppedRuleScopeKeys,
+} from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
 import {
   addTrailingNewline,
@@ -38,6 +43,7 @@ import {
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import * as v from "../../utils/valibot.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
@@ -1822,14 +1828,22 @@ below, in addition to the built-in functions.`;
           intendedRootDir: rulesyncOutputRoot,
         });
 
+        const isCurated = sourceRelativeFilePath !== relativeFilePath;
         const rule = await RulesyncRule.fromFile({
           outputRoot: treeParent,
           relativeDirPath: treeRulesDirPath,
           relativeFilePath: sourceRelativeFilePath,
           deriveSubprojectPathFromGlobs: this.deriveSubprojectPathFromGlobs,
+          ...(isCurated && {
+            filterFrontmatter: (frontmatter) =>
+              this.keepCanonicalFrontmatter({
+                frontmatter,
+                rulePath: join(treeRulesDirPath, sourceRelativeFilePath),
+              }),
+          }),
         });
 
-        if (sourceRelativeFilePath === relativeFilePath) {
+        if (!isCurated) {
           return rule;
         }
 
@@ -1842,6 +1856,37 @@ below, in addition to the built-in functions.`;
         });
       }),
     );
+  }
+
+  /**
+   * The frontmatter of a rule fetched from a declared source, keeping only the
+   * canonical, tool-neutral fields and dropping every tool section, since keys
+   * of those are copied into the generated files. A local rule of the same name
+   * keeps its tool-specific settings.
+   */
+  private keepCanonicalFrontmatter({
+    frontmatter,
+    rulePath,
+  }: {
+    frontmatter: Record<string, unknown>;
+    rulePath: string;
+  }): Record<string, unknown> {
+    const kept = keepCuratedFrontmatterKeys({
+      frontmatter,
+      allowedKeys: CURATED_RULE_FRONTMATTER_KEYS,
+    });
+    if (kept.droppedKeys.length > 0) {
+      const scopeKeys = listDroppedRuleScopeKeys({ frontmatter, droppedKeys: kept.droppedKeys });
+      const scopeWarning =
+        scopeKeys.length > 0
+          ? ` This removes what limited the rule or switched it off (${scopeKeys.map(stripControlCharacters).join(", ")}), so it may now apply everywhere; only \`globs\` can limit a fetched rule.`
+          : "";
+      warnOnceWithFallback(
+        this.logger,
+        `Dropped frontmatter from source-installed rule ${quoteForLog(rulePath)}: ${kept.droppedKeys.map(stripControlCharacters).join(", ")}.${scopeWarning} A rule installed from a source keeps only these frontmatter fields: ${CURATED_RULE_FRONTMATTER_KEYS.join(", ")}. Copy it into .rulesync/rules/ locally to keep tool-specific settings.`,
+      );
+    }
+    return kept.frontmatter;
   }
 
   /**
@@ -2374,7 +2419,11 @@ below, in addition to the built-in functions.`;
         ...nonRootToolRules,
       ];
     } catch (error) {
-      this.logger.error(`Failed to load tool files for ${this.toolTarget}: ${formatError(error)}`);
+      reportToolLoadError({
+        logger: this.logger,
+        message: `Failed to load tool files for ${this.toolTarget}`,
+        reason: formatError(error),
+      });
       return [];
     }
   }

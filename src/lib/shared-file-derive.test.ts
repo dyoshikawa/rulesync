@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ALL_FEATURES, type Feature } from "../types/features.js";
 import { GENERATION_STEP_GRAPH } from "./generate.js";
@@ -95,6 +95,19 @@ describe("shared-file write derivation", () => {
     } finally {
       if (original === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = original;
+    }
+  });
+
+  it("derives the Codex CLI config key in its .codex form whatever CODEX_HOME says", () => {
+    const baseline = deriveSharedFileWriters({ minWriters: 1 });
+    vi.stubEnv("CODEX_HOME", "/xcode/codex");
+    try {
+      expect(deriveSharedFileWriters({ minWriters: 1 })).toEqual(baseline);
+      expect(
+        baseline.find((writer) => writer.key === "config.toml")?.toolsByFeature.get("mcp") ?? [],
+      ).not.toContain("codexcli");
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

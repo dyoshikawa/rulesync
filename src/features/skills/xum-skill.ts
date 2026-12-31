@@ -11,7 +11,11 @@ import {
   toSpecConformantAgentSkillFields,
 } from "./agentsskills-skill.js";
 import { RulesyncSkill, type RulesyncSkillFrontmatterInput } from "./rulesync-skill.js";
-import { resolveDisableModelInvocation, resolveUserInvocable } from "./skills-utils.js";
+import {
+  resolveDisableModelInvocation,
+  resolveUserInvocable,
+  resolveSkillPaths,
+} from "./skills-utils.js";
 import { ToolSkillFromRulesyncSkillParams, ToolSkillSettablePaths } from "./tool-skill.js";
 
 /**
@@ -120,11 +124,17 @@ export class XumSkill extends AgentsSkillsSkill {
       section: xumSection,
     });
 
+    const paths = resolveSkillPaths({
+      rootFrontmatter: rulesyncFrontmatter,
+      section: rulesyncFrontmatter.xum,
+    });
+
     const frontmatter: AgentsSkillsSkillFrontmatter = {
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
       ...toSpecConformantAgentSkillFields(resolveAgentsSkillsSection(rulesyncFrontmatter)),
       ...xumSection,
+      ...(paths !== undefined && { paths }),
       ...(userInvocable !== undefined && { "user-invocable": userInvocable }),
       ...(disableModelInvocation !== undefined && {
         "disable-model-invocation": disableModelInvocation,

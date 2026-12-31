@@ -8,6 +8,7 @@ import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
@@ -1587,7 +1588,7 @@ export class ClaudecodePermissions extends ToolPermissions {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: ClaudeSettingsJson;
     try {
-      settings = JSON.parse(existingContent);
+      settings = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Claude settings at ${filePath}: ${formatError(error)}`,
@@ -1760,7 +1761,7 @@ export class ClaudecodePermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: ClaudeSettingsJson;
     try {
-      settings = JSON.parse(this.getFileContent());
+      settings = JSON.parse(blankBom(this.getFileContent()));
     } catch (error) {
       throw new Error(
         `Failed to parse Claude permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

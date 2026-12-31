@@ -28,6 +28,240 @@ export const MCP_CATEGORY_PREFIX = "mcp__";
 /** The canonical catch-all pattern: a rule about the whole tool or category. */
 export const CATCH_ALL_PATTERN = "*";
 
+/** A category or tool name lowercased and without `_` and `-` (`WebFetch` is `web_fetch`). */
+function normalizeCategoryName(name: string): string {
+  return name.toLowerCase().replaceAll(/[-_]/g, "");
+}
+
+/**
+ * The categories whose patterns are known not to be shell commands: the plain
+ * `mcp` category, whose patterns are server and tool names, and URL, search and
+ * file tools, by canonical and by native tool name, whatever their
+ * case and separators.
+ */
+const NON_COMMAND_CATEGORIES: ReadonlySet<string> = new Set(
+  [
+    "mcp",
+    "webfetch",
+    "websearch",
+    "read_url",
+    "read",
+    "read_file",
+    "edit",
+    "edit_file",
+    "multi_edit",
+    "apply_patch",
+    "write",
+    "write_file",
+    "notebookedit",
+    "grep",
+    "grep_files",
+    "glob",
+    "file_search",
+    "list",
+    "list_dir",
+  ].map(normalizeCategoryName),
+);
+
+/**
+ * Whether the patterns of any of the given categories (or native tool names)
+ * may be shell commands, for the `comparesCommands` of
+ * `createShadowingRestrictionsTest`. Only what is known to hold something else
+ * is ruled out: a tool's own name for its shell, the all-tools `*` category, a
+ * tool-name wildcard and any unknown name count as commands, which can only
+ * withhold more allows. So does `mcp__<server>__<tool>`: its patterns are the
+ * tool's arguments, and an MCP tool may run commands.
+ */
+export function mayCompareCommands(...categories: string[]): boolean {
+  return categories.some(
+    (category) => !NON_COMMAND_CATEGORIES.has(normalizeCategoryName(category)),
+  );
+}
+
+/** Whether a pattern ends in `:*`, Claude Code's legacy spelling of a trailing ` *`. */
+function hasLegacyPrefixSuffix(pattern: string): boolean {
+  return /\S:\*$/.test(pattern);
+}
+
+/** `git push:*` as `git push *`; any other pattern as it stands. */
+function toSpacedPrefix(pattern: string): string {
+  return hasLegacyPrefixSuffix(pattern) ? `${pattern.slice(0, -2)} *` : pattern;
+}
+
+/**
+ * The patterns a `deny` or `ask` is written as for a tool that compares it as a
+ * plain glob, the pattern itself first; see `withLegacyPrefixRestrictions`.
+ */
+function toGlobSpellings({
+  pattern,
+  includeBarePrefix,
+}: {
+  pattern: string;
+  includeBarePrefix: boolean;
+}): string[] {
+  const spaced = toSpacedPrefix(pattern);
+  const spellings = uniq([pattern, spaced]);
+  // Only where the trailing `*` is the sole wildcard: `* --help *` does not
+  // match `npm --help`, and the bare prefix of `*:*` would be `*`, every command.
+  if (includeBarePrefix && /^[^*]*[^*\s] \*$/.test(spaced)) {
+    spellings.push(spaced.slice(0, -2));
+  }
+  return spellings;
+}
+
+/**
+ * `bash` rules with both readings of a trailing `:*` written for a `deny` or
+ * `ask`. `git push:*` is Claude Code's legacy spelling of `git push *`, but a
+ * tool that compares the pattern as a plain glob takes the colon literally, so
+ * the rule would restrict nothing there. An `allow` keeps only its literal
+ * reading, so that it never approves more than it says.
+ *
+ * When `includeBarePrefix` is true, a `deny` with a trailing `:*` or ` *` also
+ * writes the bare command (`git push`), for tools whose glob matcher
+ * (`fnmatch`) needs the space of `git push *` to be there. As in Claude Code,
+ * the bare command is covered only when the trailing `*` is the pattern's only
+ * wildcard, so `*:*` and `docker run * *` add none.
+ *
+ * The added pattern takes the position of the rule it comes from, for tools
+ * that apply the last matching rule. Where a rule for the same pattern exists
+ * too, the stricter of the two is kept, whichever is written first; see
+ * `findOverwrittenAllowPatterns` for reporting an `allow` lost that way.
+ *
+ * @see https://code.claude.com/docs/en/permissions
+ */
+export function withLegacyPrefixRestrictions(
+  rules: Record<string, PermissionAction>,
+  { includeBarePrefix = false }: { includeBarePrefix?: boolean } = {},
+): Record<string, PermissionAction> {
+  const expanded: Record<string, PermissionAction> = {};
+  for (const [pattern, action] of Object.entries(rules)) {
+    const patterns =
+      action === "allow"
+        ? [pattern]
+        : toGlobSpellings({ pattern, includeBarePrefix: includeBarePrefix && action === "deny" });
+    for (const written of patterns) {
+      const existing = Object.hasOwn(expanded, written) ? expanded[written] : undefined;
+      if (existing !== undefined && !isStricterAction({ action, existing })) {
+        continue;
+      }
+      // Re-insert, so the pattern takes the position of the stricter rule.
+      delete expanded[written];
+      expanded[written] = action;
+    }
+  }
+  return expanded;
+}
+
+/** The `allow` patterns of `rules` that a restriction added in `expanded` replaced. */
+export function findOverwrittenAllowPatterns({
+  rules,
+  expanded,
+}: {
+  rules: Record<string, PermissionAction>;
+  expanded: Record<string, PermissionAction>;
+}): string[] {
+  return Object.entries(rules)
+    .filter(
+      ([pattern, action]) =>
+        action === "allow" && Object.hasOwn(expanded, pattern) && expanded[pattern] !== "allow",
+    )
+    .map(([pattern]) => pattern);
+}
+
+/** A pattern that is one whole URL (`http://localhost:*`), so its `:*` is a port. */
+function isUrlPattern(pattern: string): boolean {
+  return /^[^\s/]+:\/\/\S*$/.test(pattern);
+}
+
+/**
+ * The shared rules for a tool with OpenCode's matcher (OpenCode, its forks and
+ * Kilo Code), which takes the colon of a legacy `git push:*` literally: the
+ * restrictions of `bash` and of the all-tools `*` category, which that tool
+ * matches against commands too, are written as `git push *` as well. The bare
+ * `git push` needs no rule there, as the matcher makes a trailing ` *` optional.
+ */
+export function withOpencodeFamilyPrefixRestrictions({
+  permission,
+  toolLabel,
+  logger,
+}: {
+  permission: PermissionsConfig["permission"];
+  toolLabel: string;
+  logger?: Logger | undefined;
+}): PermissionsConfig["permission"] {
+  const result = { ...permission };
+  if (Object.hasOwn(permission, ALL_TOOLS_PERMISSION_CATEGORY)) {
+    const rules = permission[ALL_TOOLS_PERMISSION_CATEGORY]!;
+    const urls = Object.keys(rules).filter(isUrlPattern);
+    const expanded = withLegacyPrefixRestrictions(rules);
+    for (const url of urls) {
+      const added = toSpacedPrefix(url);
+      if (!Object.hasOwn(rules, added)) delete expanded[added];
+    }
+    result[ALL_TOOLS_PERMISSION_CATEGORY] = expanded;
+  }
+  if (Object.hasOwn(permission, SHELL_PERMISSION_CATEGORY)) {
+    result[SHELL_PERMISSION_CATEGORY] = withLegacyPrefixRestrictions(
+      permission[SHELL_PERMISSION_CATEGORY]!,
+    );
+  }
+  warnAboutUnwrittenCommandRules({
+    toolLabel,
+    surfaceLabel: "permission",
+    foreignRestrictingCategories: [],
+    shadowedAllowPatterns: uniq(
+      [ALL_TOOLS_PERMISSION_CATEGORY, SHELL_PERMISSION_CATEGORY]
+        .filter((category) => Object.hasOwn(permission, category))
+        .flatMap((category) =>
+          findOverwrittenAllowPatterns({
+            rules: permission[category]!,
+            expanded: result[category]!,
+          }),
+        ),
+    ),
+    logger,
+  });
+  return result;
+}
+
+/**
+ * Warn about a `deny` or `ask` with a trailing `:*` in a tool's own block
+ * (`<target>.permission`). The block is written as it stands, so the rule
+ * restricts nothing in a tool with OpenCode's matcher, unless the block has the
+ * ` *` spelling with an action at least as strict beside it.
+ */
+export function warnAboutLegacyPrefixInToolBlock({
+  permission,
+  toolTarget,
+  logger,
+}: {
+  permission: Record<string, PermissionAction | Record<string, PermissionAction>>;
+  toolTarget: string;
+  logger?: Logger | undefined;
+}): void {
+  for (const key of [ALL_TOOLS_PERMISSION_CATEGORY, SHELL_PERMISSION_CATEGORY, "shell"]) {
+    const rules = Object.hasOwn(permission, key) ? permission[key] : undefined;
+    if (rules === undefined || typeof rules === "string") continue;
+    const inert = Object.entries(rules)
+      .filter(([pattern, action]) => {
+        if (action === "allow" || !hasLegacyPrefixSuffix(pattern) || isUrlPattern(pattern)) {
+          return false;
+        }
+        const spaced = toSpacedPrefix(pattern);
+        const existing = Object.hasOwn(rules, spaced) ? rules[spaced] : undefined;
+        return isStricterAction({ action, existing });
+      })
+      .map(([pattern]) => pattern);
+    if (inert.length === 0) continue;
+    warnWithFallback(
+      logger,
+      `${toolTarget}.permission.${key} is written as it stands, and its deny or ask rule(s) for ` +
+        `${inert.join(", ")} match only a literal colon there, so they do not restrict the ` +
+        `command. Write ${inert.map((pattern) => `"${toSpacedPrefix(pattern)}"`).join(", ")} instead.`,
+    );
+  }
+}
+
 /** One canonical rule that governs shell commands, and where it was written. */
 type ShellCommandRule = {
   pattern: string;
@@ -125,8 +359,10 @@ export function widenToPrefixGlob(pattern: string): string {
 // - The flat glob matcher reads `**/.env` as "something, then `/.env`", so it
 //   misses `.env` itself, while most tools read a `**/` segment as zero or more
 //   directories and `src/**` as also naming `src`. Both become a bare `*`.
-// - A trailing ` *` is optional in the canonical reading and in OpenCode's
-//   matcher (`secrets *` also matches `secrets`), so it becomes `*`.
+// - A trailing ` *` is optional in the canonical reading (`secrets *` matches
+//   `secrets`), so it becomes `*`. With `readsLegacyPrefix`, so does a legacy
+//   `:*`, looked for in the pattern as written: the `:*` that the first rewrite
+//   makes of `C:/**` is a path.
 // - Brace patterns may contain nested alternatives or ranges, which the glob
 //   matcher cannot model. Any `{` is therefore read as `*` for overlap checks,
 //   even if it might be literal in a particular tool.
@@ -134,11 +370,19 @@ export function widenToPrefixGlob(pattern: string): string {
 // the widened comparison can only report more overlaps, never fewer — the
 // direction that withholds an allow rather than writing one a restriction
 // covers.
-function widenForOverlap(pattern: string): string {
+function widenForOverlap({
+  pattern,
+  readsLegacyPrefix,
+}: {
+  pattern: string;
+  readsLegacyPrefix: boolean;
+}): string {
   if (pattern.includes("{")) {
     return "*";
   }
-  const widened = pattern.replaceAll("**/", "*").replaceAll("/**", "*");
+  const widened = (readsLegacyPrefix ? toSpacedPrefix(pattern) : pattern)
+    .replaceAll("**/", "*")
+    .replaceAll("/**", "*");
   return widened.endsWith(" *") ? `${widened.slice(0, -2)}*` : widened;
 }
 
@@ -169,13 +413,26 @@ function widenForOverlap(pattern: string): string {
  * rewrite must only ever widen what a pattern covers, so an inexact reading
  * withholds an allow rather than writing one the config restricts — see
  * `warpCommandPatternToGlob`.
+ *
+ * `comparesCommands` says whether the patterns are shell commands, where a
+ * trailing `:*` is the legacy spelling of ` *` and so also covers the bare
+ * command. Pass `false` for patterns that cannot be: the `:*` of an MCP
+ * `server:*`, of a URL port or of a path is literal, and reading it as a prefix
+ * would let `github:*` withhold `github-enterprise:*`. Where the category is
+ * not fixed, ask `mayCompareCommands`. A restriction from the
+ * all-tools category may name a command, so it is read both ways regardless.
  */
 export function createShadowingRestrictionsTest(
   restrictions: readonly Pick<ShellCommandRule, "pattern" | "fromAllToolsCategory">[],
   {
     normalizePattern = (pattern: string) => pattern,
     budget = createIntersectionBudget(),
-  }: { normalizePattern?: (pattern: string) => string; budget?: IntersectionBudget } = {},
+    comparesCommands = true,
+  }: {
+    normalizePattern?: (pattern: string) => string;
+    budget?: IntersectionBudget;
+    comparesCommands?: boolean;
+  } = {},
 ): (allowPattern: string) => string[] {
   // Each restriction is parsed once for the whole run rather than once per
   // allow rule it is compared against, and the walks share one budget: the
@@ -185,7 +442,10 @@ export function createShadowingRestrictionsTest(
   const normalized = restrictions.map(({ pattern, fromAllToolsCategory }) => ({
     pattern,
     glob: parseGlobPattern(
-      widenForOverlap(fromAllToolsCategory ? pattern : normalizePattern(pattern)),
+      widenForOverlap({
+        pattern: fromAllToolsCategory ? pattern : normalizePattern(pattern),
+        readsLegacyPrefix: comparesCommands || fromAllToolsCategory,
+      }),
     ),
   }));
 
@@ -198,7 +458,12 @@ export function createShadowingRestrictionsTest(
       // is walked.
       return normalized.map(({ pattern }) => pattern);
     }
-    const allowGlob = parseGlobPattern(widenForOverlap(normalizePattern(allowPattern)));
+    const allowGlob = parseGlobPattern(
+      widenForOverlap({
+        pattern: normalizePattern(allowPattern),
+        readsLegacyPrefix: comparesCommands,
+      }),
+    );
     return normalized
       .filter(
         ({ pattern, glob }) =>

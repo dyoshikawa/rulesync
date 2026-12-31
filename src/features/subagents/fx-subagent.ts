@@ -9,6 +9,7 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
 import * as v from "../../utils/valibot.js";
@@ -54,7 +55,7 @@ export type FxSubagentParams = {
 function parseProfile(fileContent: string, path: string): FxProfile {
   let json: unknown;
   try {
-    json = JSON.parse(fileContent);
+    json = JSON.parse(blankBom(fileContent));
   } catch (error) {
     throw new Error(`Invalid JSON in ${path}: ${formatError(error)}`, { cause: error });
   }

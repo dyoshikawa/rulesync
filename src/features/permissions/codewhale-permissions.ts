@@ -39,6 +39,7 @@ import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   collectShellCommandRules,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   SHELL_PERMISSION_CATEGORY,
 } from "./shell-command-categories.js";
 import { PERMISSION_ACTION_PRIORITY } from "./single-action-collapse.js";
@@ -259,19 +260,21 @@ function sortRules(rules: ResolvedCodewhaleRule[]): ResolvedCodewhaleRule[] {
  * The `deny` / `ask` patterns that could not be written, per Codewhale tool, as
  * globs an `allow` rule for that tool is compared against.
  */
-type DroppedRestrictions = Map<string, string[]>;
+type DroppedRestrictions = Map<string, Array<{ pattern: string; fromAllToolsCategory: boolean }>>;
 
 function recordDroppedRestriction({
   dropped,
   tools,
   glob,
+  fromAllToolsCategory,
 }: {
   dropped: DroppedRestrictions;
   tools: readonly string[];
   glob: string;
+  fromAllToolsCategory: boolean;
 }): void {
   for (const tool of tools) {
-    dropped.set(tool, [...(dropped.get(tool) ?? []), glob]);
+    dropped.set(tool, [...(dropped.get(tool) ?? []), { pattern: glob, fromAllToolsCategory }]);
   }
 }
 
@@ -380,12 +383,12 @@ function withholdShadowedAllowRules<T extends CodewhalePermissionRule>({
 }): T[] {
   const budget = createIntersectionBudget();
   const tests = new Map(
-    [...dropped].map(([tool, globs]) => [
+    [...dropped].map(([tool, restrictions]) => [
       tool,
-      createShadowingRestrictionsTest(
-        globs.map((pattern) => ({ pattern, fromAllToolsCategory: false })),
-        { budget },
-      ),
+      createShadowingRestrictionsTest(restrictions, {
+        budget,
+        comparesCommands: mayCompareCommands(tool),
+      }),
     ]),
   );
   return rules.filter((rule) => {
@@ -439,6 +442,7 @@ function convertAllToolsPathRestriction({
       dropped,
       tools: pathCategoryTools(category, action),
       glob: pathRestrictionGlob(pattern),
+      fromAllToolsCategory: true,
     });
   }
 }
@@ -476,6 +480,7 @@ function convertShellCommandRules({
         dropped,
         tools: [CODEWHALE_SHELL_TOOL],
         glob: shellRestrictionGlob(pattern),
+        fromAllToolsCategory,
       });
     }
     if (fromAllToolsCategory) {
@@ -542,6 +547,7 @@ function canonicalToCodewhaleRules({
           dropped,
           tools: pathCategoryTools(category, action),
           glob: pathRestrictionGlob(pattern),
+          fromAllToolsCategory: false,
         });
       }
     }

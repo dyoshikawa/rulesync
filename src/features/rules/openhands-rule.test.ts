@@ -108,6 +108,20 @@ describe("OpenhandsRule", () => {
       expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual(["docs/**", "README.md"]);
     });
 
+    it("splits a paths string inside braces and leaves a paths list whole, like OpenHands", async () => {
+      const importPaths = async (paths: string) => {
+        await writeFileContent(join(testDir, RULES_DIR, "ts.md"), `---\n${paths}\n---\n\nTS.\n`);
+        const rule = await OpenhandsRule.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: "ts.md",
+        });
+        return rule.toRulesyncRule().getFrontmatter().globs;
+      };
+
+      expect(await importPaths('paths: "*.{ts,tsx}"')).toEqual(["*.{ts", "tsx}"]);
+      expect(await importPaths('paths:\n  - "*.{ts,tsx}"')).toEqual(["*.{ts,tsx}"]);
+    });
+
     it("reads a file without paths as a rule for every file", async () => {
       await writeFileContent(join(testDir, RULES_DIR, "general.md"), "Be concise.\n");
 

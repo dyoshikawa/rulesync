@@ -105,6 +105,63 @@ describe("file-search", () => {
       expect(asked).toEqual([basename(testDir), "d.md"]);
     });
 
+    it("should prune dot directories under `**` when `dot` is false", () => {
+      write(".git/objects/00/AGENTS.md");
+      write(".build/checkouts/dep/AGENTS.md");
+      write(".build/checkouts/dep/.trae/rules/nested.md");
+      write("packages/api/AGENTS.md");
+      write("packages/api/.trae/rules/sub.md");
+      write("packages/api/.trae/rules/.hidden/ignored.md");
+
+      const askedForAgents: string[] = [];
+      expect(
+        search(testDir, "**/AGENTS.md", {
+          type: "file",
+          skipDirectory: (path) => {
+            askedForAgents.push(toRelative(testDir, path) || ".");
+            return false;
+          },
+        }),
+      ).toEqual(["packages/api/AGENTS.md"]);
+      expect(askedForAgents.toSorted()).toEqual([".", "packages", "packages/api"]);
+
+      const askedForTrae: string[] = [];
+      expect(
+        search(testDir, "**/.trae/rules/**/*.md", {
+          type: "file",
+          skipDirectory: (path) => {
+            askedForTrae.push(toRelative(testDir, path) || ".");
+            return false;
+          },
+        }),
+      ).toEqual(["packages/api/.trae/rules/sub.md"]);
+      expect(askedForTrae.toSorted()).toEqual([
+        ".",
+        "packages",
+        "packages/api",
+        "packages/api/.trae",
+        "packages/api/.trae/rules",
+      ]);
+    });
+
+    it("should prune directories matched by trailing-wildcard exclusions on entry", () => {
+      write("dist-a/sub/a.txt");
+      write(".hidden/sub/a.txt");
+      write("src/a.txt");
+      const asked: string[] = [];
+      expect(
+        search(testDir, "**/*.txt", {
+          dot: true,
+          ignore: ["dist*/**", "**/.*/**"],
+          skipDirectory: (path) => {
+            asked.push(basename(path));
+            return false;
+          },
+        }),
+      ).toEqual(["src/a.txt"]);
+      expect(asked).toEqual([basename(testDir), "src"]);
+    });
+
     it("should apply an exclusion to hidden entries", () => {
       write(".git/a.md");
       write("d/.x/node_modules/a.md");

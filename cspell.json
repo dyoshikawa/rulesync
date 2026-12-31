@@ -519,7 +519,6 @@
     "toolname",
     "toolsets",
     "toremove",
-    "tsgo",
     "tsgolint",
     "typer",
     "typetest",

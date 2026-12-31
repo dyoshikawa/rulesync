@@ -1,0 +1,13 @@
+{
+  // Checks the published type declarations the way a consumer with strict settings sees them
+  // (`bun run check:dist-types`). It does not extend tsconfig.json: its `skipLibCheck` skips
+  // every `.d.ts` file, so nothing would be checked.
+  "compilerOptions": {
+    "strict": true,
+    "module": "nodenext",
+    "target": "es2023",
+    "types": ["node"],
+    "noEmit": true
+  },
+  "files": ["dist/index.d.ts", "dist/index.d.cts"]
+}

@@ -7,7 +7,11 @@ import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-p
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
-import { parseFrontmatter, validateFrontmatterSchema } from "../../utils/frontmatter.js";
+import {
+  parseFrontmatter,
+  quoteFenceLikeKeys,
+  validateFrontmatterSchema,
+} from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
@@ -86,6 +90,10 @@ function warnAboutRejectedAgentName({
   }
 }
 
+/** Control characters that YAML allows only as escapes, so not in a block scalar. */
+// oxlint-disable-next-line no-control-regex
+const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffe\uffff]/;
+
 /**
  * Serialize the frontmatter for Letta Code's simplified frontmatter parser
  * (`src/utils/frontmatter.ts`), which takes a scalar verbatim after the first
@@ -94,27 +102,49 @@ function warnAboutRejectedAgentName({
  * value is written the way YAML would write it, except a list: Letta Code reads
  * `tools` and `skills` only as comma-separated strings and treats a YAML list
  * as absent (which for `tools` means every tool), so a list is joined with
- * `, ` instead.
+ * `, ` instead. It takes a key verbatim too, but YAML quotes none of the keys
+ * it knows. It reads CRLF as LF, so a top-level string is written with LF.
  */
 function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string, unknown>): string {
+  const options = { lineWidth: -1, transform: quoteFenceLikeKeys };
   const lines: string[] = [];
+  let endsWithKeptBlankLines = false;
   for (const [key, rawValue] of Object.entries(frontmatter)) {
     if (rawValue === undefined || rawValue === null) {
       continue;
     }
-    const value = Array.isArray(rawValue) ? rawValue.map(String).join(", ") : rawValue;
-    const dumped = dump({ [key]: value }, { lineWidth: -1 }).trimEnd();
-    const needsBlockScalar =
+    const joined = Array.isArray(rawValue) ? rawValue.map(String).join(", ") : rawValue;
+    const value = typeof joined === "string" ? joined.replaceAll("\r\n", "\n") : joined;
+    // Each key is dumped alone, so js-yaml closes a dump that ends in a `|+` block
+    // with `...`. Left between two keys, it would split the frontmatter into two
+    // documents. The blank lines before it belong to the value and are kept.
+    const yaml = dump({ [key]: value }, options);
+    const withoutMarker = yaml.replace(/\n\.\.\.\n$/, "\n");
+    endsWithKeptBlankLines = withoutMarker !== yaml;
+    const dumped = withoutMarker.replace(/\n$/, "");
+    // A block scalar cannot escape a control character, so such a string keeps
+    // the double-quoted form of the dump.
+    if (
       typeof value === "string" &&
-      dumped !== `${key}: ${value}` &&
       value.trim() !== "" &&
-      value === value.trimStart();
-    if (needsBlockScalar) {
-      lines.push(`${key}: |-`, ...value.split("\n").map((line) => (line ? `  ${line}` : "")));
-    } else {
-      lines.push(dumped);
+      value === value.trimStart() &&
+      !BLOCK_SCALAR_UNSAFE_PATTERN.test(value)
+    ) {
+      // Remove the empty scalar ('') to keep the YAML key and its value separator.
+      const keyPrefix = dump({ [key]: "" }, options)
+        .trimEnd()
+        .slice(0, -2);
+      if (dumped !== `${keyPrefix}${value}`) {
+        endsWithKeptBlankLines = false;
+        lines.push(`${keyPrefix}|-`, ...value.split("\n").map((line) => (line ? `  ${line}` : "")));
+        continue;
+      }
     }
+    lines.push(dumped);
   }
+  // The line break before the closing fence is not part of the frontmatter, so a
+  // `|+` block at the end needs one more to keep its last blank line.
+  if (endsWithKeptBlankLines) lines.push("");
   return `---\n${lines.join("\n")}\n---\n${body}${body.endsWith("\n") ? "" : "\n"}`;
 }
 

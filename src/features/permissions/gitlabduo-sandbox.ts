@@ -10,6 +10,7 @@ import {
 import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -52,7 +53,7 @@ function parseSandboxDocument({
   if (content.trim() === "") return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(blankBom(content));
   } catch (error) {
     throw new Error(
       `Failed to parse the ${TOOL_LABEL} sandbox policy at ${filePath}: ${formatError(error)}`,

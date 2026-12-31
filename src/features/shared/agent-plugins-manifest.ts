@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { addTrailingNewline, displayPath, readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
@@ -42,17 +43,27 @@ export function isValidAgentPluginsName(name: string): boolean {
   );
 }
 
-/** The parsed manifest at the plugin root, `null` when absent, `undefined` when unreadable. */
-async function readManifest(
-  manifestPath: string,
-): Promise<Record<string, unknown> | null | undefined> {
+/**
+ * The parsed manifest at the plugin root, `null` when absent, `undefined` when
+ * unreadable. `onBom` is called for one that is readable after its byte order
+ * mark.
+ */
+async function readManifest({
+  manifestPath,
+  onBom,
+}: {
+  manifestPath: string;
+  onBom?: () => void;
+}): Promise<Record<string, unknown> | null | undefined> {
   const content = await readFileContentOrNull(manifestPath);
   if (content === null) {
     return null;
   }
   try {
-    const parsed: unknown = JSON.parse(content);
-    return isRecord(parsed) ? parsed : undefined;
+    const parsed: unknown = JSON.parse(blankBom(content));
+    if (!isRecord(parsed)) return undefined;
+    if (content.startsWith("\uFEFF")) onBom?.();
+    return parsed;
   } catch {
     return undefined;
   }
@@ -94,7 +105,9 @@ export async function resolveAgentPluginsMcpSchemaUrl({
   outputRoot: string;
   supportedVersions: ReadonlySet<string>;
 }): Promise<string> {
-  const manifest = await readManifest(join(outputRoot, AGENT_PLUGINS_MANIFEST_FILE_NAME));
+  const manifest = await readManifest({
+    manifestPath: join(outputRoot, AGENT_PLUGINS_MANIFEST_FILE_NAME),
+  });
   const schema = manifest?.$schema;
   const version =
     typeof schema === "string"
@@ -112,9 +125,10 @@ export async function resolveAgentPluginsMcpSchemaUrl({
  * the dialect's `buildExtraFields` adds for the client; the other
  * manifest fields (`description`, `version`, `author`, ...) have no Rulesync
  * source. An existing manifest is never rewritten, since it may carry
- * hand-authored fields: Rulesync only warns when it is unreadable, lacks an
- * Agent Plugins `$schema` or names an Agent Plugins version the client does
- * not support, and reports a `name` that collides with another output root's.
+ * hand-authored fields: Rulesync only warns when it is unreadable, starts with
+ * a byte order mark, lacks an Agent Plugins `$schema` or names an Agent Plugins
+ * version the client does not support, and reports a `name` that collides with
+ * another output root's.
  */
 export async function ensureAgentPluginsManifests({
   outputRoots,
@@ -140,7 +154,16 @@ export async function ensureAgentPluginsManifests({
 
   for (const outputRoot of outputRoots) {
     const filePath = join(outputRoot, AGENT_PLUGINS_MANIFEST_FILE_NAME);
-    const existing = await readManifest(filePath);
+    const existing = await readManifest({
+      manifestPath: filePath,
+      onBom: () =>
+        warnOnceWithFallback(
+          logger,
+          `The ${tool} plugin manifest ${quoteForLog(filePath)} starts with a byte order mark, ` +
+            `which a strict JSON parser refuses, so ${tool} may not load the plugin. Rulesync ` +
+            `leaves it unchanged; save it as UTF-8 without a byte order mark.`,
+        ),
+    });
     if (existing === undefined) {
       warnOnceWithFallback(
         logger,

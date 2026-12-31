@@ -588,6 +588,22 @@ This is a test rule.`);
       expect(finalRulesyncRule.getFrontmatter().devin?.globs).toEqual(["*.ts"]);
     });
 
+    it("should preserve globs with a comma inside braces through a full round-trip", () => {
+      const globs = ["src/**/*.{ts,tsx}", "docs/**"];
+      const initialRulesyncRule = new RulesyncRule({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "braces.md",
+        frontmatter: { globs },
+        body: "# Braces",
+      });
+
+      const devinRule = DevinRule.fromRulesyncRule({ rulesyncRule: initialRulesyncRule });
+      const frontmatter = devinRule.toRulesyncRule().getFrontmatter();
+
+      expect(frontmatter.globs).toEqual(globs);
+      expect(frontmatter.devin?.globs).toEqual(globs);
+    });
+
     it("should preserve a persisted manual trigger through a full round-trip", () => {
       const initialRulesyncRule = new RulesyncRule({
         relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,

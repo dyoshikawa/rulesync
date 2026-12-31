@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -67,13 +67,26 @@ async function compile(outDir: string): Promise<string | undefined> {
 async function bundle(outDir: string): Promise<string> {
   await build({
     config: false,
-    entry: { index: "src/cli/index.ts" },
-    format: "esm",
-    outDir,
+    // Laid out as in the npm package, where the entry finds the program and
+    // keeps its compiled code.
+    entry: { "cli/index": "src/cli/npm.ts", "cli/program": "src/cli/program.ts" },
+    format: ["esm", "cjs"],
+    outDir: join(outDir, "dist"),
     dts: false,
     fixedExtension: false,
     logLevel: "error",
   });
-  process.env.NODE_COMPILE_CACHE = join(outDir, "compile-cache");
-  return join(outDir, "index.js");
+  const entryPath = join(outDir, "dist", "cli", "index.js");
+  // The entry goes on without its code cache when that fails, which no spec
+  // would notice.
+  await execFileAsync(process.execPath, [entryPath, "--version"], {
+    env: { ...process.env, CI: "", NODE_DISABLE_COMPILE_CACHE: "" },
+  });
+  const files = await readdir(join(outDir, "node_modules", ".cache", "rulesync"), {
+    recursive: true,
+  });
+  if (!files.some((file) => file.endsWith("program.cjs.bin"))) {
+    throw new Error("The CLI did not keep its compiled code.");
+  }
+  return entryPath;
 }

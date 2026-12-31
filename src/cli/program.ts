@@ -1,31 +1,27 @@
 import { Command } from "commander";
 
-import { addCommand, type AddCommandOptions } from "../lib/add.js";
-import { doctorCommand, type DoctorOptions } from "../lib/doctor.js";
-import { fetchCommand } from "../lib/fetch-command.js";
-import { gitignoreCommand } from "../lib/gitignore.js";
-import { initCommand } from "../lib/init-command.js";
-import { INSTALL_MODES, InstallMode, installCommand } from "../lib/install.js";
-import {
-  releaseNotesCommand,
-  type ReleaseNotesCommandOptions,
-} from "../lib/release-notes-command.js";
-import { DEFAULT_LATEST_COUNT } from "../lib/release-notes.js";
-import { resolveGitignoreTargets } from "../lib/resolve-gitignore-targets.js";
-import { ALL_FEATURES, RulesyncFeatures } from "../types/features.js";
-import { FetchOptions } from "../types/fetch.js";
+import { DEFAULT_LATEST_COUNT } from "../constants/release-notes.js";
+import type { AddCommandOptions } from "../lib/add.js";
+import type { DoctorOptions } from "../lib/doctor.js";
+import type { ReleaseNotesCommandOptions } from "../lib/release-notes-command.js";
+import { ALL_FEATURES, type RulesyncFeatures } from "../types/features.js";
+import type { FetchOptions } from "../types/fetch.js";
+import { INSTALL_MODES, type InstallMode } from "../types/install-mode.js";
 import { type ErrorCode, ErrorCodes } from "../types/json-output.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { parseCommaSeparatedList } from "../utils/parse-comma-separated-list.js";
-import { convertCommand, ConvertOptions } from "./commands/convert.js";
-import { docsCommand, type DocsOptions } from "./commands/docs.js";
-import { generateCommand, GenerateOptions } from "./commands/generate.js";
-import { importCommand, ImportOptions } from "./commands/import.js";
-import { mcpCommand } from "./commands/mcp.js";
-import { updateCommand, UpdateCommandOptions } from "./commands/update.js";
+import type { ConvertOptions } from "./commands/convert.js";
+import type { DocsOptions } from "./commands/docs.js";
+import type { GenerateOptions } from "./commands/generate.js";
+import type { ImportOptions } from "./commands/import.js";
+import type { UpdateCommandOptions } from "./commands/update.js";
 import { wrapCommand as _wrapCommand } from "./wrap-command.js";
 
-const getVersion = () => "56.0.0";
+// Each command imports its implementation when it runs. Together they are most
+// of the program, and every run would otherwise load all of them, `--version`
+// included. Only import here what the command definitions themselves need.
+
+const getVersion = () => "59.0.0";
 const FEATURES_HELP = `${ALL_FEATURES.join(",")}; ignore is deprecated, use permissions`;
 
 function wrapCommand(
@@ -70,6 +66,7 @@ export function createProgram(): Command {
     .option("-s, --silent", "Suppress all output")
     .action(
       wrapCommand("init", ErrorCodes.INIT_FAILED, async (logger) => {
+        const { initCommand } = await import("../lib/init-command.js");
         await initCommand(logger);
       }),
     );
@@ -94,6 +91,8 @@ export function createProgram(): Command {
         const cliTargets = (options as { targets?: string[] }).targets;
         const cliFeatures = (options as { features?: RulesyncFeatures }).features;
 
+        const { resolveGitignoreTargets } = await import("../lib/resolve-gitignore-targets.js");
+        const { gitignoreCommand } = await import("../lib/gitignore.js");
         const resolvedTargets = await resolveGitignoreTargets({ cliTargets });
 
         await gitignoreCommand(logger, {
@@ -148,6 +147,7 @@ export function createProgram(): Command {
           const addOptions = withConfigPath(
             options as Omit<AddCommandOptions, "source" | "configPath"> & { config?: string },
           );
+          const { addCommand } = await import("../lib/add.js");
           await addCommand(logger, {
             ...addOptions,
             source,
@@ -203,6 +203,7 @@ export function createProgram(): Command {
             throw new Error("The --interactive option cannot be combined with --json output.");
           }
           const source = positionalArgs[0] as string;
+          const { fetchCommand } = await import("../lib/fetch-command.js");
           await fetchCommand(logger, { ...fetchOptions, source });
         },
       ),
@@ -236,6 +237,7 @@ export function createProgram(): Command {
         const { outputRoot, ...importOptions } = options as ImportOptions & {
           outputRoot?: string;
         };
+        const { importCommand } = await import("./commands/import.js");
         await importCommand(logger, {
           ...importOptions,
           outputRoots: outputRoot ? [outputRoot] : undefined,
@@ -265,6 +267,7 @@ export function createProgram(): Command {
     .option("--dry-run", "Dry run: show changes without writing files")
     .action(
       wrapCommand("convert", ErrorCodes.CONVERT_FAILED, async (logger, options) => {
+        const { convertCommand } = await import("./commands/convert.js");
         await convertCommand(logger, options as ConvertOptions);
       }),
     );
@@ -277,6 +280,7 @@ export function createProgram(): Command {
         name: "mcp",
         errorCode: ErrorCodes.MCP_FAILED,
         handler: async (logger) => {
+          const { mcpCommand } = await import("./commands/mcp.js");
           await mcpCommand(logger, { version });
         },
         getVersion,
@@ -332,6 +336,7 @@ export function createProgram(): Command {
           },
         );
         const mode = parseInstallMode(rawMode);
+        const { installCommand } = await import("../lib/install.js");
         await installCommand(logger, {
           mode,
           update,
@@ -409,6 +414,7 @@ export function createProgram(): Command {
     )
     .action(
       wrapCommand("generate", ErrorCodes.GENERATION_FAILED, async (logger, options) => {
+        const { generateCommand } = await import("./commands/generate.js");
         await generateCommand(
           logger,
           withConfigPath(options as Omit<GenerateOptions, "configPath"> & { config?: string }),
@@ -427,6 +433,7 @@ export function createProgram(): Command {
     .option("-s, --silent", "Suppress all output")
     .action(
       wrapCommand("doctor", ErrorCodes.DOCTOR_FAILED, async (logger, options) => {
+        const { doctorCommand } = await import("../lib/doctor.js");
         await doctorCommand(
           logger,
           withConfigPath(options as Omit<DoctorOptions, "configPath"> & { config?: string }),
@@ -453,6 +460,7 @@ export function createProgram(): Command {
             throw new Error("The docs command prints raw Markdown and does not support --json.");
           }
           const document = positionalArgs[0] as string | undefined;
+          const { docsCommand } = await import("./commands/docs.js");
           await docsCommand(logger, document, options as DocsOptions);
         },
       ),
@@ -480,6 +488,7 @@ export function createProgram(): Command {
         ErrorCodes.RELEASE_NOTES_FAILED,
         async (logger, options, _globalOpts, positionalArgs) => {
           const source = positionalArgs[0] as string;
+          const { releaseNotesCommand } = await import("../lib/release-notes-command.js");
           await releaseNotesCommand(logger, {
             ...(options as Omit<ReleaseNotesCommandOptions, "source">),
             source,
@@ -498,6 +507,7 @@ export function createProgram(): Command {
     .option("-s, --silent", "Suppress all output")
     .action(
       wrapCommand("update", ErrorCodes.UPDATE_FAILED, async (logger, options) => {
+        const { updateCommand } = await import("./commands/update.js");
         await updateCommand(logger, version, options as UpdateCommandOptions);
       }),
     );

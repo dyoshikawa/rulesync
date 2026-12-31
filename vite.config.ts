@@ -8,11 +8,18 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   // `vp pack` (tsdown): the published `dist/` (see package.json `exports`/`bin`).
   pack: {
-    entry: ["src/cli/index.ts", "src/index.ts"],
+    entry: {
+      "cli/index": "src/cli/npm.ts",
+      "cli/program": "src/cli/program.ts",
+      index: "src/index.ts",
+    },
     format: ["cjs", "esm"],
     dts: true,
     clean: true,
     fixedExtension: false,
+    // Node.js reads the whole source again on every start, even with the
+    // compiled code cached, and JSDoc is a quarter of it. The source maps keep it.
+    outputOptions: { comments: { jsdoc: false } },
   },
 
   // `vp fmt` (Oxfmt).
@@ -48,7 +55,7 @@ export default defineConfig({
     ],
   },
 
-  // `vp lint` (Oxlint). Type checking stays with `tsgo` (`bun run typecheck`):
+  // `vp lint` (Oxlint). Type checking stays with `bun check` (`bun run typecheck`):
   // Oxlint's type-aware mode would add rules this repository does not use.
   lint: {
     plugins: ["typescript", "import", "unicorn"],
@@ -95,7 +102,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["src/cli/index.ts"],
+        files: ["src/cli/run.ts"],
         rules: {
           "no-console": "off",
         },

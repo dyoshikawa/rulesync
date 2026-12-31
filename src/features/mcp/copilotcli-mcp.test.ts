@@ -10,7 +10,7 @@ import {
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, removeFile, writeFileContent } from "../../utils/file.js";
-import type { Logger } from "../../utils/logger.js";
+import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import {
   CopilotcliMcp,
@@ -1792,6 +1792,20 @@ describe("CopilotcliMcp", () => {
       expect(copilotCliMcp.getJson().mcpServers).toEqual({
         off: { type: "stdio", command: "npx" },
       });
+    });
+
+    it("should not repeat the warning about a skipped server", async () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+
+      await CopilotcliMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        rulesyncMcp: makeRulesyncMcp({
+          off: { command: "npx", disabled: true },
+          ws: { type: "ws", url: "wss://example.com/mcp" },
+        }),
+      });
+
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it("should write disabledMcpServers to .github/copilot/settings.json, keeping other keys", async () => {

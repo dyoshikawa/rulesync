@@ -226,7 +226,9 @@ Example:
   // Note: switching from "basename" to "path" renames the generated files
   // (e.g. `test.md` -> `pj-test.md`); run `rulesync generate` with
   // `delete: true` (or `--delete`) once after switching, otherwise the
-  // stale old flat-named files remain alongside the new ones.
+  // stale old flat-named files remain alongside the new ones. Copilot,
+  // Codex CLI, Zed and Antigravity get commands as skill directories that
+  // `--delete` keeps under both names: remove the old ones by hand.
   "flattenedCommandNaming": "basename",
 
   // Language the AI should answer in. Omit it to say nothing about language.
@@ -391,6 +393,7 @@ The current per-feature options are:
 | `claudecode` | `ignore` | `fileMode`             | `"shared"` (settings.json) / `"local"` (settings.local.json)                                                                            | `"shared"`    |
 | `opencode`   | `mcp`    | `configShape`          | `"v1"` (flat `mcp.<name>` map with `enabled`) / `"v2"` (OpenCode V2 `mcp.servers.<name>` envelope with `disabled`)                      | `"v2"`        |
 | `opencodev1` | `mcp`    | `configShape`          | `"v1"` / `"v2"` (as for `opencode`; OpenCode 1.x reads both since v1.18.24)                                                             | `"v1"`        |
+| `dsh`        | `mcp`    | `rowKind`              | `"client"` (`dsh-mcp-client` rows) / `"server"` (`dsh-mcp-manager/server` rows, which the Connectors page lists)                        | `"client"`    |
 | any          | any      | `gitignoreDestination` | `"gitignore"` / `"gitattributes"` / `"gitexclude"`                                                                                      | `"gitignore"` |
 
 See [`docs/reference/file-formats.md`](../reference/file-formats.md#where-ignore-patterns-are-written-per-tool)

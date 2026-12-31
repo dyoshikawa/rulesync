@@ -8,6 +8,7 @@ import {
   GROKBUILD_TO_CANONICAL_EVENT_NAMES,
   type HookType,
 } from "../../types/hooks.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -279,7 +280,7 @@ export class GrokbuildHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: unknown = this.parseFileContentOrThrow({
       displayName: "Grok",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const events = isRecord(parsed) && isRecord(parsed.hooks) ? parsed.hooks : {};
     normalizeFailClosedSpellings(events);

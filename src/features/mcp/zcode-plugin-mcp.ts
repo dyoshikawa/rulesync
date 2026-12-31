@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ZCODE_PLUGIN_MCP_FILE_NAME } from "../../constants/plugin-paths.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { isRecord } from "../../utils/type-guards.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -46,7 +47,7 @@ export class ZcodePluginMcp extends ToolMcp {
     const filePath = join(this.relativeDirPath, this.relativeFilePath);
     let parsed: unknown;
     try {
-      parsed = JSON.parse(this.fileContent || "{}");
+      parsed = JSON.parse(blankBom(this.fileContent || "{}"));
     } catch (error) {
       throw new Error(
         `Failed to parse ZCode plugin MCP config in ${filePath}: ${formatError(error)}`,

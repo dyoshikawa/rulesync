@@ -1,10 +1,29 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { droppedPollutionKeysError, parseJsonc, parseJsoncReportingDroppedKeys } from "./jsonc.js";
+import {
+  droppedPollutionKeysError,
+  isBlankJsonc,
+  parseJsonc,
+  parseJsoncReportingDroppedKeys,
+} from "./jsonc.js";
 
 describe("parseJsonc", () => {
   it("should parse plain JSON", () => {
     expect(parseJsonc('{"a": 1, "b": ["x"]}')).toEqual({ a: 1, b: ["x"] });
+  });
+
+  it("should ignore a leading byte order mark", () => {
+    const content = '\uFEFF{"a": 1}';
+    expect(parseJsonc(content)).toEqual({ a: 1 });
+    expect(parseJsoncReportingDroppedKeys({ content }).value).toEqual({ a: 1 });
+  });
+
+  it("should not shift error offsets when there is a byte order mark", () => {
+    expect(() => parseJsonc("\uFEFF{,}")).toThrow("at offset 2");
+  });
+
+  it("should still require a value after a byte order mark and whitespace", () => {
+    expect(() => parseJsonc("\uFEFF   ")).toThrow("ValueExpected at offset 4");
   });
 
   it("should parse JSONC with line comments", () => {
@@ -139,5 +158,15 @@ describe("droppedPollutionKeysError", () => {
         droppedKeys: ["x.__proto__", "y.prototype"],
       }).message,
     ).toContain("as keys");
+  });
+});
+
+describe("isBlankJsonc", () => {
+  it.each(["", " \n\t", "\uFEFF", "// a", "\uFEFF// a\n/* b */\n"])("is true for %j", (content) => {
+    expect(isBlankJsonc(content)).toBe(true);
+  });
+
+  it.each(["{}", "null", "// a\n{", "/* open", "}", ","])("is false for %j", (content) => {
+    expect(isBlankJsonc(content)).toBe(false);
   });
 });

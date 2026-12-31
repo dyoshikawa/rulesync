@@ -8,7 +8,11 @@ import {
 } from "../../constants/zed-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
 import {
   parseIgnorePatterns,
@@ -31,7 +35,11 @@ export class ZedIgnore extends ToolIgnore {
   constructor(params: ZedIgnoreParams) {
     super(params);
 
-    const jsonValue: SettingsJsonValue = JSON.parse(this.fileContent);
+    const jsonValue = parseSharedConfigFile({
+      fileKey: sharedConfigFileKey(ZedIgnore.getSettablePaths()),
+      fileContent: this.fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+    }) as SettingsJsonValue;
     this.patterns = jsonValue.private_files ?? [];
   }
 
@@ -82,13 +90,14 @@ export class ZedIgnore extends ToolIgnore {
     outputRoot = process.cwd(),
     rulesyncIgnore,
     global = false,
+    logger,
   }: ToolIgnoreFromRulesyncIgnoreParams): Promise<ZedIgnore> {
     const patterns = parseIgnorePatterns(rulesyncIgnore.getFileContent());
 
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const exists = await fileExists(filePath);
-    const existingFileContent = exists ? await readFileContent(filePath) : "{}";
+    const existingFileContent = exists ? await readFileContent(filePath) : "";
 
     // `private_files` is owned wholesale by the ignore feature (declared as
     // `replace-owned-keys` in the shared-config gateway), so the generated list
@@ -112,6 +121,7 @@ export class ZedIgnore extends ToolIgnore {
         existingContent: existingFileContent,
         patch: { private_files: managedPatterns },
         filePath,
+        logger,
       }),
       validate: true,
       global,

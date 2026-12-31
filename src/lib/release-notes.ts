@@ -1,3 +1,4 @@
+import { DEFAULT_LATEST_COUNT } from "../constants/release-notes.js";
 import type { GitHubRelease } from "../types/fetch.js";
 import {
   stripControlCharacters,
@@ -5,9 +6,6 @@ import {
 } from "../utils/control-characters.js";
 import { redactSourceForLog } from "./source-credentials.js";
 import { parseSource } from "./source-parser.js";
-
-/** Number of releases printed when no filter option is given. */
-export const DEFAULT_LATEST_COUNT = 10;
 
 /** Releases requested per API page. */
 const RELEASES_PER_PAGE = 100;

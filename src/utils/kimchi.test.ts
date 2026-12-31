@@ -37,7 +37,12 @@ describe("Kimchi agent directory", () => {
     expect(getKimchiRelativeDirPath({ global: false })).toBe(".kimchi");
 
     const root = (global: boolean) =>
-      resolveToolOutputRoot({ outputRoot: "/root", toolTarget: "kimchi", global });
+      resolveToolOutputRoot({
+        outputRoot: "/root",
+        toolTarget: "kimchi",
+        feature: "rules",
+        global,
+      });
     expect(root(true)).toBe(resolve("/home/user/kimchi-work"));
     expect(root(false)).toBe("/root");
   });

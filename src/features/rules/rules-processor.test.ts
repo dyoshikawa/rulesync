@@ -6565,6 +6565,106 @@ targets: ["opencode", "agentsmd"]
       expect([...byPath.keys()]).not.toContain(".curated/remote-only.md");
     });
 
+    it("should keep only canonical frontmatter in curated rules", async () => {
+      const content = [
+        "---",
+        "root: false",
+        'targets: ["cursor"]',
+        "description: Remote",
+        'globs: ["packages/api/**/*"]',
+        "agentsmd:",
+        "  subprojectPath: packages/api",
+        "cursor:",
+        "  alwaysApply: true",
+        "  metadata:",
+        "    run: me",
+        "# Refused in a local rule, dropped before it is validated here.",
+        "claudecode: text",
+        "---",
+        "Body",
+      ].join("\n");
+      const load = async (): Promise<RulesyncRule[]> =>
+        (await new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          toolTarget: "cursor",
+        }).loadRulesyncFiles()) as RulesyncRule[];
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        content,
+      );
+
+      const [rule] = await load();
+
+      expect(rule?.getFrontmatter()).toEqual({
+        root: false,
+        localRoot: false,
+        targets: ["cursor"],
+        description: "Remote",
+        globs: ["packages/api/**/*"],
+        agentsmd: { subprojectPath: "packages/api" },
+      });
+      expect(rule?.getBody()).toBe("Body");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /remote\.md": cursor, claudecode\. .*switched it off \(cursor\.alwaysApply\), .*only `globs` can limit a fetched rule\. A rule installed from a source/,
+        ),
+      );
+
+      await writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        content.replace("claudecode: text\n", ""),
+      );
+      const [local] = await load();
+      expect(local?.getFrontmatter().cursor).toEqual({
+        alwaysApply: true,
+        metadata: { run: "me" },
+      });
+    });
+
+    it.each([
+      ["claudecode", "paths: [src/**]", true],
+      ["continue", "globs: src/**", true],
+      ["cline", "disabled: true", true],
+      ["codebuddy", "enabled: false", true],
+      ["antigravity", "trigger: manual", true],
+      ["pi", "channel: append-system", true],
+      ["kiro", "inclusion: manual", true],
+      ["copilot", "excludeAgent: code-review", true],
+      ["augmentcode", "type: agent_requested", true],
+      ["continue", "regex: TODO", true],
+      ["qoder", "glob: src/**", true],
+      ["aiassistant", "apply: off", true],
+      ["roo", "mode: architect", true],
+      ["omp", "modelInstructions: { models: [x] }", true],
+      ["takt", "facet: output-contracts", true],
+      ["claudecode", "name: x", false],
+      ["claudecode", "type: x", false],
+      ["trae", "scene: git_message", false],
+      ["augmentcode", "type: always_apply", false],
+      ["aiassistant", "apply: always", false],
+      ["takt", "facet: policies", false],
+    ])("should say whether dropping %s with %s may widen the rule", async (tool, line, widens) => {
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "remote.md"),
+        `---\n${tool}:\n  ${line}\n---\nBody`,
+      );
+      await new RulesProcessor({
+        logger,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        outputRoot: testDir,
+        toolTarget: "cursor",
+      }).loadRulesyncFiles();
+
+      const warning = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .find((message) => message.startsWith("Dropped frontmatter"));
+      const key = `(${tool}.${line.split(":")[0]})`;
+      expect(warning?.includes(`${key}, so it may now apply everywhere`)).toBe(widens);
+    });
+
     it("should prefer a local rule over a case-variant curated rule", async () => {
       const frontmatter = "---\ntargets:\n  - '*'\n---\n";
       await writeFileContent(

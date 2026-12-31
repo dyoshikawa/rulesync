@@ -21,6 +21,7 @@ import {
 } from "../../types/hooks.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -689,7 +690,7 @@ export class CopilotcliHooks extends ToolHooks {
   toRulesyncHooks(options?: { logger?: Logger }): RulesyncHooks {
     const parsed: { version?: number; hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Copilot CLI",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = copilotCliHooksToCanonical(parsed.hooks, options?.logger);
     return this.toRulesyncHooksDefault({

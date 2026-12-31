@@ -8,6 +8,7 @@ import {
   type ModificationOptions as JsoncModificationOptions,
   type Node as JsoncNode,
   parseTree,
+  stripComments,
 } from "jsonc-parser";
 
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -436,6 +437,15 @@ function insertJsoncProperty({
   return reattached ?? write(text);
 }
 
+/** Whether the value at `path` in `text` has a comment inside it. */
+function hasCommentInside({ text, path }: { text: string; path: readonly string[] }): boolean {
+  const root = parseTree(text, [], { allowTrailingComma: true });
+  const node = root === undefined ? undefined : findNodeAtLocation(root, [...path]);
+  if (node?.type !== "object" && node?.type !== "array") return false;
+  const value = text.slice(node.offset, node.offset + node.length);
+  return stripComments(value) !== value;
+}
+
 /**
  * How much work an edit-based write may cost, as the file's length times the
  * number of keys that differ.
@@ -625,6 +635,7 @@ export function applyJsoncObjectEdits({
   leadingKeys,
   orderedKeys = [],
   keyOrderMatters = false,
+  onCommentsLost,
 }: {
   text: string;
   base: Record<string, unknown>;
@@ -643,8 +654,19 @@ export function applyJsoncObjectEdits({
   orderedKeys?: readonly string[];
   /** Whether the key order of every object in `next` carries meaning. */
   keyOrderMatters?: boolean;
+  /** Called with the path of each value that had comments inside and is removed or replaced whole. */
+  onCommentsLost?: (path: readonly string[]) => void;
 }): string {
   let result = text;
+  const reportLostComments = (key: string): void => {
+    if (onCommentsLost && hasCommentInside({ text: result, path: [...path, key] })) {
+      onCommentsLost([...path, key]);
+    }
+  };
+  const remove = (key: string): void => {
+    reportLostComments(key);
+    result = removeJsoncProperty({ text: result, path: [...path, key] });
+  };
   for (const [key, value] of Object.entries(next)) {
     // Never reachable through the gateway (both the parsed base and every
     // merge policy drop these), but this walker writes straight into the
@@ -655,7 +677,7 @@ export function applyJsoncObjectEdits({
     if (value === undefined) {
       // A key retracted by the merge policy. `JSON.stringify` drops it by
       // omission; here it has to be deleted from the text explicitly.
-      if (present) result = removeJsoncProperty({ text: result, path: [...path, key] });
+      if (present) remove(key);
       continue;
     }
     const ordered = keyOrderMatters || orderedKeys.includes(key);
@@ -670,10 +692,12 @@ export function applyJsoncObjectEdits({
         options,
         leadingKeys: [],
         keyOrderMatters: ordered,
+        onCommentsLost,
       });
       continue;
     }
     if (present) {
+      reportLostComments(key);
       result = applyEdits(result, modify(result, [...path, key], value, options));
       continue;
     }
@@ -688,7 +712,7 @@ export function applyJsoncObjectEdits({
   }
   for (const key of Object.keys(base)) {
     if (!Object.hasOwn(next, key)) {
-      result = removeJsoncProperty({ text: result, path: [...path, key] });
+      remove(key);
     }
   }
   return result;

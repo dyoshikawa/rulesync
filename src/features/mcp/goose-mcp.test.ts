@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { GooseMcp } from "./goose-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -155,8 +156,85 @@ describe("GooseMcp", () => {
       // Assert on the resolved Goose server type rather than the server name, so
       // the test stays meaningful even if the sample server names change.
       // Goose has no SSE type, so an SSE server resolves to streamable_http too.
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"remote" (streamable_http)'));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"sse" (streamable_http)'));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'skipping "remote" because it declares the streamable_http transport',
+        ),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipping "sse" because it declares the streamable_http transport'),
+      );
+    });
+
+    it("skips a disabled server, which Goose would start, with a warning", async () => {
+      const warn = vi.fn();
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            off: { command: "x", disabled: true },
+            on: { command: "y", disabled: false },
+          },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: false,
+        logger: { warn } as never,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({ on: { command: "y" } });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('skipping "off"'));
+    });
+
+    it("writes an empty mcpServers map when every server is disabled", async () => {
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: new RulesyncMcp({
+          relativeDirPath: ".rulesync",
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: {
+              a: { command: "x", disabled: true },
+              b: { command: "y", disabled: true },
+            },
+          }),
+        }),
+        global: false,
+        logger: { warn: vi.fn() } as never,
+      });
+
+      expect(JSON.parse(mcp.getFileContent())).toEqual({ mcpServers: {} });
+    });
+
+    it("warns about both skips without a logger, on one line per server", async () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+
+      await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: new RulesyncMcp({
+          relativeDirPath: ".rulesync",
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: {
+              "remote\n\u001b[31m fake": { type: "http", url: "https://example.com/mcp" },
+              "off\nfake": { command: "x", disabled: true },
+            },
+          }),
+        }),
+        global: false,
+      });
+
+      expect(warn).toHaveBeenCalledTimes(2);
+      for (const [message] of warn.mock.calls) {
+        expect(message).toMatch(/^Goose MCP: skipping "/);
+        expect(message).not.toContain("\n");
+        expect(message).not.toContain("\u001b");
+      }
     });
 
     it("strips prototype-pollution keys from a server's env in project mode", async () => {

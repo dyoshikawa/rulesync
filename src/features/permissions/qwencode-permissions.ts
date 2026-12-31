@@ -10,6 +10,7 @@ import type {
 import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -926,7 +927,7 @@ export class QwencodePermissions extends ToolPermissions {
 
     let settings: QwenSettings;
     try {
-      const parsed = JSON.parse(existingContent);
+      const parsed = JSON.parse(blankBom(existingContent));
       const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
@@ -1063,7 +1064,7 @@ export class QwencodePermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let settings: QwenSettings;
     try {
-      const parsed = JSON.parse(this.getFileContent());
+      const parsed = JSON.parse(blankBom(this.getFileContent()));
       const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
@@ -1127,7 +1128,7 @@ export class QwencodePermissions extends ToolPermissions {
     // generate/import boundary and surface as confusing errors deeper in the
     // pipeline.
     try {
-      const parsed = JSON.parse(this.fileContent || "{}");
+      const parsed = JSON.parse(blankBom(this.fileContent || "{}"));
       const result = v.safeParse(QwenSettingsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };

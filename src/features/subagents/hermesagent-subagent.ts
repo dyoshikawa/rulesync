@@ -17,6 +17,7 @@ import {
   getHermesagentRulesyncOutputRoot,
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   getHermesPluginEnabledConfigContent,
@@ -341,7 +342,7 @@ export class HermesagentSubagent extends ToolSubagent {
 
   toRulesyncSubagent(): RulesyncSubagent {
     const slug = basename(this.getRelativeFilePath(), ".json");
-    const json = JSON.parse(this.getFileContent()) as {
+    const json = JSON.parse(blankBom(this.getFileContent())) as {
       name?: string;
       description?: string;
       prompt?: string;

@@ -1,13 +1,11 @@
-import { join } from "node:path";
-
 import { parse as parseJsonc } from "jsonc-parser";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import type { FeatureOptions } from "../../types/features.js";
 import { McpServers } from "../../types/mcp.js";
-import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
-import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
+import { toPosixPath } from "../../utils/file.js";
+import { isBlankJsonc, parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -19,6 +17,7 @@ import {
   lowerOpencodeV2Mcp,
   mergeOpencodeConfigValues,
   raiseOpencodeServerToV2,
+  readOpencodeConfigFile,
   readOpencodeDotDirConfigLayers,
   warnOpencodeDotDirOverrides,
 } from "../opencode-config.js";
@@ -29,6 +28,7 @@ import {
 } from "../shared/opencode-family-mcp-tool-keys.js";
 import {
   applySharedConfigPatch,
+  parseSharedConfig,
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
@@ -773,24 +773,13 @@ export class OpencodeMcp extends ToolMcp {
     logger,
   }: ToolMcpFromFileParams): Promise<OpencodeMcp> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
 
-    let fileContent: string | null = null;
-    let relativeFilePath = this.layout.jsoncFileName;
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
+      outputRoot,
+      global,
+      layout: this.layout,
+    });
 
-    const jsoncPath = join(jsonDir, this.layout.jsoncFileName);
-    const jsonPath = join(jsonDir, this.layout.jsonFileName);
-
-    // Always try JSONC first (preferred format), then fall back to JSON
-    fileContent = await readFileContentOrNull(jsoncPath);
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = this.layout.jsonFileName;
-      }
-    }
-
-    const fileContentToUse = fileContent ?? '{"mcp":{}}';
     // OpenCode merges `.opencode/opencode.json(c)` over the root config, so
     // their servers are imported too, each file lowered on its own first.
     const overlays = await readOpencodeDotDirConfigLayers({
@@ -798,13 +787,20 @@ export class OpencodeMcp extends ToolMcp {
       global,
       layout: this.layout,
     });
+    // Strict, so a malformed file is not imported as if it had no servers.
+    const rootConfig = parseSharedConfig({
+      format: "jsonc",
+      fileContent: fileContent ?? "",
+      filePath,
+      jsoncParseErrors: "error",
+    });
     const json =
       overlays.length === 0
-        ? parseJsonc(fileContentToUse)
-        : [parseJsonc(fileContentToUse), ...overlays.map(({ config }) => config)]
+        ? rootConfig
+        : [rootConfig, ...overlays.map(({ config }) => config)]
             .map((layer: unknown) => this.lowerConfig(layer, logger))
             .reduce(mergeOpencodeConfigValues);
-    const newJson = { ...json, mcp: json.mcp ?? {} };
+    const newJson = isRecord(json) ? { ...json, mcp: json.mcp ?? {} } : { mcp: {} };
 
     return new this({
       outputRoot,
@@ -826,22 +822,12 @@ export class OpencodeMcp extends ToolMcp {
   }: ToolMcpFromRulesyncMcpParams): Promise<OpencodeMcp> {
     const configShape = this.resolveConfigShape(featureOptions);
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
 
-    let fileContent: string | null = null;
-    let relativeFilePath = this.layout.jsoncFileName;
-
-    const jsoncPath = join(jsonDir, this.layout.jsoncFileName);
-    const jsonPath = join(jsonDir, this.layout.jsonFileName);
-
-    // Try JSONC first (preferred format), then fall back to JSON
-    fileContent = await readFileContentOrNull(jsoncPath);
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = this.layout.jsonFileName;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
+      outputRoot,
+      global,
+      layout: this.layout,
+    });
 
     const mcpServers = skipServersWithEmptyEnabledTools({
       mcpServers: rulesyncMcp.getMcpServers(),
@@ -907,7 +893,12 @@ export class OpencodeMcp extends ToolMcp {
       // server map is what is checked in either shape.
       generated: { mcp: generatedServers, tools: generatedTools },
       overlays: (
-        await readOpencodeDotDirConfigLayers({ outputRoot, global, layout: this.layout })
+        await readOpencodeDotDirConfigLayers({
+          outputRoot,
+          global,
+          layout: this.layout,
+          jsoncParseErrors: "tolerate",
+        })
       ).map((overlay) => {
         const lowered = this.lowerConfig(overlay.config);
         return { ...overlay, config: isRecord(lowered) ? lowered : {} };
@@ -928,7 +919,7 @@ export class OpencodeMcp extends ToolMcp {
         feature: "mcp",
         existingContent: fileContent ?? "",
         patch: { mcp: generatedMcp, tools: generatedTools },
-        filePath: join(jsonDir, relativeFilePath),
+        filePath,
         logger,
       }),
       validate,
@@ -1028,7 +1019,6 @@ export class OpencodeMcp extends ToolMcp {
     logger?: Logger;
   }): Promise<OpencodeMcp | null> {
     const basePaths = this.getSettablePaths({ global });
-    const jsonDir = join(outputRoot, basePaths.relativeDirPath);
 
     // At project scope a relative entry is searched from the workspace up to
     // the project root, where the rules live, so paths pass through. At global
@@ -1040,31 +1030,23 @@ export class OpencodeMcp extends ToolMcp {
       global && path.startsWith(configDirPrefix) ? this.toGlobalInstructionEntry({ path }) : path,
     );
 
-    let fileContent: string | null = null;
-    let relativeFilePath = this.layout.jsoncFileName;
-
-    const jsoncPath = join(jsonDir, this.layout.jsoncFileName);
-    const jsonPath = join(jsonDir, this.layout.jsonFileName);
-
-    // Prefer opencode.jsonc, fall back to opencode.json, mirroring fromRulesyncMcp.
-    fileContent = await readFileContentOrNull(jsoncPath);
-    if (!fileContent) {
-      fileContent = await readFileContentOrNull(jsonPath);
-      if (fileContent) {
-        relativeFilePath = this.layout.jsonFileName;
-      }
-    }
+    const { fileContent, filePath, relativeFilePath } = await readOpencodeConfigFile({
+      outputRoot,
+      global,
+      layout: this.layout,
+    });
 
     // Nothing to register and nothing to clean up: do not create the shared
-    // config just to hold an empty payload.
-    if (instructions.length === 0 && fileContent === null) {
+    // config, or write to a blank one, just to hold an empty payload.
+    if (instructions.length === 0 && isBlankJsonc(fileContent ?? "")) {
       return null;
     }
 
-    const json = fileContent ? parseJsonc(fileContent) : {};
-    const existingInstructions: string[] = Array.isArray(json.instructions)
-      ? json.instructions.filter((entry: unknown): entry is string => typeof entry === "string")
-      : [];
+    const json: unknown = parseJsonc(fileContent || "{}");
+    const existingInstructions: string[] =
+      isRecord(json) && Array.isArray(json.instructions)
+        ? json.instructions.filter((entry: unknown): entry is string => typeof entry === "string")
+        : [];
 
     // rulesync owns the entries that point under its managed rules directory:
     // that subset is rebuilt from the current generate, so an entry registered
@@ -1098,7 +1080,7 @@ export class OpencodeMcp extends ToolMcp {
         existingContent: fileContent ?? "",
         // An emptied list retracts the key rather than writing `[]`.
         patch: { instructions: mergedInstructions.length > 0 ? mergedInstructions : undefined },
-        filePath: join(jsonDir, relativeFilePath),
+        filePath,
         logger,
       }),
       validate,

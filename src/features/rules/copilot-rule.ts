@@ -4,6 +4,7 @@ import { COPILOT_DIR, COPILOT_RULE_FILE_NAME, GITHUB_DIR } from "../../constants
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import {
@@ -12,6 +13,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
+import { warnOnImportedGlobsWithoutPattern } from "./imported-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -152,7 +154,14 @@ export class CopilotRule extends ToolRule {
     let globs: string[] | undefined;
     if (this.frontmatter.applyTo) {
       // Split comma-separated glob patterns
-      globs = this.frontmatter.applyTo.split(",").map((g) => g.trim());
+      globs = splitBraceAwareList(this.frontmatter.applyTo);
+      warnOnImportedGlobsWithoutPattern({
+        toolName: "Copilot",
+        field: "applyTo",
+        value: this.frontmatter.applyTo,
+        globs,
+        filePath: this.getFilePath(),
+      });
     }
 
     // `description` and `applyTo` have canonical homes; everything else —

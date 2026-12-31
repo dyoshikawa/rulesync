@@ -105,9 +105,23 @@ describe("collectConfigFileDiagnostics", () => {
     expect(collectConfigFileDiagnostics({ file: FILE, content })).toEqual([]);
   });
 
+  it("accepts a byte order mark without moving error positions", () => {
+    const content = JSON.stringify({ $schema: RULESYNC_CONFIG_SCHEMA_URL });
+    expect(collectConfigFileDiagnostics({ file: FILE, content: `\uFEFF${content}` })).toEqual([]);
+
+    const broken = '{"targets": [}';
+    expect(collectConfigFileDiagnostics({ file: FILE, content: `\uFEFF${broken}` })).toEqual(
+      collectConfigFileDiagnostics({ file: FILE, content: ` ${broken}` }),
+    );
+    expect(collectConfigFileDiagnostics({ file: FILE, content: "\uFEFF{,}" })).toMatchObject([
+      { code: "config/parse-error", line: 1, column: 3 },
+    ]);
+  });
+
   it("warns on an empty file", () => {
     const diagnostics = collectConfigFileDiagnostics({ file: FILE, content: "" });
     expect(codesOf(diagnostics)).toEqual(["config/empty-file"]);
+    expect(collectConfigFileDiagnostics({ file: FILE, content: "\uFEFF" })).toEqual(diagnostics);
   });
 
   it("errors when the root is not an object", () => {
@@ -592,6 +606,29 @@ describe("doctorCommand", () => {
         expect.stringContaining("config/resolve-failed"),
       );
       expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("KIRO_HOME"));
+    } finally {
+      vi.unstubAllEnvs();
+      await cleanupHome();
+    }
+  });
+
+  it("reports a missing CODEX_HOME, which generate refuses", async () => {
+    const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+    vi.stubEnv("HOME_DIR", homeDir);
+    vi.stubEnv("CODEX_HOME", join(homeDir, "missing"));
+    try {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          $schema: RULESYNC_CONFIG_SCHEMA_URL,
+          targets: ["codexcli"],
+          features: ["rules"],
+          global: true,
+        }),
+      );
+
+      await expect(doctorCommand(mockLogger, {})).rejects.toThrow(CLIError);
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("CODEX_HOME"));
     } finally {
       vi.unstubAllEnvs();
       await cleanupHome();

@@ -7,10 +7,12 @@ import {
   collectShellCommandRules,
   collectUnenforcedAllToolsPatterns,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
   honorAllToolsOnBash,
   partitionCommandRules,
   resolveShellCommandLists,
   warnAboutUnwrittenCommandRules,
+  withLegacyPrefixRestrictions,
 } from "./shell-command-categories.js";
 
 const bashRule = (pattern: string, action: PermissionAction) => ({
@@ -623,4 +625,138 @@ describe("resolveShellCommandLists", () => {
 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("read"));
   });
+});
+
+describe("withLegacyPrefixRestrictions", () => {
+  it("should add the space spelling of a trailing :* deny or ask, and leave an allow alone", () => {
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions({
+          "*": "allow",
+          "rm:*": "deny",
+          "git push:*": "ask",
+          "ls:*": "allow",
+          "curl *": "deny",
+          ":*": "deny",
+        }),
+      ),
+    ).toEqual([
+      ["*", "allow"],
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+      ["ls:*", "allow"],
+      ["curl *", "deny"],
+      [":*", "deny"],
+    ]);
+  });
+
+  it("should keep the stricter rule for a pattern, whichever is written first", () => {
+    expect(
+      Object.entries(withLegacyPrefixRestrictions({ "rm *": "allow", "rm:*": "deny" })),
+    ).toEqual([
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+    ]);
+    expect(
+      Object.entries(withLegacyPrefixRestrictions({ "rm:*": "deny", "rm *": "allow" })),
+    ).toEqual([
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+    ]);
+    expect(withLegacyPrefixRestrictions({ "rm *": "deny", "rm:*": "ask" })).toEqual({
+      "rm *": "deny",
+      "rm:*": "ask",
+    });
+  });
+
+  it("can also write the bare prefix for a trailing :* deny when requested", () => {
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions(
+          {
+            "git push:*": "deny",
+            "git push": "allow",
+            "rm:*": "ask",
+            "ls:*": "allow",
+            ":*": "deny",
+          },
+          { includeBarePrefix: true },
+        ),
+      ),
+    ).toEqual([
+      ["git push:*", "deny"],
+      ["git push *", "deny"],
+      ["git push", "deny"],
+      ["rm:*", "ask"],
+      ["rm *", "ask"],
+      ["ls:*", "allow"],
+      [":*", "deny"],
+    ]);
+
+    expect(
+      Object.entries(
+        withLegacyPrefixRestrictions(
+          { "git push": "allow", "git push:*": "deny" },
+          { includeBarePrefix: true },
+        ),
+      ),
+    ).toEqual([
+      ["git push:*", "deny"],
+      ["git push *", "deny"],
+      ["git push", "deny"],
+    ]);
+  });
+});
+
+describe("createShadowingRestrictionsTest with trailing :*", () => {
+  it("matches both the bare command and arguments for an all-tools :* restriction", () => {
+    const shadowing = createShadowingRestrictionsTest([allToolsRule("git push:*", "deny")]);
+    expect(shadowing("git push")).toEqual(["git push:*"]);
+    expect(shadowing("git push origin")).toEqual(["git push:*"]);
+    expect(shadowing("git status")).toEqual([]);
+  });
+
+  it("reads the colon literally where the patterns are not commands", () => {
+    const shadowingOf = (pattern: string, fromAllToolsCategory = false) =>
+      createShadowingRestrictionsTest([{ pattern, fromAllToolsCategory }], {
+        comparesCommands: false,
+      });
+    expect(shadowingOf("github:*")("github-enterprise:*")).toEqual([]);
+    expect(shadowingOf("github:*")("github:list_issues")).toEqual(["github:*"]);
+    expect(shadowingOf("http://localhost:*")("http://localhost.example.com/x")).toEqual([]);
+    // An all-tools rule may name a command.
+    expect(shadowingOf("git push:*", true)("git push")).toEqual(["git push:*"]);
+  });
+
+  it("does not take the drive of a Windows path for a command prefix", () => {
+    const shadowing = createShadowingRestrictionsTest([allToolsRule("C:/**", "deny")]);
+    expect(shadowing("C:/x")).toEqual(["C:/**"]);
+    expect(shadowing("Cargo build")).toEqual([]);
+  });
+});
+
+describe("mayCompareCommands", () => {
+  it.each([
+    "bash",
+    "shell",
+    "Shell",
+    "git_bash",
+    "powershell",
+    "*",
+    "read*",
+    "mcp__sh__run",
+    "anything_else",
+  ])("counts %s as commands", (category) => {
+    expect(mayCompareCommands(category)).toBe(true);
+    expect(mayCompareCommands("read", category)).toBe(true);
+  });
+
+  it.each(["mcp", "webfetch", "WebFetch", "web_fetch", "read_file", "edit", "grep"])(
+    "knows %s holds no commands",
+    (category) => {
+      expect(mayCompareCommands(category)).toBe(false);
+    },
+  );
 });

@@ -25,6 +25,7 @@ import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
   createShadowingRestrictionsTest,
+  mayCompareCommands,
 } from "./shell-command-categories.js";
 import { isStricterAction, PERMISSION_ACTION_PRIORITY } from "./single-action-collapse.js";
 import {
@@ -87,15 +88,31 @@ export function deepcodePatternSpecificity(pattern: string): number {
   return count;
 }
 
-function patternsOverlap(left: string, right: string): boolean {
+function patternsOverlap({
+  left,
+  right,
+  comparesCommands,
+}: {
+  left: string;
+  right: string;
+  /** Whether they may be shell commands; see `createShadowingRestrictionsTest`. */
+  comparesCommands: boolean;
+}): boolean {
   return (
     left === right ||
-    createShadowingRestrictionsTest([{ pattern: left, fromAllToolsCategory: true }])(right).length >
-      0
+    createShadowingRestrictionsTest([{ pattern: left, fromAllToolsCategory: false }], {
+      comparesCommands,
+    })(right).length > 0
   );
 }
 
-type KeyRule = { pattern: string; action: PermissionAction; restated: boolean };
+type KeyRule = {
+  pattern: string;
+  action: PermissionAction;
+  restated: boolean;
+  /** See `mayCompareCommands`; a restated rule keeps this from the key it comes from. */
+  mayBeCommand: boolean;
+};
 
 /**
  * Order rules the way DeepCode evaluates them (specificity ascending), with
@@ -124,7 +141,11 @@ function beats({ looser, stricter }: { looser: KeyRule; stricter: KeyRule }): bo
   }
   return (
     deepcodePatternSpecificity(looser.pattern) > deepcodePatternSpecificity(stricter.pattern) &&
-    patternsOverlap(looser.pattern, stricter.pattern)
+    patternsOverlap({
+      left: looser.pattern,
+      right: stricter.pattern,
+      comparesCommands: looser.mayBeCommand || stricter.mayBeCommand,
+    })
   );
 }
 
@@ -204,7 +225,7 @@ function isToolWildcard(toolKey: string): boolean {
  */
 function toolKeyCovers({ broad, narrow }: { broad: string; narrow: string }): boolean {
   if (broad === narrow || !isToolWildcard(broad)) return false;
-  return patternsOverlap(broad, narrow);
+  return patternsOverlap({ left: broad, right: narrow, comparesCommands: false });
 }
 
 /**
@@ -270,13 +291,18 @@ export function convertToDeepcodePermissions({
       pattern,
       action,
       restated: false,
+      mayBeCommand: mayCompareCommands(toolKey),
     }));
     for (const broad of orderedKeys.slice(0, index)) {
       if (!toolKeyCovers({ broad, narrow: toolKey })) continue;
       const restrictions = Object.entries(byTool.get(broad) ?? {}).filter(
         ([, action]) => action !== "allow",
       );
-      rules = restateBroaderRestrictions({ rules, restrictions });
+      rules = restateBroaderRestrictions({
+        rules,
+        restrictions,
+        mayBeCommand: mayCompareCommands(toolKey, broad),
+      });
     }
     const resolved = resolveKeyRules({ rules, toolKey, raised, withheld });
     if (resolved.length === 0) continue;
@@ -778,28 +804,35 @@ function groupByDeepcodeTool({
 function restateBroaderRestrictions({
   rules,
   restrictions,
+  mayBeCommand,
 }: {
   rules: KeyRule[];
   restrictions: Array<[string, PermissionAction]>;
+  mayBeCommand: boolean;
 }): KeyRule[] {
   const result = [...rules];
   for (const [pattern, action] of restrictions) {
     const index = result.findIndex((rule) => rule.pattern === pattern);
     const existing = index === -1 ? undefined : result[index];
     if (existing) {
-      if (isStricterAction({ action, existing: existing.action })) {
-        result[index] = { pattern, action, restated: true };
-      }
+      const merged = { ...existing, mayBeCommand: existing.mayBeCommand || mayBeCommand };
+      result[index] = isStricterAction({ action, existing: existing.action })
+        ? { ...merged, action, restated: true }
+        : merged;
       continue;
     }
     if (pattern === CATCH_ALL_PATTERN) continue;
     const overlapsLooser = result.some(
       (rule) =>
         isStricterAction({ action, existing: rule.action }) &&
-        patternsOverlap(pattern, rule.pattern),
+        patternsOverlap({
+          left: pattern,
+          right: rule.pattern,
+          comparesCommands: mayBeCommand || rule.mayBeCommand,
+        }),
     );
     if (overlapsLooser) {
-      result.push({ pattern, action, restated: true });
+      result.push({ pattern, action, restated: true, mayBeCommand });
     }
   }
   return result;
@@ -853,16 +886,18 @@ function foldLaterRestriction({
   rules,
   pattern,
   action,
+  comparesCommands,
 }: {
   rules: Rules;
   pattern: string;
   action: PermissionAction;
+  comparesCommands: boolean;
 }): Rules {
   const result: Rules = {};
   for (const [ownPattern, ownAction] of Object.entries(rules)) {
     if (
       !isStricterAction({ action, existing: ownAction }) ||
-      !patternsOverlap(pattern, ownPattern)
+      !patternsOverlap({ left: pattern, right: ownPattern, comparesCommands })
     ) {
       result[ownPattern] = ownAction;
       continue;
@@ -965,7 +1000,12 @@ export function convertFromDeepcodePermissions({
       const before = rules;
       for (const [pattern, action] of Object.entries(laterRules)) {
         if (action === "allow") continue;
-        rules = foldLaterRestriction({ rules, pattern, action });
+        rules = foldLaterRestriction({
+          rules,
+          pattern,
+          action,
+          comparesCommands: mayCompareCommands(toolKey, laterKey),
+        });
       }
       if (sharedWildcard && !rulesEqual(before, rules)) {
         widened.push(`${quoteValueForWarning(laterKey)} into ${quoteValueForWarning(toolKey)}`);

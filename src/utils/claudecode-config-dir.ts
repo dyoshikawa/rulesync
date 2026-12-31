@@ -1,47 +1,10 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { CLAUDECODE_DIR } from "../constants/claudecode-paths.js";
+import { areCanonicalToolPathsRequested } from "./canonical-tool-paths.js";
 import { getHomeDirectory, isSameOrAncestorIncludingLinks } from "./file.js";
 
 export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
-
-let canonicalPathsDepth = 0;
-
-/**
- * Run `fn` with the `CLAUDE_CONFIG_DIR` relocation switched off, so the Claude
- * Code adapters report their canonical `.claude/...` paths. Used where paths
- * are derived once for the whole process (the shared-file write order derived
- * at module load), which must not depend on the ambient environment.
- *
- * Synchronous callbacks only. The switch is a process-wide counter that is
- * restored as soon as `fn` returns, so an async `fn` would see the canonical
- * paths only up to its first `await`: everything it does after that would
- * silently use the relocated paths again. A `fn` that returns a promise (or
- * any thenable) therefore throws, once the switch is restored.
- */
-export function withCanonicalClaudecodePaths<T>(fn: () => T): T {
-  canonicalPathsDepth += 1;
-  let result: T;
-  try {
-    result = fn();
-  } finally {
-    canonicalPathsDepth -= 1;
-  }
-  if (isThenable(result)) {
-    throw new Error(
-      "withCanonicalClaudecodePaths takes a synchronous callback only; the callback returned a promise",
-    );
-  }
-  return result;
-}
-
-function isThenable(value: unknown): boolean {
-  return (
-    (typeof value === "object" || typeof value === "function") &&
-    value !== null &&
-    typeof (value as { then?: unknown }).then === "function"
-  );
-}
 
 function readConfiguredValue(): string | undefined {
   const configured = process.env[CLAUDE_CONFIG_DIR_ENV]?.trim();
@@ -78,7 +41,7 @@ function readConfiguredValue(): string | undefined {
  * @see https://fatbobman.com/en/posts/xcode-263-claude/ (community report)
  */
 export function getClaudecodeConfigDir(): string | undefined {
-  if (canonicalPathsDepth > 0) return undefined;
+  if (areCanonicalToolPathsRequested()) return undefined;
   const configured = readConfiguredValue();
   if (configured === undefined) return undefined;
   const configDir = resolve(configured);

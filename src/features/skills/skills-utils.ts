@@ -289,6 +289,24 @@ export function resolveMetadata<TSection = Record<string, unknown>>({
 }
 
 /**
+ * Resolve the effective `paths` for a tool: the globs that scope a skill to
+ * matching files.
+ *
+ * The rulesync skill frontmatter exposes a root-level `paths` default for every
+ * tool that scopes skills this way; a section value, an empty list included,
+ * replaces it.
+ */
+export function resolveSkillPaths({
+  rootFrontmatter,
+  section,
+}: {
+  rootFrontmatter: { paths?: string | string[] };
+  section: { paths?: string | string[] } | undefined;
+}): string | string[] | undefined {
+  return section?.paths ?? rootFrontmatter.paths;
+}
+
+/**
  * The Agent Skills spec types `allowed-tools` as "a space-separated string of
  * tools", so an array from a rulesync input is joined rather than emitted as a
  * YAML sequence.

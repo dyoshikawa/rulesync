@@ -26,6 +26,7 @@ import {
   listFileNames,
   readFileContentOrNull,
 } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -908,7 +909,7 @@ function parseExistingJunieProfile({
 }): Record<string, unknown> | undefined {
   let existing: unknown;
   try {
-    existing = JSON.parse(existingContent);
+    existing = JSON.parse(blankBom(existingContent));
   } catch {
     // The parser's message quotes part of the input, which may hold a key.
     logger?.warn(
@@ -1507,7 +1508,7 @@ export class JunieModels extends ToolModels {
       const relativePath = join(JUNIE_MODELS_DIR_PATH, fileName);
       let raw: unknown;
       try {
-        raw = JSON.parse(content);
+        raw = JSON.parse(blankBom(content));
       } catch {
         // The parser's message quotes part of the input, which may hold a key.
         logger?.warn(`Junie models: skipping ${relativePath}: it is not valid JSON.`);

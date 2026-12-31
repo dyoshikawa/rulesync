@@ -9,6 +9,7 @@ import {
 } from "../../types/hooks.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -117,7 +118,7 @@ export class JunieHooks extends ToolHooks {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: Record<string, unknown>;
     try {
-      settings = JSON.parse(existingContent);
+      settings = JSON.parse(blankBom(existingContent));
     } catch (error) {
       throw new Error(
         `Failed to parse existing Junie config at ${filePath}: ${formatError(error)}`,
@@ -145,7 +146,7 @@ export class JunieHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const settings: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Junie",
-      parse: (fileContent) => JSON.parse(fileContent),
+      parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     const hooks = toolHooksToCanonical({
       hooks: settings.hooks,

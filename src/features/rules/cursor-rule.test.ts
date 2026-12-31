@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
-import { MAX_FRONTMATTER_RAW_CHARS, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import {
+  MAX_FRONTMATTER_RAW_CHARS,
+  parseFrontmatter,
+  stringifyFrontmatter,
+} from "../../utils/frontmatter.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { CursorRule, CursorRuleFrontmatter } from "./cursor-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -354,6 +358,47 @@ Test content`;
       });
 
       expect(cursorRule.getFrontmatter().alwaysApply).toBe(true);
+    });
+
+    it("should pass other keys of the cursor section through, and keep them on import", async () => {
+      const cursor = {
+        alwaysApply: true,
+        globs: [],
+        metadata: { environments: "cloud", note: "a\nb: c" },
+      };
+      const rule = CursorRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "cloud.md",
+          frontmatter: { targets: ["*"], description: "Cloud only", cursor },
+          body: "Body",
+        }),
+      });
+
+      expect(rule.getFileContent()).toBe(
+        "---\nalwaysApply: true\ndescription: Cloud only\nmetadata:\n  environments: cloud\n  note: 'a b: c'\n---\n\nBody",
+      );
+
+      await writeFileContent(rule.getFilePath(), rule.getFileContent());
+      const imported = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "cloud.mdc",
+      });
+      expect(imported.toRulesyncRule().getFrontmatter().cursor).toEqual({
+        alwaysApply: true,
+        description: "Cloud only",
+        globs: [],
+        metadata: { environments: "cloud", note: "a b: c" },
+      });
+    });
+
+    it("should single-quote a top-level fence-like extra key in frontmatter", () => {
+      const frontmatter = { alwaysApply: true, "---x": 1, after: 2 };
+      const output = CursorRule.stringifyCursorFrontmatter("Body", frontmatter);
+
+      expect(output).toBe("---\nalwaysApply: true\n'---x': 1\nafter: 2\n---\n\nBody");
+      expect(parseFrontmatter(output).frontmatter).toEqual(frontmatter);
     });
 
     it("should handle empty globs array", () => {

@@ -303,14 +303,17 @@ It can be multiline.`;
       });
     const HAND_WRITTEN = "---\nname: review-pr\ndescription: Mine\n---\nMy skill.\n";
 
-    it("should allow a new directory and one a command generated", async () => {
+    it.each([
+      ["as written", SIDECAR],
+      ["with a byte order mark", `\uFEFF${SIDECAR}`],
+    ])("should allow a new directory and one a command generated (%s)", async (_label, sidecar) => {
       expect(await reasonFor()).toBeNull();
 
       await writeFileContent(
         join(skillDir(), "SKILL.md"),
         "---\nname: review-pr\ndescription: Old\ndisable-model-invocation: true\n---\nOld.\n",
       );
-      await writeFileContent(join(skillDir(), "agents", "openai.yaml"), SIDECAR);
+      await writeFileContent(join(skillDir(), "agents", "openai.yaml"), sidecar);
       expect(await reasonFor()).toBeNull();
     });
 
@@ -337,6 +340,7 @@ It can be multiline.`;
     it.each([
       ["no marker", "policy:\n  allow_implicit_invocation: false\n"],
       ["the marker of another directory", SIDECAR.replace("review-pr", "original")],
+      ["the same after a byte order mark", `\uFEFF${SIDECAR.replace("review-pr", "original")}`],
     ])("should not overwrite a user-invoked Codex skill with %s", async (_label, sidecar) => {
       await writeFileContent(
         join(skillDir(), "SKILL.md"),

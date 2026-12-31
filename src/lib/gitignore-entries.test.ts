@@ -317,6 +317,13 @@ describe("registry derivation", () => {
       "cline::hooks::**/.clinerules/hooks/TaskStart.ps1",
       "cline::hooks::**/.clinerules/hooks/UserPromptSubmit",
       "cline::hooks::**/.clinerules/hooks/UserPromptSubmit.ps1",
+      // Antigravity's hook adapter comes from getAuxiliaryFiles as well.
+      "antigravity-ide::hooks::**/.agents/rulesync-antigravity-hook.mjs",
+      "antigravity-ide::hooks::**/.agents/rulesync-antigravity-hook-deny.json",
+      "antigravity-cli::hooks::**/.agents/rulesync-antigravity-hook.mjs",
+      "antigravity-cli::hooks::**/.agents/rulesync-antigravity-hook-deny.json",
+      "antigravity-plugin::hooks::**/rulesync-antigravity-hook.mjs",
+      "antigravity-plugin::hooks::**/rulesync-antigravity-hook-deny.json",
       // DeepSeek Harness hooks are GLOBAL-only, so project derivation never
       // yields the generated plugin. Listed as a file so the user's own plugins
       // beside it stay tracked.
@@ -340,6 +347,9 @@ describe("registry derivation", () => {
       // AmpPermissions.getAuxiliaryFiles, outside getSettablePaths (which names
       // the shared settings file). Only the rulesync-owned plugin is ignored.
       "amp::permissions::**/.amp/plugins/rulesync-permissions.ts",
+      // Pi's opt-in `.pi/extensions/rulesync-permissions.ts` extension is
+      // written by PiPermissions.getAuxiliaryFiles, outside getSettablePaths.
+      "pi::permissions::**/.pi/extensions/rulesync-permissions.ts",
       // Shared trees and global-scope outputs (emitted under the home dir).
       "rovodev::skills::**/.agents/skills/",
       "rovodev::commands::**/.rovodev/prompts.yml",

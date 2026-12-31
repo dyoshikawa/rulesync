@@ -7,12 +7,14 @@ import {
   getDeepagentsRulesyncOutputRoot,
 } from "../../utils/deepagents.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { blankBom } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
   isRemoteMcpServer,
   resolveLocalMcpCommand,
+  skipDisabledMcpServer,
   warnAndSkipMcpServer,
 } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -310,14 +312,17 @@ function toDeepagentsServer({
   // server viewer's `[mcp].disabled_servers` list in `config.toml` — and
   // FastMCP ignores unknown keys, so writing `disabled: true` would leave the
   // server running. Leaving it out is the only form "disabled" has here.
-  if (server.disabled === true) {
-    return warnAndSkipMcpServer({
+  if (
+    skipDisabledMcpServer({
       toolName: TOOL_NAME,
       serverName: name,
+      serverConfig: server,
       reason:
         "disabled: true, which deepagents does not read from .mcp.json (the server would still run)",
       logger,
-    });
+    })
+  ) {
+    return null;
   }
 
   const rawTransport = server.transport ?? server.type;
@@ -474,7 +479,7 @@ export class DeepagentsMcp extends ToolMcp {
 
   constructor(params: ToolMcpParams) {
     super(params);
-    this.json = JSON.parse(this.fileContent || "{}");
+    this.json = JSON.parse(blankBom(this.fileContent || "{}"));
   }
 
   getJson(): Record<string, unknown> {
@@ -504,7 +509,7 @@ export class DeepagentsMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? '{"mcpServers":{}}';
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
     const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
 
     return new DeepagentsMcp({
@@ -530,7 +535,7 @@ export class DeepagentsMcp extends ToolMcp {
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
-    const json = JSON.parse(fileContent);
+    const json = JSON.parse(blankBom(fileContent));
 
     const mcpServers: Record<string, unknown> = {};
     for (const [name, server] of Object.entries(rulesyncMcp.getMcpServers())) {

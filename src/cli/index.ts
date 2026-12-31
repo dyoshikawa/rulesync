@@ -1,13 +1,7 @@
 #!/usr/bin/env node
 
-import { formatError } from "../utils/error.js";
-import { createProgram } from "./program.js";
+import { run } from "./run.js";
 
-async function main(): Promise<void> {
-  createProgram().parse();
-}
-
-main().catch((error) => {
-  console.error(formatError(error));
-  process.exit(1);
-});
+// The entry of the standalone executables and of `bun run dev`. The npm package
+// starts from `npm.ts` instead.
+void run({ loadProgram: () => import("./program.js") });

@@ -68,6 +68,7 @@ export default defineConfig({
       FREEHAND_HOME: "",
       KIRO_HOME: "",
       CLAUDE_CONFIG_DIR: "",
+      CODEX_HOME: "",
       // oh-my-pi's agent-directory overrides. An empty `OMP_PROFILE` also makes
       // oh-my-pi (and rulesync) ignore `PI_PROFILE`.
       OMP_PROFILE: "",
@@ -83,7 +84,13 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts", "src/**/*.spec.ts", "src/**/*.test-d.ts", "src/cli/index.ts"],
+      exclude: [
+        "src/**/*.test.ts",
+        "src/**/*.spec.ts",
+        "src/**/*.test-d.ts",
+        "src/cli/index.ts",
+        "src/cli/npm.ts",
+      ],
     },
   },
 });

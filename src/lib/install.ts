@@ -1,4 +1,5 @@
 import { ConfigResolver } from "../config/config-resolver.js";
+import type { InstallMode } from "../types/install-mode.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import type { Logger } from "../utils/logger.js";
 import { installApm } from "./apm/apm-install.js";
@@ -8,9 +9,6 @@ import { warnAboutSourceCredentials } from "./source-credentials.js";
 import { formatInstalledCounts } from "./sources-artifacts.js";
 import { checkOutdatedSources } from "./sources-outdated.js";
 import { resolveAndFetchSources } from "./sources.js";
-
-export const INSTALL_MODES = ["rulesync", "apm", "gh"] as const;
-export type InstallMode = (typeof INSTALL_MODES)[number];
 
 export type InstallCommandOptions = {
   mode?: InstallMode;

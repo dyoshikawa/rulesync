@@ -104,6 +104,30 @@ describe("opencode-config", () => {
     });
   });
 
+  describe("malformed files", () => {
+    const malformed = '{ "command": { "a": { "template": "t" } }, "x';
+
+    it.each([
+      join(".opencode", "opencode.json"),
+      join(".opencode", "opencode.jsonc"),
+      "opencode.json",
+    ])("refuses a malformed %s and names it", async (path) => {
+      await writeFileContent(join(testDir, path), malformed);
+      await expect(readOpencodeConfigLayers({ outputRoot: testDir })).rejects.toThrow(
+        join(testDir, path),
+      );
+    });
+
+    it("reads what it can of an overlay when asked to tolerate errors", async () => {
+      await writeFileContent(join(testDir, ".opencode", "opencode.json"), malformed);
+      const layers = await readOpencodeDotDirConfigLayers({
+        outputRoot: testDir,
+        jsoncParseErrors: "tolerate",
+      });
+      expect(layers[0]?.config).toMatchObject({ command: { a: { template: "t" } } });
+    });
+  });
+
   describe("readOpencodeConfigLayers", () => {
     it("returns the root config first, then the .opencode files", async () => {
       await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ x: 0 }));

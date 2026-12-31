@@ -6,6 +6,7 @@ import {
   RULESYNC_PERMISSIONS_FILE_NAME,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { toOpencodeWildcardRegExp } from "./opencode-family-action-only.js";
@@ -24,6 +25,105 @@ describe("OpencodePermissions", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("should write a trailing :* deny or ask with a space too, so OpenCode enforces it", async () => {
+    const instance = await OpencodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: {
+            bash: { "*": "allow", "rm:*": "deny", "git push:*": "ask", "ls:*": "allow" },
+          },
+        }),
+      }),
+    });
+
+    const rules = instance.getJson().permissions ?? [];
+    expect(rules.map(({ resource, effect }) => [resource, effect])).toEqual([
+      ["*", "allow"],
+      ["rm:*", "deny"],
+      ["rm *", "deny"],
+      ["git push:*", "ask"],
+      ["git push *", "ask"],
+      ["ls:*", "allow"],
+    ]);
+    const effectOf = (command: string) =>
+      rules.findLast(({ resource }) => toOpencodeWildcardRegExp(resource).test(command))?.effect;
+    expect(effectOf("rm -rf build")).toBe("deny");
+    expect(effectOf("git push origin main")).toBe("ask");
+  });
+
+  describe("trailing :* outside the shared bash category", () => {
+    const generate = async (source: Record<string, unknown>, logger = createMockLogger()) => {
+      const instance = await OpencodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        logger,
+        rulesyncPermissions: new RulesyncPermissions({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify(source),
+        }),
+      });
+      const rules = instance.getJson().permissions ?? [];
+      const effectOf = (command: string) =>
+        rules.findLast(
+          ({ action, resource }) =>
+            ["*", "shell"].includes(action) && toOpencodeWildcardRegExp(resource).test(command),
+        )?.effect;
+      return { rules, effectOf, logger };
+    };
+
+    it("enforces an all-tools rule with no bash category", async () => {
+      const { effectOf } = await generate({
+        permission: { "*": { "*": "allow", "git push:*": "deny" } },
+      });
+      expect(effectOf("git push origin")).toBe("deny");
+      expect(effectOf("git push")).toBe("deny");
+      expect(effectOf("git status")).toBe("allow");
+    });
+
+    it("restates an all-tools rule in the bash key of the tool block", async () => {
+      const { effectOf } = await generate({
+        permission: { "*": { "git push:*": "deny" } },
+        opencode: { permission: { bash: { "*": "allow" } } },
+      });
+      expect(effectOf("git push origin")).toBe("deny");
+      expect(effectOf("ls")).toBe("allow");
+    });
+
+    it("leaves the port of an all-tools URL alone", async () => {
+      const { rules } = await generate({
+        permission: { "*": { "http://localhost:*": "deny" } },
+      });
+      expect(rules.map(({ resource }) => resource)).not.toContain("http://localhost *");
+    });
+
+    it("reports an allow the added rule overwrites", async () => {
+      const { logger } = await generate({
+        permission: { bash: { "git push *": "allow", "git push:*": "deny" } },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("OpenCode was not given the allow rule(s) for git push * "),
+      );
+    });
+
+    it("warns about a rule of the tool block that only matches a literal colon", async () => {
+      const { logger } = await generate({
+        permission: {},
+        opencode: {
+          permission: { bash: { "git push:*": "deny", "rm:*": "deny", "rm *": "deny" } },
+        },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /opencode\.permission\.bash .* for git push:\* match .*"git push \*"/,
+        ),
+      );
+    });
   });
 
   it("should resolve project and global settable paths", () => {

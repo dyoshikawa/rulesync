@@ -34,6 +34,14 @@ describe("parseHooksOwnershipLock", () => {
     expect(parseHooksOwnershipLock("{not json").size).toBe(0);
   });
 
+  it("should recognize owned hooks with a single leading UTF-8 BOM", () => {
+    const ref = { event: "SessionStart", identity: "command:a" };
+    const content = serializeHooksOwnershipLock([ref]);
+
+    expect(parseHooksOwnershipLock(`\uFEFF${content}`)).toEqual(new Set([ownedHookKey(ref)]));
+    expect(parseHooksOwnershipLock(`\uFEFF\uFEFF${content}`).size).toBe(0);
+  });
+
   it("should return an empty set when the shape does not match", () => {
     expect(parseHooksOwnershipLock(JSON.stringify({ lockfileVersion: 1 })).size).toBe(0);
     expect(

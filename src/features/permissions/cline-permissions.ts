@@ -7,6 +7,7 @@ import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";
+import { blankBom } from "../../utils/jsonc.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -338,7 +339,7 @@ export class ClinePermissions extends ToolPermissions {
 
     let existing: ClineCommandPermissions;
     try {
-      const parsed = JSON.parse(existingContent);
+      const parsed = JSON.parse(blankBom(existingContent));
       const result = v.safeParse(ClineCommandPermissionsSchema, parsed);
       if (!result.success) {
         throw new Error(formatError(result.error));
@@ -418,7 +419,7 @@ export class ClinePermissions extends ToolPermissions {
   toRulesyncPermissions(): RulesyncPermissions {
     let parsed: ClineCommandPermissions;
     try {
-      const json = JSON.parse(this.getFileContent());
+      const json = JSON.parse(blankBom(this.getFileContent()));
       const result = v.safeParse(ClineCommandPermissionsSchema, json);
       if (!result.success) {
         throw new Error(formatError(result.error));
@@ -460,7 +461,7 @@ export class ClinePermissions extends ToolPermissions {
     // generate/import boundary and surface as confusing errors deeper in the
     // pipeline.
     try {
-      const parsed = JSON.parse(this.fileContent || "{}");
+      const parsed = JSON.parse(blankBom(this.fileContent || "{}"));
       const result = v.safeParse(ClineCommandPermissionsSchema, parsed);
       if (!result.success) {
         return { success: false, error: result.error };

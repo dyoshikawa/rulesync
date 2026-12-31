@@ -1,6 +1,6 @@
 {
   "name": "rulesync",
-  "version": "56.0.0",
+  "version": "59.0.0",
   "description": "Unified AI rules management CLI tool that generates configuration files for various AI development tools",
   "keywords": [
     "ai",
@@ -48,7 +48,7 @@
     "build": "vp pack && bun run check:dist-types",
     "check": "bun run --parallel fmt:check oxlint typecheck",
     "check:dependency-safeguards": "bun scripts/check-dependency-safeguards.ts",
-    "check:dist-types": "tsgo --noEmit --ignoreConfig --strict --module nodenext --target es2023 --types node dist/index.d.ts dist/index.d.cts",
+    "check:dist-types": "bun check --no-script -p tsconfig.dist.json",
     "check:docs-content": "bun run generate:docs-content && git diff --exit-code src/generated/docs-content.ts docs/reference/file-formats.md",
     "check:gitignore": "bun run dev gitignore && git diff --exit-code .gitignore .gitattributes",
     "check:mcp-tool-schema": "bun run generate:mcp-tool-schema && git diff --exit-code src/generated/mcp-tool-schema.ts",
@@ -83,7 +83,7 @@
     "test:coverage": "vp test run --coverage --silent=true",
     "test:e2e": "vp test run --config vitest.e2e.config.ts --silent=false",
     "test:watch": "vp test --silent=true",
-    "typecheck": "tsgo --noEmit"
+    "typecheck": "bun check --no-script"
   },
   "dependencies": {
     "chokidar": "6.0.1",
@@ -103,7 +103,6 @@
     "@tsconfig/node24": "24.0.6",
     "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
-    "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@valibot/to-json-schema": "1.8.1",
     "@vitest/coverage-v8": "5.1.2",
     "cspell": "10.7.0",

@@ -47,10 +47,12 @@ import {
   ALL_TOOLS_PERMISSION_CATEGORY,
   CATCH_ALL_PATTERN,
   collectShellCommandRules,
+  findOverwrittenAllowPatterns,
   MCP_CATEGORY_PREFIX,
   partitionCommandRules,
   SHELL_PERMISSION_CATEGORY,
   warnAboutUnwrittenCommandRules,
+  withLegacyPrefixRestrictions,
 } from "./shell-command-categories.js";
 import {
   ToolPermissions,
@@ -71,6 +73,73 @@ function patternsByAction(
 }
 
 type CanonicalPermissionBlock = Record<string, Record<string, PermissionAction>>;
+
+/**
+ * The `bash` rules as Hermes has to be given them: it compares a command with
+ * `fnmatch`, so the colon of a legacy `git push:*` would only match a literal
+ * colon, and `git push *` misses the bare `git push`.
+ *
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.1.2/approval/floors.py
+ */
+function toHermesBashRules(
+  bash: Record<string, PermissionAction>,
+): Record<string, PermissionAction> {
+  return withLegacyPrefixRestrictions(bash, { includeBarePrefix: true });
+}
+
+/** The canonical rules that govern shell commands, with `bash` as in {@link toHermesBashRules}. */
+function collectHermesCommandRules(
+  permission: CanonicalPermissionBlock,
+): ReturnType<typeof collectShellCommandRules> {
+  const bash = permission[SHELL_PERMISSION_CATEGORY];
+  return collectShellCommandRules(
+    bash === undefined
+      ? permission
+      : { ...permission, [SHELL_PERMISSION_CATEGORY]: toHermesBashRules(bash) },
+  );
+}
+
+/**
+ * The key, inside the `permissions.rulesync` block, of the `approvals.deny`
+ * patterns generate added to spell out a `bash` deny. They are recorded so that
+ * an import can tell them from a deny the user wrote into `approvals.deny`.
+ */
+const ADDED_DENIES_RECORD_KEY = "approvals_deny_added";
+
+/** The `deny` patterns {@link toHermesBashRules} adds to the ones the source has. */
+function addedHermesDenies(bash: Record<string, PermissionAction>): string[] {
+  return patternsByAction(toHermesBashRules(bash), "deny").filter(
+    (pattern) => bash[pattern] !== "deny",
+  );
+}
+
+/**
+ * The `approvals.deny` patterns an import leaves out, as they only spell out
+ * another deny: generate recorded having added them, and the rule they come
+ * from is still both in the recorded source and in `approvals.deny`. Any other
+ * pattern may be the user's own and is imported.
+ */
+function foldedHermesDenies({
+  config,
+  bash,
+  nativeDenies,
+}: {
+  config: Record<string, unknown>;
+  bash: Record<string, PermissionAction>;
+  nativeDenies: readonly string[];
+}): ReadonlySet<string> {
+  const recorded = toRecord(toRecord(config.permissions).rulesync)[ADDED_DENIES_RECORD_KEY];
+  if (!isStringArray(recorded)) return new Set();
+  const sources = patternsByAction(bash, "deny").filter((pattern) =>
+    nativeDenies.includes(pattern),
+  );
+  const added = new Set(
+    addedHermesDenies(Object.fromEntries(sources.map((pattern) => [pattern, "deny" as const]))),
+  );
+  return new Set(
+    recorded.filter((pattern) => added.has(pattern) && nativeDenies.includes(pattern)),
+  );
+}
 
 /** The canonical category whose `deny` rules feed `security.website_blocklist`. */
 const WEBFETCH_PERMISSION_CATEGORY = "webfetch";
@@ -443,22 +512,27 @@ function provenancePermissionOf(config: Record<string, unknown>): Record<string,
  * carry, so its absence from the list says nothing about it and it is kept as
  * provenance wrote it. The same holds for a `bash` allow the generator withheld
  * because a stricter `*` or `bash` rule covers it: the allowlist never carried
- * it, so its absence is not a retraction and the rule is kept too.
+ * it, so its absence is not a retraction and the rule is kept too, as is any
+ * rule for a pattern of `foldedDenies` (see {@link foldedHermesDenies}), which
+ * generate replaced with a deny.
  */
 function reconcileCommandAllowlist({
   permission,
   commandAllowlist,
+  foldedDenies,
 }: {
   permission: CanonicalPermissionBlock;
   commandAllowlist: readonly string[];
+  foldedDenies: ReadonlySet<string>;
 }): void {
-  const { rules: commandRules } = collectShellCommandRules(permission);
+  const { rules: commandRules } = collectHermesCommandRules(permission);
   const { shadowedAllowPatterns } = partitionCommandRules({
     rules: commandRules,
     writesAllToolsDeny: false,
   });
   const withheld = new Set(shadowedAllowPatterns);
-  const isWithheld = (pattern: string) => withheld.has(pattern) || isMcpAllowlistEntry(pattern);
+  const isWithheld = (pattern: string) =>
+    withheld.has(pattern) || foldedDenies.has(pattern) || isMcpAllowlistEntry(pattern);
   const rules = ensureCategory(permission, SHELL_PERMISSION_CATEGORY);
   for (const [pattern, action] of Object.entries(rules)) {
     if (action === "allow" && !isWithheld(pattern)) {
@@ -466,6 +540,8 @@ function reconcileCommandAllowlist({
     }
   }
   for (const pattern of commandAllowlist) {
+    // `approvals.deny` has it too, and Hermes checks that first.
+    if (foldedDenies.has(pattern)) continue;
     rules[pattern] = "allow";
   }
 }
@@ -743,10 +819,18 @@ export class HermesagentPermissions extends ToolPermissions {
     const commandAllowlist = isStringArray(config.command_allowlist)
       ? config.command_allowlist
       : [];
+    const approvals = toRecord(config.approvals);
+    const nativeDenies = isStringArray(approvals.deny) ? approvals.deny : [];
+    const foldedDenies = foldedHermesDenies({
+      config,
+      bash: permission[SHELL_PERMISSION_CATEGORY] ?? {},
+      nativeDenies,
+    });
     // `mcp:<server>/<tool>` entries are MCP trust-gate grants, not commands.
     reconcileCommandAllowlist({
       permission,
       commandAllowlist: commandAllowlist.filter((entry) => !isMcpAllowlistEntry(entry)),
+      foldedDenies,
     });
     reconcileMcpAllowlist({
       permission,
@@ -754,11 +838,10 @@ export class HermesagentPermissions extends ToolPermissions {
       logger,
     });
 
-    const approvals = toRecord(config.approvals);
     reconcileNativeDenies({
       permission,
       category: SHELL_PERMISSION_CATEGORY,
-      patterns: isStringArray(approvals.deny) ? approvals.deny : [],
+      patterns: nativeDenies.filter((pattern) => !foldedDenies.has(pattern)),
     });
 
     const security = toRecord(config.security);
@@ -802,6 +885,7 @@ export class HermesagentPermissions extends ToolPermissions {
   }: ToolPermissionsFromRulesyncPermissionsParams): HermesagentPermissions {
     const permissions = rulesyncPermissions.getJson();
     const permissionBlock = permissions.permission ?? {};
+    const bash = permissionBlock[SHELL_PERMISSION_CATEGORY] ?? {};
 
     // `command_allowlist` is a list of shell-command patterns, so only the
     // `bash` category may feed it: a `read` or `edit` allow names a path, and
@@ -812,7 +896,7 @@ export class HermesagentPermissions extends ToolPermissions {
     // allow rules they cover: Hermes has no ask list for commands, and its denylist is kept
     // for patterns that are commands by construction (see below).
     const { rules, foreignRestrictingCategories, ignoredAllToolsAllowPatterns } =
-      collectShellCommandRules(permissionBlock);
+      collectHermesCommandRules(permissionBlock);
     const {
       allow: commandAllowlist,
       deny: bashDeny,
@@ -830,7 +914,10 @@ export class HermesagentPermissions extends ToolPermissions {
       toolLabel: "Hermes Agent",
       surfaceLabel: "command_allowlist/approvals.deny",
       foreignRestrictingCategories: [],
-      shadowedAllowPatterns,
+      shadowedAllowPatterns: [
+        ...findOverwrittenAllowPatterns({ rules: bash, expanded: toHermesBashRules(bash) }),
+        ...shadowedAllowPatterns,
+      ],
       unwrittenDenyPatterns,
       unwrittenDenyReason:
         "approvals.deny is a hard denylist of shell commands, and a pattern written under " +
@@ -881,6 +968,12 @@ export class HermesagentPermissions extends ToolPermissions {
       config.security = { website_blocklist: { enabled: true, domains: webfetchDeny } };
     }
 
+    // An override list replaces the derived one, so nothing of it was added.
+    const addedDenies =
+      toRecord(toRecord(permissions.hermes).approvals).deny === undefined
+        ? addedHermesDenies(bash)
+        : [];
+
     // Overlay the Hermes-scoped override (approvals.mode, security.*,
     // skills.write_approval, ...). Deep-merged so it coexists with the natively
     // emitted `approvals`/`security` structures instead of clobbering them.
@@ -912,6 +1005,7 @@ export class HermesagentPermissions extends ToolPermissions {
     config.permissions = {
       rulesync: {
         ...hermesProvenanceOf(permissions),
+        ...(addedDenies.length > 0 && { [ADDED_DENIES_RECORD_KEY]: addedDenies }),
         ...(hasToolPolicy && {
           [TOOL_POLICY_RECORD_KEY]: { written: { ...toolPolicy }, replaced: {} },
         }),
