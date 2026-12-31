@@ -2544,6 +2544,23 @@ describe("applyIgnoreReadDenies", () => {
 
     expect(result.permissions?.deny).toEqual(["Read(kept)", "read_file(new)"]);
   });
+
+  it("defers entries named by same-run permissions and keeps permissions' own denies", () => {
+    const result = applyIgnoreReadDenies({
+      settings: {
+        permissions: {
+          allow: ["Read(.env)", "Read(src/**)"],
+          deny: ["Bash(rm *)", "Read(.secret)", "Read(stale)"],
+        },
+      },
+      readDenies: ["Read(.env)", "Read(*.pem)", "Read(.secret)"],
+      permissionsReadEntries: new Set(["Read(.env)", "Read(.secret)", "Read(src/**)"]),
+      permissionsReadDenyEntries: new Set(["Read(.secret)"]),
+    });
+
+    expect(result.permissions?.allow).toEqual(["Read(.env)", "Read(src/**)"]);
+    expect(result.permissions?.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.secret)"]);
+  });
 });
 
 describe("applyPermissions", () => {
@@ -2602,6 +2619,25 @@ describe("applyPermissions", () => {
       logger,
     });
 
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps same-run ignore Read denies that permissions does not name without warning", () => {
+    const logger = createMockLogger();
+
+    const result = applyPermissions({
+      settings: { permissions: { deny: ["Read(.env)", "Read(*.pem)"] } },
+      managedToolNames: new Set(["Bash", "Read"]),
+      toolNameOf,
+      allow: ["Read(src/**)"],
+      ask: [],
+      deny: ["Bash(rm *)", "Read(.env)"],
+      ignoreReadDenies: ["Read(.env)", "Read(*.pem)"],
+      logger,
+    });
+
+    expect(result.permissions?.allow).toEqual(["Read(src/**)"]);
+    expect(result.permissions?.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.env)"]);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });

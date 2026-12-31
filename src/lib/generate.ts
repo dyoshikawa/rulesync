@@ -16,7 +16,15 @@ import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
+import {
+  ClaudecodePermissions,
+  convertRulesyncToClaudePermissions,
+} from "../features/permissions/claudecode-permissions.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
+import {
+  convertRulesyncToReasonixPermissions,
+  ReasonixPermissions,
+} from "../features/permissions/reasonix-permissions.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
@@ -28,6 +36,12 @@ import {
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
+import { REASONIX_READ_TOOL_NAME } from "../features/shared/reasonix-config-table.js";
+import {
+  isReadDenyEntry,
+  permissionsReadDenyEntriesKey,
+  permissionsReadEntriesKey,
+} from "../features/shared/shared-config-gateway.js";
 import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
@@ -38,13 +52,17 @@ import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js
 import { AiDir } from "../types/ai-dir.js";
 import { AiFile } from "../types/ai-file.js";
 import { DirFeatureProcessor } from "../types/dir-feature-processor.js";
-import { FeatureProcessor, resetRootShadowingWarnings } from "../types/feature-processor.js";
+import {
+  FeatureProcessor,
+  pickLastRootWithFile,
+  resetRootShadowingWarnings,
+} from "../types/feature-processor.js";
 import { ALL_FEATURES, type Feature, type FeatureOptions } from "../types/features.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import { ALL_TOOL_TARGETS, type ToolTarget } from "../types/tool-targets.js";
-import { intersection } from "../utils/array.js";
+import { intersection, uniq } from "../utils/array.js";
 import { checkCodexHomeForRun } from "../utils/codex-home.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
@@ -57,7 +75,7 @@ import {
   relativeWriteLanding,
   toPosixPath,
 } from "../utils/file.js";
-import type { Logger } from "../utils/logger.js";
+import { DiscardingLogger, type Logger } from "../utils/logger.js";
 import {
   assertPluginRootSafe,
   PACKAGING_TARGET_GLOBAL_REASON,
@@ -67,7 +85,12 @@ import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import { type FeatureGenerateResult, writeResultHasDiff } from "../utils/result.js";
 import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
+import { toStringArray } from "../utils/type-guards.js";
+import {
+  recordRunFeatures,
+  recordRunSharedEntries,
+  resetRunWarningState,
+} from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
 import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
@@ -946,6 +969,105 @@ async function hasRulesyncPermissionsSource(config: Config): Promise<boolean> {
   return false;
 }
 
+/**
+ * Record the `Read(...)` / `read_file(...)` entries that a same-run
+ * `permissions` step will emit for targets whose `ignore` and `permissions`
+ * adapters share a file (`claudecode` in project scope, `reasonix` in both
+ * scopes). The `ignore` step runs first and leaves those named entries to
+ * `permissions`, while `permissions` keeps ignore entries it does not name, so
+ * both steps converge on the same file and `--check` settles.
+ */
+async function recordSharedPermissionsReadEntries({
+  config,
+  permissionsSourceExists,
+}: {
+  config: Config;
+  permissionsSourceExists: boolean;
+}): Promise<void> {
+  if (!permissionsSourceExists) return;
+  const global = config.getGlobal();
+  const matchingTargets = config.getTargets().filter((toolTarget) => {
+    if (toolTarget !== "reasonix" && (toolTarget !== "claudecode" || global)) {
+      return false;
+    }
+    const features = config.getFeatures(toolTarget);
+    return (
+      features.includes("ignore") &&
+      features.includes("permissions") &&
+      findRunWideSkipReason({ config, target: toolTarget }) === undefined
+    );
+  });
+  if (matchingTargets.length === 0) return;
+
+  const paths = RulesyncPermissions.getSettablePaths();
+  const relativePaths = getRulesyncSourceCandidates({ paths }).map(
+    (candidate) => candidate.relativeFilePath,
+  );
+  const inputRoots = config.getInputRoots();
+  const winningRoot = await pickLastRootWithFile({
+    inputRoots,
+    relativePaths,
+    logger: new DiscardingLogger(),
+    artifactName: "The permissions file",
+  });
+  const sourceTree = winningRoot ?? inputRoots[0];
+  let permissionsConfig;
+  try {
+    const rulesyncPermissions = await RulesyncPermissions.fromFile({
+      outputRoot: dirname(sourceTree),
+      relativeDirPath: basename(sourceTree),
+      validate: true,
+    });
+    permissionsConfig = rulesyncPermissions.getJson();
+  } catch {
+    // Let generatePermissionsCore report and handle malformed source files.
+    return;
+  }
+
+  for (const toolTarget of matchingTargets) {
+    const isReasonix = toolTarget === "reasonix";
+    const readToolName = isReasonix ? REASONIX_READ_TOOL_NAME : "Read";
+    const converted = isReasonix
+      ? convertRulesyncToReasonixPermissions({ config: permissionsConfig })
+      : convertRulesyncToClaudePermissions({ config: permissionsConfig });
+    const rawAllow = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAllow) : [];
+    const rawAsk = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAsk) : [];
+    const rawDeny = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawDeny) : [];
+    const allReadEntries = uniq(
+      [
+        ...converted.allow,
+        ...converted.ask,
+        ...converted.deny,
+        ...rawAllow,
+        ...rawAsk,
+        ...rawDeny,
+      ].filter((entry) => isReadDenyEntry(entry, readToolName)),
+    );
+    const denyReadEntries = uniq(
+      [...converted.deny, ...rawDeny].filter((entry) => isReadDenyEntry(entry, readToolName)),
+    );
+    const targetPaths = isReasonix
+      ? ReasonixPermissions.getSettablePaths({ global })
+      : ClaudecodePermissions.getSettablePaths({ global });
+
+    for (const outputRoot of config.getOutputRoots(toolTarget)) {
+      const resolvedRoot = resolveToolOutputRoot({
+        outputRoot,
+        toolTarget,
+        feature: "permissions",
+        global,
+      });
+      const filePath = join(
+        resolvedRoot,
+        targetPaths.relativeDirPath,
+        targetPaths.relativeFilePath,
+      );
+      recordRunSharedEntries(permissionsReadEntriesKey(filePath), allReadEntries);
+      recordRunSharedEntries(permissionsReadDenyEntriesKey(filePath), denyReadEntries);
+    }
+  }
+}
+
 type GenerationStepMeta = Readonly<Omit<GenerationStep, "run">>;
 
 const SHARED_WRITE_STEPS = deriveSharedWriteSteps();
@@ -1327,6 +1449,7 @@ async function generateInWriteLandingScope(params: {
         .filter((feature) => feature !== "permissions" || permissionsSourceExists),
     );
   }
+  await recordSharedPermissionsReadEntries({ config, permissionsSourceExists });
 
   const unknownFeatures = config.getUnknownFeatures().map((name) => stripControlCharacters(name));
   for (const feature of unknownFeatures) {
