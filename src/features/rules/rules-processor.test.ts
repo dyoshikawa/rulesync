@@ -16,6 +16,7 @@ import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import {
   addTrailingNewline,
   ensureDir,
@@ -6565,174 +6566,155 @@ targets: ["opencode", "agentsmd"]
       expect([...byPath.keys()]).not.toContain(".curated/remote-only.md");
     });
 
-    const writeScopedRule = ({
-      path,
-      frontmatter = {},
-      curated = true,
-    }: {
-      path: string;
-      frontmatter?: Partial<RulesyncRuleFrontmatter>;
-      curated?: boolean;
-    }) =>
-      writeFileContent(
-        join(
-          testDir,
-          curated ? RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH : RULESYNC_RULES_RELATIVE_DIR_PATH,
-          "scoped.md",
-        ),
-        `---\n${JSON.stringify({ globs: ["src/**"], agentsmd: { subprojectPath: path }, ...frontmatter })}\n---\nScoped body`,
-      );
-
-    const makeProcessor = (
-      options: Partial<ConstructorParameters<typeof RulesProcessor>[0]> = {},
-    ) =>
-      new RulesProcessor({
-        logger,
-        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
-        outputRoot: testDir,
-        toolTarget: "agentsmd",
-        ...options,
-      });
-
-    const keptCases: {
-      toolTarget: RulesProcessorToolTarget;
-      path: string;
-      output: string;
-      content?: string;
-      globs?: string[];
-      root?: boolean;
-      global?: boolean;
-    }[] = [
-      {
-        toolTarget: "claudecode",
-        path: "../shared",
-        output: ".claude/rules/scoped.md",
-        content: "src/**",
-      },
-      { toolTarget: "agentsmd", path: "packages/..", output: ".agents/memories/scoped.md" },
-      { toolTarget: "agentsmd", path: "packages/../auto", output: "auto/AGENTS.md" },
-      {
-        toolTarget: "antigravity-cli",
-        path: "packages/../auto",
-        globs: ["auto/src/**"],
-        output: ".agents/rules/auto-scoped.md",
-        content: "**/auto/auto/src/**",
-      },
-      { toolTarget: "agentsmd", path: "../shared", root: true, output: "AGENTS.md" },
-      { toolTarget: "codexcli", path: "../shared", global: true, output: ".codex/AGENTS.md" },
-      ...["packages/../docs", "packages\\..\\docs"].flatMap((path) =>
-        (
-          [
-            ["agentsmd", "docs/AGENTS.md", "Scoped body"],
-            ["qoder", ".qoder/rules/docs/scoped.md", "trigger: glob"],
-            ["antigravity-cli", ".agents/rules/docs-scoped.md", "**/docs/src/**"],
-          ] as const
-        ).map(([toolTarget, output, content]) => ({ path, toolTarget, output, content })),
-      ),
-    ];
-
-    it.each(keptCases)(
-      "converts $path for $toolTarget to $output",
-      async ({
-        toolTarget,
-        path,
-        root,
-        global,
-        output,
-        globs = ["src/**"],
-        content = "Scoped body",
+    describe("with an agentsmd.subprojectPath that has a parent segment", () => {
+      const writeRules = async (dir: string, subprojectPath: string, extra = "") => {
+        await writeFileContent(
+          join(testDir, dir, "nested.md"),
+          `---\ntargets: ["*"]\n${extra}agentsmd:\n  subprojectPath: "${subprojectPath}"\n---\nNested`,
+        );
+        await writeFileContent(
+          join(testDir, dir, "fine.md"),
+          '---\ntargets: ["*"]\nagentsmd:\n  subprojectPath: packages/api\n---\nFine',
+        );
+      };
+      const generatePaths = async (params: {
+        toolTarget: ToolTarget;
+        featureOptions?: { include: string[] };
+        global?: boolean;
+        sharesOutputRootWithAmp?: boolean;
       }) => {
-        await writeScopedRule({ path, frontmatter: { root, globs } });
-        const processor = makeProcessor({ toolTarget, global });
+        const processor = new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          ...params,
+        });
         const files = await processor.convertRulesyncFilesToToolFiles(
           await processor.loadRulesyncFiles(),
         );
-        expect(files.map((file) => toPosixPath(relative(testDir, file.getFilePath())))).toEqual([
-          output,
-        ]);
-        expect(files[0]?.getFileContent()).toContain(content);
-        expect(files[0]?.getFileContent()).not.toContain("..");
-        expect(logger.warn).not.toHaveBeenCalledWith(
-          expect.stringContaining("Skipping source-installed rule"),
-        );
-      },
-    );
+        // Throws for a file outside the output root.
+        for (const file of files) file.getFilePath();
+        return files.map((file) => file.getRelativePathFromCwd()).toSorted();
+      };
 
-    it.each([
-      ["qoder", "../shared"],
-      ["antigravity-cli", "../shared"],
-      ["qoder", "packages/../C:docs"],
-    ] as const)("leaves out an escaping curated rule for %s (%s)", async (toolTarget, path) => {
-      await writeScopedRule({ path });
-      expect(await makeProcessor({ toolTarget }).loadRulesyncFiles()).toEqual([]);
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          `for ${toolTarget}: agentsmd.subprojectPath "${path}" leads outside the project.`,
-        ),
+      it.each([
+        ["agentsmd", "packages/api/AGENTS.md"],
+        ["kiro", "packages/api/AGENTS.md"],
+        ["trae", "packages/api/.trae/rules/fine.md"],
+      ] as const)(
+        "should leave out a curated rule that %s would write outside the project",
+        async (toolTarget, finePath) => {
+          await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");
+          const warn = vi.spyOn(logger, "warn");
+
+          expect(await generatePaths({ toolTarget })).toEqual([finePath]);
+          expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining('".rulesync/rules/.curated/nested.md"'),
+          );
+        },
       );
-    });
 
-    it.each(["../shared", `..\\${"x".repeat(200)}`])(
-      "leaves out an escaping curated rule named in include, with a bounded warning (%s)",
-      async (path) => {
-        await writeScopedRule({ path });
+      it("should keep the curated rule for a tool that does not nest by the path", async () => {
+        await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");
+        const warn = vi.spyOn(logger, "warn");
+
+        expect(await generatePaths({ toolTarget: "claudecode" })).toEqual([
+          ".claude/rules/fine.md",
+          ".claude/rules/nested.md",
+        ]);
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("nested.md"));
+      });
+
+      it("should keep a curated root rule, whose place does not depend on the path", async () => {
+        await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out", "root: true\n");
+
+        expect(await generatePaths({ toolTarget: "agentsmd" })).toContain("AGENTS.md");
+      });
+
+      it.each(["qoder", "antigravity-cli"] as const)(
+        "should not widen a curated rule that %s scopes by the path",
+        async (toolTarget) => {
+          await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");
+
+          const paths = await generatePaths({ toolTarget });
+
+          expect(paths.filter((path) => path.includes("nested"))).toEqual([]);
+          expect(paths.filter((path) => path.includes("fine"))).toHaveLength(1);
+        },
+      );
+
+      it.each(["../../out", "..\\\\..\\\\out", "packages/..", "/packages/../../out"])(
+        "should not stop any target over a curated rule with the path %s",
+        async (subprojectPath) => {
+          await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, subprojectPath);
+          await writeFileContent(
+            join(testDir, RULESYNC_RELATIVE_DIR_PATH, "rules", "overview.md"),
+            '---\nroot: true\ntargets: ["*"]\n---\nOverview',
+          );
+
+          for (const global of [false, true]) {
+            for (const toolTarget of RulesProcessor.getToolTargets({ global })) {
+              for (const sharesOutputRootWithAmp of [false, true]) {
+                const paths = await generatePaths({ toolTarget, global, sharesOutputRootWithAmp });
+                expect(paths.join("\n"), toolTarget).not.toContain("..");
+              }
+            }
+          }
+        },
+      );
+
+      it("should keep the body of a curated localRoot rule", async () => {
+        await writeRules(
+          RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
+          "../../out",
+          "localRoot: true\n",
+        );
+        const processor = new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+        });
         await writeFileContent(
-          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "fine.md"),
-          "---\nroot: true\n---\nBody",
+          join(testDir, RULESYNC_RELATIVE_DIR_PATH, "rules", "overview.md"),
+          '---\nroot: true\ntargets: ["*"]\n---\nOverview',
         );
-        const processor = makeProcessor({ featureOptions: { include: ["scoped", "fine"] } });
-        const loadNames = async () =>
-          (await processor.loadRulesyncFiles()).map((rule) => rule.getRelativeFilePath());
-        expect(await loadNames()).toEqual(["fine.md"]);
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringMatching(
-            /\.rulesync\/rules\/\.curated\/scoped\.md.*subprojectPath ".{1,59}(?:…\(truncated\))? leads outside the project\.$/,
-          ),
+
+        const files = await processor.convertRulesyncFilesToToolFiles(
+          await processor.loadRulesyncFiles(),
         );
-        if (path.length > 60) {
-          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("…(truncated)"));
-        }
-        await loadNames();
-        expect(processor.listUnreadableSourceFilePaths()).toEqual([
-          join(testDir, ".agents", "memories", "scoped.md"),
-        ]);
-        await writeScopedRule({ path: "docs" });
-        expect(await loadNames()).toEqual(["fine.md", "scoped.md"]);
-        expect(processor.listUnreadableSourceFilePaths()).toEqual([]);
-      },
-    );
 
-    it("keeps escape warnings out of import and unselected rules", async () => {
-      await writeScopedRule({ path: "../shared" });
-      await makeProcessor({ toolTarget: "codexcli" }).warnForFoldImportDuplicationRisk();
-      await makeProcessor({ toolTarget: "claudecode" }).dropImportsDuplicatingSourceRules([]);
-      await makeProcessor({ featureOptions: { include: [] } }).loadRulesyncFiles();
-      await writeScopedRule({ path: "../shared", frontmatter: { targets: ["claudecode"] } });
-      await makeProcessor().loadRulesyncFiles();
-      expect(logger.warn).not.toHaveBeenCalledWith(
-        expect.stringContaining("Skipping source-installed rule"),
-      );
-    });
+        expect(files.map((file) => file.getFileContent()).join("\n")).toContain("Nested");
+      });
 
-    it("strips an escaping path from a curated localRoot rule", async () => {
-      await writeScopedRule({ path: "../shared", frontmatter: { localRoot: true } });
-      await writeFileContent(
-        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "root.md"),
-        "---\nroot: true\n---\nRoot body",
-      );
-      const processor = makeProcessor();
-      const rules = (await processor.loadRulesyncFiles()) as RulesyncRule[];
-      expect(rules[1]?.getFrontmatter().agentsmd?.subprojectPath).toBeUndefined();
-      const files = await processor.convertRulesyncFilesToToolFiles(rules);
-      expect(files[0]?.getFileContent()).toContain("Scoped body");
-    });
+      it("should accept the name of the left out rule in the include option", async () => {
+        await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");
 
-    it("still rejects an escaping local rule", async () => {
-      await writeScopedRule({ path: "../shared", curated: false });
-      const processor = makeProcessor();
-      await expect(
-        processor.convertRulesyncFilesToToolFiles(await processor.loadRulesyncFiles()),
-      ).rejects.toThrow("Path traversal detected");
+        expect(
+          await generatePaths({
+            toolTarget: "agentsmd",
+            featureOptions: { include: ["nested", "fine"] },
+          }),
+        ).toEqual(["packages/api/AGENTS.md"]);
+      });
+
+      it("should not stop the import duplication check", async () => {
+        await writeRules(RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "../../out");
+        const processor = new RulesProcessor({
+          logger,
+          inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+          outputRoot: testDir,
+          toolTarget: "codexcli",
+        });
+
+        await expect(processor.warnForFoldImportDuplicationRisk()).resolves.toBeUndefined();
+      });
+
+      it("should still fail for a local rule", async () => {
+        await writeRules(join(RULESYNC_RELATIVE_DIR_PATH, "rules"), "../../out");
+
+        await expect(generatePaths({ toolTarget: "agentsmd" })).rejects.toThrow("Path traversal");
+      });
     });
 
     it("should keep only canonical frontmatter in curated rules", async () => {

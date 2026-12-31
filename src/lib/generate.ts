@@ -601,7 +601,7 @@ async function processFeatureWithRulesyncFiles(params: {
   onToolFiles?: (toolFiles: AiFile[]) => void;
 }): Promise<FeatureGenerateResult> {
   const { config, processor, rulesyncFiles, sweepPlan, skipFilePaths, onToolFiles } = params;
-  // The skipped sources can be the only sources the processor found.
+  // A skipped rule may be the only source the processor found.
   sweepPlan.registerGenerated({ paths: processor.listUnreadableSourceFilePaths() });
   // A source that failed to load also arrives empty, and "could not be read"
   // is not "no longer wanted", so it never retracts anything.
@@ -1934,7 +1934,9 @@ async function generateRulesCore(params: {
         skills,
       });
 
-      const rulesyncFiles = await processor.loadRulesyncFiles();
+      const rulesyncFiles = await processor.loadRulesyncFiles({
+        recordSkippedOutputs: config.getDelete(),
+      });
       await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();
