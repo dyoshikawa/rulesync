@@ -6565,6 +6565,30 @@ targets: ["opencode", "agentsmd"]
       expect([...byPath.keys()]).not.toContain(".curated/remote-only.md");
     });
 
+    it("should leave out a curated rule whose subprojectPath points outside the project", async () => {
+      const escaping = '---\ntargets: ["*"]\nagentsmd:\n  subprojectPath: "../../out"\n---\nBody';
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "escaping.md"),
+        escaping,
+      );
+      await writeFileContent(
+        join(testDir, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH, "fine.md"),
+        '---\ntargets: ["*"]\n---\nBody',
+      );
+      const warn = vi.spyOn(logger, "warn");
+      const processor = new RulesProcessor({
+        logger,
+        inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+      });
+
+      const result = (await processor.loadRulesyncFiles()) as RulesyncRule[];
+
+      expect(result.map((rule) => rule.getRelativeFilePath())).toEqual(["fine.md"]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("escaping.md"));
+    });
+
     it("should keep only canonical frontmatter in curated rules", async () => {
       const content = [
         "---",

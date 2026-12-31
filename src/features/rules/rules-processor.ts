@@ -1821,7 +1821,7 @@ below, in addition to the built-in functions.`;
 
     this.logger.debug(`Found ${selectedFiles.length} rulesync files under ${rulesyncOutputRoot}`);
 
-    return await Promise.all(
+    const rules = await Promise.all(
       selectedFiles.map(async ({ sourceRelativeFilePath, relativeFilePath }) => {
         checkPathTraversal({
           relativePath: sourceRelativeFilePath,
@@ -1847,6 +1847,17 @@ below, in addition to the built-in functions.`;
           return rule;
         }
 
+        // A source must not stop every other rule from generating, and placing
+        // the rule somewhere else would widen where it applies, so leave it out.
+        const subprojectPath = rule.getFrontmatter().agentsmd?.subprojectPath;
+        if (subprojectPath?.split(/[/\\]/).includes("..")) {
+          warnOnceWithFallback(
+            this.logger,
+            `Skipping source-installed rule ${quoteForLog(join(treeRulesDirPath, sourceRelativeFilePath))}: agentsmd.subprojectPath ${quoteForLog(subprojectPath)} must not contain "..".`,
+          );
+          return undefined;
+        }
+
         return new RulesyncRule({
           outputRoot: treeParent,
           relativeDirPath: treeRulesDirPath,
@@ -1856,6 +1867,8 @@ below, in addition to the built-in functions.`;
         });
       }),
     );
+
+    return rules.filter((rule) => rule !== undefined);
   }
 
   /**
