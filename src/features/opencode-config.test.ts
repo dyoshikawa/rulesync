@@ -138,6 +138,25 @@ describe("opencode-config", () => {
       expect(await warn()).toEqual([]);
     });
 
+    it.each(["import", "convert"] as const)(
+      "does not warn when both config names reach the same file on %s",
+      async (operation) => {
+        await writeFileContent(join(testDir, "opencode.jsonc"), json);
+        await symlink("opencode.jsonc", join(testDir, "opencode.json"));
+
+        expect(await warn({ operation })).toEqual([]);
+      },
+    );
+
+    it("still warns for separate files with identical settings", async () => {
+      await writeFileContent(join(testDir, "opencode.json"), json);
+      await writeFileContent(join(testDir, "opencode.jsonc"), json);
+
+      expect(await warn()).toEqual([
+        expect.stringContaining('These keys are left out: "mcp", "permission".'),
+      ]);
+    });
+
     it("says so when opencode.json cannot be parsed or read", async () => {
       await writeFileContent(join(testDir, "opencode.jsonc"), '{ "mcp": {} }');
       await writeFileContent(join(testDir, "opencode.json"), '{ "a": ], "permission": {} }');
