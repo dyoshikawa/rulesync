@@ -1,4 +1,4 @@
-import { caseFoldIdentity } from "../../types/feature-processor.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 
 /**
  * The list form of `preserveUnownedSkills`: the skill names a sweep keeps, and

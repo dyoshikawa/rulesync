@@ -9,7 +9,6 @@ import {
   SUBAGENTS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import {
-  caseFoldIdentity,
   ClaimedIdentities,
   FeatureProcessor,
   filterCuratedShadowedByLocal,
@@ -19,6 +18,7 @@ import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { subagentsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_SUBAGENT_FRONTMATTER_KEYS,
@@ -35,7 +35,9 @@ import {
   subdirectoryDepthOf,
   toPosixPath,
 } from "../../utils/file.js";
+import { MissingFrontmatterError } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import { loadEachToolFile } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
@@ -1805,16 +1807,26 @@ export class SubagentsProcessor extends FeatureProcessor {
       const filepath = join(dirPath, mdFile);
 
       try {
-        const loaded = await RulesyncSubagent.fromFile({
-          outputRoot: treeParent,
-          relativeDirPath,
-          relativeFilePath: mdFile,
-          validate: true,
-        });
+        const load = async (): Promise<RulesyncSubagent> =>
+          RulesyncSubagent.fromFile({
+            outputRoot: treeParent,
+            relativeDirPath,
+            relativeFilePath: mdFile,
+            validate: true,
+          });
         const rulesyncSubagent =
           relativeDirPath === treeCuratedSubagentsDirPath
-            ? this.withCanonicalFrontmatterOnly(loaded)
-            : loaded;
+            ? await this.loadFetchedSource({
+                kind: "subagent",
+                sourceTree,
+                relativeDirPath,
+                relativeFilePath: mdFile,
+                load: async () => this.withCanonicalFrontmatterOnly(await load()),
+                // A README fetched along is not a subagent that had output.
+                isOtherFile: (error) => error instanceof MissingFrontmatterError,
+              })
+            : await load();
+        if (rulesyncSubagent === undefined) continue;
 
         rulesyncSubagents.push(rulesyncSubagent);
         this.logger.debug(`Successfully loaded subagent: ${mdFile}`);
@@ -1884,9 +1896,10 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
     );
 
+    const identity = (subagent: RulesyncSubagent): string => subagent.getRelativeFilePath();
     const rulesyncSubagents = mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (subagent) => subagent.getRelativeFilePath(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "subagent",
       logger: this.logger,
     });
@@ -2049,17 +2062,24 @@ export class SubagentsProcessor extends FeatureProcessor {
 
       const loaded = parsedFiles
         ? parsedFiles.map(({ file }) => file)
-        : await Promise.all(
-            parseableFilePaths.map((path) =>
-              factory.class.fromFile({
+        : await loadEachToolFile({
+            filePaths: parseableFilePaths,
+            load: async (path) => {
+              const subagent = await factory.class.fromFile({
                 outputRoot: rootOutputRoot,
                 relativeDirPath: dirPath,
                 relativeFilePath: toRelativeFilePath(path),
                 global: this.global,
                 logger: this.logger,
-              }),
-            ),
-          );
+              });
+              // Some formats (Codex CLI's TOML) are parsed only on conversion,
+              // where a bad file would take the others with it.
+              if (!subagent.toRulesyncSubagents) subagent.toRulesyncSubagent();
+              return subagent;
+            },
+            message: `Failed to load a subagent file for tool target: ${this.toolTarget}`,
+            logger: this.logger,
+          });
 
       toolSubagents.push(
         ...this.claimStandaloneSubagents({

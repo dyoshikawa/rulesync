@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Feature } from "../types/features.js";
 import { CLIError, type ErrorCode } from "../types/json-output.js";
 import { uniq } from "./array.js";
+import { formatError } from "./error.js";
 import { displayPath, toPosixPath } from "./file.js";
 import type { Logger } from "./logger.js";
 import { formatParseErrorSafely } from "./parse-error.js";
@@ -12,7 +13,12 @@ import { isRecord } from "./type-guards.js";
 /** Why a tool's file could not be loaded, with every feature that reads it. */
 export type ToolLoadFailure = { reason: string; features: Feature[] };
 
-type CollectingRun = { failures: ToolLoadFailure[]; feature?: Feature };
+type CollectingRun = {
+  failures: ToolLoadFailure[];
+  /** What each feature's loader read, to name the file when it would not convert. */
+  readsByFeature: Map<Feature, RecordedReads>;
+  feature?: Feature;
+};
 
 const collectingRuns = new AsyncLocalStorage<CollectingRun>();
 
@@ -40,7 +46,7 @@ export async function collectToolLoadFailures<T>({
 }): Promise<{ result: T; failures: ToolLoadFailure[] }> {
   const failures: ToolLoadFailure[] = [];
   try {
-    const result = await collectingRuns.run({ failures }, operation);
+    const result = await collectingRuns.run({ failures, readsByFeature: new Map() }, operation);
     return { result, failures };
   } catch (error) {
     throw failures.length > 0
@@ -94,7 +100,69 @@ export async function withLoadedFeature<T>({
   load: () => Promise<T>;
 }): Promise<T> {
   const run = collectingRuns.getStore();
-  return run ? await collectingRuns.run({ ...run, feature }, load) : await load();
+  if (!run) return await load();
+  run.readsByFeature.set(feature, getRecordedReads());
+  return await collectingRuns.run({ ...run, feature }, load);
+}
+
+/**
+ * Run `operation`, a step of loading `feature` that stops at the first bad file
+ * or value, and report its error as a load failure of the run, so that the other
+ * features are still imported. Outside {@link collectToolLoadFailures} it throws.
+ */
+export async function withReportedLoadError<T>({
+  feature,
+  message,
+  logger,
+  operation,
+}: {
+  feature: Feature;
+  message: string;
+  logger: Logger;
+  operation: () => Promise<T[]>;
+}): Promise<T[]> {
+  const run = collectingRuns.getStore();
+  if (!run) return await operation();
+  return await collectingRuns.run({ ...run, feature }, async () => {
+    try {
+      return await operation();
+    } catch (error) {
+      reportToolLoadError({ logger, message, reason: formatError(error) });
+      return [];
+    }
+  });
+}
+
+/**
+ * Load each of `filePaths` with `load`. During an import or a conversion, a file
+ * that will not load is reported as a load failure and left out of the result;
+ * otherwise its error is thrown.
+ */
+export async function loadEachToolFile<T>({
+  filePaths,
+  load,
+  message,
+  logger,
+}: {
+  filePaths: readonly string[];
+  load: (filePath: string) => Promise<T>;
+  message: string;
+  logger: Logger;
+}): Promise<T[]> {
+  if (!collectingRuns.getStore()?.feature) return await Promise.all(filePaths.map(load));
+  const results = await Promise.allSettled(filePaths.map(load));
+  // Reported once every file is read, as whether all of them are blank counts.
+  return results.flatMap((result, index) => {
+    if (result.status === "fulfilled") return [result.value];
+    const filePath = filePaths[index];
+    reportToolLoadError({
+      logger,
+      message,
+      reason: formatError(result.reason),
+      ...(filePath !== undefined && { filePath }),
+    });
+    return [];
+  });
 }
 
 /** Whether a file of `feature` would not load in this run, so that "none found" is not said of it. */
@@ -134,22 +202,32 @@ export function reportToolLoadError({
   logger,
   message,
   reason,
+  filePath,
 }: {
   logger: Logger;
   message: string;
   reason: string;
+  /** The file the reason is about, when the loader knows it. */
+  filePath?: string;
 }): void {
   const run = collectingRuns.getStore();
   if (!run?.feature) {
     logger.error(`${message}: ${reason}`);
     return;
   }
-  const reads = getRecordedReads();
+  const recorded = getRecordedReads();
+  const reads = recorded.size > 0 ? recorded : (run.readsByFeature.get(run.feature) ?? recorded);
   if (holdsOnlyBlankConfigs(reads)) {
     logger.debug(`${message}: ${reason}`);
     return;
   }
-  const namedReason = withReadFile({ reason, reads });
+  const namedReason = withReadFile({
+    reason,
+    reads:
+      filePath === undefined
+        ? reads
+        : new Map([[filePath, reads.get(filePath) ?? { isBlank: false }]]),
+  });
   const known = run.failures.find((failure) => failure.reason === namedReason);
   if (known) {
     known.features = uniq([...known.features, run.feature]);

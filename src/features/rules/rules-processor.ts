@@ -10,7 +10,6 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { isWildcardSelection, normalizeRuleFilterName } from "../../lib/sources-artifacts.js";
 import {
-  caseFoldIdentity,
   FeatureProcessor,
   formatCuratedCaseCollisionWarning,
   groupSpellingsByCaseFoldedIdentity,
@@ -21,6 +20,7 @@ import { Language, appendLanguageBlock, stripLanguageBlock } from "../../types/l
 import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_RULE_FRONTMATTER_KEYS,
@@ -540,6 +540,9 @@ export class RulesProcessor extends FeatureProcessor {
   override listUnreadableSourceFilePaths(): string[] {
     return [...this.unreadableSourceFilePaths];
   }
+
+  /** The selection names of the fetched rules that would not load (see `loadFetchedSource`). */
+  private readonly leftOutRuleNames = new Set<string>();
 
   constructor({
     outputRoot = process.cwd(),
@@ -1111,7 +1114,7 @@ export class RulesProcessor extends FeatureProcessor {
    */
   private async dropRootRules(rules: RulesyncRule[]): Promise<RulesyncRule[]> {
     this.warnForClaudecodeOnlyRootRules(rules.filter(isRootRule));
-    if (!this.deleteOrphans || this.hasRulesyncSourceLoadFailure()) {
+    if (!this.deleteOrphans || !this.mayRemoveOrphans()) {
       await this.warnForShadowingRootFiles({ includePrimaryRoots: true });
     }
     return rules.filter((rule) => !isRootRule(rule));
@@ -1829,6 +1832,7 @@ below, in addition to the built-in functions.`;
 
     this.logger.debug(`Found ${selectedFiles.length} rulesync files under ${rulesyncOutputRoot}`);
 
+    const includedNames = resolveIncludedRuleNames(this.featureOptions);
     const rules = await Promise.all(
       selectedFiles.map(async ({ sourceRelativeFilePath, relativeFilePath }) => {
         checkPathTraversal({
@@ -1837,22 +1841,34 @@ below, in addition to the built-in functions.`;
         });
 
         const isCurated = sourceRelativeFilePath !== relativeFilePath;
-        const rule = await RulesyncRule.fromFile({
-          outputRoot: treeParent,
-          relativeDirPath: treeRulesDirPath,
-          relativeFilePath: sourceRelativeFilePath,
-          deriveSubprojectPathFromGlobs: this.deriveSubprojectPathFromGlobs,
-          ...(isCurated && {
-            filterFrontmatter: (frontmatter) =>
-              this.keepCanonicalFrontmatter({
-                frontmatter,
-                rulePath: join(treeRulesDirPath, sourceRelativeFilePath),
-              }),
-          }),
-        });
+        const sourcePath = join(treeRulesDirPath, sourceRelativeFilePath);
+        const load = async (): Promise<RulesyncRule> =>
+          RulesyncRule.fromFile({
+            outputRoot: treeParent,
+            relativeDirPath: treeRulesDirPath,
+            relativeFilePath: sourceRelativeFilePath,
+            deriveSubprojectPathFromGlobs: this.deriveSubprojectPathFromGlobs,
+            ...(isCurated && {
+              filterFrontmatter: (frontmatter) =>
+                this.keepCanonicalFrontmatter({ frontmatter, rulePath: sourcePath }),
+            }),
+          });
 
         if (!isCurated) {
-          return rule;
+          return await load();
+        }
+        const name = normalizeRuleFilterName(toPosixPath(relativeFilePath));
+        const rule = await this.loadFetchedSource({
+          kind: "rule",
+          sourceTree,
+          relativeDirPath: join(treeName, CURATED_RULES_FEATURE_SUBDIR),
+          relativeFilePath,
+          load,
+          isSelected: includedNames?.includes(name) ?? true,
+        });
+        if (rule === undefined) {
+          this.leftOutRuleNames.add(name);
+          return undefined;
         }
 
         const curatedRule = new RulesyncRule({
@@ -1862,12 +1878,12 @@ below, in addition to the built-in functions.`;
           frontmatter: rule.getFrontmatter(),
           body: rule.getBody(),
         });
-        this.curatedRulePaths.set(curatedRule, join(treeRulesDirPath, sourceRelativeFilePath));
+        this.curatedRulePaths.set(curatedRule, sourcePath);
         return curatedRule;
       }),
     );
 
-    return rules;
+    return rules.filter((rule) => rule !== undefined);
   }
 
   /**
@@ -1918,9 +1934,10 @@ below, in addition to the built-in functions.`;
       this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
     );
 
+    const identity = (rule: RulesyncRule): string => rule.getRelativeFilePath();
     return mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (rule) => rule.getRelativeFilePath(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "rule",
       logger: this.logger,
     });
@@ -2089,7 +2106,9 @@ below, in addition to the built-in functions.`;
     }
 
     const availableNames = new Set(rules.map(getRuleSelectionName));
-    const unknownNames = names.filter((name) => !availableNames.has(name));
+    const unknownNames = names.filter(
+      (name) => !availableNames.has(name) && !this.leftOutRuleNames.has(name),
+    );
     if (unknownNames.length > 0) {
       throw new Error(
         `Unknown rule name${unknownNames.length > 1 ? "s" : ""} in the \`include\` rules option of target '${this.toolTarget}': ${unknownNames.map(quoteForLog).join(", ")}. ` +

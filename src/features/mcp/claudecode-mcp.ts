@@ -8,6 +8,7 @@ import {
 import { getClaudecodeConfigDir } from "../../utils/claudecode-config-dir.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
+import { recordPassedOver } from "../../utils/read-recorder.js";
 import { splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -82,8 +83,17 @@ export class ClaudecodeMcp extends ToolMcp {
     const paths = this.getSettablePaths({ global });
     const recommendedPath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
 
+    // Not under a `CLAUDE_CONFIG_DIR` relocation: the output root then is the
+    // configuration directory itself, so the legacy spelling would name a
+    // `.claude/.claude.json` inside it that no rulesync version ever wrote.
+    const legacyPath =
+      global && getClaudecodeConfigDir() === undefined
+        ? join(outputRoot, ClaudecodeMcp.LEGACY_GLOBAL_DIR, ClaudecodeMcp.LEGACY_GLOBAL_FILE)
+        : undefined;
+
     // Try the recommended path first.
     if (await fileExists(recommendedPath)) {
+      if (legacyPath !== undefined) recordPassedOver(legacyPath);
       const fileContent = await readFileContent(recommendedPath);
       const json = JSON.parse(blankBom(fileContent));
       const newJson = { ...json, mcpServers: json.mcpServers ?? {} };
@@ -98,16 +108,8 @@ export class ClaudecodeMcp extends ToolMcp {
     }
 
     // Backward compatibility: fall back to the legacy path with a
-    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333). Not under
-    // a `CLAUDE_CONFIG_DIR` relocation: the output root then is the
-    // configuration directory itself, so the legacy spelling would name a
-    // `.claude/.claude.json` inside it that no rulesync version ever wrote.
-    if (global && getClaudecodeConfigDir() === undefined) {
-      const legacyPath = join(
-        outputRoot,
-        ClaudecodeMcp.LEGACY_GLOBAL_DIR,
-        ClaudecodeMcp.LEGACY_GLOBAL_FILE,
-      );
+    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333).
+    if (legacyPath !== undefined) {
       if (await fileExists(legacyPath)) {
         logger?.warn(
           `Warning: using deprecated path "${legacyPath}". Please migrate to "${recommendedPath}"`,

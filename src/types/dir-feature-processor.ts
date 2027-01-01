@@ -1,5 +1,6 @@
 import { dirname, join, relative, resolve } from "node:path";
 
+import { caseFoldIdentity } from "../utils/case-fold-identity.js";
 import {
   companionFileContentsEquivalent,
   fileContentsEquivalent,
@@ -30,7 +31,6 @@ import type { WriteResult } from "../utils/result.js";
 import { hasIncompleteCarriedFiles } from "../utils/warned-once.js";
 import { AiDir, AiDirFile } from "./ai-dir.js";
 import {
-  caseFoldIdentity,
   refusesAnyWriteOutsideRoot,
   warnIfWriteFollowsLink,
   refusesDirWriteOntoRoot,

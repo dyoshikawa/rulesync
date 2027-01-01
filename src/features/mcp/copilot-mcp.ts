@@ -12,6 +12,7 @@ import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/
 import { blankBom, parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { recordPassedOver } from "../../utils/read-recorder.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
   buildCopilotcliMcpSettingsFiles,
@@ -314,6 +315,7 @@ export class CopilotMcp extends ToolMcp {
       }
       return legacyMcp;
     }
+    recordPassedOver(join(outputRoot, legacyRelativePath));
 
     return new CopilotMcp({
       outputRoot,

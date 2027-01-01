@@ -5,7 +5,7 @@ import {
 } from "../../constants/factorydroid-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
-import { caseFoldIdentity } from "../../types/feature-processor.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { toPosixPath } from "../../utils/file.js";
 import * as v from "../../utils/valibot.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";

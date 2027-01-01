@@ -122,34 +122,195 @@ describe("tool files that would not load", () => {
   });
 
   it("keeps the failures when a later feature stops the run", async () => {
-    // Hooks read back from a malformed settings file stop the run.
     await writeFileContent(join(testDir, ".mcp.json"), '{ "x');
-    await writeFileContent(join(testDir, ".claude", "settings.json"), '{ "x');
+    await writeFileContent(
+      join(testDir, ".claude", "settings.json"),
+      '{ "permissions": { "deny": ["Bash(rm *)"] } }',
+    );
+    // An existing source the imported permissions cannot be merged into stops the run.
+    await writeFileContent(join(testDir, ".rulesync", "permissions.jsonc"), '{ "x');
+    const chosen = ["mcp", "permissions"] as const;
     const logger: Logger = { ...createMockLogger(), jsonMode: true };
 
     const error = await failureOf(
-      importCommand(logger, { targets: ["claudecode"], features: ["mcp", "hooks"] }),
+      importCommand(logger, { targets: ["claudecode"], features: [...chosen] }),
     );
 
     expect(error).toMatchObject({ code: "IMPORT_FAILED", exitCode: 1 });
-    expect(error.message).toContain("Failed to parse Claude hooks content");
+    expect(error.message).toContain("Cannot merge imported permissions");
     expect(error.details).toEqual({
       loadFailures: [{ reason: expect.stringMatching(/^\.mcp\.json: /), features: ["mcp"] }],
     });
     // The MCP file was found, but it would not load.
     expect(logger.warn).not.toHaveBeenCalled();
 
+    // The malformed `opencode.json` the permissions would be merged into.
     const converted = await failureOf(
-      convertCommand(logger, { from: "claudecode", to: ["cursor"], features: ["mcp", "hooks"] }),
+      convertCommand(logger, { from: "claudecode", to: ["opencode"], features: [...chosen] }),
     );
     expect(converted).toMatchObject({
       code: "CONVERT_FAILED",
       details: { loadFailures: [{ features: ["mcp"] }] },
     });
+    expect(converted.details).not.toHaveProperty("totalFiles");
     // The MCP server's result has no details.
-    expect(await executeImport({ target: "claudecode", features: ["mcp", "hooks"] })).toMatchObject(
-      { success: false, error: expect.stringContaining("\n.mcp.json: ") },
+    expect(await executeImport({ target: "claudecode", features: [...chosen] })).toMatchObject({
+      success: false,
+      error: expect.stringContaining("\n.mcp.json: "),
+    });
+  });
+
+  describe("a file that is only parsed once it is loaded", () => {
+    const CHECK = "---\ndescription: A check\n---\nCheck it\n";
+    const reasonsOf = (error: CLIError): unknown[] =>
+      (error.details as { loadFailures: { features: string[] }[] }).loadFailures.map(
+        ({ features: failedFeatures }) => failedFeatures,
+      );
+
+    beforeEach(async () => {
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        '{ "mcpServers": { "kept": { "command": "npx" } } }',
+      );
+    });
+
+    it("fails only the hooks and permissions of a malformed settings file", async () => {
+      await writeFileContent(join(testDir, ".claude", "settings.json"), '{ "secret": "hunter2", x');
+      await writeFileContent(join(testDir, ".claude", "skills", "kept", "SKILL.md"), CHECK);
+      const all = ["hooks", "permissions", "mcp", "skills"] as const;
+      const logger = createMockLogger();
+
+      const error = await failureOf(
+        importCommand(logger, { targets: ["claudecode"], features: [...all] }),
+      );
+
+      expect(error).toMatchObject({
+        message:
+          "Some claudecode files could not be loaded, so hooks, permissions could not be fully imported.",
+        code: "IMPORT_FAILED",
+        exitCode: 1,
+      });
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(".claude/settings.json"));
+      expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain("hunter2");
+      expect(await fileExists(join(testDir, ".rulesync", "mcp.jsonc"))).toBe(true);
+      for (const source of ["hooks.jsonc", "permissions.jsonc"]) {
+        expect(await fileExists(join(testDir, ".rulesync", source))).toBe(false);
+      }
+
+      const converted = await failureOf(
+        convertCommand(createMockLogger(), {
+          from: "claudecode",
+          to: ["cursor"],
+          features: ["hooks", "permissions", "skills"],
+        }),
+      );
+      expect(converted).toMatchObject({ code: "CONVERT_FAILED", exitCode: 1 });
+      expect(reasonsOf(converted)).toEqual([["hooks"], ["permissions"]]);
+      expect(await fileExists(join(testDir, ".cursor", "hooks.json"))).toBe(false);
+      expect(
+        await executeImport({ target: "claudecode", features: ["hooks", "mcp"] }),
+      ).toMatchObject({ success: false, error: expect.stringContaining(".claude/settings.json") });
+    });
+
+    it("still refuses a fail-closed value it cannot read", async () => {
+      await writeFileContent(
+        join(testDir, ".cursor", "hooks.json"),
+        '{ "version": 1, "hooks": { "stop": [{ "command": "x", "failClosed": "yes" }] } }',
+      );
+      const logger = createMockLogger();
+
+      const error = await failureOf(
+        importCommand(logger, { targets: ["cursor"], features: ["hooks"] }),
+      );
+
+      expect(error.exitCode).toBe(1);
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('"failClosed"'));
+      expect(await fileExists(join(testDir, ".rulesync", "hooks.jsonc"))).toBe(false);
+    });
+
+    it("leaves out only the malformed command and subagent files", async () => {
+      const bad = "---\ndescription: [a\n---\nBad";
+      const agent = (name: string): string =>
+        `name = "${name}"\ndescription = "d"\ndeveloper_instructions = "i"\n`;
+      await writeFileContent(join(testDir, ".claude", "commands", "bad.md"), bad);
+      await writeFileContent(join(testDir, ".claude", "commands", "good.md"), CHECK);
+      await writeFileContent(join(testDir, ".codex", "agents", "bad.toml"), "name = ");
+      await writeFileContent(join(testDir, ".codex", "agents", "blank.toml"), "");
+      await writeFileContent(join(testDir, ".codex", "agents", "good.toml"), agent("good"));
+
+      const logger = createMockLogger();
+      await failureOf(
+        importCommand(logger, { targets: ["claudecode"], features: ["commands", "mcp"] }),
+      );
+      expect(vi.mocked(logger.error).mock.calls).toEqual([[expect.stringContaining("bad.md")]]);
+      const error = await failureOf(
+        importCommand(createMockLogger(), { targets: ["codexcli"], features: ["subagents"] }),
+      );
+      expect(JSON.stringify(error.details)).toContain(".codex/agents/bad.toml");
+      expect(JSON.stringify(error.details)).toContain(".codex/agents/blank.toml");
+
+      const source = (...path: string[]) => fileExists(join(testDir, ".rulesync", ...path));
+      expect(await source("commands", "good.md")).toBe(true);
+      expect(await source("commands", "bad.md")).toBe(false);
+      expect(await source("subagents", "good.md")).toBe(true);
+      expect(await source("mcp.jsonc")).toBe(true);
+    });
+  });
+
+  it.each([
+    {
+      tool: "amp",
+      feature: "mcp",
+      blank: ".amp/settings.jsonc",
+      other: ".amp/settings.json",
+      content: '{ "amp.mcpServers": { "a": { "command": "npx" } } }',
+      global: false,
+    },
+    {
+      tool: "amp",
+      feature: "permissions",
+      blank: ".amp/settings.jsonc",
+      other: ".amp/settings.json",
+      content: '{ "amp.tools.disable": ["Bash"] }',
+      global: false,
+    },
+    {
+      tool: "copilot",
+      feature: "mcp",
+      blank: ".mcp.json",
+      other: ".vscode/mcp.json",
+      content: '{ "servers": { "a": { "command": "npx" } } }',
+      global: false,
+    },
+    {
+      tool: "claudecode",
+      feature: "mcp",
+      blank: ".claude.json",
+      other: ".claude/.claude.json",
+      content: '{ "mcpServers": { "a": { "command": "npx" } } }',
+      global: true,
+    },
+  ] as const)("names the $other that a blank $blank hides", async (config) => {
+    vi.stubEnv("HOME_DIR", testDir);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    const { tool, feature, global } = config;
+    const warnings = async (): Promise<string> => {
+      const logger = createMockLogger();
+      await importCommand(logger, { targets: [tool], features: [feature], global });
+      expect(logger.error).not.toHaveBeenCalled();
+      return vi.mocked(logger.warn).mock.calls.flat().join("\n");
+    };
+    await writeFileContent(join(testDir, config.blank), "\n");
+    expect(await warnings()).not.toContain("not read");
+    await writeFileContent(join(testDir, config.other), " ");
+    expect(await warnings()).not.toContain("not read");
+
+    await writeFileContent(join(testDir, config.other), config.content);
+
+    expect(await warnings()).toContain(
+      `"${config.blank}" is blank. "${config.other}" was not read, because "${config.blank}" takes precedence`,
     );
+    vi.unstubAllEnvs();
   });
 
   it("reports two files that fail for the same reason apart", async () => {
@@ -360,9 +521,13 @@ describe("tool files that would not load", () => {
     await writeFileContent(join(testDir, ".factory", "settings.json"), '{ "hooks":');
     const logger = createMockLogger();
 
-    await expect(
-      importCommand(logger, { targets: ["factorydroid"], features: ["hooks"] }),
-    ).rejects.toThrow('Failed to parse Factory Droid hooks content in ".factory/settings.json"');
+    await failureOf(importCommand(logger, { targets: ["factorydroid"], features: ["hooks"] }));
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Failed to parse Factory Droid hooks content in ".factory/settings.json"',
+      ),
+    );
   });
 
   it("names malformed Factory Droid settings when converting under dedicated hook switches", async () => {
@@ -371,9 +536,15 @@ describe("tool files that would not load", () => {
     await writeFileContent(join(testDir, ".factory", "settings.local.json"), "{}");
     const logger = createMockLogger();
 
-    await expect(
+    await failureOf(
       convertCommand(logger, { from: "factorydroid", to: ["claudecode"], features: ["hooks"] }),
-    ).rejects.toThrow('Failed to parse Factory Droid hooks content in ".factory/settings.json"');
+    );
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Failed to parse Factory Droid hooks content in ".factory/settings.json"',
+      ),
+    );
   });
 
   it("does not fail over a file a symbolic link leads out of the project to", async () => {

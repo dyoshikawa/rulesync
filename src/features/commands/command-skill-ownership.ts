@@ -10,9 +10,9 @@ import {
   COMMANDS_FEATURE_SUBDIR,
   CURATED_COMMANDS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
-import { caseFoldIdentity } from "../../types/feature-processor.js";
 import type { FlattenedCommandNaming } from "../../types/features.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import {
   isFileNotFoundError,
   isSameFileOnDisk,

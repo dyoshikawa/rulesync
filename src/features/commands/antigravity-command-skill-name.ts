@@ -5,9 +5,9 @@ import {
   CURATED_SKILLS_FEATURE_SUBDIR,
   SKILLS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
-import { caseFoldIdentity } from "../../types/feature-processor.js";
 import type { FlattenedCommandNaming } from "../../types/features.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { directoryExists, readFileContentOrNull } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";

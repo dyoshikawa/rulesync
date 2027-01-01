@@ -11,7 +11,6 @@ import { ZED_SKILLS_DIR_PATH } from "../../constants/zed-paths.js";
 import { AiDir } from "../../types/ai-dir.js";
 import { DirFeatureProcessor } from "../../types/dir-feature-processor.js";
 import {
-  caseFoldIdentity,
   ClaimedIdentities,
   formatCuratedCaseCollisionWarning,
   groupSpellingsByCaseFoldedIdentity,
@@ -19,8 +18,10 @@ import {
   sweepRefusalReason,
 } from "../../types/feature-processor.js";
 import type { FlattenedCommandNaming } from "../../types/features.js";
+import { formatFetchedSourceError } from "../../types/rulesync-source-consumer.js";
 import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_SKILL_DROPPED_METADATA_KEYS,
@@ -38,6 +39,7 @@ import {
   listDirectoryEntryNames,
   listFileNames,
   listSubdirectoryNames,
+  isFileSystemError,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import {
@@ -1504,22 +1506,90 @@ export class SkillsProcessor extends DirFeatureProcessor {
       });
 
       const loadedSkills = await Promise.all(
-        nonConflicting.map(async (dirName) =>
-          this.withCanonicalFrontmatterOnly(
-            await RulesyncSkill.fromDir({
-              outputRoot: treeParent,
-              relativeDirPath: treeCuratedSkillsDirPath,
+        nonConflicting.map(async (dirName) => {
+          const location = { outputRoot: treeParent, relativeDirPath: treeCuratedSkillsDirPath };
+          let skill: RulesyncSkill;
+          try {
+            skill = await RulesyncSkill.fromDir({
+              ...location,
               dirName,
               global: this.global,
               validate: false,
-            }),
-          ),
-        ),
+            });
+          } catch (error) {
+            if (isFileSystemError(error)) throw error;
+            this.leaveOutSkill({
+              ...location,
+              dirName,
+              name: dirName,
+              targets: undefined,
+              reason: formatFetchedSourceError({
+                error,
+                filePaths: [
+                  join(curatedDirPath, dirName, SKILL_FILE_NAME),
+                  join(curatedDirPath, dirName),
+                ],
+              }),
+            });
+            return undefined;
+          }
+          return this.withCanonicalFrontmatterOnly(skill);
+        }),
       );
       curatedSkills = loadedSkills.filter((skill) => skill !== undefined);
     }
 
     return [...localSkills, ...curatedSkills];
+  }
+
+  /**
+   * Leave a fetched skill out of the run with a warning, and keep what was
+   * generated from it before (see {@link listUnreadableSourceDirs}): for the tools
+   * in `targets`, or for every tool when it is not known.
+   */
+  private leaveOutSkill({
+    outputRoot,
+    relativeDirPath,
+    dirName,
+    name,
+    targets: knownTargets,
+    reason,
+  }: {
+    outputRoot: string;
+    relativeDirPath: string;
+    dirName: string;
+    name: string;
+    targets: unknown;
+    reason: string;
+  }): void {
+    const { targets } = v.parse(RulesyncSkillFrontmatterSchema, {
+      name,
+      description: "",
+      ...(knownTargets !== undefined && { targets: knownTargets }),
+    });
+    // `relativeDirPath` is the tree's `skills/.curated`.
+    this.recordLeftOut({
+      sourceTree: dirname(dirname(join(outputRoot, relativeDirPath))),
+      identity: dirName,
+    });
+    this.leftOutSkills.push(
+      new RulesyncSkill({
+        outputRoot,
+        relativeDirPath,
+        dirName,
+        frontmatter: { name, description: dirName, targets },
+        body: "",
+      }),
+    );
+    const keptNames =
+      name === dirName
+        ? quoteForLog(dirName)
+        : `${quoteForLog(dirName)} (${quoteForLog(name)} for a tool that uses the skill's name)`;
+    const keptFor = targets.includes("*") ? "every tool" : targets.join(", ");
+    warnOnceWithFallback(
+      this.logger,
+      `Skipped source-installed skill ${quoteForLog(join(relativeDirPath, dirName))}: ${reason}. Output already generated from it is kept for ${keptFor}, under the name ${keptNames}. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
+    );
   }
 
   /**
@@ -1554,29 +1624,14 @@ export class SkillsProcessor extends DirFeatureProcessor {
         typeof frontmatter.name === "string" && !invalidKeys.includes("name")
           ? frontmatter.name
           : dirName;
-      const { targets } = v.parse(RulesyncSkillFrontmatterSchema, {
+      this.leaveOutSkill({
+        outputRoot: skill.getOutputRoot(),
+        relativeDirPath: skill.getRelativeDirPath(),
+        dirName,
         name,
-        description: "",
-        ...(!invalidKeys.includes("targets") && { targets: frontmatter.targets }),
+        targets: invalidKeys.includes("targets") ? undefined : frontmatter.targets,
+        reason: `invalid frontmatter (${reason})`,
       });
-      this.leftOutSkills.push(
-        new RulesyncSkill({
-          outputRoot: skill.getOutputRoot(),
-          relativeDirPath: skill.getRelativeDirPath(),
-          dirName,
-          frontmatter: { name, description: dirName, targets },
-          body: "",
-        }),
-      );
-      const keptNames =
-        name === dirName
-          ? quoteForLog(dirName)
-          : `${quoteForLog(dirName)} (${quoteForLog(name)} for a tool that uses the skill's name)`;
-      const keptFor = targets.includes("*") ? "every tool" : targets.join(", ");
-      warnOnceWithFallback(
-        this.logger,
-        `Skipped source-installed skill ${skillPath}: invalid frontmatter (${reason}). Output already generated from it is kept for ${keptFor}, under the name ${keptNames}. Fix it in the source, or copy it into .rulesync/skills/ and fix it there.`,
-      );
       return undefined;
     }
     if (invalidKeys.length > 0) {
@@ -1637,9 +1692,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
       this.inputRoots.map((root) => this.loadRulesyncDirsForRoot(root)),
     );
 
+    const identity = (skill: RulesyncSkill): string => skill.getDirName();
     const allSkills = mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (skill) => skill.getDirName(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "skill",
       logger: this.logger,
     });

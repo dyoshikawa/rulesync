@@ -15,6 +15,7 @@ import {
   parseFrontmatter,
   stringifyFrontmatter,
   validateFrontmatterSchema,
+  MissingFrontmatterError,
 } from "../../utils/frontmatter.js";
 import * as v from "../../utils/valibot.js";
 
@@ -221,9 +222,7 @@ export class RulesyncSubagent extends RulesyncFile {
     const { frontmatter, body: content, hasFrontmatter } = parseFrontmatter(fileContent, filePath);
 
     if (!hasFrontmatter) {
-      throw new Error(
-        `Missing frontmatter in ${filePath}. Rulesync files must begin with a YAML frontmatter block delimited by '---'.`,
-      );
+      throw new MissingFrontmatterError(filePath);
     }
 
     // Validate frontmatter using SubagentFrontmatterSchema

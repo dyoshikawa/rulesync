@@ -313,7 +313,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   // A processor whose source failed to load has an incomplete picture of what
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     sweepPlan.defer({
       sweep: async () => {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
@@ -335,6 +335,8 @@ async function processFeatureGeneration<T extends AiFile>(params: {
       reportWritten: () => processor.getSweepWrites(),
       reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
+  } else {
+    await claimKeptOutputs({ config, processor, sweepPlan });
   }
 
   return {
@@ -450,7 +452,7 @@ async function processDirFeatureGeneration(params: {
   // A processor whose source failed to load has an incomplete picture of what
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     // `preserveUnownedSkills` keeps every whole skill this run did not
     // generate — a directory, or a flattening tool's file — because nothing
     // records which of them an earlier run wrote: a skill another installer put
@@ -547,6 +549,25 @@ async function processDirFeatureGeneration(params: {
   };
 }
 
+/**
+ * Claim what a processor whose sweep is held back has on disk. Another feature's
+ * sweep can reach into its directory (Cline's rules are swept from `.clinerules/`,
+ * which holds the commands' `workflows/`) and would delete it there.
+ */
+async function claimKeptOutputs({
+  config,
+  processor,
+  sweepPlan,
+}: {
+  config: Config;
+  processor: FeatureProcessor;
+  sweepPlan: OrphanSweepPlan;
+}): Promise<void> {
+  if (!config.getDelete()) return;
+  const keptFiles = await processor.loadToolFiles({ forDeletion: true });
+  sweepPlan.registerGenerated({ paths: keptFiles.map((file) => file.getFilePath()) });
+}
+
 // Handle special case for empty rulesync files
 async function processEmptyFeatureGeneration(params: {
   config: Config;
@@ -561,7 +582,7 @@ async function processEmptyFeatureGeneration(params: {
   // A processor whose source failed to load claims no files, so the sweep would
   // read every generated file as an orphan and delete configuration the run was
   // never able to regenerate. "Could not be read" is not "no longer wanted".
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     sweepPlan.defer({
       sweep: async () => {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
@@ -577,6 +598,8 @@ async function processEmptyFeatureGeneration(params: {
       reportWritten: () => processor.getSweepWrites(),
       reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
+  } else {
+    await claimKeptOutputs({ config, processor, sweepPlan });
   }
 
   return {
@@ -606,7 +629,7 @@ async function processFeatureWithRulesyncFiles(params: {
   // A source that failed to load also arrives empty, and "could not be read"
   // is not "no longer wanted", so it never retracts anything.
   const retractsForEmptySource =
-    processor.emitsToolFilesForEmptySource() && !processor.hasRulesyncSourceLoadFailure();
+    processor.emitsToolFilesForEmptySource() && processor.mayRemoveOrphans();
   if (rulesyncFiles.length === 0 && !retractsForEmptySource) {
     return processEmptyFeatureGeneration({ config, processor, sweepPlan, skipFilePaths });
   }

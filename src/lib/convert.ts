@@ -29,6 +29,7 @@ import {
   collectToolLoadFailures,
   hasToolLoadFailure,
   type ToolLoadFailure,
+  withReportedLoadError,
 } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -277,7 +278,15 @@ async function runFeatureConvert<TProcessor, TSourceItem, TRulesyncItem>(
     return 0;
   }
 
-  const rulesyncItems = await toRulesync(sourceProcessor, sourceItems);
+  const rulesyncItems = await withReportedLoadError({
+    feature,
+    message: `Failed to convert ${feature}`,
+    logger,
+    operation: () => toRulesync(sourceProcessor, sourceItems),
+  });
+  if (rulesyncItems.length === 0 && hasToolLoadFailure(feature)) {
+    return 0;
+  }
 
   let totalCount = 0;
   for (const toTool of toTools) {

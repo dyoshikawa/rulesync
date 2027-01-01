@@ -1712,8 +1712,11 @@ describe("FactorydroidHooks", () => {
               features: [...features],
             });
 
-      await expect(run).rejects.toThrow(
-        'Failed to parse Factory Droid hooks content in ".factory/hooks/hooks.json"',
+      await expect(run).rejects.toMatchObject({ exitCode: 1 });
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Failed to parse Factory Droid hooks content in ".factory/hooks/hooks.json"',
+        ),
       );
     });
 
