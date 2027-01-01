@@ -11,6 +11,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { isRecord } from "../../utils/type-guards.js";
 import {
   convertAntigravityToRulesyncPermissions,
   convertRulesyncToAntigravityPermissions,
@@ -194,6 +195,7 @@ export class AntigravityIdePermissions extends ToolPermissions {
     let settings: AntigravityIdeSettingsJson;
     try {
       settings = JSON.parse(blankBom(this.getFileContent()));
+      if (!isRecord(settings)) throw new Error("Expected a JSON object");
     } catch (error) {
       throw new Error(
         `Failed to parse Antigravity IDE permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
