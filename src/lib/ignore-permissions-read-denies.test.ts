@@ -11,7 +11,10 @@ import {
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../utils/file.js";
+import { fallbackLogger } from "../utils/logger.js";
 import { generate } from "./generate.js";
+
+type PermissionsBlock = { permissions: { allow?: string[]; deny?: string[] } };
 
 function makeConfig(
   testDir: string,
@@ -62,127 +65,98 @@ describe("ignore + permissions Read denies converge under --check", () => {
     await cleanup();
   });
 
-  it("keeps unnamed ignore Read denies for claudecode and settles under --check", async () => {
+  const writeSources = async (permissions: Record<string, unknown>, aiignore: string) => {
     await writeFileContent(
       join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "deny", "src/**": "allow" },
-          bash: { "rm *": "deny" },
-        },
-      }),
+      JSON.stringify(permissions),
     );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), aiignore);
+  };
 
-    const genLogger = createMockLogger();
-    await generate({ config: makeConfig(testDir, ["claudecode"]), logger: genLogger });
+  const readClaude = async (fileName = "settings.json"): Promise<PermissionsBlock> =>
+    JSON.parse(await readFileContent(join(testDir, ".claude", fileName))) as PermissionsBlock;
 
-    const settings = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.json")),
-    ) as { permissions: { allow?: string[]; deny?: string[] } };
-    expect(settings.permissions.allow).toEqual(["Read(src/**)"]);
-    expect(settings.permissions.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.env)"]);
-    expect(genLogger.warn).not.toHaveBeenCalled();
+  const readReasonix = async (relativePath = "reasonix.toml"): Promise<PermissionsBlock> =>
+    smolToml.parse(await readFileContent(join(testDir, relativePath))) as PermissionsBlock;
 
+  const expectCheckClean = async (
+    targets: ConfigParams["targets"],
+    overrides: Partial<ConfigParams> = {},
+  ) => {
     const checkLogger = createMockLogger();
     const check = await generate({
-      config: makeConfig(testDir, ["claudecode"], { check: true }),
+      config: makeConfig(testDir, targets, { check: true, ...overrides }),
       logger: checkLogger,
     });
     expect(totalChanges(check)).toBe(0);
     expect(check.hasDiff).toBe(false);
+    return checkLogger;
+  };
+
+  it("keeps unnamed ignore Read denies for claudecode and settles under --check", async () => {
+    await writeSources(
+      { permission: { read: { ".env": "deny", "src/**": "allow" }, bash: { "rm *": "deny" } } },
+      ".env\n*.pem\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode"]), logger: genLogger });
+
+    const { permissions } = await readClaude();
+    expect(permissions.allow).toEqual(["Read(src/**)"]);
+    expect(permissions.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.env)"]);
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    const checkLogger = await expectCheckClean(["claudecode"]);
     expect(checkLogger.warn).not.toHaveBeenCalled();
   });
 
   it("keeps unnamed ignore read_file denies for reasonix and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "deny", "src/**": "allow" },
-          bash: { "rm *": "deny" },
-        },
-      }),
+    await writeSources(
+      { permission: { read: { ".env": "deny", "src/**": "allow" }, bash: { "rm *": "deny" } } },
+      ".env\n*.pem\n",
     );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
-
     const genLogger = createMockLogger();
     await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
 
-    const parsed = smolToml.parse(await readFileContent(join(testDir, "reasonix.toml"))) as {
-      permissions: { allow?: string[]; deny?: string[] };
-    };
-    expect(parsed.permissions.allow).toEqual(["read_file(src/**)"]);
-    expect(parsed.permissions.deny).toEqual(["Bash(rm *)", "read_file(*.pem)", "read_file(.env)"]);
+    const { permissions } = await readReasonix();
+    expect(permissions.allow).toEqual(["read_file(src/**)"]);
+    expect(permissions.deny).toEqual(["Bash(rm *)", "read_file(*.pem)", "read_file(.env)"]);
     expect(genLogger.warn).not.toHaveBeenCalled();
 
-    const checkLogger = createMockLogger();
-    const check = await generate({
-      config: makeConfig(testDir, ["reasonix"], { check: true }),
-      logger: checkLogger,
-    });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    const checkLogger = await expectCheckClean(["reasonix"]);
     expect(checkLogger.warn).not.toHaveBeenCalled();
   });
 
   it("lets permissions allow win on overlapping pattern, warns once per duplicate, and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "allow", "src/**": "allow" },
-          bash: { "rm *": "deny" },
-        },
-      }),
-    );
-    await writeFileContent(
-      join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH),
+    await writeSources(
+      { permission: { read: { ".env": "allow", "src/**": "allow" }, bash: { "rm *": "deny" } } },
       ".env\n.env\n*.pem\n",
     );
-
     const genLogger = createMockLogger();
     await generate({ config: makeConfig(testDir, ["claudecode", "reasonix"]), logger: genLogger });
 
-    const settings = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.json")),
-    ) as { permissions: { allow?: string[]; deny?: string[] } };
-    expect(settings.permissions.allow).toEqual(["Read(.env)", "Read(src/**)"]);
-    expect(settings.permissions.deny).toEqual(["Bash(rm *)", "Read(*.pem)"]);
-
-    const parsed = smolToml.parse(await readFileContent(join(testDir, "reasonix.toml"))) as {
-      permissions: { allow?: string[]; deny?: string[] };
-    };
-    expect(parsed.permissions.allow).toEqual(["read_file(.env)", "read_file(src/**)"]);
-    expect(parsed.permissions.deny).toEqual(["Bash(rm *)", "read_file(*.pem)"]);
-
+    expect((await readClaude()).permissions).toEqual({
+      allow: ["Read(.env)", "Read(src/**)"],
+      deny: ["Bash(rm *)", "Read(*.pem)"],
+    });
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file(.env)", "read_file(src/**)"],
+      deny: ["Bash(rm *)", "read_file(*.pem)"],
+    });
     expect(genLogger.warn).toHaveBeenCalledWith(
       `Claude Code ignore: skipping "Read(.env)" because permissions rules for this file take precedence.`,
     );
     expect(genLogger.warn).toHaveBeenCalledWith(
       `Reasonix ignore: skipping "read_file(.env)" because permissions rules for this file take precedence.`,
     );
-
-    const checkLogger = createMockLogger();
-    const check = await generate({
-      config: makeConfig(testDir, ["claudecode", "reasonix"], { check: true }),
-      logger: checkLogger,
-    });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    await expectCheckClean(["claudecode", "reasonix"]);
   });
 
   it("removes stale Read entries when deleted from .aiignore and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "deny", "src/**": "allow" },
-          bash: { "rm *": "deny" },
-        },
-      }),
+    await writeSources(
+      { permission: { read: { ".env": "deny", "src/**": "allow" }, bash: { "rm *": "deny" } } },
+      ".env\n*.pem\n",
     );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
     await generate({
       config: makeConfig(testDir, ["claudecode", "reasonix"]),
       logger: createMockLogger(),
@@ -194,189 +168,206 @@ describe("ignore + permissions Read denies converge under --check", () => {
       logger: createMockLogger(),
     });
 
-    const settings = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.json")),
-    ) as { permissions: { deny?: string[] } };
-    expect(settings.permissions.deny).toEqual(["Bash(rm *)", "Read(.env)"]);
-
-    const parsed = smolToml.parse(await readFileContent(join(testDir, "reasonix.toml"))) as {
-      permissions: { deny?: string[] };
-    };
-    expect(parsed.permissions.deny).toEqual(["Bash(rm *)", "read_file(.env)"]);
-
-    const check = await generate({
-      config: makeConfig(testDir, ["claudecode", "reasonix"], { check: true }),
-      logger: createMockLogger(),
-    });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    expect((await readClaude()).permissions.deny).toEqual(["Bash(rm *)", "Read(.env)"]);
+    expect((await readReasonix()).permissions.deny).toEqual(["Bash(rm *)", "read_file(.env)"]);
+    await expectCheckClean(["claudecode", "reasonix"]);
   });
 
   it("handles claudecode glob aliases rewritten to Read(...) and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          glob: { "*.pem": "allow" },
-        },
-      }),
-    );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
-
+    await writeSources({ permission: { glob: { "*.pem": "allow" } } }, ".env\n*.pem\n");
     const genLogger = createMockLogger();
     await generate({ config: makeConfig(testDir, ["claudecode"]), logger: genLogger });
 
-    const settings = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.json")),
-    ) as { permissions: { allow?: string[]; deny?: string[] } };
-    expect(settings.permissions.allow).toEqual(["Read(*.pem)"]);
-    expect(settings.permissions.deny).toEqual(["Read(.env)"]);
+    expect((await readClaude()).permissions).toEqual({
+      allow: ["Read(*.pem)"],
+      deny: ["Read(.env)"],
+    });
     expect(genLogger.warn).toHaveBeenCalledWith(
       `Claude Code ignore: skipping "Read(*.pem)" because permissions rules for this file take precedence.`,
     );
-
-    const check = await generate({
-      config: makeConfig(testDir, ["claudecode"], { check: true }),
-      logger: createMockLogger(),
-    });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    await expectCheckClean(["claudecode"]);
   });
 
   it("handles reasonix rawAllow overrides and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { "src/**": "allow" },
-        },
-        reasonix: {
-          rawAllow: ["read_file(.env)"],
-        },
-      }),
+    await writeSources(
+      { permission: { read: { "src/**": "allow" } }, reasonix: { rawAllow: ["read_file(.env)"] } },
+      ".env\n*.pem\n",
     );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: createMockLogger() });
 
-    const genLogger = createMockLogger();
-    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
-
-    const parsed = smolToml.parse(await readFileContent(join(testDir, "reasonix.toml"))) as {
-      permissions: { allow?: string[]; deny?: string[] };
-    };
-    expect(parsed.permissions.allow).toEqual(["read_file(.env)", "read_file(src/**)"]);
-    expect(parsed.permissions.deny).toEqual(["read_file(*.pem)"]);
-
-    const check = await generate({
-      config: makeConfig(testDir, ["reasonix"], { check: true }),
-      logger: createMockLogger(),
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file(.env)", "read_file(src/**)"],
+      deny: ["read_file(*.pem)"],
     });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    await expectCheckClean(["reasonix"]);
   });
 
   it("keeps unnamed ignore denies when permissions has a catch-all read allow", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { "*": "allow" },
-        },
-      }),
-    );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
-
+    await writeSources({ permission: { read: { "*": "allow" } } }, ".env\n*.pem\n");
     await generate({
       config: makeConfig(testDir, ["claudecode", "reasonix"]),
       logger: createMockLogger(),
     });
 
-    const settings = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.json")),
-    ) as { permissions: { allow?: string[]; deny?: string[] } };
-    expect(settings.permissions.allow).toEqual(["Read"]);
-    expect(settings.permissions.deny).toEqual(["Read(*.pem)", "Read(.env)"]);
-
-    const parsed = smolToml.parse(await readFileContent(join(testDir, "reasonix.toml"))) as {
-      permissions: { allow?: string[]; deny?: string[] };
-    };
-    expect(parsed.permissions.allow).toEqual(["read_file"]);
-    expect(parsed.permissions.deny).toEqual(["read_file(*.pem)", "read_file(.env)"]);
-
-    const check = await generate({
-      config: makeConfig(testDir, ["claudecode", "reasonix"], { check: true }),
-      logger: createMockLogger(),
+    expect((await readClaude()).permissions).toEqual({
+      allow: ["Read"],
+      deny: ["Read(*.pem)", "Read(.env)"],
     });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file"],
+      deny: ["read_file(*.pem)", "read_file(.env)"],
+    });
+    await expectCheckClean(["claudecode", "reasonix"]);
   });
 
   it("keeps claudecode fileMode local ignore separate from shared settings.json", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "allow" },
-        },
-      }),
-    );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
+    await writeSources({ permission: { read: { ".env": "allow" } } }, ".env\n*.pem\n");
+    const targets = { claudecode: { ignore: { fileMode: "local" as const }, permissions: true } };
+    await generate({ config: makeConfig(testDir, targets), logger: createMockLogger() });
 
-    const config = makeConfig(testDir, {
-      claudecode: { ignore: { fileMode: "local" }, permissions: true },
-    });
-    await generate({ config, logger: createMockLogger() });
-
-    const shared = JSON.parse(await readFileContent(join(testDir, ".claude", "settings.json"))) as {
-      permissions: { allow?: string[]; deny?: string[] };
-    };
-    const local = JSON.parse(
-      await readFileContent(join(testDir, ".claude", "settings.local.json")),
-    ) as { permissions: { deny?: string[] } };
-
-    expect(shared.permissions.allow).toEqual(["Read(.env)"]);
-    expect(shared.permissions.deny).toBeUndefined();
-    expect(local.permissions.deny).toEqual(["Read(*.pem)", "Read(.env)"]);
-
-    const check = await generate({
-      config: makeConfig(
-        testDir,
-        { claudecode: { ignore: { fileMode: "local" }, permissions: true } },
-        { check: true },
-      ),
-      logger: createMockLogger(),
-    });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+    expect((await readClaude()).permissions).toEqual({ allow: ["Read(.env)"] });
+    expect((await readClaude("settings.local.json")).permissions.deny).toEqual([
+      "Read(*.pem)",
+      "Read(.env)",
+    ]);
+    await expectCheckClean(targets);
   });
 
   it("keeps unnamed ignore read_file denies for reasonix in global scope and settles under --check", async () => {
-    await writeFileContent(
-      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-      JSON.stringify({
-        permission: {
-          read: { ".env": "deny", "src/**": "allow" },
-          bash: { "rm *": "deny" },
-        },
-      }),
+    await writeSources(
+      { permission: { read: { ".env": "deny", "src/**": "allow" }, bash: { "rm *": "deny" } } },
+      ".env\n*.pem\n",
     );
-    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), ".env\n*.pem\n");
-
     await generate({
       config: makeConfig(testDir, ["reasonix"], { global: true }),
       logger: createMockLogger(),
     });
 
-    const parsed = smolToml.parse(
-      await readFileContent(join(testDir, ".reasonix", "config.toml")),
-    ) as { permissions: { allow?: string[]; deny?: string[] } };
-    expect(parsed.permissions.allow).toEqual(["read_file(src/**)"]);
-    expect(parsed.permissions.deny).toEqual(["Bash(rm *)", "read_file(*.pem)", "read_file(.env)"]);
+    expect((await readReasonix(join(".reasonix", "config.toml"))).permissions).toEqual({
+      allow: ["read_file(src/**)"],
+      deny: ["Bash(rm *)", "read_file(*.pem)", "read_file(.env)"],
+    });
+    await expectCheckClean(["reasonix"], { global: true });
+  });
 
-    const check = await generate({
-      config: makeConfig(testDir, ["reasonix"], { global: true, check: true }),
+  it("uses claudecode tool-scoped permission block when it overrides shared allow with deny", async () => {
+    await writeSources(
+      {
+        permission: { read: { ".env": "allow" } },
+        claudecode: { permission: { read: { ".env": "deny" } } },
+      },
+      ".env\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode"]), logger: genLogger });
+
+    expect((await readClaude()).permissions).toEqual({ deny: ["Read(.env)"] });
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    const checkLogger = await expectCheckClean(["claudecode"]);
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("uses claudecode tool-scoped permission block when only it names the ignored pattern", async () => {
+    await writeSources(
+      {
+        permission: { bash: { "rm *": "deny" } },
+        claudecode: { permission: { read: { ".env": "allow" } } },
+      },
+      ".env\n*.pem\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode"]), logger: genLogger });
+
+    expect((await readClaude()).permissions).toEqual({
+      allow: ["Read(.env)"],
+      deny: ["Bash(rm *)", "Read(*.pem)"],
+    });
+    expect(genLogger.warn).toHaveBeenCalledWith(
+      `Claude Code ignore: skipping "Read(.env)" because permissions rules for this file take precedence.`,
+    );
+    await expectCheckClean(["claudecode"]);
+  });
+
+  it("uses reasonix tool-scoped permission block when it overrides shared allow with deny", async () => {
+    await writeSources(
+      {
+        permission: { read: { ".env": "allow" } },
+        reasonix: { permission: { read: { ".env": "deny" } } },
+      },
+      ".env\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
+
+    expect((await readReasonix()).permissions).toEqual({ deny: ["read_file(.env)"] });
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    const checkLogger = await expectCheckClean(["reasonix"]);
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("uses reasonix tool-scoped permission block when only it names the ignored pattern", async () => {
+    await writeSources(
+      {
+        permission: { bash: { "rm *": "deny" } },
+        reasonix: { permission: { read: { ".env": "allow" } } },
+      },
+      ".env\n*.pem\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file(.env)"],
+      deny: ["Bash(rm *)", "read_file(*.pem)"],
+    });
+    expect(genLogger.warn).toHaveBeenCalledWith(
+      `Reasonix ignore: skipping "read_file(.env)" because permissions rules for this file take precedence.`,
+    );
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it("matches ignore catch-all '*' against bare Read/read_file allow and settles under --check", async () => {
+    await writeSources({ permission: { read: { "*": "allow" } } }, "*\n");
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode", "reasonix"]), logger: genLogger });
+
+    expect((await readClaude()).permissions).toEqual({ allow: ["Read"] });
+    expect((await readReasonix()).permissions).toEqual({ allow: ["read_file"] });
+    expect(genLogger.warn).toHaveBeenCalledWith(
+      `Claude Code ignore: skipping "Read(*)" because permissions rules for this file take precedence.`,
+    );
+    expect(genLogger.warn).toHaveBeenCalledWith(
+      `Reasonix ignore: skipping "read_file(*)" because permissions rules for this file take precedence.`,
+    );
+    await expectCheckClean(["claudecode", "reasonix"]);
+  });
+
+  it("matches ignore catch-all '*' against bare Read/read_file deny and settles under --check", async () => {
+    await writeSources({ permission: { read: { "*": "deny" } } }, "*\n");
+    await generate({
+      config: makeConfig(testDir, ["claudecode", "reasonix"]),
       logger: createMockLogger(),
     });
-    expect(totalChanges(check)).toBe(0);
-    expect(check.hasDiff).toBe(false);
+
+    expect((await readClaude()).permissions).toEqual({ deny: ["Read"] });
+    expect((await readReasonix()).permissions).toEqual({ deny: ["read_file"] });
+
+    const checkLogger = await expectCheckClean(["claudecode", "reasonix"]);
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("does not emit duplicate conversion warnings via fallback logger for reasonix", async () => {
+    await writeSources(
+      { permission: { "*": { ".env": "deny" }, read: { ".env": "allow" } } },
+      ".env\n",
+    );
+    const fallbackWarnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
+
+    expect(fallbackWarnSpy).not.toHaveBeenCalled();
+    expect(genLogger.warn).toHaveBeenCalled();
   });
 });

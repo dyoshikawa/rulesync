@@ -20,6 +20,7 @@ import {
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
+  findOverriddenReadDenies,
   ignoreReadDeniesKey,
   isReadDenyEntry,
   parseSharedConfig,
@@ -185,11 +186,12 @@ export class ReasonixIgnore extends ToolIgnore {
       ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
       : undefined;
     if (permissionsReadEntries && permissionsReadDenyEntries) {
-      const overridden = uniq(
-        readDenies.filter(
-          (entry) => permissionsReadEntries.has(entry) && !permissionsReadDenyEntries.has(entry),
-        ),
-      );
+      const overridden = findOverriddenReadDenies({
+        readDenies,
+        readToolName: REASONIX_READ_TOOL_NAME,
+        permissionsReadEntries,
+        permissionsReadDenyEntries,
+      });
       if (overridden.length > 0) {
         logger?.warn(
           `Reasonix ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +

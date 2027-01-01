@@ -2561,6 +2561,43 @@ describe("applyIgnoreReadDenies", () => {
     expect(result.permissions?.allow).toEqual(["Read(.env)", "Read(src/**)"]);
     expect(result.permissions?.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.secret)"]);
   });
+
+  it("keeps same-run denies during ignore step so an interrupted run stays fail-closed", () => {
+    const result = applyIgnoreReadDenies({
+      settings: {},
+      readDenies: ["Read(.env)", "Read(*.pem)", "Read(.allowed)"],
+      permissionsReadEntries: new Set(["Read(.env)", "Read(.allowed)"]),
+      permissionsReadDenyEntries: new Set(["Read(.env)"]),
+    });
+
+    expect(result.permissions?.deny).toEqual(["Read(*.pem)", "Read(.env)"]);
+  });
+
+  it("treats Read(*) and bare Read as matching when comparing against permissions", () => {
+    const allowed = applyIgnoreReadDenies({
+      settings: {},
+      readDenies: ["Read(*)"],
+      permissionsReadEntries: new Set(["Read"]),
+      permissionsReadDenyEntries: new Set([]),
+    });
+    expect(allowed.permissions?.deny).toBeUndefined();
+
+    const deniedFresh = applyIgnoreReadDenies({
+      settings: {},
+      readDenies: ["Read(*)"],
+      permissionsReadEntries: new Set(["Read"]),
+      permissionsReadDenyEntries: new Set(["Read"]),
+    });
+    expect(deniedFresh.permissions?.deny).toEqual(["Read(*)"]);
+
+    const deniedSettled = applyIgnoreReadDenies({
+      settings: { permissions: { deny: ["Read"] } },
+      readDenies: ["Read(*)"],
+      permissionsReadEntries: new Set(["Read"]),
+      permissionsReadDenyEntries: new Set(["Read"]),
+    });
+    expect(deniedSettled.permissions?.deny).toEqual(["Read"]);
+  });
 });
 
 describe("applyPermissions", () => {

@@ -38,7 +38,8 @@ import {
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
 import { REASONIX_READ_TOOL_NAME } from "../features/shared/reasonix-config-table.js";
 import {
-  isReadDenyEntry,
+  isReadRuleEntry,
+  normalizeReadEntry,
   permissionsReadDenyEntriesKey,
   permissionsReadEntriesKey,
 } from "../features/shared/shared-config-gateway.js";
@@ -1004,21 +1005,21 @@ async function recordSharedPermissionsReadEntries({
     (candidate) => candidate.relativeFilePath,
   );
   const inputRoots = config.getInputRoots();
+  const discardingLogger = new DiscardingLogger();
   const winningRoot = await pickLastRootWithFile({
     inputRoots,
     relativePaths,
-    logger: new DiscardingLogger(),
+    logger: discardingLogger,
     artifactName: "The permissions file",
   });
   const sourceTree = winningRoot ?? inputRoots[0];
-  let permissionsConfig;
+  let rulesyncPermissions: RulesyncPermissions;
   try {
-    const rulesyncPermissions = await RulesyncPermissions.fromFile({
+    rulesyncPermissions = await RulesyncPermissions.fromFile({
       outputRoot: dirname(sourceTree),
       relativeDirPath: basename(sourceTree),
       validate: true,
     });
-    permissionsConfig = rulesyncPermissions.getJson();
   } catch {
     // Let generatePermissionsCore report and handle malformed source files.
     return;
@@ -1027,24 +1028,33 @@ async function recordSharedPermissionsReadEntries({
   for (const toolTarget of matchingTargets) {
     const isReasonix = toolTarget === "reasonix";
     const readToolName = isReasonix ? REASONIX_READ_TOOL_NAME : "Read";
+    // Apply tool-scoped `{target}.permission` blocks the same way
+    // PermissionsProcessor does, and discard conversion warnings so they are
+    // emitted only once by the permissions step itself.
+    const permissionsConfig = rulesyncPermissions
+      .forTarget({ toolTarget, logger: discardingLogger })
+      .getJson();
     const converted = isReasonix
-      ? convertRulesyncToReasonixPermissions({ config: permissionsConfig })
-      : convertRulesyncToClaudePermissions({ config: permissionsConfig });
+      ? convertRulesyncToReasonixPermissions({
+          config: permissionsConfig,
+          logger: discardingLogger,
+        })
+      : convertRulesyncToClaudePermissions({
+          config: permissionsConfig,
+          logger: discardingLogger,
+        });
     const rawAllow = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAllow) : [];
     const rawAsk = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAsk) : [];
     const rawDeny = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawDeny) : [];
     const allReadEntries = uniq(
-      [
-        ...converted.allow,
-        ...converted.ask,
-        ...converted.deny,
-        ...rawAllow,
-        ...rawAsk,
-        ...rawDeny,
-      ].filter((entry) => isReadDenyEntry(entry, readToolName)),
+      [...converted.allow, ...converted.ask, ...converted.deny, ...rawAllow, ...rawAsk, ...rawDeny]
+        .filter((entry) => isReadRuleEntry(entry, readToolName))
+        .map((entry) => normalizeReadEntry(entry, readToolName)),
     );
     const denyReadEntries = uniq(
-      [...converted.deny, ...rawDeny].filter((entry) => isReadDenyEntry(entry, readToolName)),
+      [...converted.deny, ...rawDeny]
+        .filter((entry) => isReadRuleEntry(entry, readToolName))
+        .map((entry) => normalizeReadEntry(entry, readToolName)),
     );
     const targetPaths = isReasonix
       ? ReasonixPermissions.getSettablePaths({ global })

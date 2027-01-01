@@ -34,6 +34,7 @@ import {
 import {
   applySharedConfigPatch,
   ignoreReadDeniesKey,
+  normalizeReadEntry,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
@@ -1057,8 +1058,13 @@ function warnAndKeepIgnoreReadDenies({
   logger?: Logger;
 }): { keptIgnoreDenies: string[] } {
   const ignoreReadDenies = getRunSharedEntries(ignoreReadDeniesKey(filePath));
+  const normalizedEmitted = new Set(
+    [...emitted].map((entry) => normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
+  );
   const keptIgnoreDenies = ignoreReadDenies
-    ? ignoreReadDenies.filter((entry) => !emitted.has(entry))
+    ? ignoreReadDenies.filter(
+        (entry) => !normalizedEmitted.has(normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
+      )
     : [];
   const nextDenySet = new Set([...keptIgnoreDenies, ...explicitDenies]);
 

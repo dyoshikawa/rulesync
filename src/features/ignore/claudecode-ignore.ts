@@ -8,7 +8,6 @@ import {
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import { FeatureOptions } from "../../types/features.js";
-import { uniq } from "../../utils/array.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
@@ -18,6 +17,7 @@ import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
+  findOverriddenReadDenies,
   ignoreReadDeniesKey,
   isReadDenyEntry,
   permissionsReadDenyEntriesKey,
@@ -188,11 +188,11 @@ export class ClaudecodeIgnore extends ToolIgnore {
       ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
       : undefined;
     if (permissionsReadEntries && permissionsReadDenyEntries) {
-      const overridden = uniq(
-        deniedValues.filter(
-          (entry) => permissionsReadEntries.has(entry) && !permissionsReadDenyEntries.has(entry),
-        ),
-      );
+      const overridden = findOverriddenReadDenies({
+        readDenies: deniedValues,
+        permissionsReadEntries,
+        permissionsReadDenyEntries,
+      });
       if (overridden.length > 0) {
         logger?.warn(
           `Claude Code ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +
