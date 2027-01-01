@@ -170,7 +170,6 @@ export async function rulesyncCommandSlugExists(params: {
   return await commandSkillNameExists({
     ...params,
     toSkillName: commandSlug,
-    countUnreadable: true,
   });
 }
 
@@ -205,12 +204,11 @@ function skillNamesOf({
  * Whether a rulesync command targeting `toolTarget` is emitted under the skill
  * name `dirName`, where `toSkillName` names a flattened command file for that
  * target. Input roots are merged as in the commands feature. Nested commands
- * are flattened before they are named, either to their basename or to their
- * dash-joined path depending on configuration, so both spellings count unless
- * `flattenedCommandNaming` tells which one is written. A command that cannot be
- * read has no known targets: it counts only with
- * `countUnreadable`, for a caller that would otherwise treat its output as an
- * orphan. Import uses the same checks and can also skip a matching directory.
+ * are flattened before they are named, and count under the name
+ * `flattenedCommandNaming` gives them; one whose other name is `dirName` is
+ * only reported to `onCommandMatch`. A command that cannot be read has no known
+ * targets and counts for every tool, as its output would otherwise be taken for
+ * an orphan. Import uses the same checks and can also skip a matching directory.
  *
  * With `skillsDirPath`, the skills tree `dirName` is in, a name that differs
  * only in case counts too, unless it is certain to be another directory than
@@ -221,7 +219,6 @@ export async function commandSkillNameExists({
   dirName,
   toolTarget,
   toSkillName,
-  countUnreadable = false,
   skillsDirPath,
   flattenedCommandNaming,
   onCommandMatch,
@@ -230,9 +227,8 @@ export async function commandSkillNameExists({
   dirName: string;
   toolTarget: ToolTarget;
   toSkillName: (relativeFilePath: string) => string;
-  countUnreadable?: boolean;
   skillsDirPath?: string;
-  flattenedCommandNaming?: FlattenedCommandNaming;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   // macOS can return a directory name decomposed (NFD).
@@ -248,13 +244,9 @@ export async function commandSkillNameExists({
   for (const command of await listEffectiveCommands(inputRoots)) {
     const { root, relativeDirPath, relativeFilePath } = command;
     const names = skillNamesOf({ command, toSkillName });
-    const isOwner =
-      flattenedCommandNaming === undefined
-        ? (await isNameOfDir(names.basename)) || (await isNameOfDir(names.path))
-        : await isNameOfDir(names[flattenedCommandNaming]);
+    const isOwner = await isNameOfDir(names[flattenedCommandNaming]);
     if (!isOwner) {
       const isOtherName =
-        flattenedCommandNaming !== undefined &&
         onCommandMatch !== undefined &&
         (await isNameOfDir(names[flattenedCommandNaming === "path" ? "basename" : "path"]));
       if (!isOtherName) continue;
@@ -265,9 +257,7 @@ export async function commandSkillNameExists({
       relativeDirPath,
       relativeFilePath,
     }).catch(() => undefined);
-    if (rulesyncCommand === undefined) {
-      if (!countUnreadable) continue;
-    } else {
+    if (rulesyncCommand !== undefined) {
       const targets = rulesyncCommand.getFrontmatter().targets ?? ["*"];
       if (!targets.includes("*") && !targets.includes(toolTarget)) continue;
     }

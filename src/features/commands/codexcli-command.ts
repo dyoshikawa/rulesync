@@ -7,6 +7,7 @@ import {
 } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import type { AiFile } from "../../types/ai-file.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
@@ -316,12 +317,19 @@ export class CodexcliCommand extends FrontmatterMarkdownToolCommand<CodexcliComm
     outputRoot,
     inputRoots,
     global,
+    flattenedCommandNaming,
   }: {
     outputRoot: string;
     inputRoots: readonly string[];
     global: boolean;
+    flattenedCommandNaming: FlattenedCommandNaming;
   }): Promise<ToolCommand[]> {
-    const dirNames = await listOrphanCodexcliCommandSkillDirs({ outputRoot, inputRoots, global });
+    const dirNames = await listOrphanCodexcliCommandSkillDirs({
+      outputRoot,
+      inputRoots,
+      global,
+      flattenedCommandNaming,
+    });
     return dirNames.flatMap((dirName) =>
       // The marked file last: if a run stops in between, the next one still
       // recognizes the directory.

@@ -4,6 +4,7 @@ import {
 } from "../../constants/copilot-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
 import * as v from "../../utils/valibot.js";
@@ -211,6 +212,7 @@ export class CopilotcliSkill extends ToolSkill {
     inputRoots,
     global,
     logger,
+    flattenedCommandNaming = "basename",
     onCommandMatch,
   }: {
     outputRoot: string;
@@ -219,6 +221,7 @@ export class CopilotcliSkill extends ToolSkill {
     inputRoots: readonly string[];
     global: boolean;
     logger?: Logger;
+    flattenedCommandNaming?: FlattenedCommandNaming;
     onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     return !(await isCopilotCommandSkillDir({
@@ -228,6 +231,7 @@ export class CopilotcliSkill extends ToolSkill {
       inputRoots,
       global,
       logger,
+      flattenedCommandNaming,
       onCommandMatch,
     }));
   }

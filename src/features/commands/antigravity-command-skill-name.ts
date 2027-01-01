@@ -6,8 +6,9 @@ import {
   SKILLS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { directoryExists } from "../../utils/file.js";
+import { directoryExists, readFileContentOrNull } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { listEffectiveCommands, type OnCommandMatch } from "./command-skill-ownership.js";
@@ -179,8 +180,11 @@ export function antigravityCommandBody(body: string): string {
 
 type CommandDescription = {
   targets: readonly string[];
-  /** The case-folded skill names, under either flattening of a nested command. */
-  nameIdentities: ReadonlySet<string>;
+  /**
+   * The case-folded skill names under each flattening of a nested command: one,
+   * or several that it may have when it cannot be read.
+   */
+  nameIdentities: Record<FlattenedCommandNaming, ReadonlySet<string>>;
   /** See `MatchingCommand`; Zed and Codex CLI write the body as it is. */
   bodies: readonly string[] | undefined;
 };
@@ -197,6 +201,38 @@ async function describeEffectiveCommand(command: EffectiveCommand): Promise<Comm
   return await description;
 }
 
+/** Longer than any directory name, so cutting a value here loses no trigger. */
+const MAX_TRIGGER_VALUE_LENGTH = 1024;
+
+/** `text` up to where `end` first matches. */
+function cutAt(text: string, end: RegExp): string {
+  const index = text.search(end);
+  return index === -1 ? text : text.slice(0, index);
+}
+
+/**
+ * Every trigger an unreadable command may have: what follows a `trigger:` key
+ * anywhere in its text, as YAML that does not parse does not tell which one
+ * counts. Empty when the file itself cannot be read.
+ */
+async function listPossibleTriggers(filePath: string): Promise<string[]> {
+  const content = await readFileContentOrNull(filePath).catch(() => null);
+  const lines = (content ?? "").split(/[\r\n]+/).filter((line) => line.trim() !== "");
+  return lines.flatMap((line, index) =>
+    [...line.matchAll(/\btrigger["']?\s*:/g)].flatMap((key) => {
+      const start = key.index + key[0].length;
+      const inline = cutAt(line.slice(start, start + MAX_TRIGGER_VALUE_LENGTH), /\s#/);
+      // A block scalar (`trigger: >-`) or a lone key has its value on the next line.
+      const value = /^\s*(?:$|[|>])/.test(inline)
+        ? cutAt((lines[index + 1] ?? "").slice(0, MAX_TRIGGER_VALUE_LENGTH), /\s#/)
+        : inline;
+      // Sanitizing a trigger drops the quotes around it. A flow mapping such as
+      // `{ trigger: /ship, description: Ship }` goes on after the value.
+      return [value, cutAt(value, /[,}]/)];
+    }),
+  );
+}
+
 async function loadCommandDescription({
   root,
   relativeDirPath,
@@ -211,22 +247,31 @@ async function loadCommandDescription({
     loadedCommand && relativeDirPath === CURATED_COMMANDS_FEATURE_SUBDIR
       ? withCanonicalFrontmatterOnly(loadedCommand)
       : loadedCommand;
-  const nameIdentities = new Set<string>();
-  for (const flat of new Set([basename(relativeFilePath), relativeFilePath.split("/").join("-")])) {
-    try {
-      // With an unreadable command, only the filename trigger can protect its output or skip import.
-      const name = command
-        ? resolveAntigravityCommandSkillName(command.withRelativeFilePath(flat))
-        : sanitizeTrigger(`/${basename(flat, ".md")}`);
-      nameIdentities.add(caseFoldIdentity(name));
-    } catch {
-      // Antigravity skips a command whose trigger sanitizes to nothing.
-    }
-  }
+  const possibleTriggers = command
+    ? []
+    : await listPossibleTriggers(join(root, relativeDirPath, relativeFilePath));
+  const identitiesOf = (flatFilePath: string): ReadonlySet<string> => {
+    const triggers = command
+      ? [resolveAntigravityCommandTrigger(command.withRelativeFilePath(flatFilePath))]
+      : [`/${basename(flatFilePath, ".md")}`, ...possibleTriggers];
+    return new Set(
+      triggers.flatMap((trigger) => {
+        try {
+          return [caseFoldIdentity(sanitizeTrigger(trigger))];
+        } catch {
+          // Antigravity skips a command whose trigger sanitizes to nothing.
+          return [];
+        }
+      }),
+    );
+  };
   const body = command?.getBody();
   return {
     targets: command?.getFrontmatter().targets ?? ["*"],
-    nameIdentities,
+    nameIdentities: {
+      basename: identitiesOf(basename(relativeFilePath)),
+      path: identitiesOf(relativeFilePath.split("/").join("-")),
+    },
     bodies: body === undefined ? undefined : [antigravityCommandBody(body), body],
   };
 }
@@ -239,8 +284,7 @@ async function loadCommandDescription({
  *
  * Commands are merged across input roots by relative path with the last root
  * winning, as in the commands feature. Nested commands are flattened before
- * they are named, either to their basename or to their dash-joined path
- * depending on configuration, so both spellings are considered.
+ * they are named, and count under the name `flattenedCommandNaming` gives them.
  */
 export async function antigravityCommandSkillNameExists({
   inputRoots,
@@ -248,6 +292,7 @@ export async function antigravityCommandSkillNameExists({
   toolTargets,
   skillsRelativeDirPath,
   global,
+  flattenedCommandNaming,
   onCommandMatch,
 }: {
   inputRoots: readonly string[];
@@ -255,6 +300,7 @@ export async function antigravityCommandSkillNameExists({
   toolTargets: readonly ToolTarget[];
   skillsRelativeDirPath: string;
   global: boolean;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   const dirIdentity = caseFoldIdentity(dirName);
@@ -264,12 +310,22 @@ export async function antigravityCommandSkillNameExists({
     if (!targets.includes("*") && !toolTargets.some((target) => targets.includes(target))) {
       continue;
     }
-    if (nameIdentities.has(dirIdentity)) {
-      exists = true;
-      if (onCommandMatch === undefined) break;
-      const { root, relativeDirPath, relativeFilePath } = effectiveCommand;
-      onCommandMatch({ filePath: join(root, relativeDirPath, relativeFilePath), bodies });
+    const isOwner = nameIdentities[flattenedCommandNaming].has(dirIdentity);
+    exists ||= isOwner;
+    if (onCommandMatch === undefined) {
+      if (exists) break;
+      continue;
     }
+    const otherNaming = flattenedCommandNaming === "path" ? "basename" : "path";
+    if (!isOwner && !nameIdentities[otherNaming].has(dirIdentity)) {
+      continue;
+    }
+    const { root, relativeDirPath, relativeFilePath } = effectiveCommand;
+    onCommandMatch({
+      filePath: join(root, relativeDirPath, relativeFilePath),
+      bodies,
+      ...(!isOwner && { byOtherNaming: true }),
+    });
   }
   return (
     exists &&
