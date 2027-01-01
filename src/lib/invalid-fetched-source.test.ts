@@ -196,15 +196,61 @@ describe("a fetched source with invalid content", () => {
     await removeFile(command);
     const { warnings } = await run(config);
 
-    const warning = warnings.find((message) => message.includes("The Cline rules feature"));
+    const warning = warnings.find((message) => message.startsWith("Skipped source-installed rule"));
     expect(warning).toContain(".rulesync/rules/.curated/workflows/c.md");
-    expect(warning).toContain("The Cline rules feature does not remove earlier output");
+    expect(warning).toContain("With --delete, the Cline rules sweep is skipped");
     expect(warning).not.toContain("is kept");
     expect(warnings).toContainEqual(
       expect.stringContaining("A file generated from it alone is kept"),
     );
     expect(await exists(join(".cursor", "rules", "workflows", "c.mdc"))).toBe(true);
     expect(await exists(workflow)).toBe(false);
+  });
+
+  it("warns that generated AGENTS.md content omits a broken fetched root rule in workflows", async () => {
+    const params = { targets: ["cline"], features: ["rules"] } satisfies Partial<ConfigParams>;
+    const fetchedRoot = sourcePath({ feature: "rules", name: "workflows/fetched" });
+    const agents = join(testDir, "AGENTS.md");
+    await writeFileContent(fetchedRoot, content("root: true"));
+    await run(params);
+    expect(await readFileContent(agents)).toContain("Body");
+
+    await writeFileContent(fetchedRoot, content("description: [a"));
+    await writeFileContent(
+      sourcePath({ feature: "rules", name: "local", fetched: false }),
+      "---\nroot: true\n---\nLocal root\n",
+    );
+    const { warnings } = await run(params);
+
+    expect(warnings).toContainEqual(
+      expect.stringContaining(
+        "If AGENTS.md is written, its generated content leaves this rule out.",
+      ),
+    );
+    const output = await readFileContent(agents);
+    expect(output).toContain("Local root");
+    expect(output).not.toContain("Body");
+  });
+
+  it("keeps earlier mixed-case Cline rule output while the fetched rule is broken", async () => {
+    const params = { targets: ["cline"], features: ["rules"] } satisfies Partial<ConfigParams>;
+    await writeFileContent(
+      sourcePath({ feature: "rules", name: "Workflows/bad" }),
+      content("description: [a"),
+    );
+    const stale = join(testDir, CLINERULES_DIR, "Workflows", "bad.md");
+    const ordinaryStale = join(testDir, CLINERULES_DIR, "team", "stale.md");
+    await writeFileContent(stale, "Earlier rule\n");
+    await writeFileContent(ordinaryStale, "Stale rule\n");
+
+    const { warnings } = await run(params);
+
+    expect(warnings).toContainEqual(
+      expect.stringContaining("With --delete, the Cline rules sweep is skipped"),
+    );
+    expect(await readFileContent(stale)).toBe("Earlier rule\n");
+    expect(await readFileContent(ordinaryStale)).toBe("Stale rule\n");
+    expect(await exists("AGENTS.md")).toBe(false);
   });
 
   it("keeps Cline non-rule files and sweeps a generated nested rule", async () => {
@@ -251,7 +297,9 @@ describe("a fetched source with invalid content", () => {
     expect(skips).toHaveLength(3);
     for (const directory of ["workflows", "hooks", "skills"]) {
       expect(skips).toContainEqual(
-        expect.stringContaining(`.clinerules/${directory}/ is reserved`),
+        expect.stringContaining(
+          `.clinerules/${directory}/ is reserved for other Cline features. The rules feature does not remove earlier output there.`,
+        ),
       );
       expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain(
         `.clinerules/${directory}/`,
@@ -264,6 +312,28 @@ describe("a fetched source with invalid content", () => {
       "Command",
     );
     expect((await run({ ...params, check: true })).result.hasDiff).toBe(false);
+  });
+
+  it("warns that --delete can sweep a separate Cline Workflows directory", async () => {
+    const params = { targets: ["cline"], features: ["rules"] } satisfies Partial<ConfigParams>;
+    const source = sourcePath({ feature: "rules", name: "Workflows/u", fetched: false });
+    await writeFileContent(source, valid("u"));
+    const warning = expect.stringContaining(
+      'With --delete, earlier output in ".clinerules/Workflows/" can be removed if it is a separate directory.',
+    );
+
+    const output = join(CLINERULES_DIR, "Workflows", "u.md");
+    expect((await run(params)).warnings).toContainEqual(warning);
+    expect(await exists(output)).toBe(false);
+
+    await writeFileContent(join(testDir, output), "Earlier rule\n");
+    const isReserved = await exists(join(CLINE_COMMANDS_DIR_PATH, "u.md"));
+    expect((await run({ ...params, delete: false })).warnings).toContainEqual(warning);
+    expect(await exists(output)).toBe(true);
+
+    expect((await run(params)).warnings).toContainEqual(warning);
+    expect(await exists(output)).toBe(isReserved);
+    expect(await fileExists(source)).toBe(true);
   });
 
   it("is left out of a combined file, and its warning says so", async () => {
