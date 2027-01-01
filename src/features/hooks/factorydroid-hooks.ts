@@ -238,8 +238,9 @@ function factorydroidToCanonicalMatcher(
 /**
  * Whether a `settings.json` body carries hook declarations, i.e. an object under
  * the `hooks` key — the only place Droid reads them from that file. A body that
- * cannot be parsed counts as declaring them, so a malformed settings file still
- * reaches the constructor and reports its own error rather than being skipped.
+ * cannot be parsed or whose root is not an object counts as declaring them, so a
+ * malformed settings file still reaches the parser and reports its own error
+ * rather than being skipped.
  * A `hooks` object that holds nothing but switches (`hooksDisabled`) declares
  * none, so it does not hide the hooks of the pre-1.0 layout.
  */
@@ -250,7 +251,8 @@ function declaresHooksKey(fileContent: string): boolean {
   } catch {
     return true;
   }
-  if (!isRecord(parsed) || !isRecord(parsed["hooks"])) return false;
+  if (!isRecord(parsed)) return true;
+  if (!isRecord(parsed["hooks"])) return false;
   return !holdsOnlyHookSwitches(parsed["hooks"]);
 }
 

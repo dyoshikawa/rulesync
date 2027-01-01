@@ -123,7 +123,12 @@ export class ReasonixIgnore extends ToolIgnore {
   constructor(params: ReasonixIgnoreParams) {
     super(params);
 
-    const document = parseSharedConfig({ format: "toml", fileContent: this.fileContent });
+    const document = parseSharedConfig({
+      format: "toml",
+      fileContent: this.fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      invalidRootPolicy: "error",
+    });
     this.patterns = toStringArray(permissionsTableOf(document).deny);
   }
 
@@ -180,6 +185,7 @@ export class ReasonixIgnore extends ToolIgnore {
       format: "toml",
       fileContent: existingContent,
       filePath,
+      invalidRootPolicy: "error",
     });
 
     // Record the ignore-derived entries only when a same-run permissions step

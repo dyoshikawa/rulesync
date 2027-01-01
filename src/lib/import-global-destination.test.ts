@@ -436,6 +436,38 @@ describe("import destination", () => {
     },
   );
 
+  it.each(['{"mcpServers":{"s":null}}', '{"mcpServers":{"s":[]}}', '{"mcpServers":{"s":"cmd"}}'])(
+    "names the file and server when an MCP server is %s and converts the skills",
+    async (content) => {
+      await writeFileContent(join(projectDir, ".factory", "mcp.json"), content);
+      await writeFileContent(
+        join(projectDir, ".factory", "skills", "example", "SKILL.md"),
+        "---\nname: example\ndescription: A valid skill\n---\nA valid skill body.\n",
+      );
+      const config = await ConfigResolver.resolve({
+        targets: ["factorydroid"],
+        features: ["mcp", "skills"],
+      });
+
+      const result = await convertFromTool({
+        config,
+        fromTool: "factorydroid",
+        toTools: ["claudecode"],
+        logger: createMockLogger(),
+      });
+
+      expect(result).toMatchObject({ mcpCount: 0, skillsCount: 1 });
+      expect(result.loadFailures).toEqual([
+        { reason: expect.stringContaining(".factory/mcp.json"), features: ["mcp"] },
+      ]);
+      expect(result.loadFailures?.[0]?.reason).toContain('"s"');
+      expect(await fileExists(join(projectDir, ".mcp.json"))).toBe(false);
+      expect(
+        await readFileContent(join(projectDir, ".claude", "skills", "example", "SKILL.md")),
+      ).toContain("A valid skill body.");
+    },
+  );
+
   it.each(["import", "convert"] as const)(
     "goes on with the other features of an %s when commands/ is a broken link",
     async (operation) => {

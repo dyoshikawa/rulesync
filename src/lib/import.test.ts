@@ -13,6 +13,7 @@ import {
 } from "../constants/rulesync-paths.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
+import { HermesagentHooks } from "../features/hooks/hermesagent-hooks.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -721,9 +722,34 @@ describe("importFromTool", () => {
       "[1]",
       "Expected a JSON object",
     ],
+    ["factorydroid", "hooks", join(".factory", "settings.json"), "[1]", "Expected a JSON object"],
+    ["factorydroid", "hooks", join(".factory", "settings.json"), "null", "Expected a JSON object"],
+    [
+      "claudecode",
+      "hooks",
+      join(".claude", "settings.json"),
+      "null",
+      "expected a mapping at the root",
+    ],
+    ["qwencode", "hooks", join(".qwen", "settings.json"), "[1]", "Expected a JSON object"],
+    ["reasonix", "hooks", join(".reasonix", "settings.json"), "[1]", "Expected a JSON object"],
+    [
+      "hermesagent",
+      "hooks",
+      join(
+        HermesagentHooks.getSettablePaths({ global: true }).relativeDirPath,
+        HermesagentHooks.getSettablePaths({ global: true }).relativeFilePath,
+      ),
+      "[1]",
+      "expected a mapping at the root",
+    ],
+    ["claudecode", "ignore", join(".claude", "settings.json"), "[1]", "Expected a JSON object"],
+    ["claudecode", "ignore", join(".claude", "settings.json"), "null", "Expected a JSON object"],
+    ["reasonix", "ignore", "reasonix.toml", "bad =", "reasonix.toml"],
+    ["zed", "ignore", join(".zed", "settings.json"), "null", "expected a mapping at the root"],
   ] as const)("reports %s %s load failures", async (tool, feature, path, content, reason) => {
     const { testDir, cleanup } = await setupTestDirectory();
-    const global = tool === "antigravity-cli";
+    const global = tool === "antigravity-cli" || tool === "hermesagent";
     const homeDir = join(testDir, "home");
     if (global) vi.stubEnv("HOME_DIR", homeDir);
     const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(testDir);
@@ -733,10 +759,16 @@ describe("importFromTool", () => {
         root,
         feature === "hooks"
           ? RULESYNC_HOOKS_LEGACY_RELATIVE_FILE_PATH
-          : RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
+          : feature === "ignore"
+            ? join(".rulesync", ".aiignore")
+            : RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
       );
       const existing =
-        feature === "hooks" ? '{"hooks":{}}' : '{"permission":{"bash":{"keep":"deny"}}}';
+        feature === "hooks"
+          ? '{"hooks":{"sessionStart":[{"command":"echo keep"}]}}'
+          : feature === "ignore"
+            ? ".env\n"
+            : '{"permission":{"bash":{"keep":"deny"}}}';
       await writeFileContent(existingPath, existing);
       await writeFileContent(join(root, path), content);
       if (feature === "hooks") {
@@ -747,6 +779,14 @@ describe("importFromTool", () => {
           return new actual.HooksProcessor(params);
         });
         vi.mocked(HooksProcessor.getToolTargets).mockReturnValue([tool]);
+      } else if (feature === "ignore") {
+        const actual = await vi.importActual<
+          typeof import("../features/ignore/ignore-processor.js")
+        >("../features/ignore/ignore-processor.js");
+        vi.mocked(IgnoreProcessor).mockImplementationOnce(function (params) {
+          return new actual.IgnoreProcessor(params);
+        });
+        vi.mocked(IgnoreProcessor.getToolTargets).mockReturnValue([tool]);
       } else {
         const actual = await vi.importActual<
           typeof import("../features/permissions/permissions-processor.js")

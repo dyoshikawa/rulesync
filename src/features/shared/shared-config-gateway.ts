@@ -261,7 +261,7 @@ export function parseSharedConfig({
     throw new Error(`Failed to parse shared config${at}: ${formatError(error)}`, { cause: error });
   }
 
-  if (parsed === undefined || parsed === null) {
+  if (parsed === undefined || (parsed === null && invalidRootPolicy !== "error")) {
     return {};
   }
   // Sanitized before the root is judged, not after: a root-level `__proto__`
@@ -1178,6 +1178,7 @@ const MIMOCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  */
 const REASONIX_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "toml",
+  invalidRootPolicy: "error",
   features: {
     ignore: { kind: "custom", policyFunction: "applyIgnoreReadDenies" },
     mcp: { kind: "replace-owned-keys", ownedKeys: ["plugins"] },

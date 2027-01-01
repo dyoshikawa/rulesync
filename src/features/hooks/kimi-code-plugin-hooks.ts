@@ -130,7 +130,12 @@ export class KimiCodePluginHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const manifest = parseSharedConfig({ format: "json", fileContent: this.getFileContent() });
+    const manifest = parseSharedConfig({
+      format: "json",
+      fileContent: this.getFileContent(),
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      invalidRootPolicy: "error",
+    });
     return this.toRulesyncHooksDefault({
       fileContent: JSON.stringify(
         buildImportedHooksConfig({

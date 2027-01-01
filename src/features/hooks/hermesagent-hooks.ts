@@ -605,7 +605,12 @@ export class HermesagentHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const config = parseSharedConfig({ format: "yaml", fileContent: this.getFileContent() });
+    const config = parseSharedConfig({
+      format: "yaml",
+      fileContent: this.getFileContent(),
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      invalidRootPolicy: "error",
+    });
     const hooks = hermesHooksToCanonical(config.hooks);
     return this.toRulesyncHooksDefault({
       outputRoot: getHermesagentRulesyncOutputRoot({
