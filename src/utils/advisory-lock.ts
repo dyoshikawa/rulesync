@@ -378,17 +378,20 @@ async function acquireWithHelper(params: {
  */
 async function createLockFileForDirectoryOwner(lockPath: string): Promise<void> {
   try {
-    const directory = await stat(dirname(lockPath));
+    const directory = await stat(dirname(lockPath), { bigint: true });
     const file = await open(
       lockPath,
       constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
       0o644,
     );
     try {
-      const created = await file.stat();
-      const [directoryNow, atPath] = await Promise.all([stat(dirname(lockPath)), lstat(lockPath)]);
+      const created = await file.stat({ bigint: true });
+      const [directoryNow, atPath] = await Promise.all([
+        stat(dirname(lockPath), { bigint: true }),
+        lstat(lockPath, { bigint: true }),
+      ]);
       if (isSameInode(directory, directoryNow) && isSameInode(created, atPath)) {
-        await file.chown(directory.uid, directory.gid);
+        await file.chown(Number(directory.uid), Number(directory.gid));
       }
     } finally {
       await file.close();
