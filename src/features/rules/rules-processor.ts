@@ -536,6 +536,9 @@ export class RulesProcessor extends FeatureProcessor {
   /** The source path of every loaded rule that was fetched from a source (`.curated/`). */
   private readonly curatedRulePaths = new WeakMap<RulesyncRule, string>();
 
+  /** The selection names of the fetched rules that would not load (see `loadFetchedSource`). */
+  private readonly leftOutRuleNames = new Set<string>();
+
   constructor({
     outputRoot = process.cwd(),
     inputRoots,
@@ -1106,7 +1109,7 @@ export class RulesProcessor extends FeatureProcessor {
    */
   private async dropRootRules(rules: RulesyncRule[]): Promise<RulesyncRule[]> {
     this.warnForClaudecodeOnlyRootRules(rules.filter(isRootRule));
-    if (!this.deleteOrphans || this.hasRulesyncSourceLoadFailure()) {
+    if (!this.deleteOrphans || !this.mayRemoveOrphans()) {
       await this.warnForShadowingRootFiles({ includePrimaryRoots: true });
     }
     return rules.filter((rule) => !isRootRule(rule));
@@ -1832,22 +1835,26 @@ below, in addition to the built-in functions.`;
         });
 
         const isCurated = sourceRelativeFilePath !== relativeFilePath;
-        const rule = await RulesyncRule.fromFile({
-          outputRoot: treeParent,
-          relativeDirPath: treeRulesDirPath,
-          relativeFilePath: sourceRelativeFilePath,
-          deriveSubprojectPathFromGlobs: this.deriveSubprojectPathFromGlobs,
-          ...(isCurated && {
-            filterFrontmatter: (frontmatter) =>
-              this.keepCanonicalFrontmatter({
-                frontmatter,
-                rulePath: join(treeRulesDirPath, sourceRelativeFilePath),
-              }),
-          }),
-        });
+        const sourcePath = join(treeRulesDirPath, sourceRelativeFilePath);
+        const load = async (): Promise<RulesyncRule> =>
+          RulesyncRule.fromFile({
+            outputRoot: treeParent,
+            relativeDirPath: treeRulesDirPath,
+            relativeFilePath: sourceRelativeFilePath,
+            deriveSubprojectPathFromGlobs: this.deriveSubprojectPathFromGlobs,
+            ...(isCurated && {
+              filterFrontmatter: (frontmatter) =>
+                this.keepCanonicalFrontmatter({ frontmatter, rulePath: sourcePath }),
+            }),
+          });
 
         if (!isCurated) {
-          return rule;
+          return await load();
+        }
+        const rule = await this.loadFetchedSource({ kind: "rule", sourcePath, load });
+        if (rule === undefined) {
+          this.leftOutRuleNames.add(normalizeRuleFilterName(toPosixPath(relativeFilePath)));
+          return undefined;
         }
 
         const curatedRule = new RulesyncRule({
@@ -1857,12 +1864,12 @@ below, in addition to the built-in functions.`;
           frontmatter: rule.getFrontmatter(),
           body: rule.getBody(),
         });
-        this.curatedRulePaths.set(curatedRule, join(treeRulesDirPath, sourceRelativeFilePath));
+        this.curatedRulePaths.set(curatedRule, sourcePath);
         return curatedRule;
       }),
     );
 
-    return rules;
+    return rules.filter((rule) => rule !== undefined);
   }
 
   /**
@@ -2076,7 +2083,9 @@ below, in addition to the built-in functions.`;
     }
 
     const availableNames = new Set(rules.map(getRuleSelectionName));
-    const unknownNames = names.filter((name) => !availableNames.has(name));
+    const unknownNames = names.filter(
+      (name) => !availableNames.has(name) && !this.leftOutRuleNames.has(name),
+    );
     if (unknownNames.length > 0) {
       throw new Error(
         `Unknown rule name${unknownNames.length > 1 ? "s" : ""} in the \`include\` rules option of target '${this.toolTarget}': ${unknownNames.map(quoteForLog).join(", ")}. ` +

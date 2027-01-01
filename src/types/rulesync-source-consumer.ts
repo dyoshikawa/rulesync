@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { DeletedPath } from "../lib/orphan-sweep.js";
 import { ErrorCodes } from "../types/json-output.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
-import type { Logger } from "../utils/logger.js";
+import { isFileSystemError, toPosixPath } from "../utils/file.js";
+import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
 import { isRulesyncSourceMissing } from "../utils/rulesync-source-path.js";
 
 /**
@@ -126,6 +128,50 @@ export abstract class RulesyncSourceConsumer {
 
   hasRulesyncSourceLoadFailure(): boolean {
     return this.rulesyncSourceLoadFailed;
+  }
+
+  private fetchedSourceLeftOut = false;
+
+  /**
+   * `load()` of a file fetched from a declared source (`.curated/`), or
+   * `undefined` with a warning when its content is invalid: nobody here can fix
+   * a remote file, so one of them does not stop the run. Which output it had
+   * cannot be told from a file that does not parse, so the whole orphan sweep of
+   * this processor is held back (see {@link mayRemoveOrphans}). A file that cannot
+   * be read at all stays an error.
+   */
+  protected async loadFetchedSource<T>({
+    kind,
+    sourcePath,
+    load,
+    isOtherFile = () => false,
+  }: {
+    kind: "rule" | "command" | "subagent";
+    sourcePath: string;
+    load: () => Promise<T>;
+    /** Whether an error shows that the file is no `kind` at all; it is thrown on. */
+    isOtherFile?: (error: unknown) => boolean;
+  }): Promise<T | undefined> {
+    try {
+      return await load();
+    } catch (error) {
+      if (isFileSystemError(error) || isOtherFile(error)) throw error;
+      this.fetchedSourceLeftOut = true;
+      warnOnceWithFallback(
+        this.logger,
+        `Skipped source-installed ${kind} ${quoteForLog(toPosixPath(sourcePath))}: ${stripControlCharacters(formatError(error))}. ` +
+          `While it is left out, 'delete' removes no generated ${kind}s. Fix it in the source, or copy it into .rulesync/${kind}s/ and fix it there.`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether the orphan sweep may run: not when a source could not be loaded,
+   * which does not make what was generated from it unwanted.
+   */
+  mayRemoveOrphans(): boolean {
+    return !this.rulesyncSourceLoadFailed && !this.fetchedSourceLeftOut;
   }
 
   /**

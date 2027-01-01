@@ -313,7 +313,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   // A processor whose source failed to load has an incomplete picture of what
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     sweepPlan.defer({
       sweep: async () => {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
@@ -450,7 +450,7 @@ async function processDirFeatureGeneration(params: {
   // A processor whose source failed to load has an incomplete picture of what
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     // `preserveUnownedSkills` keeps every whole skill this run did not
     // generate — a directory, or a flattening tool's file — because nothing
     // records which of them an earlier run wrote: a skill another installer put
@@ -561,7 +561,7 @@ async function processEmptyFeatureGeneration(params: {
   // A processor whose source failed to load claims no files, so the sweep would
   // read every generated file as an orphan and delete configuration the run was
   // never able to regenerate. "Could not be read" is not "no longer wanted".
-  if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+  if (config.getDelete() && processor.mayRemoveOrphans()) {
     sweepPlan.defer({
       sweep: async () => {
         const existingToolFiles = await processor.loadToolFiles({ forDeletion: true });
@@ -604,7 +604,7 @@ async function processFeatureWithRulesyncFiles(params: {
   // A source that failed to load also arrives empty, and "could not be read"
   // is not "no longer wanted", so it never retracts anything.
   const retractsForEmptySource =
-    processor.emitsToolFilesForEmptySource() && !processor.hasRulesyncSourceLoadFailure();
+    processor.emitsToolFilesForEmptySource() && processor.mayRemoveOrphans();
   if (rulesyncFiles.length === 0 && !retractsForEmptySource) {
     return processEmptyFeatureGeneration({ config, processor, sweepPlan, skipFilePaths });
   }

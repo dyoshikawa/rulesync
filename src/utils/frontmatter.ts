@@ -79,6 +79,15 @@ export const MAX_FRONTMATTER_DEPTH = 64;
  */
 export const MAX_FRONTMATTER_RAW_CHARS = 65_536;
 
+/** A Markdown file without a frontmatter block, which may be an ordinary document. */
+export class MissingFrontmatterError extends Error {
+  constructor(filePath: string) {
+    super(
+      `Missing frontmatter in ${filePath}. Rulesync files must begin with a YAML frontmatter block delimited by '---'.`,
+    );
+  }
+}
+
 type DeepCleanOptions = {
   /** Applied to every string leaf; the default keeps strings as they are. */
   transformString?: (value: string) => string;

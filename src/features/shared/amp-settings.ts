@@ -4,6 +4,7 @@ import { AMP_SETTINGS_FILE_NAME, AMP_SETTINGS_JSONC_FILE_NAME } from "../../cons
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
+import { recordPassedOver } from "../../utils/read-recorder.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 
 /**
@@ -69,6 +70,7 @@ export async function resolveAmpSettingsFile(
 ): Promise<{ fileContent: string | null; relativeFilePath: string }> {
   const jsoncContent = await readFileContentOrNull(join(jsonDir, AMP_SETTINGS_JSONC_FILE_NAME));
   if (jsoncContent !== null) {
+    recordPassedOver(join(jsonDir, AMP_SETTINGS_FILE_NAME));
     return { fileContent: jsoncContent, relativeFilePath: AMP_SETTINGS_JSONC_FILE_NAME };
   }
   const jsonContent = await readFileContentOrNull(join(jsonDir, AMP_SETTINGS_FILE_NAME));

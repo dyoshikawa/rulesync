@@ -9,6 +9,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { Feature } from "../../types/features.js";
 import { fileExists } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
+import { recordPassedOver } from "../../utils/read-recorder.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
@@ -54,8 +55,11 @@ export type KimiCodePluginManifestPath = SharedWritePath & { exists: boolean };
 export async function resolveKimiCodePluginManifestPath(
   outputRoot: string,
 ): Promise<KimiCodePluginManifestPath> {
-  for (const path of KIMI_CODE_PLUGIN_MANIFEST_PATHS) {
+  for (const [index, path] of KIMI_CODE_PLUGIN_MANIFEST_PATHS.entries()) {
     if (await fileExists(join(outputRoot, path.relativeDirPath, path.relativeFilePath))) {
+      for (const other of KIMI_CODE_PLUGIN_MANIFEST_PATHS.slice(index + 1)) {
+        recordPassedOver(join(outputRoot, other.relativeDirPath, other.relativeFilePath));
+      }
       return { ...path, exists: true };
     }
   }

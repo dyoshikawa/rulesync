@@ -35,7 +35,9 @@ import {
   subdirectoryDepthOf,
   toPosixPath,
 } from "../../utils/file.js";
+import { MissingFrontmatterError } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import { loadEachToolFile } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
@@ -1822,16 +1824,24 @@ export class SubagentsProcessor extends FeatureProcessor {
       const filepath = join(dirPath, mdFile);
 
       try {
-        const loaded = await RulesyncSubagent.fromFile({
-          outputRoot: treeParent,
-          relativeDirPath,
-          relativeFilePath: mdFile,
-          validate: true,
-        });
+        const load = async (): Promise<RulesyncSubagent> =>
+          RulesyncSubagent.fromFile({
+            outputRoot: treeParent,
+            relativeDirPath,
+            relativeFilePath: mdFile,
+            validate: true,
+          });
         const rulesyncSubagent =
           relativeDirPath === treeCuratedSubagentsDirPath
-            ? this.withCanonicalFrontmatterOnly(loaded)
-            : loaded;
+            ? await this.loadFetchedSource({
+                kind: "subagent",
+                sourcePath: join(relativeDirPath, mdFile),
+                load: async () => this.withCanonicalFrontmatterOnly(await load()),
+                // A README fetched along is not a subagent that had output.
+                isOtherFile: (error) => error instanceof MissingFrontmatterError,
+              })
+            : await load();
+        if (rulesyncSubagent === undefined) continue;
 
         rulesyncSubagents.push(rulesyncSubagent);
         this.logger.debug(`Successfully loaded subagent: ${mdFile}`);
@@ -2066,17 +2076,24 @@ export class SubagentsProcessor extends FeatureProcessor {
 
       const loaded = parsedFiles
         ? parsedFiles.map(({ file }) => file)
-        : await Promise.all(
-            parseableFilePaths.map((path) =>
-              factory.class.fromFile({
+        : await loadEachToolFile({
+            filePaths: parseableFilePaths,
+            load: async (path) => {
+              const subagent = await factory.class.fromFile({
                 outputRoot: rootOutputRoot,
                 relativeDirPath: dirPath,
                 relativeFilePath: toRelativeFilePath(path),
                 global: this.global,
                 logger: this.logger,
-              }),
-            ),
-          );
+              });
+              // Some formats (Codex CLI's TOML) are parsed only on conversion,
+              // where a bad file would take the others with it.
+              if (!subagent.toRulesyncSubagents) subagent.toRulesyncSubagent();
+              return subagent;
+            },
+            message: `Failed to load a subagent file for tool target: ${this.toolTarget}`,
+            logger: this.logger,
+          });
 
       toolSubagents.push(
         ...this.claimStandaloneSubagents({

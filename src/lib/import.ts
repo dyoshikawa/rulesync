@@ -53,6 +53,7 @@ import {
   collectToolLoadFailures,
   hasToolLoadFailure,
   type ToolLoadFailure,
+  withReportedLoadError,
 } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
@@ -440,7 +441,12 @@ async function importRulesCore(params: {
   }
 
   const rulesyncFiles = toImportDestination({
-    items: await rulesProcessor.convertToolFilesToRulesyncFiles(toolFiles),
+    items: await withReportedLoadError({
+      feature: "rules",
+      message: "Failed to import rules",
+      logger,
+      operation: () => rulesProcessor.convertToolFilesToRulesyncFiles(toolFiles),
+    }),
     config,
     tool,
     logger,
@@ -502,6 +508,9 @@ async function importSkillsCore(params: {
     load: () => withCommandSourceCache(() => skillsProcessor.loadToolDirs({ ownershipRoots })),
   });
   if (toolDirs.length === 0) {
+    if (hasToolLoadFailure("skills")) {
+      return 0;
+    }
     const skippedCount = skillsProcessor.getSkippedDirCount();
     logger.warn(
       skippedCount > 0
@@ -513,7 +522,12 @@ async function importSkillsCore(params: {
   }
 
   const rulesyncDirs = toImportDestination({
-    items: await skillsProcessor.convertToolDirsToRulesyncDirs(toolDirs),
+    items: await withReportedLoadError({
+      feature: "skills",
+      message: "Failed to import skills",
+      logger,
+      operation: () => skillsProcessor.convertToolDirsToRulesyncDirs(toolDirs),
+    }),
     config,
     tool,
     logger,
@@ -823,7 +837,12 @@ async function runFeatureImport({
   // Rebased before `postConvert`, which resolves the source path and reads the
   // existing file under the files' own output root.
   const convertedFiles = toImportDestination({
-    items: await processor.convertToolFilesToRulesyncFiles(toolFiles),
+    items: await withReportedLoadError({
+      feature: strategy.feature,
+      message: `Failed to import ${strategy.feature}`,
+      logger,
+      operation: () => processor.convertToolFilesToRulesyncFiles(toolFiles),
+    }),
     config,
     tool,
     logger,

@@ -29,6 +29,7 @@ import {
   displayPath,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { loadEachToolFile } from "../../utils/tool-load-failure.js";
 import * as v from "../../utils/valibot.js";
 import { skipsCommittedOutputSweep } from "../shared/committed-output.js";
 import { AgentsmdCommand } from "./agentsmd-command.js";
@@ -1646,7 +1647,7 @@ export class CommandsProcessor extends FeatureProcessor {
       logger: this.logger,
     });
 
-    return await Promise.all([
+    const commands = await Promise.all([
       ...localRelativePaths.map((relativeFilePath) =>
         RulesyncCommand.fromFile({
           outputRoot: treeParent,
@@ -1655,16 +1656,22 @@ export class CommandsProcessor extends FeatureProcessor {
         }),
       ),
       ...curatedRelativePaths.map(async (relativeFilePath) =>
-        withCanonicalFrontmatterOnly(
-          await RulesyncCommand.fromFile({
-            outputRoot: treeParent,
-            relativeDirPath: treeCuratedCommandsDirPath,
-            relativeFilePath,
-          }),
-          this.logger,
-        ),
+        this.loadFetchedSource({
+          kind: "command",
+          sourcePath: join(treeCuratedCommandsDirPath, relativeFilePath),
+          load: async () =>
+            withCanonicalFrontmatterOnly(
+              await RulesyncCommand.fromFile({
+                outputRoot: treeParent,
+                relativeDirPath: treeCuratedCommandsDirPath,
+                relativeFilePath,
+              }),
+              this.logger,
+            ),
+        }),
       ),
     ]);
+    return commands.filter((command) => command !== undefined);
   }
 
   /**
@@ -1802,15 +1809,17 @@ export class CommandsProcessor extends FeatureProcessor {
     }
 
     const toolCommands = (
-      await Promise.all(
-        commandFilePaths.map((path) =>
+      await loadEachToolFile({
+        filePaths: commandFilePaths,
+        load: async (path) =>
           factory.class.fromFile({
             outputRoot: this.outputRoot,
             relativeFilePath: this.safeRelativePath(outputRootFull, path),
             global: this.global,
           }),
-        ),
-      )
+        message: `Failed to load a command file for tool target: ${this.toolTarget}`,
+        logger: this.logger,
+      })
     ).filter((command) => factory.class.isImportable?.(command) ?? true);
 
     // Import-only: merge in commands defined outside the standalone-file layout

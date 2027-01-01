@@ -4,11 +4,11 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { Feature } from "../types/features.js";
 import { ToolFile } from "../types/tool-file.js";
 import { quoteForLog } from "../utils/control-characters.js";
-import { displayPath } from "../utils/file.js";
+import { displayPath, readFileContentOrNull } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
 import { holdsOnlyBlankConfigs, withRecordedReads } from "../utils/read-recorder.js";
-import { withLoadedFeature } from "../utils/tool-load-failure.js";
+import { withLoadedFeature, withReportedLoadError } from "../utils/tool-load-failure.js";
 
 /**
  * Load a tool's files or skill directories for `import` or `convert`, reading
@@ -31,7 +31,8 @@ import { withLoadedFeature } from "../utils/tool-load-failure.js";
  * A loaded file whose own path was refused is dropped as well: a loader that
  * answers a missing file with default content would otherwise have that
  * default replace the rulesync source. At every scope, a load that reads only
- * blank config files gives nothing.
+ * blank config files gives nothing, and one that throws gives nothing and is
+ * reported as a load failure of the run.
  */
 export async function loadInsideOutputRoot<T>({
   outputRoot,
@@ -50,13 +51,28 @@ export async function loadInsideOutputRoot<T>({
   load: () => Promise<T[]>;
 }): Promise<T[]> {
   const loadNonBlank = async (): Promise<T[]> => {
-    const { result, reads } = await withRecordedReads(() => withLoadedFeature({ feature, load }));
+    const { result, reads, passedOver } = await withRecordedReads(() =>
+      withLoadedFeature({
+        feature,
+        load: () =>
+          withReportedLoadError({
+            feature,
+            message: `Failed to ${operation} ${feature}`,
+            logger,
+            operation: load,
+          }),
+      }),
+    );
     // Some adapters read a blank file as an empty document, which would then
     // replace the rulesync source.
     if (!holdsOnlyBlankConfigs(reads)) return result;
-    const files = [...reads.keys()].map((filePath) => quoteForLog(displayPath({ filePath })));
+    const blank = listPaths([...reads.keys()]);
+    const unread = await keepNonBlank([...passedOver].filter((filePath) => !reads.has(filePath)));
     logger.warn(
-      `Nothing to ${operation} for ${feature}: ${files.join(", ")} ${files.length === 1 ? "is" : "are"} blank.`,
+      `Nothing to ${operation} for ${feature}: ${blank} ${reads.size === 1 ? "is" : "are"} blank.` +
+        (unread.length > 0
+          ? ` ${listPaths(unread)} ${unread.length === 1 ? "was" : "were"} not read, because ${blank} takes precedence; remove the blank file to ${operation} the other one.`
+          : ""),
     );
     return [];
   };
@@ -85,6 +101,22 @@ export async function loadInsideOutputRoot<T>({
   }
   return result.filter(
     (item) => !(isToolFile(item) && refusedPaths.has(resolve(item.getFilePath()))),
+  );
+}
+
+const listPaths = (filePaths: readonly string[]): string =>
+  filePaths.map((filePath) => quoteForLog(displayPath({ filePath }))).join(", ");
+
+/** The files among `filePaths` that are there and hold something, or cannot be read. */
+async function keepNonBlank(filePaths: readonly string[]): Promise<string[]> {
+  const contents = await Promise.all(
+    filePaths.map(async (filePath) => ({
+      filePath,
+      content: await readFileContentOrNull(filePath).catch(() => "unreadable"),
+    })),
+  );
+  return contents.flatMap(({ filePath, content }) =>
+    content === null || content.trim() === "" ? [] : [filePath],
   );
 }
 
