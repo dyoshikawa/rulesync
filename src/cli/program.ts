@@ -21,7 +21,7 @@ import { wrapCommand as _wrapCommand } from "./wrap-command.js";
 // of the program, and every run would otherwise load all of them, `--version`
 // included. Only import here what the command definitions themselves need.
 
-const getVersion = () => "60.0.0";
+const getVersion = () => "60.0.1";
 const FEATURES_HELP = `${ALL_FEATURES.join(",")}; ignore is deprecated, use permissions`;
 
 function wrapCommand(
