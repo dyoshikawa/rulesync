@@ -8,7 +8,7 @@ import type { AiFileFromFileParams, AiFileParams, ValidationResult } from "../..
 import { ToolFile } from "../../types/tool-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { buildHooksOwnershipLockFile, type OwnedHookRef } from "./hooks-ownership-lock.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -168,12 +168,11 @@ export abstract class ToolHooks extends ToolFile {
     try {
       return parse(this.getFileContent());
     } catch (error) {
-      const path =
-        sourcePath === undefined
-          ? join(this.getRelativeDirPath(), this.getRelativeFilePath())
-          : quoteForLog(sourcePath);
+      const path = toPosixPath(
+        sourcePath ?? join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      );
       throw new Error(
-        `Failed to parse ${displayName} hooks content in ${path}: ${formatError(error)}`,
+        `Failed to parse ${displayName} hooks content in ${quoteForLog(path)}: ${formatError(error)}`,
         { cause: error },
       );
     }
