@@ -739,15 +739,20 @@ export class RulesProcessor extends FeatureProcessor {
         if (!factory.class.isTargetedByRulesyncRule(rulesyncRule)) {
           return null;
         }
-        const directory = rulesyncRule.getFrontmatter().root
+        const reservedOutput = rulesyncRule.getFrontmatter().root
           ? undefined
           : this.getClineNonRuleOutputDir(rulesyncRule.getRelativeFilePath());
-        if (directory !== undefined) {
+        if (reservedOutput !== undefined) {
+          const { reserved, spelling } = reservedOutput;
           const sourcePath =
             this.curatedRulePaths.get(rulesyncRule) ?? rulesyncRule.getRelativePathFromCwd();
+          const separateDirectoryNote =
+            spelling === reserved
+              ? ""
+              : ` With --delete, earlier output in ${quoteForLog(`${CLINERULES_DIR}/${spelling}/`)} can be removed if it is a separate directory.`;
           warnOnceWithFallback(
             this.logger,
-            `Skipping rule ${quoteForLog(toPosixPath(sourcePath))} for Cline: ${directory} is reserved for other Cline features. The rules feature does not remove earlier output there.`,
+            `Skipping rule ${quoteForLog(toPosixPath(sourcePath))} for Cline: ${CLINERULES_DIR}/${reserved}/ is reserved for other Cline features. The rules feature does not remove earlier output there.${separateDirectoryNote}`,
           );
           return null;
         }
@@ -1901,7 +1906,7 @@ below, in addition to the built-in functions.`;
           return await load();
         }
         const name = normalizeRuleFilterName(toPosixPath(relativeFilePath));
-        const directory = this.getClineNonRuleOutputDir(relativeFilePath);
+        const reservedOutput = this.getClineNonRuleOutputDir(relativeFilePath);
         const rule = await this.loadFetchedSource({
           kind: "rule",
           sourceTree,
@@ -1910,9 +1915,9 @@ below, in addition to the built-in functions.`;
           load,
           isSelected: includedNames?.includes(name) ?? true,
           outputRetentionNote:
-            directory === undefined
+            reservedOutput === undefined
               ? undefined
-              : `The Cline rules feature does not remove earlier output in ${directory}.`,
+              : "With --delete, the Cline rules sweep is skipped while this rule is left out. If AGENTS.md is written, its generated content leaves this rule out.",
         });
         if (rule === undefined) {
           this.leftOutRuleNames.add(name);
@@ -3264,14 +3269,18 @@ below, in addition to the built-in functions.`;
     return loadedNonRootRules.filter((rule): rule is ToolRule => rule !== undefined);
   }
 
-  private getClineNonRuleOutputDir(relativeFilePath: string): string | undefined {
+  private getClineNonRuleOutputDir(
+    relativeFilePath: string,
+  ): { reserved: string; spelling: string } | undefined {
     if (this.toolTarget !== "cline" || this.global) {
       return undefined;
     }
-    // Cline uses the rule's relative filename. Workflows/ aliases workflows/ on macOS and Windows.
+    // Reserve case variants regardless of whether they alias a reserved directory on disk.
     const [first, next] = normalize(relativeFilePath).split(sep, 2);
-    const directory = next === undefined ? undefined : findClineNonRuleSubdir(first);
-    return directory === undefined ? undefined : `${CLINERULES_DIR}/${directory}/`;
+    const reserved = next === undefined ? undefined : findClineNonRuleSubdir(first);
+    return first === undefined || reserved === undefined
+      ? undefined
+      : { reserved, spelling: first };
   }
 
   /**
