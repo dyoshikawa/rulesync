@@ -174,12 +174,12 @@ describe("opencode-config", () => {
     it("names only the keys that the import of the tool reads", async () => {
       const everyKey = JSON.stringify({
         model: "a/b",
-        provider: { a: {} },
-        providers: { a: {} },
-        command: { a: {} },
-        commands: { a: {} },
-        agent: { a: {} },
-        agents: { a: {} },
+        provider: { a: { models: { m: { name: "M" } } } },
+        providers: { a: { models: { m: { name: "M" } } } },
+        command: { a: { template: "t" } },
+        commands: { a: { template: "t" } },
+        agent: { a: { description: "d" } },
+        agents: { a: { description: "d" } },
         skills: ["./team"],
         permission: { bash: "ask" },
         permissions: [{ action: "ask" }],
@@ -210,6 +210,68 @@ describe("opencode-config", () => {
 
       expect(await warn({ tool: "mimocode", features: ["skills"] })).toHaveLength(1);
       expect(await warn({ tool: "mimocode", features: ["skills"], global: true })).toEqual([]);
+    });
+
+    it("reads neither file for MiMo Code features or scopes that never read the config", async () => {
+      const { configDir, globalDir } = MIMOCODE_LAYOUT;
+      for (const dir of [configDir, globalDir]) {
+        await writeFileContent(join(testDir, dir, "mimocode.json"), "{ malformed");
+        await writeFileContent(join(testDir, dir, "mimocode.jsonc"), '{ "mcp": {} }');
+      }
+
+      expect(await warn({ tool: "mimocode", features: ["models"] })).toEqual([]);
+      expect(await warn({ tool: "mimocode", features: ["skills"], global: true })).toEqual([]);
+      expect(await warn({ tool: "mimocode", features: ["skills"] })).toEqual([
+        expect.stringContaining("could not be checked"),
+      ]);
+    });
+
+    it("names maps whose entries are only names, which the import reads", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          mcp: { s: {} },
+          provider: { openrouter: { models: { "z-ai/glm-5": {} } } },
+          command: { c: {} },
+          agent: { reviewer: {} },
+        }),
+      );
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "model": "a/b" }');
+
+      expect(await warn({ features: ["mcp", "models", "commands", "subagents"] })).toEqual([
+        expect.stringContaining('left out: "mcp", "provider", "command", "agent".'),
+      ]);
+    });
+
+    it("treats null, maps without entries and permissions without an action as empty", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          mcp: { servers: {} },
+          permission: null,
+          permissions: [null, {}],
+          command: {},
+          provider: { openai: null },
+        }),
+      );
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "model": "a/b" }');
+
+      expect(
+        await warn({
+          features: ["mcp", "models", "commands", "permissions"],
+        }),
+      ).toEqual([]);
+    });
+
+    it("uses convert wording when called for convert", async () => {
+      await writeFileContent(join(testDir, "opencode.json"), json);
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "model": "a/b" }');
+
+      expect(await warn({ features: ["permissions"], operation: "convert" })).toEqual([
+        '"opencode.json" is not converted, because Rulesync reads the "opencode.jsonc" beside it, ' +
+          'while the tool loads both. These keys are left out: "permission". Merge them ' +
+          'into "opencode.jsonc" if Rulesync should read them.',
+      ]);
     });
   });
 

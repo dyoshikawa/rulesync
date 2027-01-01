@@ -354,8 +354,6 @@ rulesync.local.jsonc
 **/.roo/rules/
 **/.rovodev/AGENTS.md
 **/.rovodev/.rulesync/modular-rules/
-**/TABNINE.md
-**/.tabnine/guidelines/
 **/.takt/facets/policies/
 **/.trae/rules/
 **/.xum/AGENTS.md
@@ -397,7 +395,6 @@ rulesync.local.jsonc
 **/.reasonix/commands/
 **/.roo/commands/
 **/.rovodev/prompts/
-**/.tabnine/agent/commands/
 **/.takt/facets/instructions/
 **/.trae/commands/
 **/.devin/skills/
@@ -439,7 +436,6 @@ rulesync.local.jsonc
 **/.reasonix/skills/
 **/.roo/skills/
 **/.rovodev/skills/
-**/.tabnine/agent/skills/
 **/.takt/facets/knowledge/
 **/.trae/skills/
 **/.vibe/skills/
@@ -483,7 +479,6 @@ rulesync.local.jsonc
 **/.qoder/agents/
 **/.qwen/agents/
 **/.rovodev/subagents/
-**/.tabnine/agent/agents/
 **/.takt/facets/personas/
 **/.trae/agents/
 **/.vibe/agents/
@@ -574,7 +569,6 @@ rulesync.local.jsonc
 **/.qwenignore
 **/.rooignore
 **/.devinignore
-**/.tabnineignore
 **/.trae/.ignore
 **/.vibeignore
 **/.warpindexingignore

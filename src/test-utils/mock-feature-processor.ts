@@ -9,6 +9,7 @@ import { vi } from "vite-plus/test";
 export function mockProcessorBase(): {
   emitsToolFilesForEmptySource: ReturnType<typeof vi.fn>;
   hasRulesyncSourceLoadFailure: ReturnType<typeof vi.fn>;
+  listUnreadableSourceFilePaths: ReturnType<typeof vi.fn>;
   getRemovedPaths: ReturnType<typeof vi.fn>;
   hasFailedRemoval: ReturnType<typeof vi.fn>;
   getSweepWrites: ReturnType<typeof vi.fn>;
@@ -18,6 +19,7 @@ export function mockProcessorBase(): {
   return {
     emitsToolFilesForEmptySource: vi.fn().mockReturnValue(false),
     hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(false),
+    listUnreadableSourceFilePaths: vi.fn().mockReturnValue([]),
     getRemovedPaths: vi.fn().mockReturnValue([]),
     // A sweep that could not delete a path; false unless a test sets it.
     hasFailedRemoval: vi.fn().mockReturnValue(false),

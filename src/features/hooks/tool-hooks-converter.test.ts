@@ -11,6 +11,35 @@ import {
   type ToolHooksConverterConfig,
   toolHooksToCanonical,
 } from "./tool-hooks-converter.js";
+import { ToolHooks } from "./tool-hooks.js";
+
+describe("ToolHooks parse errors", () => {
+  class TestHooks extends ToolHooks {
+    toRulesyncHooks() {
+      return this.toRulesyncHooksDefault();
+    }
+
+    parse(sourcePath?: string) {
+      return this.parseFileContentOrThrow({ displayName: "Test", sourcePath, parse: JSON.parse });
+    }
+  }
+
+  it.each([
+    [undefined, "tool/default/hooks.json"],
+    ["tool\\legacy\\hooks.json", "tool/legacy/hooks.json"],
+  ])("quotes and normalizes the path (source: %j)", (sourcePath, expectedPath) => {
+    const hooks = new TestHooks({
+      relativeDirPath: "tool\\default",
+      relativeFilePath: "hooks.json",
+      fileContent: "{",
+      validate: false,
+    });
+
+    expect(() => hooks.parse(sourcePath)).toThrow(
+      `Failed to parse Test hooks content in "${expectedPath}":`,
+    );
+  });
+});
 
 const BASE_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: ["preToolUse"],

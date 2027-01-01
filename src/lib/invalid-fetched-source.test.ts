@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { Config, type ConfigParams } from "../config/config.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { fileExists, removeFile, writeFileContent } from "../utils/file.js";
+import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
 import { generate, type GenerateResult } from "./generate.js";
 
 const CASES = [
@@ -155,6 +155,103 @@ describe("a fetched source with invalid content", () => {
     expect(warnings).toContainEqual(expect.stringContaining("Skipped source-installed rule"));
     expect(await exists(join(".claude", "rules", "good.md"))).toBe(true);
   });
+
+  it("is not deleted by the sweep of another feature", async () => {
+    const config = { targets: ["cline"], features: ["rules", "commands"] } as const;
+    const params = { targets: [...config.targets], features: [...config.features] };
+    const root = content("root: true");
+    await writeFileContent(sourcePath({ feature: "rules", name: "r", fetched: false }), root);
+    await writeFileContent(sourcePath({ feature: "commands", name: "c" }), valid("c"));
+    const output = join(".clinerules", "workflows", "c.md");
+    await run(params);
+    expect(await exists(output)).toBe(true);
+    await writeFileContent(
+      sourcePath({ feature: "commands", name: "c" }),
+      content("description: [a"),
+    );
+
+    for (const preview of [{ dryRun: true }, { check: true }, {}]) {
+      const { result } = await run({ ...params, ...preview });
+      expect([preview, result.hasDiff]).toEqual([preview, false]);
+      expect(Object.values(result.deletedPathsByFeature ?? {}).flat()).toEqual([]);
+      expect(await exists(output)).toBe(true);
+    }
+  });
+
+  it("is left out of a combined file, and its warning says so", async () => {
+    const bodies = async () => await readFileContent(join(testDir, ".goosehints"));
+    const write = async (name: string, extra: string) =>
+      await writeFileContent(
+        sourcePath({ feature: "rules", name, fetched: name !== "root" }),
+        `---\n${extra}\n---\nBody of ${name}\n`,
+      );
+    await write("root", "root: true");
+    await write("bad", "description: Fine");
+    await write("good", "description: Fine");
+    const params = { targets: ["goose" as const], features: ["rules" as const] };
+    await run(params);
+    expect(await bodies()).toContain("Body of bad");
+
+    await write("bad", "description: 5");
+    const { warnings } = await run(params);
+
+    expect(await bodies()).toContain("Body of good");
+    expect(await bodies()).not.toContain("Body of bad");
+    expect(warnings).toContainEqual(
+      expect.stringContaining("a file that combines several sources is written without it"),
+    );
+  });
+
+  it.each(CASES)("still overrides one of $feature in an earlier root", async (testCase) => {
+    const { feature, bad, output } = testCase;
+    const overlay = join(testDir, ".overlay");
+    const inputRoots = [join(testDir, ".rulesync"), overlay];
+    const inOverlay = sourcePath({ feature, name: "x" }).replace(
+      join(testDir, ".rulesync"),
+      overlay,
+    );
+    await writeFileContent(
+      sourcePath({ feature, name: "x" }),
+      valid("x").replace("Body", "Earlier"),
+    );
+    await writeFileContent(inOverlay, valid("x").replace("Body", "Later"));
+    await run({ features: [feature], inputRoots });
+
+    await writeFileContent(inOverlay, content(`name: x\n${bad}`));
+    await run({ features: [feature], inputRoots });
+
+    expect(await readFileContent(join(testDir, output("x")))).toContain("Later");
+  });
+
+  it("does not hold back the sweep for a rule that include does not select", async () => {
+    await writeFileContent(
+      sourcePath({ feature: "rules", name: "bad" }),
+      content("description: 5"),
+    );
+    await writeFileContent(sourcePath({ feature: "rules", name: "good" }), valid("good"));
+    const stale = join(".claude", "rules", "stale.md");
+    await writeFileContent(join(testDir, stale), "Stale\n");
+
+    const { warnings } = await run({
+      targets: { claudecode: { rules: { include: ["good"] } } },
+      features: undefined,
+    });
+
+    expect(await exists(stale)).toBe(false);
+    expect(warnings.join("\n")).not.toContain("Skipped source-installed");
+  });
+
+  it.each(["rules", "commands", "subagents", "skills"] as const)(
+    "names the broken one of %s once",
+    async (feature) => {
+      await writeFileContent(sourcePath({ feature, name: "bad" }), content("description: [a"));
+      const { warnings } = await run({ features: [feature] });
+      const warning = warnings.find((text) => text.startsWith("Skipped source-installed"));
+      expect(warning).not.toContain(testDir);
+      expect(warning).not.toContain("..");
+      expect(warning?.split("bad.md").length ?? 0).toBeLessThanOrEqual(2);
+    },
+  );
 
   it.each(["rules", "commands", "skills"] as const)("still fails for local %s", async (feature) => {
     await writeFileContent(

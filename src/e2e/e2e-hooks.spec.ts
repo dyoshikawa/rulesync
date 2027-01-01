@@ -61,10 +61,6 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // of .qwen/settings.json, but its mapping differs from Gemini CLI:
   // `stop` → `Stop` (NOT Gemini's AfterAgent).
   qwencode: { sessionStart: "SessionStart", stop: "Stop" },
-  // Tabnine CLI stores PascalCase events under the `hooks` key of
-  // .tabnine/agent/settings.json: `stop` → `AfterAgent`; hook timeouts are
-  // written in milliseconds.
-  tabnine: { sessionStart: "SessionStart", stop: "AfterAgent" },
   // Snowflake Cortex Code stores Claude-style PascalCase events under the
   // `hooks` key of .cortex/settings.json (project) and
   // ~/.snowflake/cortex/hooks.json (global); commands are anchored with
@@ -242,7 +238,6 @@ const hooksGenerateTargets = [
   { target: "augmentcode", outputPath: join(".augment", "settings.json") },
   { target: "augmentcode-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "bob", outputPath: join(".bob", "settings.json") },
-  { target: "tabnine", outputPath: join(".tabnine", "agent", "settings.json") },
   { target: "cortexcode", outputPath: join(".cortex", "settings.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
@@ -1361,20 +1356,6 @@ describe("E2E: hooks (import)", () => {
       },
     },
     {
-      // Tabnine CLI stores hooks under the `hooks` key of
-      // .tabnine/agent/settings.json using PascalCase event names;
-      // SessionStart round-trips to the canonical `sessionStart` event.
-      target: "tabnine",
-      sourcePath: join(".tabnine", "agent", "settings.json"),
-      sourceContent: {
-        hooks: {
-          SessionStart: [
-            { hooks: [{ type: "command", command: "echo session started", timeout: 30000 }] },
-          ],
-        },
-      },
-    },
-    {
       // Snowflake Cortex Code stores hooks under the `hooks` key of
       // .cortex/settings.json using PascalCase event names; SessionStart
       // round-trips to the canonical `sessionStart` event.
@@ -1619,7 +1600,6 @@ const hooksGlobalTargets = [
   { target: "antigravity-cli", outputPath: join(".gemini", "config", "hooks.json") },
   { target: "augmentcode", outputPath: join(".augment", "settings.json") },
   { target: "bob", outputPath: join(".bob", "settings", "settings.json") },
-  { target: "tabnine", outputPath: join(".tabnine", "agent", "settings.json") },
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "hooks.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },

@@ -579,6 +579,97 @@ targets: ["*"]
     });
   });
 
+  describe("generate --delete with fetched rules", () => {
+    const options = { targets: ["agentsmd"], features: ["rules"], delete: true };
+    const sourcePath = () =>
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "scoped.md");
+    const defaultOutput = () => join(testDir, ".agents", "memories", "scoped.md");
+    const updateFetchedRule = () =>
+      writeFileContent(
+        sourcePath(),
+        "---\nagentsmd:\n  subprojectPath: '../shared'\n---\nNew body",
+      );
+    const writeRootRule = () =>
+      writeFileContent(
+        join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
+        "---\nroot: true\n---\nOverview body",
+      );
+
+    beforeEach(async () => {
+      await writeFileContent(sourcePath(), "---\ntargets: ['*']\n---\nEarlier body");
+    });
+
+    it.each([false, true])("keeps the earlier modular output (only rule: %s)", async (onlyRule) => {
+      if (!onlyRule) await writeRootRule();
+      expect((await executeGenerate(options)).success).toBe(true);
+      const earlierOutput = await readFileContent(defaultOutput());
+      expect(earlierOutput).toContain("Earlier body");
+
+      await updateFetchedRule();
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(defaultOutput())).toBe(true);
+      expect(await readFileContent(defaultOutput())).toBe(earlierOutput);
+    });
+
+    it("deletes the earlier root file of a folded rule", async () => {
+      const codexOptions = { ...options, targets: ["codexcli"] };
+      const rootOutput = join(testDir, "AGENTS.md");
+      expect((await executeGenerate(codexOptions)).success).toBe(true);
+      expect(await readFileContent(rootOutput)).toContain("Earlier body");
+
+      await updateFetchedRule();
+      expect((await executeGenerate(codexOptions)).success).toBe(true);
+      expect(await fileExists(rootOutput)).toBe(false);
+    });
+
+    it("deletes the earlier output when another input root replaces the rule", async () => {
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(defaultOutput())).toBe(true);
+
+      await updateFetchedRule();
+      await writeFileContent(
+        join(testDir, ".rulesync.local", RULES_FEATURE_SUBDIR, "Scoped.md"),
+        "---\nagentsmd:\n  subprojectPath: docs\n---\nReplacement body",
+      );
+      const result = await executeGenerate({
+        ...options,
+        inputRoots: [RULESYNC_RELATIVE_DIR_PATH, ".rulesync.local"],
+      });
+      expect(result.success).toBe(true);
+      expect(await readFileContent(join(testDir, "docs", "AGENTS.md"))).toContain(
+        "Replacement body",
+      );
+      expect(await fileExists(defaultOutput())).toBe(false);
+    });
+
+    it("deletes the earlier output when include omits the rule", async () => {
+      await writeRootRule();
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(defaultOutput())).toBe(true);
+
+      await updateFetchedRule();
+      await writeFileContent(
+        join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ targets: { agentsmd: { rules: { include: ["overview"] } } } }),
+      );
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(defaultOutput())).toBe(false);
+    });
+
+    it("deletes a removed rule's output while another fetched rule is skipped", async () => {
+      const removedSource = join(dirname(sourcePath()), "removed.md");
+      const removedOutput = join(dirname(defaultOutput()), "removed.md");
+      await writeFileContent(removedSource, "---\ntargets: ['*']\n---\nRemoved body");
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(removedOutput)).toBe(true);
+
+      await updateFetchedRule();
+      await rm(removedSource);
+      expect((await executeGenerate(options)).success).toBe(true);
+      expect(await fileExists(removedOutput)).toBe(false);
+    });
+  });
+
   describe("executeGenerate with CLI-parity options", () => {
     const writeOverviewRule = async (sourceTree: string): Promise<void> => {
       await writeFileContent(

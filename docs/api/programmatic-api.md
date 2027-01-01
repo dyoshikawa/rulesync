@@ -18,6 +18,10 @@ const importResult = await importFromTool({
   features: ["rules", "commands"],
 });
 console.log(`Imported ${importResult.rulesCount} rules`);
+// Does not throw for a tool file that would not load, so check for one.
+for (const { reason, features } of importResult.loadFailures ?? []) {
+  console.error(`Not fully imported (${features.join(", ")}): ${reason}`);
+}
 
 // Convert configurations between AI tools without writing intermediate .rulesync/ files
 try {
@@ -29,7 +33,8 @@ try {
   console.log(`Converted ${convertResult.rulesCount} rule file(s)`);
 } catch (error) {
   // Thrown when `from` is empty, `to` is empty, `to` includes `from`,
-  // a source file cannot be parsed, or write fails. Printing the message is
+  // or a write fails. A source file that cannot be parsed does not throw:
+  // it is listed in `convertResult.loadFailures`. Printing the message is
   // enough: the error object also carries a `cause`. For a parse failure
   // that is the parser's error, which the API reduces to its reason and
   // line/column before rethrowing, so it no longer quotes the file.
@@ -152,9 +157,13 @@ Imports existing tool configurations into `.rulesync/` directory.
 | `silent`     | `boolean`    | `true`           | Suppress all output                                           |
 | `global`     | `boolean`    | `false`          | Import global (user scope) configurations into `~/.rulesync/` |
 
+The promise also resolves when a tool file is there but cannot be loaded, such as a malformed `.claude/settings.json`: the other files are imported, and the result has a `loadFailures` list with the `reason` of each failure, which names the file, and the `features` that are incomplete because of it. The key is absent when every file loaded. Check it, as the CLI exits with code 1 in this case. Other errors, such as an existing `.rulesync/permissions.jsonc` that is invalid, still reject the promise.
+
 ## `convertFromTool(options)`
 
 Converts configuration files between AI tools without writing intermediate `.rulesync/` files to disk. The result holds the number of files per feature, and in `refusedPathsByFeature` the files whose write was refused with a warning, per feature as in the result of `generate()`: they are left as they are, which the CLI exits 1 on.
+
+Source files that are there but cannot be loaded do not reject the promise either: they are listed in `loadFailures`, as in the result of [`importFromTool()`](#importfromtool-options), and the rest is converted.
 
 | Option       | Type           | Default       | Description                                                                                 |
 | ------------ | -------------- | ------------- | ------------------------------------------------------------------------------------------- |

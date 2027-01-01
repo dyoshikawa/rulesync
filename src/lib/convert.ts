@@ -8,6 +8,7 @@ import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
+import { warnUnreadOpencodeJson } from "../features/opencode-config.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -158,6 +159,20 @@ async function convertFeatures(params: ConvertParams): Promise<ConvertResult> {
     toolTargets,
     // The source tool's features decide what is converted.
     getFeatures: () => config.getFeatures(fromTool),
+    logger,
+  });
+
+  await warnUnreadOpencodeJson({
+    tool: fromTool,
+    features: config.getFeatures(fromTool),
+    outputRoot: resolveToolOutputRoot({
+      outputRoot: getOutputRoot(config),
+      toolTarget: fromTool,
+      feature: "mcp",
+      global: config.getGlobal(),
+    }),
+    global: config.getGlobal(),
+    operation: "convert",
     logger,
   });
 

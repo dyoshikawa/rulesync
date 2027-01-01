@@ -221,15 +221,20 @@ describe("zedCommandSkillNameExists", () => {
     );
   };
 
-  const exists = (dirName: string, global = false) =>
+  const exists = (
+    dirName: string,
+    global = false,
+    flattenedCommandNaming: "basename" | "path" = "basename",
+  ) =>
     zedCommandSkillNameExists({
+      flattenedCommandNaming,
       inputRoots: [inputRoot],
       dirName,
       skillsRelativeDirPath: SKILLS_DIR,
       global,
     });
 
-  it("should match zed-targeted commands by slug and flattened spellings", async () => {
+  it("should match zed-targeted commands by slug and the configured flattened spelling", async () => {
     await writeCommand("deploy.md", '["*"]');
     await writeCommand(join("git", "commit.md"), '["zed"]');
     await writeCommand("other.md", '["claudecode"]');
@@ -237,7 +242,9 @@ describe("zedCommandSkillNameExists", () => {
     expect(await exists("deploy")).toBe(true);
     expect(await exists("deploy", true)).toBe(true);
     expect(await exists("commit")).toBe(true);
-    expect(await exists("git-commit")).toBe(true);
+    expect(await exists("git-commit")).toBe(false);
+    expect(await exists("git-commit", false, "path")).toBe(true);
+    expect(await exists("commit", false, "path")).toBe(false);
     expect(await exists("other")).toBe(false);
     expect(await exists("missing")).toBe(false);
   });

@@ -15,12 +15,9 @@ import {
 } from "../../constants/rulesync-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
-import {
-  caseFoldIdentity,
-  refusesWriteOutsideRoot,
-  warnIfWriteFollowsLink,
-} from "../../types/feature-processor.js";
+import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import {
   readFileContent,
   readFileContentOrNull,

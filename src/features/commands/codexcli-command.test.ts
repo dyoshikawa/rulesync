@@ -512,8 +512,26 @@ It can be multiline.`;
           outputRoot: testDir,
           inputRoots: [join(testDir, ".rulesync")],
           global: false,
+          flattenedCommandNaming: "basename",
         }),
       ).toEqual([]);
+    });
+
+    it("should be removed when the setting gives a nested command another name", async () => {
+      await writeFileContent(commandPath(join("git", "commit")), COMMAND);
+      await run();
+      await writeFileContent(
+        skillPath("push", "SKILL.md"),
+        "---\nname: push\ndescription: Mine\n---\nMine.\n",
+      );
+      await writeFileContent(commandPath(join("git", "push")), COMMAND);
+
+      await run({ flattenedCommandNaming: "path" });
+
+      expect(await isPathAbsent(skillPath("commit"))).toBe(true);
+      expect(await fileExists(skillPath("git-commit", "SKILL.md"))).toBe(true);
+      // Not marked, so the commands feature does not take it for its own.
+      expect(await fileExists(skillPath("push", "SKILL.md"))).toBe(true);
     });
   });
 

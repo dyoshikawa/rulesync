@@ -10,7 +10,6 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { isWildcardSelection, normalizeRuleFilterName } from "../../lib/sources-artifacts.js";
 import {
-  caseFoldIdentity,
   FeatureProcessor,
   formatCuratedCaseCollisionWarning,
   groupSpellingsByCaseFoldedIdentity,
@@ -21,6 +20,7 @@ import { Language, appendLanguageBlock, stripLanguageBlock } from "../../types/l
 import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_RULE_FRONTMATTER_KEYS,
@@ -535,6 +535,11 @@ export class RulesProcessor extends FeatureProcessor {
   private appendedLocalRootBody: string | undefined;
   /** The source path of every loaded rule that was fetched from a source (`.curated/`). */
   private readonly curatedRulePaths = new WeakMap<RulesyncRule, string>();
+  private unreadableSourceFilePaths = new Set<string>();
+
+  override listUnreadableSourceFilePaths(): string[] {
+    return [...this.unreadableSourceFilePaths];
+  }
 
   /** The selection names of the fetched rules that would not load (see `loadFetchedSource`). */
   private readonly leftOutRuleNames = new Set<string>();
@@ -1827,6 +1832,7 @@ below, in addition to the built-in functions.`;
 
     this.logger.debug(`Found ${selectedFiles.length} rulesync files under ${rulesyncOutputRoot}`);
 
+    const includedNames = resolveIncludedRuleNames(this.featureOptions);
     const rules = await Promise.all(
       selectedFiles.map(async ({ sourceRelativeFilePath, relativeFilePath }) => {
         checkPathTraversal({
@@ -1851,9 +1857,17 @@ below, in addition to the built-in functions.`;
         if (!isCurated) {
           return await load();
         }
-        const rule = await this.loadFetchedSource({ kind: "rule", sourcePath, load });
+        const name = normalizeRuleFilterName(toPosixPath(relativeFilePath));
+        const rule = await this.loadFetchedSource({
+          kind: "rule",
+          sourceTree,
+          relativeDirPath: join(treeName, CURATED_RULES_FEATURE_SUBDIR),
+          relativeFilePath,
+          load,
+          isSelected: includedNames?.includes(name) ?? true,
+        });
         if (rule === undefined) {
-          this.leftOutRuleNames.add(normalizeRuleFilterName(toPosixPath(relativeFilePath)));
+          this.leftOutRuleNames.add(name);
           return undefined;
         }
 
@@ -1920,9 +1934,10 @@ below, in addition to the built-in functions.`;
       this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
     );
 
+    const identity = (rule: RulesyncRule): string => rule.getRelativeFilePath();
     return mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (rule) => rule.getRelativeFilePath(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "rule",
       logger: this.logger,
     });
@@ -1935,7 +1950,11 @@ below, in addition to the built-in functions.`;
    * with the same target path from a later root replaces the earlier root's
    * copy (case-insensitive, matching the intra-root collision handling).
    */
-  async loadRulesyncFiles(): Promise<RulesyncFile[]> {
+  async loadRulesyncFiles({
+    recordSkippedOutputs,
+  }: { recordSkippedOutputs?: boolean } = {}): Promise<RulesyncFile[]> {
+    const skippedOutputs = new Set<string>();
+    this.unreadableSourceFilePaths = skippedOutputs;
     const factory = this.getFactory(this.toolTarget);
 
     const mergedRules = await this.loadMergedRulesyncRules();
@@ -1947,7 +1966,11 @@ below, in addition to the built-in functions.`;
     this.includeNarrowedSelection =
       rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
-    const usableRules = this.dropUnsafeSubprojectPaths({ rules: rulesyncRules, factory });
+    const usableRules = this.dropUnsafeSubprojectPaths({
+      rules: rulesyncRules,
+      factory,
+      skippedOutputs: recordSkippedOutputs ? skippedOutputs : undefined,
+    });
 
     // The root rule (and a `localRoot` rule, which belongs beside it) reaches
     // this tool through another target's file, so only non-root rules are
@@ -2332,9 +2355,11 @@ below, in addition to the built-in functions.`;
   private dropUnsafeSubprojectPaths({
     rules,
     factory,
+    skippedOutputs,
   }: {
     rules: RulesyncRule[];
     factory: ToolRuleFactory;
+    skippedOutputs?: Set<string>;
   }): RulesyncRule[] {
     return rules.flatMap((rule) => {
       const curatedPath = this.curatedRulePaths.get(rule);
@@ -2377,6 +2402,21 @@ below, in addition to the built-in functions.`;
         plain.getFileContent() === nested.getFileContent()
       ) {
         return [withoutPath];
+      }
+
+      if (skippedOutputs) {
+        const { root: rootOutput } = factory.class.getSettablePaths({ global: this.global });
+        const outputPath = resolve(plain.getFilePath());
+        // A root file may also contain rules that the sweep should retract.
+        if (
+          !rootOutput ||
+          caseFoldIdentity(outputPath) !==
+            caseFoldIdentity(
+              resolve(this.outputRoot, rootOutput.relativeDirPath, rootOutput.relativeFilePath),
+            )
+        ) {
+          skippedOutputs.add(outputPath);
+        }
       }
 
       warnOnceWithFallback(

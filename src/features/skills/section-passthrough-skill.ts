@@ -19,7 +19,7 @@ type SectionPassthroughSkillFrontmatter = v.InferOutput<
 >;
 
 /** The rulesync frontmatter sections a pass-through skill can own. */
-type SectionPassthroughSectionKey = "bob" | "cline" | "continue" | "cortexcode" | "roo" | "tabnine";
+type SectionPassthroughSectionKey = "bob" | "cline" | "continue" | "cortexcode" | "roo";
 
 export type SectionPassthroughSkillParams = {
   outputRoot?: string;

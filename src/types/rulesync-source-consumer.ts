@@ -1,13 +1,33 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { DeletedPath } from "../lib/orphan-sweep.js";
 import { ErrorCodes } from "../types/json-output.js";
+import { caseFoldIdentity } from "../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import { isFileSystemError, toPosixPath } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
 import { isRulesyncSourceMissing } from "../utils/rulesync-source-path.js";
+
+/**
+ * Why a fetched source would not load, to follow the path the warning starts
+ * with: without the `filePaths` the error names again, and without a full stop.
+ */
+export function formatFetchedSourceError({
+  error,
+  filePaths,
+}: {
+  error: unknown;
+  filePaths: readonly string[];
+}): string {
+  return stripControlCharacters(
+    filePaths.reduce(
+      (text, filePath) => text.replaceAll(` in ${filePath}`, ""),
+      formatError(error),
+    ),
+  ).replace(/\.$/, "");
+}
 
 /**
  * The bookkeeping shared by everything that loads a `.rulesync/` source tree.
@@ -130,7 +150,48 @@ export abstract class RulesyncSourceConsumer {
     return this.rulesyncSourceLoadFailed;
   }
 
-  private fetchedSourceLeftOut = false;
+  private holdsBackSweep = false;
+  /** The identities of the fetched sources left out, by the source tree they are in. */
+  private readonly leftOutIdentities = new Map<string, Set<string>>();
+
+  /**
+   * Leave the fetched source `identity` of `sourceTree` out of the run. It still
+   * overrides the one of the same identity in an earlier input root (see
+   * {@link withoutOverriddenByLeftOut}).
+   */
+  protected recordLeftOut({
+    sourceTree,
+    identity,
+  }: {
+    sourceTree: string;
+    identity: string;
+  }): void {
+    const identities = this.leftOutIdentities.get(sourceTree) ?? new Set();
+    this.leftOutIdentities.set(sourceTree, identities.add(caseFoldIdentity(identity)));
+  }
+
+  /**
+   * `perRoot`, the sources of each input root, without those a left-out source of
+   * a later root overrides: falling back to one would replace the kept output,
+   * and may loosen what the later one states.
+   */
+  protected withoutOverriddenByLeftOut<T>({
+    perRoot,
+    identity,
+  }: {
+    perRoot: readonly T[][];
+    identity: (item: T) => string;
+  }): T[][] {
+    return perRoot.map((items, index) => {
+      const later = this.inputRoots.slice(index + 1);
+      return items.filter(
+        (item) =>
+          !later.some((root) =>
+            this.leftOutIdentities.get(root)?.has(caseFoldIdentity(identity(item))),
+          ),
+      );
+    });
+  }
 
   /**
    * `load()` of a file fetched from a declared source (`.curated/`), or
@@ -142,25 +203,41 @@ export abstract class RulesyncSourceConsumer {
    */
   protected async loadFetchedSource<T>({
     kind,
-    sourcePath,
+    sourceTree,
+    relativeDirPath,
+    relativeFilePath,
     load,
     isOtherFile = () => false,
+    isSelected = true,
   }: {
     kind: "rule" | "command" | "subagent";
-    sourcePath: string;
+    sourceTree: string;
+    /** The `.curated/` directory, from the parent of `sourceTree`. */
+    relativeDirPath: string;
+    relativeFilePath: string;
     load: () => Promise<T>;
     /** Whether an error shows that the file is no `kind` at all; it is thrown on. */
     isOtherFile?: (error: unknown) => boolean;
+    /** `false` when this tool would not use the source anyway, so nothing is lost. */
+    isSelected?: boolean;
   }): Promise<T | undefined> {
     try {
       return await load();
     } catch (error) {
       if (isFileSystemError(error) || isOtherFile(error)) throw error;
-      this.fetchedSourceLeftOut = true;
+      this.recordLeftOut({ sourceTree, identity: relativeFilePath });
+      if (!isSelected) return undefined;
+      this.holdsBackSweep = true;
+      const sourcePath = join(relativeDirPath, relativeFilePath);
+      const reason = formatFetchedSourceError({
+        error,
+        filePaths: [join(dirname(sourceTree), sourcePath), relativeFilePath],
+      });
       warnOnceWithFallback(
         this.logger,
-        `Skipped source-installed ${kind} ${quoteForLog(toPosixPath(sourcePath))}: ${stripControlCharacters(formatError(error))}. ` +
-          `While it is left out, 'delete' removes no generated ${kind}s. Fix it in the source, or copy it into .rulesync/${kind}s/ and fix it there.`,
+        `Skipped source-installed ${kind} ${quoteForLog(toPosixPath(sourcePath))}: ${reason}. ` +
+          `A file generated from it alone is kept, as 'delete' removes no generated ${kind}s while it is left out; a file that combines several sources is written without it. ` +
+          `Fix it in the source, or copy it into .rulesync/${kind}s/ and fix it there.`,
       );
       return undefined;
     }
@@ -171,7 +248,7 @@ export abstract class RulesyncSourceConsumer {
    * which does not make what was generated from it unwanted.
    */
   mayRemoveOrphans(): boolean {
-    return !this.rulesyncSourceLoadFailed && !this.fetchedSourceLeftOut;
+    return !this.rulesyncSourceLoadFailed && !this.holdsBackSweep;
   }
 
   /**

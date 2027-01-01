@@ -83,7 +83,6 @@ import { RooCommand } from "./roo-command.js";
 import { RovoCommand } from "./rovo-command.js";
 import { RovodevCommand } from "./rovodev-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
-import { TabnineCommand } from "./tabnine-command.js";
 import { TaktCommand } from "./takt-command.js";
 import { TheiaCommand } from "./theia-command.js";
 import {
@@ -192,6 +191,7 @@ type ToolCommandFactory = {
       outputRoot: string;
       inputRoots: readonly string[];
       global: boolean;
+      flattenedCommandNaming: FlattenedCommandNaming;
     }): Promise<ToolCommand[]>;
     /**
      * Optional filter over what the sweep is about to remove, after the files
@@ -1129,23 +1129,6 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
-    "tabnine",
-    {
-      class: TabnineCommand,
-      meta: {
-        // Tabnine CLI reads TOML slash commands from `<project>/.tabnine/agent/commands/`
-        // and `~/.tabnine/agent/commands/`; a nested path becomes a namespaced
-        // command (`ns/name.toml` -> `/ns:name`).
-        // https://docs.tabnine.com/main/getting-started/tabnine-cli/features/commands
-        extension: "toml",
-        supportsProject: true,
-        supportsGlobal: true,
-        isSimulated: false,
-        supportsSubdirectory: true,
-      },
-    },
-  ],
-  [
     "takt",
     {
       class: TaktCommand,
@@ -1658,7 +1641,9 @@ export class CommandsProcessor extends FeatureProcessor {
       ...curatedRelativePaths.map(async (relativeFilePath) =>
         this.loadFetchedSource({
           kind: "command",
-          sourcePath: join(treeCuratedCommandsDirPath, relativeFilePath),
+          sourceTree,
+          relativeDirPath: treeCuratedCommandsDirPath,
+          relativeFilePath,
           load: async () =>
             withCanonicalFrontmatterOnly(
               await RulesyncCommand.fromFile({
@@ -1686,9 +1671,10 @@ export class CommandsProcessor extends FeatureProcessor {
       this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
     );
 
+    const identity = (command: RulesyncCommand): string => command.getRelativeFilePath();
     const rulesyncCommands = mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (command) => command.getRelativeFilePath(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "command",
       logger: this.logger,
     });
@@ -1724,6 +1710,7 @@ export class CommandsProcessor extends FeatureProcessor {
       outputRoot: this.outputRoot,
       inputRoots: this.inputRoots,
       global: this.global,
+      flattenedCommandNaming: this.flattenedCommandNaming,
     });
     return files ?? [];
   }

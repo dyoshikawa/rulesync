@@ -9,7 +9,6 @@ import {
   SUBAGENTS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import {
-  caseFoldIdentity,
   ClaimedIdentities,
   FeatureProcessor,
   filterCuratedShadowedByLocal,
@@ -19,6 +18,7 @@ import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { subagentsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
   CURATED_SUBAGENT_FRONTMATTER_KEYS,
@@ -98,7 +98,6 @@ import { RovoSubagent } from "./rovo-subagent.js";
 import { RovodevSubagent } from "./rovodev-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import { SimulatedSubagent } from "./simulated-subagent.js";
-import { TabnineSubagent } from "./tabnine-subagent.js";
 import { TaktSubagent } from "./takt-subagent.js";
 import { TheiaSubagent } from "./theia-subagent.js";
 import {
@@ -1193,22 +1192,6 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
-    "tabnine",
-    {
-      // Tabnine CLI subagents are native Markdown + YAML frontmatter under
-      // `.tabnine/agent/agents/` (project) and `~/.tabnine/agent/agents/`
-      // (user); Tabnine loads them once `experimental.enableAgents` is on.
-      // https://docs.tabnine.com/main/getting-started/tabnine-cli/features/subagents
-      class: TabnineSubagent,
-      meta: {
-        supportsProject: true,
-        supportsSimulated: false,
-        supportsGlobal: true,
-        filePattern: "*.md",
-      },
-    },
-  ],
-  [
     "takt",
     {
       class: TaktSubagent,
@@ -1835,7 +1818,9 @@ export class SubagentsProcessor extends FeatureProcessor {
           relativeDirPath === treeCuratedSubagentsDirPath
             ? await this.loadFetchedSource({
                 kind: "subagent",
-                sourcePath: join(relativeDirPath, mdFile),
+                sourceTree,
+                relativeDirPath,
+                relativeFilePath: mdFile,
                 load: async () => this.withCanonicalFrontmatterOnly(await load()),
                 // A README fetched along is not a subagent that had output.
                 isOtherFile: (error) => error instanceof MissingFrontmatterError,
@@ -1911,9 +1896,10 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.inputRoots.map((root) => this.loadRulesyncFilesForRoot(root)),
     );
 
+    const identity = (subagent: RulesyncSubagent): string => subagent.getRelativeFilePath();
     const rulesyncSubagents = mergeByCaseInsensitiveIdentity({
-      perRoot,
-      identity: (subagent) => subagent.getRelativeFilePath(),
+      perRoot: this.withoutOverriddenByLeftOut({ perRoot, identity }),
+      identity,
       artifactName: "subagent",
       logger: this.logger,
     });

@@ -67,7 +67,6 @@ const REGEX_TARGETS = [
   "qoder",
   "qodercn",
   "reasonix",
-  "tabnine",
   "trae",
   "zcode",
   "zcode-plugin",
@@ -99,15 +98,6 @@ describe("hook matchers listing names, in tools that read them as a regex", () =
   it("should translate the names of a joined list for cortexcode", async () => {
     const content = await generate({ toolTarget: "cortexcode", matcher: "Edit, Write" });
     expect(content).toContain('"edit|write"');
-  });
-
-  it("should not turn a list into a regex on a Tabnine lifecycle event", async () => {
-    const content = await generate({
-      toolTarget: "tabnine",
-      matcher: "startup, resume",
-      event: "sessionStart",
-    });
-    expect(content).toContain('"startup, resume"');
   });
 
   it("should leave a comma in a Cursor shell command matcher", async () => {

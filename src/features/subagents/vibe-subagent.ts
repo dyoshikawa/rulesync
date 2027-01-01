@@ -4,7 +4,7 @@ import * as smolToml from "smol-toml";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
-import { caseFoldIdentity } from "../../types/feature-processor.js";
+import { caseFoldIdentity } from "../../utils/case-fold-identity.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";

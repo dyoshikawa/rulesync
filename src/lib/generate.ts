@@ -335,6 +335,8 @@ async function processFeatureGeneration<T extends AiFile>(params: {
       reportWritten: () => processor.getSweepWrites(),
       reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
+  } else {
+    await claimKeptOutputs({ config, processor, sweepPlan });
   }
 
   return {
@@ -547,6 +549,25 @@ async function processDirFeatureGeneration(params: {
   };
 }
 
+/**
+ * Claim what a processor whose sweep is held back has on disk. Another feature's
+ * sweep can reach into its directory (Cline's rules are swept from `.clinerules/`,
+ * which holds the commands' `workflows/`) and would delete it there.
+ */
+async function claimKeptOutputs({
+  config,
+  processor,
+  sweepPlan,
+}: {
+  config: Config;
+  processor: FeatureProcessor;
+  sweepPlan: OrphanSweepPlan;
+}): Promise<void> {
+  if (!config.getDelete()) return;
+  const keptFiles = await processor.loadToolFiles({ forDeletion: true });
+  sweepPlan.registerGenerated({ paths: keptFiles.map((file) => file.getFilePath()) });
+}
+
 // Handle special case for empty rulesync files
 async function processEmptyFeatureGeneration(params: {
   config: Config;
@@ -577,6 +598,8 @@ async function processEmptyFeatureGeneration(params: {
       reportWritten: () => processor.getSweepWrites(),
       reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
+  } else {
+    await claimKeptOutputs({ config, processor, sweepPlan });
   }
 
   return {
@@ -601,6 +624,8 @@ async function processFeatureWithRulesyncFiles(params: {
   onToolFiles?: (toolFiles: AiFile[]) => void;
 }): Promise<FeatureGenerateResult> {
   const { config, processor, rulesyncFiles, sweepPlan, skipFilePaths, onToolFiles } = params;
+  // A skipped rule may be the only source the processor found.
+  sweepPlan.registerGenerated({ paths: processor.listUnreadableSourceFilePaths() });
   // A source that failed to load also arrives empty, and "could not be read"
   // is not "no longer wanted", so it never retracts anything.
   const retractsForEmptySource =
@@ -1932,7 +1957,9 @@ async function generateRulesCore(params: {
         skills,
       });
 
-      const rulesyncFiles = await processor.loadRulesyncFiles();
+      const rulesyncFiles = await processor.loadRulesyncFiles({
+        recordSkippedOutputs: config.getDelete(),
+      });
       await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();

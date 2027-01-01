@@ -25,7 +25,6 @@ import { WORKFLOW_FILE_EXTENSION } from "../features/workflows/rulesync-workflow
 import { replaceWorkflowFileExtension } from "../features/workflows/tool-workflow.js";
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import {
-  caseFoldIdentity,
   groupSpellingsByCaseFoldedIdentity,
   sweepRefusalReason,
 } from "../types/feature-processor.js";
@@ -42,6 +41,7 @@ import type {
 } from "../types/fetch.js";
 import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { caseFoldIdentity } from "../utils/case-fold-identity.js";
 import { Semaphore } from "../utils/concurrency.js";
 import { describeConfusableNames, readingFormOf } from "../utils/confusable-names.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";

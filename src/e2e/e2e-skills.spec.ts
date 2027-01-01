@@ -41,10 +41,6 @@ const skillsGenerateTargets = [
     outputPath: join(".bob", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "tabnine",
-    outputPath: join(".tabnine", "agent", "skills", "test-skill", "SKILL.md"),
-  },
-  {
     target: "cortexcode",
     outputPath: join(".cortex", "skills", "test-skill", "SKILL.md"),
   },
@@ -507,10 +503,6 @@ This is the test skill body content.
   it.each([
     { target: "claudecode", orphanPath: join(".claude", "skills", "orphan-skill", "SKILL.md") },
     { target: "bob", orphanPath: join(".bob", "skills", "orphan-skill", "SKILL.md") },
-    {
-      target: "tabnine",
-      orphanPath: join(".tabnine", "agent", "skills", "orphan-skill", "SKILL.md"),
-    },
     { target: "cortexcode", orphanPath: join(".cortex", "skills", "orphan-skill", "SKILL.md") },
     { target: "codewhale", orphanPath: join(".codewhale", "skills", "orphan-skill", "SKILL.md") },
     {
@@ -624,10 +616,6 @@ describe("E2E: skills (import)", () => {
   it.each([
     { target: "claudecode", sourcePath: join(".claude", "skills", "test-skill", "SKILL.md") },
     { target: "bob", sourcePath: join(".bob", "skills", "test-skill", "SKILL.md") },
-    {
-      target: "tabnine",
-      sourcePath: join(".tabnine", "agent", "skills", "test-skill", "SKILL.md"),
-    },
     { target: "cortexcode", sourcePath: join(".cortex", "skills", "test-skill", "SKILL.md") },
     { target: "codewhale", sourcePath: join(".codewhale", "skills", "test-skill", "SKILL.md") },
     {
@@ -1491,10 +1479,6 @@ const skillsGlobalTargets = [
   {
     target: "bob",
     outputPath: join(".bob", "skills", "test-skill", "SKILL.md"),
-  },
-  {
-    target: "tabnine",
-    outputPath: join(".tabnine", "agent", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "cortexcode",

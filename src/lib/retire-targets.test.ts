@@ -517,6 +517,9 @@ describe("generate with retireTargets", () => {
       ["warp", ".warp"],
       ["devin", ".devin"],
       ["kimi-code", ".kimi-code"],
+      ["copilot", ".github"],
+      ["antigravity-cli", ".agents"],
+      ["zed", ".agents"],
     ] as const)(
       "removes the directory of a removed skill named like a nested command of a retired %s",
       async (tool, dir) => {

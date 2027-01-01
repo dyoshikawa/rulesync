@@ -454,19 +454,19 @@ async function warnOnSettingsHooksDisabled({
 
 export class FactorydroidHooks extends ToolHooks {
   private readonly keptOnDeletion: boolean;
-  private readonly settingsSourcePath: string | undefined;
+  private readonly hooksSourcePath: string | undefined;
 
   constructor({
     keptOnDeletion = false,
-    settingsSourcePath,
+    hooksSourcePath,
     ...params
   }: ConstructorParameters<typeof ToolHooks>[0] & {
     keptOnDeletion?: boolean;
-    settingsSourcePath?: string;
+    hooksSourcePath?: string;
   }) {
     super(params);
     this.keptOnDeletion = keptOnDeletion;
-    this.settingsSourcePath = settingsSourcePath;
+    this.hooksSourcePath = hooksSourcePath;
   }
 
   static getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
@@ -502,7 +502,7 @@ export class FactorydroidHooks extends ToolHooks {
         : await readFactorydroidHooksFileSwitches({ outputRoot });
     const switchesOnly = hooksFile !== undefined && holdsOnlyHookSwitches(hooksFile.hooks);
     let fileContent = switchesOnly ? null : hooksFileContent;
-    let settingsSourcePath: string | undefined;
+    let hooksSourcePath: string | undefined;
     if (fileContent === null) {
       // Probed quietly: the overlay warns about whatever the machine-local
       // file contributed, and that warning would be a false alarm when the
@@ -530,7 +530,7 @@ export class FactorydroidHooks extends ToolHooks {
           logger,
         });
         if (fileContent !== null) {
-          settingsSourcePath = posix.join(paths.relativeDirPath, FACTORYDROID_SETTINGS_FILE_NAME);
+          hooksSourcePath = posix.join(paths.relativeDirPath, FACTORYDROID_SETTINGS_FILE_NAME);
           if (hooksFile !== undefined) {
             fileContent = withHookSwitches({ settingsContent: fileContent, ...hooksFile });
           }
@@ -540,9 +540,9 @@ export class FactorydroidHooks extends ToolHooks {
     // The pre-1.0 file is not read while `hooks.json` exists.
     fileContent ??= hooksFileContent;
     if (fileContent === null) {
-      fileContent = await readFileContentOrNull(
-        join(outputRoot, FACTORYDROID_LEGACY_HOOKS_DIR_PATH, FACTORYDROID_HOOKS_FILE_NAME),
-      );
+      const legacyPath = join(FACTORYDROID_LEGACY_HOOKS_DIR_PATH, FACTORYDROID_HOOKS_FILE_NAME);
+      fileContent = await readFileContentOrNull(join(outputRoot, legacyPath));
+      if (fileContent !== null) hooksSourcePath = legacyPath;
     }
     if (fileContent !== null) {
       await warnOnSwitchLeftInSettings({ outputRoot, hooksFileContent: fileContent, logger });
@@ -553,7 +553,7 @@ export class FactorydroidHooks extends ToolHooks {
       relativeFilePath: paths.relativeFilePath,
       fileContent: fileContent ?? '{"hooks":{}}',
       validate,
-      settingsSourcePath,
+      hooksSourcePath,
     });
   }
 
@@ -658,7 +658,7 @@ export class FactorydroidHooks extends ToolHooks {
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: Record<string, unknown> = this.parseFileContentOrThrow({
       displayName: "Factory Droid",
-      sourcePath: this.settingsSourcePath,
+      sourcePath: this.hooksSourcePath,
       parse: (fileContent) => JSON.parse(blankBom(fileContent)),
     });
     // Both shapes are read: a standalone `hooks.json` keyed by event name, and
