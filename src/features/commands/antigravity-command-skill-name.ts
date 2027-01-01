@@ -201,6 +201,15 @@ async function describeEffectiveCommand(command: EffectiveCommand): Promise<Comm
   return await description;
 }
 
+/** Longer than any directory name, so cutting a value here loses no trigger. */
+const MAX_TRIGGER_VALUE_LENGTH = 1024;
+
+/** `text` up to where `end` first matches. */
+function cutAt(text: string, end: RegExp): string {
+  const index = text.search(end);
+  return index === -1 ? text : text.slice(0, index);
+}
+
 /**
  * Every trigger an unreadable command may have: what follows a `trigger:` key
  * anywhere in its text, as YAML that does not parse does not tell which one
@@ -208,13 +217,19 @@ async function describeEffectiveCommand(command: EffectiveCommand): Promise<Comm
  */
 async function listPossibleTriggers(filePath: string): Promise<string[]> {
   const content = await readFileContentOrNull(filePath).catch(() => null);
-  // Sanitizing a trigger drops the quotes around it.
-  return [...(content ?? "").matchAll(/\btrigger["']?[^\S\n]*:\s*([^\r\n]+)/g)].flatMap(
-    ([, value = ""]) => {
-      const trigger = value.replace(/\s#.*$/, "");
-      // A flow mapping such as `{ trigger: /ship, description: Ship }` goes on.
-      return [trigger, trigger.replace(/[,}].*$/, "")];
-    },
+  const lines = (content ?? "").split(/[\r\n]+/).filter((line) => line.trim() !== "");
+  return lines.flatMap((line, index) =>
+    [...line.matchAll(/\btrigger["']?\s*:/g)].flatMap((key) => {
+      const start = key.index + key[0].length;
+      const inline = cutAt(line.slice(start, start + MAX_TRIGGER_VALUE_LENGTH), /\s#/);
+      // A block scalar (`trigger: >-`) or a lone key has its value on the next line.
+      const value = /^\s*(?:$|[|>])/.test(inline)
+        ? cutAt((lines[index + 1] ?? "").slice(0, MAX_TRIGGER_VALUE_LENGTH), /\s#/)
+        : inline;
+      // Sanitizing a trigger drops the quotes around it. A flow mapping such as
+      // `{ trigger: /ship, description: Ship }` goes on after the value.
+      return [value, cutAt(value, /[,}]/)];
+    }),
   );
 }
 

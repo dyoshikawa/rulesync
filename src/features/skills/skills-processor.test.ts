@@ -3430,6 +3430,17 @@ Global skill content`;
           );
           expect(names(await processor.loadToolDirsToDelete())).toEqual([otherName]);
 
+          if (target === "codexcli") {
+            // Its marker tells outdated output too.
+            await writeOutput(otherName, "Old text.");
+            const outdated = process(naming);
+            expect(await outdated.processor.loadToolDirs()).toEqual([]);
+            const [message] = outdated.logger.warn.mock.calls.at(-1) ?? [];
+            expect(message).toContain(".rulesync/commands/git/commit.md");
+            expect(message).toContain("`flattenedCommandNaming` now writes under another name");
+            expect(message).not.toContain("Restore the command");
+          }
+
           // A skill somebody wrote by hand is imported.
           await writeSkill({ testDir, base, dirName: otherName, body: "Mine." });
           await rm(join(testDir, base, otherName, "agents"), { recursive: true, force: true });

@@ -134,6 +134,7 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
       "a wrong type",
       "---\ndescription: [1]\nantigravity:\n  trigger: '/custom' # note\n---\nBody\n",
     ],
+    ["a block scalar", "---\na: [\ntrigger: >-\n\n  /custom\n---\nBody\n"],
     ["a duplicate key", "---\na: 1\na: 2\ntrigger: /custom\r\n---\nBody\n"],
     ["a flow mapping", '---\na: [\nantigravity: { "trigger": "/custom", b: 1 }\n---\nBody\n'],
   ])("protects every trigger a command may have with %s", async (_name, content) => {

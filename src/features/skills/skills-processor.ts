@@ -178,8 +178,11 @@ type SkillDirOwner =
 /** What an import takes a directory in a skills tree for. */
 type ImportSkillDirOwnership =
   | { kind: "skill" }
-  /** The output of a `codexcli` command that is no longer among the sources. */
-  | { kind: "leftover" }
+  /**
+   * The output of a `codexcli` command that is no longer among the sources, or
+   * of `renamedCommand`, which `flattenedCommandNaming` now writes elsewhere.
+   */
+  | { kind: "leftover"; renamedCommand: MatchingCommand | undefined }
   /** `commands` are those that claim it, if any does. */
   | { kind: "other-feature"; commands: readonly MatchingCommand[] };
 
@@ -1784,6 +1787,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         continue;
       }
       const ownedDirNames: string[] = [];
+      const undecidedDirNames: string[] = [];
       const candidateDirNames = this.keepAddressableNames({
         names: await listSubdirectoryNames(skillsDirPath),
         dirPath: skillsDirPath,
@@ -1812,6 +1816,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
             message: `Cannot tell which ${this.toolTarget} skills were generated from commands`,
             reason: stripControlCharacters(formatError(error)),
           });
+          undecidedDirNames.push(dirName);
+          // Nor may a copy from a lower-precedence root be imported in its place.
+          claimedSkillNames.claim({ identity: dirName, source: relativeDirPath });
           continue;
         }
         if (ownership.kind === "skill") {
@@ -1872,7 +1879,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
         continue;
       }
       const fromFlatFile = factory.class.fromFlatFile.bind(factory.class);
-      const directoryStems = new Set(ownedDirNames);
+      // A flat file the tool ignores beside a directory of its name does not
+      // stand in for one that was left out undecided.
+      const directoryStems = new Set([...ownedDirNames, ...undecidedDirNames]);
       const flatFileNames = this.keepAddressableNames({
         // The suffix is applied while reading rather than after, so a `.md`
         // name that stands for a file of another name is not collapsed onto
@@ -2033,17 +2042,22 @@ export class SkillsProcessor extends DirFeatureProcessor {
     skill: { outputRoot: string; relativeDirPath: string; dirName: string };
     ownershipRoots: readonly (readonly string[])[];
   }): Promise<ImportSkillDirOwnership> {
+    const [generateRoots] = ownershipRoots;
     let leftover = true;
     const otherNamingCommands: MatchingCommand[] = [];
     for (const inputRoots of ownershipRoots) {
       const owner = await this.findSkillDirOwner({ factory, ...skill, inputRoots });
       if (owner.feature === "other") {
-        const isSkill = await this.isSkillOfOtherSourceTree({
-          factory,
-          skill,
-          commands: owner.commands,
-          otherTrees: ownershipRoots.filter((roots) => roots !== inputRoots),
-        });
+        // The first roots are the sources `generate` reads; they said "skill"
+        // when a later one, the import destination, is asked.
+        const isSkill =
+          generateRoots !== undefined &&
+          inputRoots !== generateRoots &&
+          (await this.isSkillOfGenerateSources({
+            skill,
+            commands: owner.commands,
+            generateRoots,
+          }));
         return isSkill ? { kind: "skill" } : { kind: "other-feature", commands: owner.commands };
       }
       otherNamingCommands.push(...owner.otherNamingCommands);
@@ -2067,53 +2081,73 @@ export class SkillsProcessor extends DirFeatureProcessor {
     ) {
       return { kind: "other-feature", commands: otherNamingCommands };
     }
-    return { kind: leftover ? "leftover" : "skill" };
+    if (!leftover) {
+      return { kind: "skill" };
+    }
+    const renamedCommand = await this.findRenamedCodexcliCommand({ skill, ownershipRoots });
+    return { kind: "leftover", renamedCommand };
   }
 
   /**
-   * Whether a directory that `commands` of one source tree claim is a skill of
-   * another one: `generate` writes a skill of this name there from that tree,
-   * and the directory does not hold what the commands generate. Directories a
-   * command may have written, because it cannot be read or a marker says so,
-   * are left to the commands.
+   * Whether a directory that `commands` of the import destination claim is a
+   * skill of `generateRoots`, the sources `generate` reads: it writes a skill of
+   * this name there, and the directory does not hold what the commands
+   * generate. Directories a command may have written, because it cannot be read
+   * or a marker says so, are left to the commands. Never asked the other way
+   * round: what `generate` writes from a command may just be out of date, and
+   * importing it would replace the skill of the destination.
    */
-  private async isSkillOfOtherSourceTree({
-    factory,
+  private async isSkillOfGenerateSources({
     skill,
     commands,
-    otherTrees,
+    generateRoots,
   }: {
-    factory: ToolSkillFactory;
     skill: { outputRoot: string; relativeDirPath: string; dirName: string };
     commands: readonly MatchingCommand[];
-    otherTrees: readonly (readonly string[])[];
+    generateRoots: readonly string[];
   }): Promise<boolean> {
     const { outputRoot, relativeDirPath, dirName } = skill;
     if (commands.length === 0 || commands.some(({ bodies }) => bodies === undefined)) {
       return false;
     }
-    for (const inputRoots of otherTrees) {
-      const isWrittenAsSkill =
-        (await rulesyncSkillTakesPrecedence({
-          inputRoots,
-          dirName,
-          skillsRelativeDirPath: relativeDirPath,
-          global: this.global,
-        })) && (await this.isOwnedSkillDir({ factory, ...skill, inputRoots }));
-      if (!isWrittenAsSkill) continue;
-      const skillDirPath = join(outputRoot, relativeDirPath, dirName);
-      return (
-        !(await holdsOnlyCommandOutput({ skillDirPath, commands })) &&
-        // Without any source, this asks only for the marker of a codexcli command.
-        !(await isLeftoverCodexcliCommandSkillDir({
-          ...skill,
-          inputRoots: [],
-          global: this.global,
-          flattenedCommandNaming: this.flattenedCommandNaming,
-        }))
-      );
+    const skillDirPath = join(outputRoot, relativeDirPath, dirName);
+    return (
+      (await rulesyncSkillTakesPrecedence({
+        inputRoots: generateRoots,
+        dirName,
+        skillsRelativeDirPath: relativeDirPath,
+        global: this.global,
+      })) &&
+      !(await holdsOnlyCommandOutput({ skillDirPath, commands })) &&
+      // Without any source, this asks only for the marker of a codexcli command.
+      !(await isLeftoverCodexcliCommandSkillDir({
+        ...skill,
+        inputRoots: [],
+        global: this.global,
+        flattenedCommandNaming: this.flattenedCommandNaming,
+      }))
+    );
+  }
+
+  /** The `codexcli` command that generated a marked directory under its other flattened name. */
+  private async findRenamedCodexcliCommand({
+    skill,
+    ownershipRoots,
+  }: {
+    skill: { outputRoot: string; relativeDirPath: string; dirName: string };
+    ownershipRoots: readonly (readonly string[])[];
+  }): Promise<MatchingCommand | undefined> {
+    const commands: MatchingCommand[] = [];
+    for (const inputRoots of ownershipRoots) {
+      await isCodexcliCommandSkillDir({
+        ...skill,
+        inputRoots,
+        global: this.global,
+        flattenedCommandNaming: this.flattenedCommandNaming,
+        onCommandMatch: (command) => commands.push(command),
+      });
     }
-    return false;
+    return commands.find(({ byOtherNaming }) => byOtherNaming);
   }
 
   /** Whether one of `inputRoots` holds a local or curated skill of this name, in any case. */
@@ -2153,11 +2187,17 @@ export class SkillsProcessor extends DirFeatureProcessor {
     ownership: Exclude<ImportSkillDirOwnership, { kind: "skill" }>;
   }): Promise<boolean> {
     if (ownership.kind === "leftover") {
+      const { renamedCommand } = ownership;
       warnOnceWithFallback(
         this.logger,
         `Skipping ${quoteForLog(join(relativeDirPath, dirName))}: rulesync generated it from ` +
-          "a codexcli command whose source is missing here, and as an ordinary skill other " +
-          "tools could invoke it on their own. Restore the command in .rulesync/commands/, " +
+          (renamedCommand === undefined
+            ? "a codexcli command whose source is missing here, and as an ordinary skill other " +
+              "tools could invoke it on their own. Restore the command in .rulesync/commands/, "
+            : `the codexcli command ${quoteForLog(displayPath({ filePath: renamedCommand.filePath }))}, ` +
+              "which `flattenedCommandNaming` now writes under another name, and as an ordinary " +
+              "skill other tools could invoke it on their own. `rulesync generate --delete` " +
+              "removes it, ") +
           "or delete the first line of its agents/openai.yaml to import it as a skill.",
       );
       return false;
