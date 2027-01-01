@@ -209,6 +209,7 @@ export abstract class RulesyncSourceConsumer {
     load,
     isOtherFile = () => false,
     isSelected = true,
+    outputRetentionNote,
   }: {
     kind: "rule" | "command" | "subagent";
     sourceTree: string;
@@ -220,6 +221,7 @@ export abstract class RulesyncSourceConsumer {
     isOtherFile?: (error: unknown) => boolean;
     /** `false` when this tool would not use the source anyway, so nothing is lost. */
     isSelected?: boolean;
+    outputRetentionNote?: string;
   }): Promise<T | undefined> {
     try {
       return await load();
@@ -236,8 +238,9 @@ export abstract class RulesyncSourceConsumer {
       warnOnceWithFallback(
         this.logger,
         `Skipped source-installed ${kind} ${quoteForLog(toPosixPath(sourcePath))}: ${reason}. ` +
-          `A file generated from it alone is kept, as 'delete' removes no generated ${kind}s while it is left out; a file that combines several sources is written without it. ` +
-          `Fix it in the source, or copy it into .rulesync/${kind}s/ and fix it there.`,
+          (outputRetentionNote ??
+            `A file generated from it alone is kept, as 'delete' removes no generated ${kind}s while it is left out; a file that combines several sources is written without it.`) +
+          ` Fix it in the source, or copy it into .rulesync/${kind}s/ and fix it there.`,
       );
       return undefined;
     }

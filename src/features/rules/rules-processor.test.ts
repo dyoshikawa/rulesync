@@ -1359,20 +1359,43 @@ describe("RulesProcessor", () => {
   });
 
   describe("loadToolFiles", () => {
-    it.each([false, true])("excludes Cline workflows (forDeletion: %s)", async (forDeletion) => {
-      const rulesDirPath = join(testDir, CLINERULES_DIR);
-      await writeFileContent(join(rulesDirPath, "workflows", "run.md"), "# Workflow");
-      await writeFileContent(join(rulesDirPath, "workflows", "nested", "run.md"), "# Workflow");
-      await writeFileContent(join(rulesDirPath, "nested", "rule.md"), "# Rule");
+    it.each([false, true])(
+      "excludes Cline non-rule directories (forDeletion: %s)",
+      async (forDeletion) => {
+        const rulesDirPath = join(testDir, CLINERULES_DIR);
+        await writeFileContent(join(rulesDirPath, "workflows", "run.md"), "# Workflow");
+        await writeFileContent(join(rulesDirPath, "workflows", "nested", "run.md"), "# Workflow");
+        await writeFileContent(join(rulesDirPath, "skills", "s", "SKILL.md"), "# Skill");
+        await writeFileContent(join(rulesDirPath, "hooks", "notes.md"), "# Hook");
+        await writeFileContent(join(rulesDirPath, "nested", "rule.md"), "# Rule");
 
-      // `process.cwd()` is a mock here, so a relative root cannot be read from.
-      for (const outputRoot of forDeletion ? [testDir, "."] : [testDir]) {
-        const processor = new RulesProcessor({ logger, outputRoot, toolTarget: "cline" });
-        const files = await processor.loadToolFiles({ forDeletion });
-        expect(files.map((file) => file.getRelativeFilePath())).toEqual([
-          join("nested", "rule.md"),
-        ]);
+        // `process.cwd()` is a mock here, so a relative root cannot be read from.
+        for (const outputRoot of forDeletion ? [testDir, "."] : [testDir]) {
+          const processor = new RulesProcessor({ logger, outputRoot, toolTarget: "cline" });
+          const files = await processor.loadToolFiles({ forDeletion });
+          expect(files.map((file) => file.getRelativeFilePath())).toEqual([
+            join("nested", "rule.md"),
+          ]);
+        }
+      },
+    );
+
+    it.each(["hooks", "Hooks"])("imports a Cline rule also linked from %s/", async (directory) => {
+      const shared = join(testDir, "shared", "note.md");
+      await writeFileContent(shared, "# Note");
+      for (const name of [directory, "team"]) {
+        await ensureDir(join(testDir, CLINERULES_DIR, name));
+        await symlink(shared, join(testDir, CLINERULES_DIR, name, "note.md"));
       }
+      // Elsewhere, `Hooks/` is an ordinary rules directory and comes first.
+      const isHooksDir = await fileExists(join(testDir, CLINERULES_DIR, "hooks", "note.md"));
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "cline" });
+
+      const files = await processor.loadToolFiles();
+
+      expect(files.map((file) => file.getRelativeFilePath())).toEqual([
+        join(isHooksDir ? "team" : directory, "note.md"),
+      ]);
     });
 
     it("excludes a Cline Workflows/ only where it is the same directory", async () => {
