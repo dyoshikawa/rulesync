@@ -816,7 +816,10 @@ describe("pi permissions extension", () => {
     it("should refuse a command its rules take too long to check", async () => {
       const guard = await load({
         bash: Object.fromEntries(
-          Array.from({ length: 40 }, (_, index) => [`*--------z*q${"*".repeat(index)}`, "deny" as const]),
+          Array.from({ length: 40 }, (_, index) => [
+            `*--------z*q${"*".repeat(index)}`,
+            "deny" as const,
+          ]),
         ),
       });
       // A reading per "=", each of which nearly matches every rule everywhere
