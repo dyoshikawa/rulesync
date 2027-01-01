@@ -62,7 +62,6 @@ import { RooPermissions } from "./roo-permissions.js";
 import { RovoPermissions } from "./rovo-permissions.js";
 import { RovodevPermissions } from "./rovodev-permissions.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
-import { TabninePermissions } from "./tabnine-permissions.js";
 import { TaktPermissions } from "./takt-permissions.js";
 import type {
   ToolPermissionsAuxiliaryFilesParams,
@@ -701,20 +700,6 @@ export const toolPermissionsFactories = new Map<
         // project `.rovodev/config.yml` documented by the Bitbucket Cloud
         // Agentic Pipelines guide (referenced via `config.path`, or
         // the `--config-file` CLI flag).
-        supportsProject: true,
-        supportsGlobal: true,
-      },
-    },
-  ],
-  [
-    "tabnine",
-    {
-      class: TabninePermissions,
-      meta: {
-        // Tabnine CLI reads `tools.allowed` / `tools.exclude` from the shared
-        // settings file `.tabnine/agent/settings.json` (project) /
-        // `~/.tabnine/agent/settings.json` (user).
-        // https://docs.tabnine.com/main/getting-started/tabnine-cli/features/settings/settings-reference
         supportsProject: true,
         supportsGlobal: true,
       },

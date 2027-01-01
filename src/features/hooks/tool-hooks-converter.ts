@@ -319,8 +319,8 @@ export type ToolHooksConverterConfig = {
    * - `sequential`: the group's synchronous hooks run in order instead of in
    *   parallel. Import copies it onto every definition of the group (the
    *   canonical per-definition `sequential`); generate writes it on a group
-   *   when any of its definitions asks for it, as the Qwen Code and Tabnine
-   *   adapters do.
+   *   when any of its definitions asks for it, as the Qwen Code
+   *   adapter does.
    * - `async`: the group's hooks run in the background, and a `command`
    *   hook's own `async` overrides the group's. Import resolves each hook's
    *   effective value into the canonical per-hook `async`. Generate keeps
@@ -436,7 +436,7 @@ function emitTimeout({
   converterConfig: ToolHooksConverterConfig;
 }): number {
   // A non-finite value is forwarded as-is (JSON writes it as null) rather
-  // than rounded into another non-finite value, matching the Tabnine converter.
+  // than rounded into another non-finite value.
   return converterConfig.timeoutUnit === "milliseconds" && Number.isFinite(timeout)
     ? Math.round(timeout * 1000)
     : timeout;
@@ -2166,7 +2166,7 @@ function isSafeStringRecord(value: unknown): value is Record<string, string> {
 /**
  * Whether one `env` entry survives the rule {@link isSafeStringRecord} applies
  * to the whole map. Exported for the adapters that hand a tool an environment
- * block outside the shared converter (Tabnine, whose hook shape it does not
+ * block outside the shared converter (Reasonix, whose hook shape it does not
  * express) so they drop the same entries this one does.
  */
 export function isSafeEnvEntry(entry: { key: string; value: unknown }): boolean {

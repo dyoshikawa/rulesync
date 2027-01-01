@@ -737,9 +737,10 @@ Found by the 2026-12-26 discovery pass; not strong enough for a proposal yet.
 - **Tabnine CLI** — `TABNINE.md`, `.tabnineignore`, `.tabnine/agent/`.
   Proposed as #3013 on 2026-09-12 directly from the discovery pass and shipped
   as the `tabnine` target. Since Tabnine 6.6.0 (2026-09-15) that CLI is
-  "Tabnine CLI (Legacy)" in maintenance mode until 2026-12-31, and the current
-  "Tabnine CLI" is an OpenCode distribution covered by `--targets opencode`
-  (tracked in #3077). Do not re-add it.
+  "Tabnine CLI (Legacy)", with critical updates only through 2026-12-31, and
+  the target was removed in Rulesync 60.0.0 (#4502). The current "Tabnine CLI"
+  is an OpenCode 1.x distribution covered by `--targets opencodev1`. Do not
+  re-add it.
 - **GitHub Copilot app (desktop)** — `.github/github-app.yml`. Condition met and
   promoted to #2671 on 2026-08-13; removed from the table on 2026-08-17. Do not
   re-add it — track the proposal on that issue instead.

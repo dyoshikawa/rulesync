@@ -53,7 +53,6 @@ const commandsGenerateTargets = [
   { target: "codebuddy", outputPath: join(".codebuddy", "commands", "review-pr.md") },
   { target: "codewhale", outputPath: join(".codewhale", "commands", "review-pr.md") },
   { target: "kilo", outputPath: join(".kilo", "commands", "review-pr.md") },
-  { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
   { target: "crush", outputPath: join(".crush", "commands", "review-pr.md") },
@@ -107,7 +106,6 @@ const commandsGlobalTargets = [
   { target: "cursor", outputPath: join(".cursor", "commands", "review-pr.md") },
   { target: "augmentcode", outputPath: join(".augment", "commands", "review-pr.md") },
   { target: "bob", outputPath: join(".bob", "commands", "review-pr.md") },
-  { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
   { target: "crush", outputPath: join(".config", "crush", "commands", "review-pr.md") },
@@ -294,7 +292,6 @@ Check the PR diff and provide feedback.
     { target: "cursor", orphanPath: join(".cursor", "commands", "orphan.md") },
     { target: "augmentcode", orphanPath: join(".augment", "commands", "orphan.md") },
     { target: "bob", orphanPath: join(".bob", "commands", "orphan.md") },
-    { target: "tabnine", orphanPath: join(".tabnine", "agent", "commands", "orphan.toml") },
     { target: "continue", orphanPath: join(".continue", "prompts", "orphan.md") },
     { target: "commandcode", orphanPath: join(".commandcode", "commands", "orphan.md") },
     { target: "crush", orphanPath: join(".crush", "commands", "orphan.md") },
@@ -941,28 +938,6 @@ describe("E2E: commands (import)", () => {
     await writeFileContent(join(testDir, sourcePath), commandContent);
 
     await runImport({ target, features: "commands" });
-
-    const importedContent = await readFileContent(
-      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
-    );
-    expect(importedContent).toContain("Review the PR diff and provide feedback.");
-  });
-
-  it("should import tabnine commands (TOML)", async () => {
-    const testDir = getTestDir();
-
-    const commandToml = [
-      'description = "Review a pull request"',
-      'prompt = """',
-      "Review the PR diff and provide feedback.",
-      '"""',
-    ].join("\n");
-    await writeFileContent(
-      join(testDir, ".tabnine", "agent", "commands", "review-pr.toml"),
-      commandToml,
-    );
-
-    await runImport({ target: "tabnine", features: "commands" });
 
     const importedContent = await readFileContent(
       join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
