@@ -1765,6 +1765,7 @@ export class ClaudecodePermissions extends ToolPermissions {
     let settings: ClaudeSettingsJson;
     try {
       settings = JSON.parse(blankBom(this.getFileContent()));
+      if (!isRecord(settings)) throw new Error("Expected a JSON object");
     } catch (error) {
       throw new Error(
         `Failed to parse Claude permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

@@ -7,6 +7,7 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { warnUnreadOpencodeJson } from "../features/opencode-config.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
@@ -32,6 +33,7 @@ import {
   withReportedLoadError,
 } from "../utils/tool-load-failure.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
+import { isRecord } from "../utils/type-guards.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { type RefusedWrite, toRefusedWrites } from "./generate-plan.js";
 import { loadInsideOutputRoot } from "./tool-file-containment.js";
@@ -431,7 +433,19 @@ function buildMcpStrategy(ctx: ConvertContext) {
         preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
     loadSource: (p) => p.loadToolFiles(),
-    toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
+    toRulesync: async (p, files) => {
+      const rulesyncFiles = await p.convertToolFilesToRulesyncFiles(files);
+      for (const file of rulesyncFiles) {
+        if (!(file instanceof RulesyncMcp)) continue;
+        // Only the shape: `import` checks the servers too, and would refuse
+        // values that the destinations accept, such as a number in `env`.
+        const json: unknown = file.getJson();
+        if (!isRecord(json) || !isRecord(json.mcpServers)) {
+          throw new Error("Expected an object with an object of MCP servers");
+        }
+      }
+      return rulesyncFiles;
+    },
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
   } satisfies ConvertStrategy<

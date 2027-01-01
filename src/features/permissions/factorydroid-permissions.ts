@@ -177,6 +177,7 @@ export class FactorydroidPermissions extends ToolPermissions {
     let settings: FactorydroidSettingsJson;
     try {
       settings = JSON.parse(blankBom(this.getFileContent()));
+      if (!isPlainObject(settings)) throw new Error("Expected a JSON object");
     } catch (error) {
       throw new Error(
         `Failed to parse Factory Droid permissions content in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,

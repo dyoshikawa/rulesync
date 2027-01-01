@@ -389,6 +389,53 @@ describe("import destination", () => {
     expect(await readFileContent(existing)).toBe(content);
   });
 
+  it("converts an MCP server that the import check refuses", async () => {
+    const mcp = { mcpServers: { s: { command: "x", env: { PORT: 1 } } } };
+    await writeFileContent(join(projectDir, ".factory", "mcp.json"), JSON.stringify(mcp));
+    const config = await ConfigResolver.resolve({ targets: ["factorydroid"], features: ["mcp"] });
+
+    const result = await convertFromTool({
+      config,
+      fromTool: "factorydroid",
+      toTools: ["claudecode"],
+      logger: createMockLogger(),
+    });
+
+    expect(result.loadFailures).toBeUndefined();
+    expect(JSON.parse(await readFileContent(join(projectDir, ".mcp.json")))).toMatchObject(mcp);
+  });
+
+  it.each(["[1]", "{}", '{"mcpServers":[]}'])(
+    "names an MCP source with the content %s and converts the skills",
+    async (content) => {
+      await writeFileContent(join(projectDir, ".factory", "mcp.json"), content);
+      await writeFileContent(
+        join(projectDir, ".factory", "skills", "example", "SKILL.md"),
+        "---\nname: example\ndescription: A valid skill\n---\nA valid skill body.\n",
+      );
+      const config = await ConfigResolver.resolve({
+        targets: ["factorydroid"],
+        features: ["mcp", "skills"],
+      });
+
+      const result = await convertFromTool({
+        config,
+        fromTool: "factorydroid",
+        toTools: ["claudecode"],
+        logger: createMockLogger(),
+      });
+
+      expect(result).toMatchObject({ mcpCount: 0, skillsCount: 1 });
+      expect(result.loadFailures).toEqual([
+        { reason: expect.stringContaining(".factory/mcp.json"), features: ["mcp"] },
+      ]);
+      expect(await fileExists(join(projectDir, ".mcp.json"))).toBe(false);
+      expect(
+        await readFileContent(join(projectDir, ".claude", "skills", "example", "SKILL.md")),
+      ).toContain("A valid skill body.");
+    },
+  );
+
   it.each(["import", "convert"] as const)(
     "goes on with the other features of an %s when commands/ is a broken link",
     async (operation) => {

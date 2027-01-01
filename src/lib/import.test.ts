@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ConfigResolver } from "../config/config-resolver.js";
 import {
   RULESYNC_HOOKS_LEGACY_RELATIVE_FILE_PATH,
   RULESYNC_MCP_LEGACY_RELATIVE_FILE_PATH,
@@ -26,7 +27,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
-import { ensureDir, readFileContent, writeFileContent } from "../utils/file.js";
+import { ensureDir, readFileContent, toPosixPath, writeFileContent } from "../utils/file.js";
 import { assertPluginRootSafe } from "../utils/plugin-root.js";
 import { importFromTool } from "./import.js";
 
@@ -681,6 +682,98 @@ describe("importFromTool", () => {
         expect.stringContaining("No MCP files found for claudecode"),
       );
     });
+  });
+
+  it.each([
+    ["cursor", "hooks", join(".cursor", "hooks.json"), '{"version":"zz","hooks":{}}', "version"],
+    [
+      "augmentcode",
+      "permissions",
+      join(".augment", "settings.json"),
+      '{"toolPermissions":[{"toolName":"shell","permission":{"type":"zz"}}]}',
+      "permission.type",
+    ],
+    [
+      "factorydroid",
+      "permissions",
+      join(".factory", "settings.json"),
+      "[1]",
+      "Expected a JSON object",
+    ],
+    [
+      "claudecode",
+      "permissions",
+      join(".claude", "settings.json"),
+      "[1]",
+      "Expected a JSON object",
+    ],
+    [
+      "antigravity-cli",
+      "permissions",
+      join(".gemini", "antigravity-cli", "settings.json"),
+      "[1]",
+      "Expected a JSON object",
+    ],
+    [
+      "antigravity-ide",
+      "permissions",
+      join(".antigravity", "settings.json"),
+      "[1]",
+      "Expected a JSON object",
+    ],
+  ] as const)("reports %s %s load failures", async (tool, feature, path, content, reason) => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    const global = tool === "antigravity-cli";
+    const homeDir = join(testDir, "home");
+    if (global) vi.stubEnv("HOME_DIR", homeDir);
+    const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    try {
+      const root = global ? homeDir : testDir;
+      const existingPath = join(
+        root,
+        feature === "hooks"
+          ? RULESYNC_HOOKS_LEGACY_RELATIVE_FILE_PATH
+          : RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
+      );
+      const existing =
+        feature === "hooks" ? '{"hooks":{}}' : '{"permission":{"bash":{"keep":"deny"}}}';
+      await writeFileContent(existingPath, existing);
+      await writeFileContent(join(root, path), content);
+      if (feature === "hooks") {
+        const actual = await vi.importActual<typeof import("../features/hooks/hooks-processor.js")>(
+          "../features/hooks/hooks-processor.js",
+        );
+        vi.mocked(HooksProcessor).mockImplementationOnce(function (params) {
+          return new actual.HooksProcessor(params);
+        });
+        vi.mocked(HooksProcessor.getToolTargets).mockReturnValue([tool]);
+      } else {
+        const actual = await vi.importActual<
+          typeof import("../features/permissions/permissions-processor.js")
+        >("../features/permissions/permissions-processor.js");
+        vi.mocked(PermissionsProcessor).mockImplementationOnce(function (params) {
+          return new actual.PermissionsProcessor(params);
+        });
+        vi.mocked(PermissionsProcessor.getToolTargets).mockReturnValue([tool]);
+      }
+      const config = await ConfigResolver.resolve({ targets: [tool], features: [feature], global });
+
+      const result = await importFromTool({ config, tool, logger });
+
+      expect(result).toMatchObject({ [`${feature}Count`]: 0 });
+      expect(
+        result.loadFailures?.map((failure) => ({
+          ...failure,
+          reason: toPosixPath(failure.reason),
+        })),
+      ).toEqual([{ reason: expect.stringContaining(toPosixPath(path)), features: [feature] }]);
+      expect(result.loadFailures?.[0]?.reason).toContain(reason);
+      expect(await readFileContent(existingPath)).toBe(existing);
+    } finally {
+      if (global) vi.unstubAllEnvs();
+      cwdSpy.mockRestore();
+      await cleanup();
+    }
   });
 
   describe("commands feature", () => {
