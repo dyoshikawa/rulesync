@@ -1514,6 +1514,46 @@ describe("DshMcp", () => {
         );
       });
 
+      it.each<[string, Record<string, unknown>, unknown[], string[]]>([
+        [
+          "the user's row has the name",
+          { a: run },
+          [
+            { insert: [mine(stdio("foo")), own("a", { id: "rulesync-mcp-a-2", inject: ["x"] })] },
+            { id: "rulesync-mcp-a-2", config: stdio("foo") },
+          ],
+          ["mine", "rulesync-mcp-a"],
+        ],
+        [
+          "another row is patched to the name",
+          { b: run, a: run },
+          [
+            { insert: [own("b"), own("a", { id: "rulesync-mcp-a-2" })] },
+            { id: "rulesync-mcp-b", config: stdio("foo") },
+            { id: "rulesync-mcp-a-2", config: stdio("foo") },
+          ],
+          ["rulesync-mcp-b", "rulesync-mcp-a"],
+        ],
+      ])(
+        "write a row with a patched second id under the free first one at once when %s",
+        async (_label, servers, entries, ids) => {
+          await writeEntries(entries);
+          const logger = createMockLogger();
+          const first = await generate({ servers, rowKind: "server", logger });
+          expect(rowsOf(first).map((row) => row.id)).toEqual(ids);
+          // All that changed is the id.
+          const [{ insert }] = entries as [{ insert: Row[] }];
+          expect(rowsOf(first)).toEqual(insert.map((row, at) => ({ ...row, id: ids[at] })));
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringMatching(/"a": giving its row the id "rulesync-mcp-a", .* name "foo"/),
+          );
+          expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("not writing it"));
+          const again = createMockLogger();
+          expect(await generate({ servers, rowKind: "server", logger: again })).toBe(first);
+          expect(again.warn).not.toHaveBeenCalledWith(expect.stringContaining("giving its row"));
+        },
+      );
+
       it("do not take the name the patch gives that row", async () => {
         const patch = { id: "rulesync-mcp-a", config: stdio("b") };
         await writeEntries([{ insert: [own("a"), own("b")] }, patch]);
