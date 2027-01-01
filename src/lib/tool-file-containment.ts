@@ -1,14 +1,26 @@
-import { join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 
+import { createScanner } from "jsonc-parser";
+
+import { OPENCLAW_CONFIG_FILE_NAME } from "../constants/openclaw-paths.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { Feature } from "../types/features.js";
 import { ToolFile } from "../types/tool-file.js";
 import { quoteForLog } from "../utils/control-characters.js";
 import { displayPath, readFileContentOrNull } from "../utils/file.js";
+import { blankBom } from "../utils/jsonc.js";
 import type { Logger } from "../utils/logger.js";
 import { withReadConfinement } from "../utils/read-confinement.js";
-import { holdsOnlyBlankConfigs, withRecordedReads } from "../utils/read-recorder.js";
-import { withLoadedFeature, withReportedLoadError } from "../utils/tool-load-failure.js";
+import {
+  getRecordedReads,
+  holdsOnlyBlankConfigs,
+  withRecordedReads,
+} from "../utils/read-recorder.js";
+import {
+  reportToolLoadError,
+  withLoadedFeature,
+  withReportedLoadError,
+} from "../utils/tool-load-failure.js";
 
 /**
  * Load a tool's files or skill directories for `import` or `convert`, reading
@@ -51,15 +63,37 @@ export async function loadInsideOutputRoot<T>({
   load: () => Promise<T[]>;
 }): Promise<T[]> {
   const loadNonBlank = async (): Promise<T[]> => {
+    const message = `Failed to ${operation} ${feature}`;
     const { result, reads, passedOver } = await withRecordedReads(() =>
       withLoadedFeature({
         feature,
         load: () =>
           withReportedLoadError({
             feature,
-            message: `Failed to ${operation} ${feature}`,
+            message,
             logger,
-            operation: load,
+            operation: async () => {
+              const items = await load();
+              if (feature !== "mcp") return items;
+
+              const kept: T[] = [];
+              for (const item of items) {
+                if (isToolFile(item)) {
+                  const filePath = item.getFilePath();
+                  if (hasNonObjectMcpRoot(filePath)) {
+                    reportToolLoadError({
+                      logger,
+                      message,
+                      reason: "Expected a JSON object",
+                      filePath,
+                    });
+                    continue;
+                  }
+                }
+                kept.push(item);
+              }
+              return kept;
+            },
           }),
       }),
     );
@@ -102,6 +136,27 @@ export async function loadInsideOutputRoot<T>({
   return result.filter(
     (item) => !(isToolFile(item) && refusedPaths.has(resolve(item.getFilePath()))),
   );
+}
+
+/**
+ * Whether the JSON or JSONC file an MCP reader has loaded holds something else
+ * than an object. Its content is taken from the record of the load, because a
+ * reader may turn such a file into one without servers. The first token decides,
+ * so this does not depend on how deep the document goes. An empty or
+ * comment-only file has none and is left to the reader.
+ */
+function hasNonObjectMcpRoot(filePath: string): boolean {
+  // JSON5, whose reader refuses another root itself.
+  if (basename(filePath) === OPENCLAW_CONFIG_FILE_NAME) return false;
+  const extension = extname(filePath).toLowerCase();
+  if (extension !== ".json" && extension !== ".jsonc") return false;
+  const read = [...getRecordedReads()].find(([path]) => resolve(path) === resolve(filePath));
+  const content = blankBom(read?.[1].content ?? "");
+  const scanner = createScanner(content, true);
+  scanner.scan();
+  const start = scanner.getTokenOffset();
+  const token = content.slice(start, start + scanner.getTokenLength());
+  return token !== "" && token !== "{";
 }
 
 const listPaths = (filePaths: readonly string[]): string =>

@@ -711,7 +711,7 @@ export async function readFileContent(filepath: string): Promise<string> {
     const content = mayTakeLong(filepath)
       ? await readFile(filepath, "utf-8")
       : readFileSync(filepath, "utf-8");
-    recordRead({ filePath: filepath, isBlank: content.trim() === "" });
+    recordRead({ filePath: filepath, isBlank: content.trim() === "", content });
     return content;
   } catch (error) {
     if (!isFileNotFoundError(error)) recordRead({ filePath: filepath, isBlank: false });

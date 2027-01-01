@@ -59,6 +59,7 @@ import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { recordedNoFileReads } from "../../utils/read-recorder.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -2092,6 +2093,8 @@ export class HooksProcessor extends FeatureProcessor {
         global: this.global,
         logger: this.logger,
       });
+      // A loader may return empty hooks when it did not read a settings file.
+      if (!this.forConversion && recordedNoFileReads()) return [];
       this.logger.debug(`Successfully loaded 1 ${this.toolTarget} hooks file`);
       return [toolHooks];
     } catch (error) {

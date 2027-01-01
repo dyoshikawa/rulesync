@@ -430,7 +430,7 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       },
     );
 
-    it("still imports the default content of a missing tool file when the project is reached through a link", async () => {
+    it("takes a missing tool file for missing, not for refused, when the project is reached through a link", async () => {
       const linkedProjectDir = join(testDir, "linked-project");
       await symlink(projectDir, linkedProjectDir, "dir");
       vi.mocked(process.cwd).mockReturnValue(linkedProjectDir);
@@ -447,7 +447,8 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
         logger,
       });
 
-      expect(result.hooksCount).toBe(1);
+      expect(result.hooksCount).toBe(0);
+      expect(warnings(logger)).toContain("No hooks files found for factorydroid. Skipping import.");
       expect(warnings(logger)).not.toEqual(
         expect.arrayContaining([expect.stringContaining("on import")]),
       );
