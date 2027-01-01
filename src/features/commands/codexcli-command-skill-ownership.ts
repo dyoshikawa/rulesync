@@ -8,6 +8,7 @@ import {
   CODEXCLI_SKILLS_DIR_PATH,
 } from "../../constants/codexcli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
 import {
   directoryExists,
@@ -254,13 +255,13 @@ function isSameSkillContent({
 async function codexcliCommandExists(params: {
   inputRoots: readonly string[];
   dirName: string;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   return await commandSkillNameExists({
     ...params,
     toolTarget: "codexcli",
     toSkillName: commandSlug,
-    countUnreadable: true,
   });
 }
 
@@ -270,6 +271,8 @@ type SkillDirOwnershipParams = {
   dirName: string;
   inputRoots: readonly string[];
   global: boolean;
+  /** The name a nested command's directory gets; see `CommandsProcessor`. */
+  flattenedCommandNaming: FlattenedCommandNaming;
 };
 
 /**
@@ -287,6 +290,7 @@ export async function isCodexcliCommandSkillDir({
   dirName,
   inputRoots,
   global,
+  flattenedCommandNaming,
   onCommandMatch,
 }: SkillDirOwnershipParams & { onCommandMatch?: OnCommandMatch }): Promise<boolean> {
   if (relativeDirPath !== CODEXCLI_SKILLS_DIR_PATH) {
@@ -300,7 +304,12 @@ export async function isCodexcliCommandSkillDir({
     return false;
   }
   return (
-    (await codexcliCommandExists({ inputRoots, dirName, onCommandMatch })) &&
+    (await codexcliCommandExists({
+      inputRoots,
+      dirName,
+      flattenedCommandNaming,
+      onCommandMatch,
+    })) &&
     !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,
@@ -322,6 +331,7 @@ export async function isLeftoverCodexcliCommandSkillDir({
   dirName,
   inputRoots,
   global,
+  flattenedCommandNaming,
 }: SkillDirOwnershipParams): Promise<boolean> {
   if (relativeDirPath !== CODEXCLI_SKILLS_DIR_PATH) {
     return false;
@@ -332,7 +342,7 @@ export async function isLeftoverCodexcliCommandSkillDir({
   });
   return (
     kind === "generated" &&
-    !(await codexcliCommandExists({ inputRoots, dirName })) &&
+    !(await codexcliCommandExists({ inputRoots, dirName, flattenedCommandNaming })) &&
     !(await rulesyncSkillTakesPrecedence({
       inputRoots,
       dirName,
@@ -351,7 +361,8 @@ export async function listOrphanCodexcliCommandSkillDirs({
   outputRoot,
   inputRoots,
   global,
-}: Pick<SkillDirOwnershipParams, "outputRoot" | "inputRoots" | "global">): Promise<string[]> {
+  flattenedCommandNaming,
+}: Omit<SkillDirOwnershipParams, "relativeDirPath" | "dirName">): Promise<string[]> {
   const relativeDirPath = CODEXCLI_SKILLS_DIR_PATH;
   const skillsDirPath = join(outputRoot, relativeDirPath);
   if (!(await directoryExists(skillsDirPath))) {
@@ -370,6 +381,7 @@ export async function listOrphanCodexcliCommandSkillDirs({
         dirName,
         inputRoots,
         global,
+        flattenedCommandNaming,
       }))
     ) {
       continue;
@@ -379,7 +391,7 @@ export async function listOrphanCodexcliCommandSkillDirs({
       dirName,
       toolTarget: "zed",
       toSkillName: zedSkillName,
-      countUnreadable: true,
+      flattenedCommandNaming,
     });
     const isAntigravityCommand =
       !global &&
@@ -389,6 +401,7 @@ export async function listOrphanCodexcliCommandSkillDirs({
         toolTargets: ["antigravity-ide", "antigravity-cli"],
         skillsRelativeDirPath: relativeDirPath,
         global,
+        flattenedCommandNaming,
       }));
     if (!isZedCommand && !isAntigravityCommand) {
       orphans.push(dirName);

@@ -226,9 +226,9 @@ Example:
   // Note: switching from "basename" to "path" renames the generated files
   // (e.g. `test.md` -> `pj-test.md`); run `rulesync generate` with
   // `delete: true` (or `--delete`) once after switching, otherwise the
-  // stale old flat-named files remain alongside the new ones. Copilot,
-  // Codex CLI, Zed and Antigravity get commands as skill directories that
-  // `--delete` keeps under both names: remove the old ones by hand.
+  // stale old flat-named files remain alongside the new ones. Tools that
+  // get commands as skill directories (e.g. Copilot, Zed) need the skills
+  // feature enabled for that.
   "flattenedCommandNaming": "basename",
 
   // Language the AI should answer in. Omit it to say nothing about language.

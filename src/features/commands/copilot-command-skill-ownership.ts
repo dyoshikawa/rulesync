@@ -6,6 +6,7 @@ import {
   COPILOT_SKILLS_GLOBAL_DIR_PATH,
 } from "../../constants/copilot-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError, isPermissionError } from "../../utils/file.js";
@@ -204,7 +205,8 @@ export async function globalCommandSkillDirWriteBlockReason({
  * Whether the skill directory `dirName` under `relativeDirPath` is one the
  * `copilot` commands feature emits: the skills tree of the scope (project
  * `.github/skills/`, global `~/.copilot/skills/`), a rulesync command
- * targeting `copilot` with that name, and no rulesync skill of the same name
+ * targeting `copilot` with that name (a nested one under the name
+ * `flattenedCommandNaming` gives it), and no rulesync skill of the same name
  * taking precedence over it. In global scope the directory must also be one
  * the command would write (see {@link globalCommandSkillDirWriteBlockReason}):
  * a hand-written personal skill the command refuses to overwrite stays a
@@ -221,6 +223,7 @@ export async function isCopilotCommandSkillDir({
   inputRoots,
   global,
   logger,
+  flattenedCommandNaming,
   onCommandMatch,
 }: {
   outputRoot: string;
@@ -229,6 +232,7 @@ export async function isCopilotCommandSkillDir({
   inputRoots: readonly string[];
   global: boolean;
   logger?: Logger;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   const skillsRelativeDirPath = global ? COPILOT_SKILLS_GLOBAL_DIR_PATH : COPILOT_SKILLS_DIR_PATH;
@@ -241,7 +245,7 @@ export async function isCopilotCommandSkillDir({
       dirName,
       toolTarget: "copilot",
       toSkillName: copilotCommandSkillName,
-      countUnreadable: true,
+      flattenedCommandNaming,
       onCommandMatch,
     }))
   ) {

@@ -59,12 +59,17 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     );
   };
 
-  it("should match commands by resolved trigger and flattened spellings", async () => {
+  it("should match commands by resolved trigger and the configured flattened spelling", async () => {
     await writeCommand("triggered.md", 'targets: ["*"]\nantigravity:\n  trigger: /deploy');
     await writeCommand(join("git", "commit.md"), 'targets: ["antigravity-cli"]');
 
-    const exists = (dirName: string, toolTargets: ("antigravity-ide" | "antigravity-cli")[]) =>
+    const exists = (
+      dirName: string,
+      toolTargets: ("antigravity-ide" | "antigravity-cli")[],
+      flattenedCommandNaming: "basename" | "path" = "basename",
+    ) =>
       antigravityCommandSkillNameExists({
+        flattenedCommandNaming,
         inputRoots: [inputRoot],
         dirName,
         toolTargets,
@@ -75,7 +80,9 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     expect(await exists("deploy", ["antigravity-ide"])).toBe(true);
     expect(await exists("triggered", ["antigravity-ide"])).toBe(false);
     expect(await exists("commit", ["antigravity-cli"])).toBe(true);
-    expect(await exists("git-commit", ["antigravity-cli"])).toBe(true);
+    expect(await exists("git-commit", ["antigravity-cli"])).toBe(false);
+    expect(await exists("git-commit", ["antigravity-cli"], "path")).toBe(true);
+    expect(await exists("commit", ["antigravity-cli"], "path")).toBe(false);
     // Targeted at the CLI only.
     expect(await exists("commit", ["antigravity-ide"])).toBe(false);
   });
@@ -89,6 +96,7 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
 
   const projectOwned = (dirName: string, inputRoots = [inputRoot]) =>
     antigravityCommandSkillNameExists({
+      flattenedCommandNaming: "basename",
       inputRoots,
       dirName,
       toolTargets: ["antigravity-ide"],
@@ -120,11 +128,21 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
     expect(await projectOwned("deploy", [inputRoot, localRoot])).toBe(true);
   });
 
-  it("uses only the filename trigger when a command cannot be read", async () => {
-    await writeFileContent(join(inputRoot, "commands", "deploy.md"), "trigger: /custom\n");
+  it.each([
+    ["no frontmatter", "trigger: /custom\n"],
+    [
+      "a wrong type",
+      "---\ndescription: [1]\nantigravity:\n  trigger: '/custom' # note\n---\nBody\n",
+    ],
+    ["a block scalar", "---\na: [\ntrigger: >-\n\n  /custom\n---\nBody\n"],
+    ["a duplicate key", "---\na: 1\na: 2\ntrigger: /custom\r\n---\nBody\n"],
+    ["a flow mapping", '---\na: [\nantigravity: { "trigger": "/custom", b: 1 }\n---\nBody\n'],
+  ])("protects every trigger a command may have with %s", async (_name, content) => {
+    await writeFileContent(join(inputRoot, "commands", "deploy.md"), content);
 
     expect(await projectOwned("deploy")).toBe(true);
-    expect(await projectOwned("custom")).toBe(false);
+    expect(await projectOwned("custom")).toBe(true);
+    expect(await projectOwned("other")).toBe(false);
     await writeSkill("deploy", '["*"]');
     expect(await projectOwned("deploy")).toBe(false);
   });
@@ -168,6 +186,7 @@ describe("antigravityCommandSkillNameExists / AntigravitySharedSkill.isDirOwned"
 
     expect(
       await antigravityCommandSkillNameExists({
+        flattenedCommandNaming: "basename",
         inputRoots: [inputRoot, localRoot],
         dirName: "deploy",
         toolTargets: ["antigravity-ide"],

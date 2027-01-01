@@ -21,9 +21,11 @@ import {
   directoryExists,
   ensureDir,
   fileExists,
+  readFileContent,
   removeDirectory,
   writeFileContent,
 } from "../utils/file.js";
+import { convertFromTool } from "./convert.js";
 import { importFromTool } from "./import.js";
 
 /** Runs a global import with the real processors and returns its warnings. */
@@ -194,6 +196,224 @@ describe("import destination", () => {
       true,
     );
   });
+
+  describe("a skill of the sources named like a command of the destination", () => {
+    const SKILL = '---\nname: deploy\ndescription: Deploy\ntargets: ["*"]\n---\nDeploy skill.\n';
+    const toolSkill = (body: string) => `---\nname: deploy\ndescription: Deploy\n---\n${body}\n`;
+    const importWithSources = async (tool: ToolTarget) => {
+      const logger = createMockLogger();
+      const config = await ConfigResolver.resolve({
+        targets: [tool],
+        features: ["skills"],
+        inputRoots: ["shared"],
+      });
+      const result = await importFromTool({ config, tool, logger });
+      return { result, warnings: logger.warn.mock.calls.map(([message]) => String(message)) };
+    };
+    const imported = () => join(projectDir, ".rulesync", "skills", "deploy", "SKILL.md");
+
+    it.each([
+      ["antigravity-ide", ".agents"],
+      ["copilot", ".github"],
+      ["kimi-code", ".kimi-code"],
+    ] as const)("imports the %s skill, but not the command's output", async (tool, dir) => {
+      const toolFile = join(projectDir, dir, "skills", "deploy", "SKILL.md");
+      await writeFileContent(join(projectDir, "shared", "skills", "deploy", "SKILL.md"), SKILL);
+      await writeFileContent(
+        join(projectDir, ".rulesync", "commands", "deploy.md"),
+        '---\ntargets: ["*"]\n---\nDeploy command.\n',
+      );
+
+      await writeFileContent(toolFile, toolSkill("Deploy command."));
+      expect((await importWithSources(tool)).result.skillsCount).toBe(0);
+
+      await writeFileContent(toolFile, toolSkill("Deploy skill, edited."));
+      const { result, warnings } = await importWithSources(tool);
+      expect(result.skillsCount).toBe(1);
+      expect(warnings).toEqual([]);
+      expect(await readFileContent(imported())).toContain("Deploy skill, edited.");
+    });
+
+    it.each([
+      ["the skill is not written there", SKILL.replace('"*"', '"claudecode"'), "Deploy command.\n"],
+      ["the command cannot be read", SKILL, undefined],
+    ])("leaves the directory out when %s", async (_name, skill, body) => {
+      await writeFileContent(join(projectDir, "shared", "skills", "deploy", "SKILL.md"), skill);
+      await writeFileContent(
+        join(projectDir, ".rulesync", "commands", "deploy.md"),
+        body === undefined ? "No frontmatter.\n" : `---\ntargets: ["*"]\n---\n${body}`,
+      );
+      await writeFileContent(
+        join(projectDir, ".github", "skills", "deploy", "SKILL.md"),
+        toolSkill("Mine."),
+      );
+
+      const { result, warnings } = await importWithSources("copilot");
+
+      expect(result.skillsCount).toBe(0);
+      expect(warnings.join("\n")).toContain("its name belongs to the command");
+    });
+
+    it.each([
+      ["antigravity-ide", ".agents"],
+      ["zed", ".agents"],
+      ["copilot", ".github"],
+      ["kimi-code", ".kimi-code"],
+    ] as const)(
+      "keeps the destination's skill when generate reads a %s command of its name",
+      async (tool, dir) => {
+        const source = SKILL.replace("Deploy skill.", "MY SKILL SOURCE");
+        await writeFileContent(imported(), source);
+        await writeFileContent(
+          join(projectDir, "shared", "commands", "deploy.md"),
+          '---\ntargets: ["*"]\n---\nVersion 2.\n',
+        );
+        await writeFileContent(
+          join(projectDir, dir, "skills", "deploy", "SKILL.md"),
+          "---\nname: deploy\ndescription: d\ndisable-model-invocation: true\n---\nVersion 1.\n",
+        );
+
+        const { result, warnings } = await importWithSources(tool);
+
+        expect(result.skillsCount).toBe(0);
+        expect(warnings.join("\n")).toContain("does not hold what that command generates");
+        expect(await readFileContent(imported())).toBe(source);
+      },
+    );
+
+    it("keeps the home skill when a project command was edited since", async () => {
+      const source = SKILL.replace("Deploy skill.", "MY SKILL SOURCE");
+      const homeSkill = join(homeDir, ".rulesync", "skills", "deploy", "SKILL.md");
+      const command = join(projectDir, ".rulesync", "commands", "deploy.md");
+      await writeFileContent(homeSkill, source);
+      await writeFileContent(command, '---\ntargets: ["copilot"]\n---\nVersion 1.\n');
+      await generate({ targets: ["copilot"], features: ["commands"], global: true });
+      await writeFileContent(command, '---\ntargets: ["copilot"]\n---\nVersion 2.\n');
+
+      const { warnings } = await importGlobally({ tool: "copilot", features: ["skills"] });
+
+      expect(warnings.join("\n")).toContain("does not hold what that command generates");
+      expect(await readFileContent(homeSkill)).toBe(source);
+    });
+
+    it("leaves the directory out when the sources have a command and a skill of its name", async () => {
+      await writeFileContent(join(projectDir, "shared", "skills", "deploy", "SKILL.md"), SKILL);
+      await writeFileContent(
+        join(projectDir, "shared", "commands", "deploy.md"),
+        '---\ntargets: ["*"]\n---\nVersion 2.\n',
+      );
+      await writeFileContent(
+        join(projectDir, ".kimi-code", "skills", "deploy", "SKILL.md"),
+        toolSkill("Version 1."),
+      );
+
+      expect((await importWithSources("kimi-code")).result.skillsCount).toBe(0);
+    });
+
+    it("leaves out the outdated output of a codexcli command", async () => {
+      await writeFileContent(join(projectDir, "shared", "skills", "deploy", "SKILL.md"), SKILL);
+      await writeFileContent(
+        join(projectDir, ".rulesync", "commands", "deploy.md"),
+        '---\ntargets: ["codexcli"]\n---\nDeploy command.\n',
+      );
+      const dir = join(projectDir, ".agents", "skills", "deploy");
+      await writeFileContent(join(dir, "SKILL.md"), toolSkill("Old command."));
+      await writeFileContent(
+        join(dir, "agents", "openai.yaml"),
+        '# Generated by Rulesync from the command "deploy"\npolicy: {}\n',
+      );
+
+      expect((await importWithSources("codexcli")).result.skillsCount).toBe(0);
+    });
+  });
+
+  it.each(["import", "convert"] as const)(
+    "goes on with the other features of an %s when commands/ is a broken link",
+    async (operation) => {
+      await ensureDir(join(projectDir, ".rulesync"));
+      await symlink(
+        join(projectDir, "missing"),
+        join(projectDir, ".rulesync", "commands"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      for (const name of ["one", "two"]) {
+        await writeFileContent(
+          join(projectDir, ".github", "skills", name, "SKILL.md"),
+          `---\nname: ${name}\ndescription: d\n---\nBody.\n`,
+        );
+      }
+      await writeFileContent(
+        join(projectDir, ".github", "hooks", "copilot-hooks.json"),
+        JSON.stringify({
+          version: 1,
+          hooks: { sessionStart: [{ type: "command", bash: "echo hi" }] },
+        }),
+      );
+      const logger = createMockLogger();
+      const config = await ConfigResolver.resolve({
+        targets: ["copilot"],
+        features: ["skills", "hooks"],
+      });
+
+      const result =
+        operation === "import"
+          ? await importFromTool({ config, tool: "copilot", logger })
+          : await convertFromTool({
+              config,
+              fromTool: "copilot",
+              toTools: ["claudecode"],
+              logger,
+            });
+
+      expect(result.skillsCount).toBe(0);
+      expect(result.hooksCount).toBe(1);
+      expect(result.loadFailures).toEqual([
+        {
+          reason: expect.stringContaining("is a symbolic link whose target does not exist"),
+          features: ["skills"],
+        },
+      ]);
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls.join("\n")).not.toContain("No skill");
+    },
+  );
+
+  it.each([
+    [
+      "flat skill",
+      "kimi-code",
+      join(".kimi-code", "skills"),
+      join(".kimi-code", "skills", "foo.md"),
+    ],
+    [
+      "skill of a later root",
+      "gitlabduo",
+      join(".agents", "skills"),
+      join("skills", "foo", "SKILL.md"),
+    ],
+  ] as const)(
+    "imports no %s in place of a directory it cannot decide on",
+    async (_name, tool, dir, shadowed) => {
+      const source = '---\nname: foo\ndescription: d\ntargets: ["*"]\n---\nMine.\n';
+      const sourceFile = join(projectDir, ".rulesync", "skills", "foo", "SKILL.md");
+      await writeFileContent(sourceFile, source);
+      await symlink(
+        join(projectDir, "missing"),
+        join(projectDir, ".rulesync", "commands"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      const copy = "---\nname: foo\ndescription: d\n---\nShadowed.\n";
+      await writeFileContent(join(projectDir, dir, "foo", "SKILL.md"), source);
+      await writeFileContent(join(projectDir, shadowed), copy);
+      const config = await ConfigResolver.resolve({ targets: [tool], features: ["skills"] });
+
+      const result = await importFromTool({ config, tool, logger: createMockLogger() });
+
+      expect(result.skillsCount).toBe(0);
+      expect(result.loadFailures).toHaveLength(1);
+      expect(await readFileContent(sourceFile)).toBe(source);
+    },
+  );
 
   describe("warning about the directory generate reads", () => {
     const HINT = "The imported sources are in";
