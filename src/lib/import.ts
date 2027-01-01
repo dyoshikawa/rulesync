@@ -63,10 +63,14 @@ async function applyRulesyncSourcePath<T extends RulesyncFile>({
   files,
   paths,
   sourceClass,
+  feature,
+  logger,
 }: {
   files: T[];
   paths: RulesyncSourceSettablePaths;
   sourceClass: new (params: RulesyncFileParams) => T;
+  feature: Feature;
+  logger: Logger;
 }): Promise<T[]> {
   const first = files[0];
   if (!first) {
@@ -78,16 +82,23 @@ async function applyRulesyncSourcePath<T extends RulesyncFile>({
     outputRoot: destinationOutputRoot,
     paths,
   });
-  return files.map(
-    (file) =>
-      new sourceClass({
-        outputRoot: destinationOutputRoot,
-        relativeDirPath: destination.relativeDirPath,
-        relativeFilePath: destination.relativeFilePath,
-        fileContent: file.getFileContent(),
-        validate: true,
-      }),
-  );
+  // Resolving the destination can fail independently of the imported content.
+  return withReportedLoadError({
+    feature,
+    message: `Failed to import ${feature}`,
+    logger,
+    operation: async () =>
+      files.map(
+        (file) =>
+          new sourceClass({
+            outputRoot: destinationOutputRoot,
+            relativeDirPath: destination.relativeDirPath,
+            relativeFilePath: destination.relativeFilePath,
+            fileContent: file.getFileContent(),
+            validate: true,
+          }),
+      ),
+  });
 }
 
 export type ImportResult = FeatureCounts & {
@@ -749,7 +760,12 @@ type ImportStrategy = {
   getOutputRoot?: (params: { config: Config; tool: ToolTarget }) => string;
   /** Used in `No <missingLabel> found for <tool>. Skipping import.` */
   missingLabel: string;
-  /** Rewrites the converted rulesync files before they are written. */
+  /** Selects the destination and validates the converted content. */
+  sourcePath?: {
+    paths: RulesyncSourceSettablePaths;
+    sourceClass: new (params: RulesyncFileParams) => RulesyncFile;
+  };
+  /** Rewrites the validated rulesync files before they are written. */
   postConvert?: (params: {
     files: RulesyncFile[];
     toolFiles: ToolFile[];
@@ -812,8 +828,7 @@ async function runFeatureImport({
     return 0;
   }
 
-  // Rebased before `postConvert`, which resolves the source path and reads the
-  // existing file under the files' own output root.
+  // Rebase before resolving the source path or reading any existing file.
   const convertedFiles = toImportDestination({
     items: await withReportedLoadError({
       feature: strategy.feature,
@@ -825,9 +840,20 @@ async function runFeatureImport({
     tool,
     logger,
   });
-  const rulesyncFiles = strategy.postConvert
-    ? await strategy.postConvert({ files: convertedFiles, toolFiles, processor, tool, logger })
+  const validatedFiles = strategy.sourcePath
+    ? await applyRulesyncSourcePath({
+        files: convertedFiles,
+        ...strategy.sourcePath,
+        feature: strategy.feature,
+        logger,
+      })
     : convertedFiles;
+  if (validatedFiles.length === 0 && hasToolLoadFailure(strategy.feature)) {
+    return 0;
+  }
+  const rulesyncFiles = strategy.postConvert
+    ? await strategy.postConvert({ files: validatedFiles, toolFiles, processor, tool, logger })
+    : validatedFiles;
   const { count: writtenCount } = await processor.writeAiFiles(rulesyncFiles);
 
   if (config.getVerbose() && strategy.verboseSummary) {
@@ -869,12 +895,7 @@ const MCP_IMPORT_STRATEGY: ImportStrategy = {
       logger,
     }),
   missingLabel: "MCP files",
-  postConvert: ({ files }) =>
-    applyRulesyncSourcePath({
-      files,
-      paths: RulesyncMcp.getSettablePaths(),
-      sourceClass: RulesyncMcp,
-    }),
+  sourcePath: { paths: RulesyncMcp.getSettablePaths(), sourceClass: RulesyncMcp },
   createdLabel: "MCP files",
 };
 
@@ -943,12 +964,7 @@ const HOOKS_IMPORT_STRATEGY: ImportStrategy = {
       refuseNonBooleanFailClosed: true,
     }),
   missingLabel: "hooks files",
-  postConvert: ({ files }) =>
-    applyRulesyncSourcePath({
-      files,
-      paths: RulesyncHooks.getSettablePaths(),
-      sourceClass: RulesyncHooks,
-    }),
+  sourcePath: { paths: RulesyncHooks.getSettablePaths(), sourceClass: RulesyncHooks },
   createdLabel: "hooks file(s)",
 };
 
@@ -967,13 +983,10 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
       logger,
     }),
   missingLabel: "permissions files",
-  postConvert: async ({ files, toolFiles, processor, tool, logger }) =>
+  sourcePath: { paths: RulesyncPermissions.getSettablePaths(), sourceClass: RulesyncPermissions },
+  postConvert: ({ files, toolFiles, processor, tool, logger }) =>
     mergeIntoExistingPermissions({
-      files: await applyRulesyncSourcePath({
-        files,
-        paths: RulesyncPermissions.getSettablePaths(),
-        sourceClass: RulesyncPermissions,
-      }),
+      files,
       keptBlock: (blocks) =>
         Object.assign(
           {},

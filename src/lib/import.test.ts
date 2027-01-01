@@ -26,7 +26,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
-import { ensureDir, writeFileContent } from "../utils/file.js";
+import { ensureDir, readFileContent, writeFileContent } from "../utils/file.js";
 import { assertPluginRootSafe } from "../utils/plugin-root.js";
 import { importFromTool } from "./import.js";
 
@@ -1268,10 +1268,9 @@ describe("importFromTool", () => {
       const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(testDir);
       try {
         await ensureDir(join(testDir, RULESYNC_RELATIVE_DIR_PATH));
-        await writeFileContent(
-          join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
-          '{ "permission": { "bash": { "git *": "sometimes" } } }',
-        );
+        const path = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+        const existing = '{ "permission": { "bash": { "git *": "sometimes" } } }';
+        await writeFileContent(path, existing);
         const mockProcessor = createMockProcessor({
           convertedFiles: [
             new RulesyncPermissions({
@@ -1298,6 +1297,8 @@ describe("importFromTool", () => {
           /Cannot merge imported permissions into .*permissions\.jsonc: the existing file is invalid/,
         );
         expect(mockProcessor.writeAiFiles).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(await readFileContent(path)).toBe(existing);
       } finally {
         cwdSpy.mockRestore();
         await cleanup();
