@@ -152,7 +152,7 @@ export const HookDefinitionSchema = v.looseObject({
   // the canonical, flat list of definitions.
   // https://docs.factory.com/harness/hooks
   commandRegex: v.optional(safeString),
-  // Qwen Code, Tabnine and Qoder: when true, the hooks within this matcher
+  // Qwen Code and Qoder: when true, the hooks within this matcher
   // group run sequentially instead of in parallel (the default). Stored
   // per-definition so it can be round-tripped through the canonical, flat list
   // of definitions; a group is written sequential when any of its definitions
@@ -777,38 +777,6 @@ export const BOB_NATIVE_HOOK_EVENTS: readonly string[] = [
 
 export const BOB_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
   CANONICAL_TO_BOB_EVENT_NAMES,
-);
-
-export const CANONICAL_TO_TABNINE_EVENT_NAMES: Record<string, string> = {
-  sessionStart: "SessionStart",
-  sessionEnd: "SessionEnd",
-  beforeSubmitPrompt: "BeforeAgent",
-  stop: "AfterAgent",
-  preModelInvocation: "BeforeModel",
-  postModelInvocation: "AfterModel",
-  beforeToolSelection: "BeforeToolSelection",
-  preToolUse: "BeforeTool",
-  postToolUse: "AfterTool",
-  preCompact: "PreCompress",
-  notification: "Notification",
-} satisfies Partial<Record<HookEvent, string>>;
-
-/**
- * Hook events supported by Tabnine CLI.
- *
- * Tabnine CLI reads `hooks` from `.tabnine/agent/settings.json` (project) and
- * `~/.tabnine/agent/settings.json` (user) and fires eleven events with
- * PascalCase names. Only `command` hooks exist; `matcher` is a regex over the
- * tool name for the two tool events and an exact string for the lifecycle
- * events, and `timeout` is expressed in milliseconds.
- *
- * @see https://docs.tabnine.com/main/getting-started/tabnine-cli/features/hooks
- * @see https://docs.tabnine.com/main/getting-started/tabnine-cli/features/hooks/configuration
- */
-export const TABNINE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_TABNINE_EVENT_NAMES);
-
-export const TABNINE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
-  CANONICAL_TO_TABNINE_EVENT_NAMES,
 );
 
 export const CANONICAL_TO_CORTEXCODE_EVENT_NAMES: Record<string, string> = {
@@ -1617,7 +1585,6 @@ export const HooksConfigSchema = v.looseObject({
   commandcode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   lettacode: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   continue: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
-  tabnine: v.optional(v.looseObject({ hooks: v.optional(hooksRecordSchema) })),
   qwencode: v.optional(
     v.looseObject({
       hooks: v.optional(hooksRecordSchema),

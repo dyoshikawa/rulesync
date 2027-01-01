@@ -73,7 +73,6 @@ const ignoreGenerateTargets = [
   { target: "augmentcode", outputPath: ".augmentignore", format: "plaintext" as const },
   { target: "codebuff", outputPath: ".codebuffignore", format: "plaintext" as const },
   { target: "bob", outputPath: ".bobignore", format: "plaintext" as const },
-  { target: "tabnine", outputPath: ".tabnineignore", format: "plaintext" as const },
   { target: "continue", outputPath: ".continueignore", format: "plaintext" as const },
   { target: "devin", outputPath: ".devinignore", format: "plaintext" as const },
   {
@@ -316,7 +315,6 @@ credentials/
     { target: "augmentcode", orphanPath: ".augmentignore" },
     { target: "codebuff", orphanPath: ".codebuffignore" },
     { target: "bob", orphanPath: ".bobignore" },
-    { target: "tabnine", orphanPath: ".tabnineignore" },
     { target: "continue", orphanPath: ".continueignore" },
     { target: "devin", orphanPath: ".devinignore" },
     { target: "vibe", orphanPath: ".vibeignore" },
@@ -397,7 +395,6 @@ describe("E2E: ignore (import)", () => {
     { target: "augmentcode", sourcePath: ".augmentignore" },
     { target: "codebuff", sourcePath: ".codebuffignore" },
     { target: "bob", sourcePath: ".bobignore" },
-    { target: "tabnine", sourcePath: ".tabnineignore" },
     { target: "continue", sourcePath: ".continueignore" },
     { target: "devin", sourcePath: ".devinignore" },
     { target: "vibe", sourcePath: ".vibeignore" },

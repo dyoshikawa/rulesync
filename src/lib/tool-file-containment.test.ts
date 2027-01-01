@@ -282,16 +282,46 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
         );
       });
 
-      it("does not read an opencode.json linked outside the project", async () => {
+      it("warns without reading an opencode.json linked outside the project", async () => {
         await writeFileContent(
           join(projectDir, "opencode.jsonc"),
           JSON.stringify({ permission: { bash: { "git *": "allow" } } }),
         );
         await symlink(join(outsideDir, "opencode.json"), join(projectDir, "opencode.json"));
 
-        expect((await importPermissions()).join("\n")).not.toContain("is not imported");
+        const messages = await importPermissions();
+
+        expect(messages.join("\n")).not.toContain("is not imported");
+        expect(messages.filter((message) => message.startsWith("Not reading"))).toEqual([
+          expect.stringMatching(/^Not reading "opencode\.json" on import: .*symbolic link/),
+        ]);
         expect(await anyRulesyncFileHoldsText("git *")).toBe(true);
         expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      });
+
+      it("warns on convert without reading an opencode.json linked outside the project", async () => {
+        await writeFileContent(
+          join(projectDir, "opencode.jsonc"),
+          JSON.stringify({ permission: { bash: { "git *": "allow" } } }),
+        );
+        await symlink(join(outsideDir, "opencode.json"), join(projectDir, "opencode.json"));
+        const logger = createMockLogger();
+
+        await convertFromTool({
+          config: createConfig({ targets: ["opencode", "claudecode"], features: ["permissions"] }),
+          fromTool: "opencode",
+          toTools: ["claudecode"],
+          logger,
+        });
+
+        const messages = warnings(logger);
+        expect(messages.join("\n")).not.toContain("is not converted");
+        expect(messages.filter((message) => message.startsWith("Not reading"))).toEqual([
+          expect.stringMatching(/^Not reading "opencode\.json" on convert: .*symbolic link/),
+        ]);
+        expect(await readFileContent(join(projectDir, ".claude", "settings.json"))).not.toContain(
+          SECRET,
+        );
       });
 
       it("does not call opencode.json left out when opencode.jsonc is linked outside the project", async () => {

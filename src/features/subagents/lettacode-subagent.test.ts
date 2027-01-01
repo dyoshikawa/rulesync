@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { LettacodeSubagent } from "./lettacode-subagent.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 
@@ -101,7 +102,7 @@ describe("LettacodeSubagent", () => {
       rulesyncSubagent: buildRulesyncSubagent({
         name: "reviewer",
         description: "Reviews code",
-        lettacode: { tools: "Read", [key]: "all", memoryBlocks: "human" },
+        lettacode: { [key]: "all", tools: "Read", memoryBlocks: "human" },
       }),
       logger,
     });
@@ -120,9 +121,36 @@ describe("LettacodeSubagent", () => {
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining(JSON.stringify(key)),
     );
+    expect(subagent.getFrontmatter()).not.toHaveProperty(key);
   });
 
-  it("keeps a key with a colon when no other key is read the same way", () => {
+  it.each([
+    [
+      "\u3000tools",
+      "---\n\u3000tools: all\nname: reviewer\ndescription: |-\n  Review: code\n' note': |-\n  A: B\ntools: Read\n",
+    ],
+    [
+      ":tools",
+      "---\nname: reviewer\ndescription: |-\n  Review: code\n' note': |-\n  A: B\n:tools: all\ntools: Read\n",
+    ],
+  ])("keeps %j, whose line Letta Code skips, out of a block scalar", (key, expected) => {
+    const logger = createMockLogger();
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Review: code",
+        lettacode: { " note": "A: B", [key]: "all", tools: "Read" },
+      }),
+      logger,
+    });
+
+    expect(subagent.getFileContent().startsWith(expected)).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("warns about plain misread keys it keeps without a plain, non-null clash", () => {
     const logger = createMockLogger();
     const subagent = LettacodeSubagent.fromRulesyncSubagent({
       outputRoot: testDir,
@@ -133,6 +161,8 @@ describe("LettacodeSubagent", () => {
         lettacode: {
           "mcp:server": "foo",
           "tools\u3000": "Read",
+          tools: null,
+          "tools: all": "quoted",
           true: "a",
           "true:b": "c",
           "---x": "d",
@@ -145,12 +175,45 @@ describe("LettacodeSubagent", () => {
     expect(parseFrontmatter(subagent.getFileContent()).frontmatter).toMatchObject({
       "mcp:server": "foo",
       "tools\u3000": "Read",
+      "tools: all": "quoted",
       true: "a",
       "true:b": "c",
       "---x": "d",
       "\u3000---x": "e",
     });
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.warn).mock.calls.map(([message]) => message)).toEqual(
+      [
+        'Letta Code reads frontmatter key "mcp:server" as "mcp".',
+        'Letta Code reads frontmatter key "tools\u3000" as "tools".',
+        'Letta Code reads frontmatter key "true:b" as "true".',
+      ].map((warning) => expect.stringContaining(warning)),
+    );
+  });
+
+  it.each([true, false])("bounds both misread key names in warnings (clash: %s)", (clashes) => {
+    const logger = createMockLogger();
+    const lettaKey = "a".repeat(100);
+    const key = `${lettaKey}:b`;
+    LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Reviews code",
+        lettacode: { [key]: "x", ...(clashes ? { [lettaKey]: "y" } : {}) },
+      }),
+      logger,
+    });
+
+    const quoted = quoteValueForWarning(key);
+    const read = quoteValueForWarning(lettaKey);
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(
+        clashes
+          ? `key ${quoted} because Letta Code reads it as ${read}.`
+          : `key ${quoted} as ${read}.`,
+      ),
+    );
   });
 
   it.each(["x\ud800y", "x\udc00y"])("round-trips %j through a written file", async (note) => {

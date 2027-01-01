@@ -97,13 +97,38 @@ const BLOCK_SCALAR_UNSAFE_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\uf
 
 const LETTACODE_DUMP_OPTIONS = { lineWidth: -1, transform: quoteFenceLikeKeys };
 
-/** Whether Letta Code finds this key in the file. A key that YAML quotes keeps its quotes there. */
+/** A key that YAML quotes keeps its quotes in Letta Code. */
 function isWrittenAsPlainKey(key: string, frontmatter: Record<string, unknown>): boolean {
   return (
     Object.hasOwn(frontmatter, key) &&
     (frontmatter[key] ?? null) !== null &&
     dump({ [key]: "" }, LETTACODE_DUMP_OPTIONS).startsWith(`${key}:`)
   );
+}
+
+function checkMisreadKeys(
+  frontmatter: Record<string, unknown>,
+  relativeFilePath: string,
+  logger: Logger | undefined,
+): void {
+  for (const key of Object.keys(frontmatter)) {
+    // Letta Code splits at the first colon and skips a line that is indented or starts with it.
+    if (key !== key.trimStart() || key.startsWith(":")) continue;
+    const lettaKey = key.split(":", 1)[0]?.trimEnd() ?? "";
+    if (lettaKey === key || !isWrittenAsPlainKey(key, frontmatter)) continue;
+
+    const clashes = isWrittenAsPlainKey(lettaKey, frontmatter);
+    const written = quoteValueForWarning(key);
+    const read = quoteValueForWarning(lettaKey);
+    warnWithFallback(
+      logger,
+      `Letta Code subagent ${quoteForLog(relativeFilePath)}: ` +
+        (clashes
+          ? `omitting frontmatter key ${written} because Letta Code reads it as ${read}.`
+          : `Letta Code reads frontmatter key ${written} as ${read}.`),
+    );
+    if (clashes) delete frontmatter[key];
+  }
 }
 
 /**
@@ -117,15 +142,16 @@ function isWrittenAsPlainKey(key: string, frontmatter: Record<string, unknown>):
  * `, ` instead. It trims the key before the first colon. It reads CRLF as LF,
  * so a top-level string is written with LF.
  */
-function stringifyLettacodeFrontmatter(
-  body: string,
-  frontmatter: Record<string, unknown>,
-  relativeFilePath: string,
-  logger: Logger | undefined,
-): string {
+function stringifyLettacodeFrontmatter(body: string, frontmatter: Record<string, unknown>): string {
   const lines: string[] = [];
   let endsWithKeptBlankLines = false;
-  for (const [key, rawValue] of Object.entries(frontmatter)) {
+  // Letta Code takes a line that starts with white space as part of a block scalar
+  // above it, so such keys come first. YAML quotes some of them, which ends the indent.
+  const entries = Object.entries(frontmatter);
+  const isIndented = ([key]: [string, unknown]): boolean =>
+    /^\s/.test(dump({ [key]: "" }, LETTACODE_DUMP_OPTIONS));
+  const ordered = [...entries.filter(isIndented), ...entries.filter((e) => !isIndented(e))];
+  for (const [key, rawValue] of ordered) {
     if (rawValue === undefined || rawValue === null) {
       continue;
     }
@@ -135,14 +161,6 @@ function stringifyLettacodeFrontmatter(
     // with `...`. Left between two keys, it would split the frontmatter into two
     // documents. The blank lines before it belong to the value and are kept.
     const yaml = dump({ [key]: value }, LETTACODE_DUMP_OPTIONS);
-    const lettaKey = yaml.split(":", 1)[0]?.trim() ?? "";
-    if (lettaKey !== key && isWrittenAsPlainKey(lettaKey, frontmatter)) {
-      warnWithFallback(
-        logger,
-        `Letta Code subagent ${quoteForLog(relativeFilePath)}: omitting frontmatter key ${quoteForLog(key)} because Letta Code reads it as ${quoteForLog(lettaKey)}.`,
-      );
-      continue;
-    }
     const withoutMarker = yaml.replace(/\n\.\.\.\n$/, "\n");
     endsWithKeptBlankLines = withoutMarker !== yaml;
     const dumped = withoutMarker.replace(/\n$/, "");
@@ -175,7 +193,6 @@ function stringifyLettacodeFrontmatter(
 type LettacodeSubagentParams = {
   frontmatter: LettacodeSubagentFrontmatter;
   body: string;
-  logger?: Logger;
 } & Omit<AiFileParams, "fileContent"> & { fileContent?: string };
 
 /**
@@ -190,7 +207,7 @@ export class LettacodeSubagent extends ToolSubagent {
   private readonly frontmatter: LettacodeSubagentFrontmatter;
   private readonly body: string;
 
-  constructor({ frontmatter, body, fileContent, logger, ...rest }: LettacodeSubagentParams) {
+  constructor({ frontmatter, body, fileContent, ...rest }: LettacodeSubagentParams) {
     if (rest.validate !== false) {
       const result = v.safeParse(LettacodeSubagentFrontmatterSchema, frontmatter);
       if (!result.success) {
@@ -202,9 +219,7 @@ export class LettacodeSubagent extends ToolSubagent {
 
     super({
       ...rest,
-      fileContent:
-        fileContent ??
-        stringifyLettacodeFrontmatter(body, frontmatter, rest.relativeFilePath, logger),
+      fileContent: fileContent ?? stringifyLettacodeFrontmatter(body, frontmatter),
     });
 
     this.frontmatter = frontmatter;
@@ -255,7 +270,7 @@ export class LettacodeSubagent extends ToolSubagent {
     validate = true,
     global = false,
     logger,
-  }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
+  }: ToolSubagentFromRulesyncSubagentParams): LettacodeSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     const lettacodeSection = this.getToolSectionForTarget({
       rulesyncSubagent,
@@ -285,6 +300,7 @@ export class LettacodeSubagent extends ToolSubagent {
       );
     }
 
+    checkMisreadKeys(lettacodeSubagentFrontmatter, rulesyncSubagent.getRelativeFilePath(), logger);
     const paths = this.getSettablePaths({ global });
 
     return new LettacodeSubagent({
@@ -293,7 +309,6 @@ export class LettacodeSubagent extends ToolSubagent {
       body,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
-      logger,
       validate,
       global,
     });

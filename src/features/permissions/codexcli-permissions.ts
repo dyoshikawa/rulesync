@@ -2815,8 +2815,8 @@ function buildCodexBashRulesContent({
  * A trailing standalone `*` word says "anything after this", which is exactly
  * what a prefix rule already means, so it is dropped: `sudo *` becomes
  * `["sudo"]`. That holds for allow, ask and deny alike. The prefix rule also
- * matches the bare command (`sudo` with no arguments), as the Letta Code and
- * Tabnine adapters' `<prefix> *` translations do. Any other wildcard
+ * matches the bare command (`sudo` with no arguments), as the Letta Code
+ * adapter's `<prefix> *` translation does. Any other wildcard
  * (`npm install*`, `git * --no-verify`) has no prefix-rule equivalent. Cutting
  * the pattern down to the tokens before it would widen the rule — a deny on
  * `npm install*` would block every `npm` command, an allow would approve

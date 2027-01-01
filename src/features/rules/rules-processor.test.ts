@@ -3324,7 +3324,6 @@ Start with findings.`,
         "qwencode",
         "roo",
         "zoocode",
-        "tabnine",
         "takt",
         "trae",
         "warp",
@@ -3650,7 +3649,6 @@ Content that would fail parsing`;
         "rovo",
         "rovodev",
         "zoocode",
-        "tabnine",
         "takt",
         "trae",
         "traecn",
@@ -3694,7 +3692,6 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("antigravity-ide");
       expect(globalTargets).toContain("augmentcode");
       expect(globalTargets).toContain("bob");
-      expect(globalTargets).toContain("tabnine");
       expect(globalTargets).toContain("claudecode");
       expect(globalTargets).toContain("claudecode-legacy");
       expect(globalTargets).toContain("cline");
@@ -3745,7 +3742,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("rovo");
       expect(globalTargets).toContain("traecn");
       expect(globalTargets).toContain("kimchi");
-      expect(globalTargets.length).toBe(64);
+      expect(globalTargets.length).toBe(63);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");

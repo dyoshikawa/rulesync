@@ -535,6 +535,11 @@ export class RulesProcessor extends FeatureProcessor {
   private appendedLocalRootBody: string | undefined;
   /** The source path of every loaded rule that was fetched from a source (`.curated/`). */
   private readonly curatedRulePaths = new WeakMap<RulesyncRule, string>();
+  private unreadableSourceFilePaths = new Set<string>();
+
+  override listUnreadableSourceFilePaths(): string[] {
+    return [...this.unreadableSourceFilePaths];
+  }
 
   constructor({
     outputRoot = process.cwd(),
@@ -1928,7 +1933,11 @@ below, in addition to the built-in functions.`;
    * with the same target path from a later root replaces the earlier root's
    * copy (case-insensitive, matching the intra-root collision handling).
    */
-  async loadRulesyncFiles(): Promise<RulesyncFile[]> {
+  async loadRulesyncFiles({
+    recordSkippedOutputs,
+  }: { recordSkippedOutputs?: boolean } = {}): Promise<RulesyncFile[]> {
+    const skippedOutputs = new Set<string>();
+    this.unreadableSourceFilePaths = skippedOutputs;
     const factory = this.getFactory(this.toolTarget);
 
     const mergedRules = await this.loadMergedRulesyncRules();
@@ -1940,7 +1949,11 @@ below, in addition to the built-in functions.`;
     this.includeNarrowedSelection =
       rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
-    const usableRules = this.dropUnsafeSubprojectPaths({ rules: rulesyncRules, factory });
+    const usableRules = this.dropUnsafeSubprojectPaths({
+      rules: rulesyncRules,
+      factory,
+      skippedOutputs: recordSkippedOutputs ? skippedOutputs : undefined,
+    });
 
     // The root rule (and a `localRoot` rule, which belongs beside it) reaches
     // this tool through another target's file, so only non-root rules are
@@ -2323,9 +2336,11 @@ below, in addition to the built-in functions.`;
   private dropUnsafeSubprojectPaths({
     rules,
     factory,
+    skippedOutputs,
   }: {
     rules: RulesyncRule[];
     factory: ToolRuleFactory;
+    skippedOutputs?: Set<string>;
   }): RulesyncRule[] {
     return rules.flatMap((rule) => {
       const curatedPath = this.curatedRulePaths.get(rule);
@@ -2368,6 +2383,21 @@ below, in addition to the built-in functions.`;
         plain.getFileContent() === nested.getFileContent()
       ) {
         return [withoutPath];
+      }
+
+      if (skippedOutputs) {
+        const { root: rootOutput } = factory.class.getSettablePaths({ global: this.global });
+        const outputPath = resolve(plain.getFilePath());
+        // A root file may also contain rules that the sweep should retract.
+        if (
+          !rootOutput ||
+          caseFoldIdentity(outputPath) !==
+            caseFoldIdentity(
+              resolve(this.outputRoot, rootOutput.relativeDirPath, rootOutput.relativeFilePath),
+            )
+        ) {
+          skippedOutputs.add(outputPath);
+        }
       }
 
       warnOnceWithFallback(

@@ -79,7 +79,6 @@ describe("tool targets", () => {
         "roo",
         "rovo",
         "rovodev",
-        "tabnine",
         "takt",
         "theia",
         "trae",
