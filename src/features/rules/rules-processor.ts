@@ -1,8 +1,8 @@
-import { statSync } from "node:fs";
-import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
+import { lstatSync, statSync } from "node:fs";
+import { basename, dirname, join, normalize, posix, relative, resolve, sep } from "node:path";
 
 import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
-import { CLINE_COMMANDS_DIR_PATH } from "../../constants/cline-paths.js";
+import { CLINE_NON_RULE_SUBDIRS, CLINERULES_DIR } from "../../constants/cline-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   CURATED_RULES_FEATURE_SUBDIR,
@@ -37,7 +37,6 @@ import {
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
-  isSameFileOnDisk,
   readFileContent,
   readFileContentOrNull,
   relativePathHoldsBackslashName,
@@ -80,6 +79,36 @@ import { ToolRule, ToolRuleExtraFixedFile } from "./tool-rule.js";
 /** A tool rule's output path relative to its output root, for comparison. */
 const toolOutputPath = (toolRule: ToolRule): string =>
   posix.join(normalizeRelativeDir(toolRule.getRelativeDirPath()), toolRule.getRelativeFilePath());
+
+const findClineNonRuleSubdir = (segment: string | undefined) =>
+  CLINE_NON_RULE_SUBDIRS.find((directory) => directory === segment?.toLowerCase());
+
+/**
+ * Whether `dirPath` is a directory of `.clinerules/` that Cline leaves out of its
+ * rules, also when a case-insensitive file system lists it as `Workflows/`.
+ */
+const isClineNonRuleDir = ({
+  dirPath,
+  rulesDirPath,
+}: {
+  dirPath: string;
+  rulesDirPath: string;
+}): boolean => {
+  const name = relative(rulesDirPath, dirPath);
+  const directory = findClineNonRuleSubdir(name);
+  if (directory === undefined || directory === name) {
+    return directory !== undefined;
+  }
+  const options = { bigint: true, throwIfNoEntry: false } as const;
+  const listed = lstatSync(dirPath, options);
+  const reserved = lstatSync(join(rulesDirPath, directory), options);
+  return (
+    listed !== undefined &&
+    reserved !== undefined &&
+    listed.dev === reserved.dev &&
+    listed.ino === reserved.ino
+  );
+};
 
 /**
  * The leading `---` frontmatter block (with its closing delimiter line) that
@@ -708,6 +737,23 @@ export class RulesProcessor extends FeatureProcessor {
     const allConvertedRules = nonLocalRootRules
       .map((rulesyncRule) => {
         if (!factory.class.isTargetedByRulesyncRule(rulesyncRule)) {
+          return null;
+        }
+        const reservedOutput = rulesyncRule.getFrontmatter().root
+          ? undefined
+          : this.getClineNonRuleOutputDir(rulesyncRule.getRelativeFilePath());
+        if (reservedOutput !== undefined) {
+          const { reserved, spelling } = reservedOutput;
+          const sourcePath =
+            this.curatedRulePaths.get(rulesyncRule) ?? rulesyncRule.getRelativePathFromCwd();
+          const separateDirectoryNote =
+            spelling === reserved
+              ? ""
+              : ` With --delete, earlier output in ${quoteForLog(`${CLINERULES_DIR}/${spelling}/`)} can be removed if it is a separate directory.`;
+          warnOnceWithFallback(
+            this.logger,
+            `Skipping rule ${quoteForLog(toPosixPath(sourcePath))} for Cline: ${CLINERULES_DIR}/${reserved}/ is reserved for other Cline features. The rules feature does not remove earlier output there.${separateDirectoryNote}`,
+          );
           return null;
         }
         const toolRule = factory.class.fromRulesyncRule({
@@ -1860,6 +1906,7 @@ below, in addition to the built-in functions.`;
           return await load();
         }
         const name = normalizeRuleFilterName(toPosixPath(relativeFilePath));
+        const reservedOutput = this.getClineNonRuleOutputDir(relativeFilePath);
         const rule = await this.loadFetchedSource({
           kind: "rule",
           sourceTree,
@@ -1867,6 +1914,10 @@ below, in addition to the built-in functions.`;
           relativeFilePath,
           load,
           isSelected: includedNames?.includes(name) ?? true,
+          outputRetentionNote:
+            reservedOutput === undefined
+              ? undefined
+              : "With --delete, the Cline rules sweep is skipped while this rule is left out. If AGENTS.md is written, its generated content leaves this rule out.",
         });
         if (rule === undefined) {
           this.leftOutRuleNames.add(name);
@@ -3117,16 +3168,19 @@ below, in addition to the built-in functions.`;
 
     const nonRootOutputRoot = join(this.outputRoot, settablePaths.nonRoot.relativeDirPath);
     const isSharedGlobalNonRootDir = this.global && factory.meta.sharedGlobalNonRootDir === true;
-    const foundFilePaths = await findFilesByGlobs(
+    const nonRootFilePaths = await findFilesByGlobs(
       !forDeletion && factory.meta.nonRootImportGlob !== undefined
         ? factory.meta.nonRootImportGlob
         : `${isSharedGlobalNonRootDir ? "" : "**/"}*.${factory.meta.extension}`,
-      { cwd: nonRootOutputRoot, followSymbolicLinks: !forDeletion },
+      {
+        cwd: nonRootOutputRoot,
+        followSymbolicLinks: !forDeletion,
+        skipDirectory:
+          this.toolTarget === "cline" && !this.global
+            ? (dirPath) => isClineNonRuleDir({ dirPath, rulesDirPath: nonRootOutputRoot })
+            : undefined,
+      },
     );
-    const nonRootFilePaths =
-      this.toolTarget === "cline" && !this.global
-        ? await this.withoutClineWorkflows(foundFilePaths)
-        : foundFilePaths;
 
     if (forDeletion) {
       return this.buildNonRootDeletionRules({
@@ -3215,30 +3269,18 @@ below, in addition to the built-in functions.`;
     return loadedNonRootRules.filter((rule): rule is ToolRule => rule !== undefined);
   }
 
-  /**
-   * Leave out the files in `.clinerules/workflows/`, which belong to the commands
-   * processor, also when a case-insensitive file system lists it as `Workflows/`.
-   */
-  private async withoutClineWorkflows(filePaths: string[]): Promise<string[]> {
-    const workflowsDirPath = resolve(this.outputRoot, CLINE_COMMANDS_DIR_PATH);
-    const isKept = await Promise.all(
-      filePaths.map(async (filePath) => {
-        const absolutePath = resolve(filePath);
-        const dirPath = absolutePath.slice(0, workflowsDirPath.length);
-        if (
-          absolutePath[workflowsDirPath.length] !== sep ||
-          dirPath.toLowerCase() !== workflowsDirPath.toLowerCase()
-        ) {
-          return true;
-        }
-        const isWorkflowsDir = await isSameFileOnDisk({
-          existingPath: dirPath,
-          otherPath: workflowsDirPath,
-        });
-        return isWorkflowsDir === false;
-      }),
-    );
-    return filePaths.filter((_, index) => isKept[index]);
+  private getClineNonRuleOutputDir(
+    relativeFilePath: string,
+  ): { reserved: string; spelling: string } | undefined {
+    if (this.toolTarget !== "cline" || this.global) {
+      return undefined;
+    }
+    // Reserve case variants regardless of whether they alias a reserved directory on disk.
+    const [first, next] = normalize(relativeFilePath).split(sep, 2);
+    const reserved = next === undefined ? undefined : findClineNonRuleSubdir(first);
+    return first === undefined || reserved === undefined
+      ? undefined
+      : { reserved, spelling: first };
   }
 
   /**

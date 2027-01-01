@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 export const CLINE_DIR = ".cline";
 export const CLINERULES_DIR = ".clinerules";
+export const CLINE_NON_RULE_SUBDIRS = ["workflows", "hooks", "skills"] as const;
 export const CLINE_COMMANDS_DIR_PATH = join(CLINERULES_DIR, "workflows");
 export const CLINE_COMMANDS_GLOBAL_DIR_PATH = join("Documents", "Cline", "Workflows");
 // Global modular rules: read by the VS Code extension AND the SDK/CLI (the
