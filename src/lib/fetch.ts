@@ -1089,6 +1089,10 @@ function hasPathAtOrUnder(paths: ReadonlySet<string>, root: string): boolean {
  * local `scripts/ref.md` updates that one file and leaves both names as they
  * were, so going by name alone would delete what this run just fetched.
  *
+ * The numbers are read as bigints: Windows file ids take 64 bits, and two files
+ * made one after the other often have ids that are the same once rounded to a
+ * double, so a stale file next to a fetched one would pass for it and be kept.
+ *
  * `undefined` for a path that is not there, or that cannot be stat'ed.
  */
 async function fileIdentity(
@@ -1096,7 +1100,7 @@ async function fileIdentity(
   options?: { follow?: boolean },
 ): Promise<string | undefined> {
   const read = options?.follow === true ? stat : lstat;
-  const stats = await read(path).catch((error: unknown) => {
+  const stats = await read(path, { bigint: true }).catch((error: unknown) => {
     // A path that is not there, and a link that leads nowhere or back to
     // itself, have no identity to compare — that is an answer. A permission or
     // I/O error is not: reporting it as "no identity" would send a file this

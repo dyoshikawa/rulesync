@@ -1390,6 +1390,71 @@ describe("DshMcp", () => {
           [/"b": writing a .* because its dshOauth.credentialKey belongs/],
         ],
         [
+          "the user's row has the name a patch gives a client row",
+          { a: run },
+          [
+            { insert: [mine(stdio("b")), { id: "files", name: CLIENT, config: stdio("a") }] },
+            { id: "files", config: stdio("b") },
+          ],
+          [
+            ["mine", SERVER],
+            ["files", CLIENT],
+          ],
+          [
+            /"a": dsh refuses a second .* the id "files" gives its row the name "b", and .*"mine"/,
+            /"a": writing a .* targets its row by id/,
+          ],
+        ],
+        [
+          "a client row is patched to the name of another server",
+          { a: run, b: run },
+          [
+            { insert: [{ id: "mcp-a", name: CLIENT, config: stdio("a") }, own("b")] },
+            { id: "mcp-a", config: stdio("b") },
+          ],
+          [["mcp-a", CLIENT]],
+          [
+            /"b": not writing it, because .* the row of "a" the name "b"/,
+            /"a": writing a .* targets its row by id/,
+          ],
+        ],
+        [
+          "two client rows are patched to one name",
+          { a: run, b: run },
+          [
+            {
+              insert: [
+                { id: "mcp-a", name: CLIENT, config: stdio("a") },
+                { id: "mcp-b", name: CLIENT, config: stdio("b") },
+              ],
+            },
+            { id: "mcp-a", config: stdio("x") },
+            { id: "mcp-b", config: stdio("x") },
+          ],
+          [
+            ["mcp-a", CLIENT],
+            ["mcp-b", CLIENT],
+          ],
+          [
+            /"b": dsh refuses a second .* the row of "a" the name "x"/,
+            /"a": writing a .* targets its row by id/,
+            /"b": writing a .* targets its row by id/,
+          ],
+        ],
+        [
+          "a client row is patched to a key a server row has",
+          { a: remote("old"), b: remote("k") },
+          [
+            { insert: [{ id: "mcp-a", name: CLIENT, config: http("a", "old") }] },
+            { id: "mcp-a", config: http("a", "k") },
+          ],
+          [
+            ["mcp-a", CLIENT],
+            ["rulesync-mcp-b", SERVER],
+          ],
+          [/"a": writing a .* targets its row by id/],
+        ],
+        [
           "the user's row and the patched one are both disabled",
           { a: run },
           [
@@ -1429,6 +1494,65 @@ describe("DshMcp", () => {
         const free = await generate({ servers: { a: run }, rowKind: "server" });
         expect(rowsOf(free).map((row) => row.id)).toEqual(["mine", "rulesync-mcp-a"]);
       });
+
+      it("are not left out for a patch left from a server named like a second id", async () => {
+        const theirs = mine(stdio("foo"));
+        const left = { id: "rulesync-mcp-a-2", config: stdio("foo") };
+        await writeEntries([{ insert: [theirs] }, left]);
+        const logger = createMockLogger();
+        const content = await generate({ servers: { a: run }, rowKind: "server", logger });
+        expect(load(content)).toEqual([{ insert: [theirs, own("a")] }, left]);
+        expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("not writing it"));
+
+        // With the first id taken it can be the second one, and the warning says which.
+        await writeEntries([{ insert: [theirs] }, patchA({ disabled: false }), left]);
+        expect(rowsOf(await generate({ servers: { a: run }, rowKind: "server", logger }))).toEqual([
+          theirs,
+        ]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/"a": not writing it, .* the id "rulesync-mcp-a-2" gives .* "foo"/),
+        );
+      });
+
+      it.each<[string, Record<string, unknown>, unknown[], string[]]>([
+        [
+          "the user's row has the name",
+          { a: run },
+          [
+            { insert: [mine(stdio("foo")), own("a", { id: "rulesync-mcp-a-2", inject: ["x"] })] },
+            { id: "rulesync-mcp-a-2", config: stdio("foo") },
+          ],
+          ["mine", "rulesync-mcp-a"],
+        ],
+        [
+          "another row is patched to the name",
+          { b: run, a: run },
+          [
+            { insert: [own("b"), own("a", { id: "rulesync-mcp-a-2" })] },
+            { id: "rulesync-mcp-b", config: stdio("foo") },
+            { id: "rulesync-mcp-a-2", config: stdio("foo") },
+          ],
+          ["rulesync-mcp-b", "rulesync-mcp-a"],
+        ],
+      ])(
+        "write a row with a patched second id under the free first one at once when %s",
+        async (_label, servers, entries, ids) => {
+          await writeEntries(entries);
+          const logger = createMockLogger();
+          const first = await generate({ servers, rowKind: "server", logger });
+          expect(rowsOf(first).map((row) => row.id)).toEqual(ids);
+          // All that changed is the id.
+          const [{ insert }] = entries as [{ insert: Row[] }];
+          expect(rowsOf(first)).toEqual(insert.map((row, at) => ({ ...row, id: ids[at] })));
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringMatching(/"a": giving its row the id "rulesync-mcp-a", .* name "foo"/),
+          );
+          expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("not writing it"));
+          const again = createMockLogger();
+          expect(await generate({ servers, rowKind: "server", logger: again })).toBe(first);
+          expect(again.warn).not.toHaveBeenCalledWith(expect.stringContaining("giving its row"));
+        },
+      );
 
       it("do not take the name the patch gives that row", async () => {
         const patch = { id: "rulesync-mcp-a", config: stdio("b") };

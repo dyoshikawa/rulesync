@@ -45,6 +45,29 @@ vi.mock("../utils/file.js", async (importOriginal) => {
   return { ...actual, directoryExists: directoryExistsMock };
 });
 
+// Windows gives files ids of 64 bits, often next to each other. Set, this numbers
+// the files that way; read as a number rather than a bigint, an id is rounded.
+const fileIds = vi.hoisted(() => ({ current: undefined as Map<string, bigint> | undefined }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const withWindowsIds =
+    (read: (path: string, options?: object) => Promise<any>) =>
+    async (path: string, options?: { bigint?: boolean }) => {
+      const stats = await read(path, options);
+      if (fileIds.current === undefined) return stats;
+      const key = String(stats.ino);
+      const id = fileIds.current.get(key) ?? 2n ** 60n + BigInt(fileIds.current.size);
+      fileIds.current.set(key, id);
+      return Object.create(stats, { ino: { value: options?.bigint ? id : Number(id) } });
+    };
+  return {
+    ...actual,
+    lstat: withWindowsIds(actual.lstat as any),
+    stat: withWindowsIds(actual.stat as any),
+  };
+});
+
 const realDirectoryExists = (
   await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js")
 ).directoryExists;
@@ -3799,6 +3822,24 @@ describe("fetchFiles skill pruning", () => {
     });
     expect(summary.deleted).toBe(2);
     expect(await directoryExists(join(skillsRoot, "skill-a", "scripts"))).toBe(false);
+  });
+
+  it("should tell a stale file from a fetched one whose file id is next to its own", async () => {
+    mockSkillRepository();
+    const stalePath = join(skillsRoot, "skill-a", "reference.md");
+    await writeFileContent(stalePath, "# Stale");
+    fileIds.current = new Map();
+    onTestFinished(() => {
+      fileIds.current = undefined;
+    });
+
+    const summary = await fetchFiles({ logger, source: "owner/repo", outputRoot: testDir });
+
+    expect(summary.files).toContainEqual({
+      relativePath: "skills/skill-a/reference.md",
+      status: "deleted",
+    });
+    expect(await fileExists(stalePath)).toBe(false);
   });
 
   it("should report a stale directory that was already empty", async () => {

@@ -365,6 +365,30 @@ describe("pi permissions extension", () => {
         }
       });
 
+      it("should read damaged UTF-16 as ripgrep prints it", async () => {
+        // Checked against ripgrep 14.1.1.
+        const guard = await load(permission);
+        for (const [text, odd, printed] of [
+          ["KEY\uD800 a\n", false, "KEY\uFFFD a"],
+          ["KEY\uDC00", false, "KEY\uFFFD"],
+          ["KEY", true, "KEY\uFFFD"],
+          ["KEY\uD800", true, "KEY\uFFFD"],
+          ["KEY\uDC00", true, "KEY\uFFFD\uFFFD"],
+        ] as const) {
+          const bytes = Buffer.from(`\uFEFF${text}`, "utf16le");
+          for (const content of [bytes, Buffer.from(bytes).swap16()]) {
+            await writeFile(
+              join(testDir, "b.ts"),
+              odd ? Buffer.concat([content, Buffer.from("A")]) : content,
+            );
+            expect(await guard.grepResult(`b.ts:1: ${printed}`), printed).toBeUndefined();
+            expect((await guard.grepResult(`b.ts:1: ${printed}x`)).content[0].text).toBe(
+              "No matches found",
+            );
+          }
+        }
+      });
+
       it.skipIf(process.platform === "win32")(
         "should drop a line of a denied file with a backslash deleted since the search",
         async () => {
@@ -652,6 +676,23 @@ describe("pi permissions extension", () => {
         "@{a = <# c #> rm x}",
         "ls; & <# c #> 'rm' x",
         "$h['<#'] = rm x # '#>'",
+        // Strings, comments and escapes read as PowerShell reads them.
+        "$h['<#'] = <# c #> rm x",
+        "# <#\n<# c #> rm x",
+        "ls # it's <#\r\n<# c #> rm x",
+        "ls <# ' #> 'a' # <#\n<# c #> rm x",
+        '$h["a`";b"] = rm x',
+        '$h["a`"#b"] = <# c #> & "C:\\my tools\\rm.exe" x',
+        "[X]::'a;b' = rm x",
+        "[X]::'a;b'.'c|d' += rm x",
+        'return $h[\'a;b\']."c`";d" = rm x',
+        '$h[\'a;b\'] = $h["c`";d"] = rm x',
+        "$h[$a = 'b;c'] = rm x",
+        "$($h).'a;b' = rm x",
+        '"$($h["a`";b"] = rm x)"',
+        '$x = "$(1)`";"; $h[\'<#\'] = <# c #> rm x',
+        "${a<#b} = <# c #> rm x",
+        "$h[@'\n'<#\n'@] = <# c #> rm x",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeDefined();
       }
@@ -666,6 +707,10 @@ describe("pi permissions extension", () => {
         "$x = <# c #> 'rm x'",
         "git commit -m '<# c #> rm x'",
         "git commit -m \"$h['a'] = rm x\"",
+        "git commit -m 'a' --author='<# c #> rm x'",
+        "$h['a'] = 'b' # rm x",
+        "ls <# rm x #>",
+        "[X]::'a b' = 'rm x'",
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeUndefined();
       }
@@ -766,6 +811,49 @@ describe("pi permissions extension", () => {
     it("should apply an all-tools pattern to commands as well", async () => {
       const guard = await load({ "*": { "rm *": "deny" } });
       expect(await guard.call("bash", { command: "rm x" })).toBeDefined();
+    });
+
+    it("should refuse a command its rules take too long to check", async () => {
+      const guard = await load({
+        bash: Object.fromEntries(
+          Array.from({ length: 40 }, (_, index) => [
+            `*--------z*q${"*".repeat(index)}`,
+            "deny" as const,
+          ]),
+        ),
+      });
+      // A reading per "=", each of which nearly matches every rule everywhere
+      // and has all its parts, but in the wrong order.
+      const command = `${`@{${"=x ".repeat(60)}sudo env q `.padEnd(9999, "-")}z`;
+      const started = performance.now();
+      expect(await guard.call("powershell", { command })).toContain("too long to check");
+      expect(performance.now() - started).toBeLessThan(2000);
+      const script = 'if (Test-Path "$x") { Copy-Item "$x/a b" -Destination $y }\n'.repeat(160);
+      expect(await guard.call("powershell", { command: script })).toBeUndefined();
+      expect(await guard.call("bash", { command })).toBeUndefined();
+    });
+
+    it("should not refuse a long script for having many rules that start with a wildcard", async () => {
+      const guard = await load({
+        bash: Object.fromEntries(
+          Array.from({ length: 300 }, (_, index) => [`* --opt${index} *`, "deny" as const]),
+        ),
+      });
+      const line =
+        "const value = compute(a, 'b c') && other[1] || \"x; y\"; // --option -- a - b\n";
+      const text = line.repeat(Math.floor(9800 / line.length));
+      for (const [tool, command] of [
+        ["powershell", `Set-Content -Path a.js -Value @'\n${text}'@`],
+        ["bash", `cat > a.js <<'EOF'\n${text}EOF`],
+      ] as const) {
+        expect(await guard.call(tool, { command }), tool).toBeUndefined();
+        expect(await guard.call(tool, { command: `${command}\nx --OPT7 --opt7 y` })).toBeDefined();
+      }
+    });
+
+    it("should name the first rule that denies a command", async () => {
+      const guard = await load({ bash: { "b *": "deny", "a *": "deny" } });
+      expect(await guard.call("bash", { command: "a 1; b 2" })).toContain('"b *"');
     });
 
     it("should refuse a command too long to check", async () => {
