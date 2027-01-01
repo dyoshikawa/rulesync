@@ -2117,7 +2117,7 @@ async function generateRulesCore(params: {
       });
 
       const rulesyncFiles = await processor.loadRulesyncFiles({
-        recordSkippedOutputs: config.getDelete(),
+        recordSkippedOutputs: config.getDelete() || config.getRetireTargets().length > 0,
       });
       await processor.warnForGenerate(generateWarningScans);
 
