@@ -188,6 +188,65 @@ describe("generate with retireTargets", () => {
     expect(await fileExists(earlierOutput)).toBe(true);
   });
 
+  it.each([
+    {
+      feature: "rules",
+      targets: ["antigravity-cli"],
+      retired: "antigravity-ide",
+      dir: ".agents/rules",
+    },
+    {
+      feature: "subagents",
+      targets: ["antigravity-cli"],
+      retired: "antigravity-ide",
+      dir: ".agents/agents",
+    },
+    { feature: "commands", targets: ["kiro-cli"], retired: "kiro-ide", dir: ".kiro/prompts" },
+  ] as const)(
+    "keeps earlier $feature output when a fetched source is broken",
+    async ({ feature, targets, retired, dir }) => {
+      const earlier = join(testDir, dir, "broken.md");
+      const content = "---\ndescription: Earlier\n---\nEarlier output\n";
+      await writeFileContent(earlier, content);
+      await writeFileContent(
+        join(testDir, ".rulesync", feature, ".curated", "broken.md"),
+        "---\ndescription: [a\n---\nBroken\n",
+      );
+      const params: Partial<ConfigParams> = {
+        targets: [...targets],
+        features: [feature],
+        retireTargets: [retired],
+      };
+      for (const preview of [{ dryRun: true }, {}, { check: true }]) {
+        const result = await generate({
+          config: createConfig({ ...params, ...preview }),
+          logger: createMockLogger(),
+        });
+        if ("check" in preview) expect(result.hasDiff).toBe(false);
+        expect(Object.values(result.deletedPathsByFeature ?? {}).flat()).toEqual([]);
+        expect(await readFileContent(earlier)).toBe(content);
+      }
+    },
+  );
+
+  it("removes a stale shared rule during retirement when the sources load", async () => {
+    const stale = join(testDir, ".agents", "rules", "stale.md");
+    const current = join(testDir, ".agents", "rules", "current.md");
+    await writeFileContent(stale, "# Stale\n");
+    await writeFileContent(
+      join(testDir, ".rulesync", "rules", "current.md"),
+      "---\nroot: false\n---\n# Current\n",
+    );
+
+    await generate({
+      config: createConfig({ targets: ["antigravity-cli"], retireTargets: ["antigravity-ide"] }),
+      logger: createMockLogger(),
+    });
+
+    expect(await fileExists(current)).toBe(true);
+    expect(await fileExists(stale)).toBe(false);
+  });
+
   it("keeps a file that a configured target still writes", async () => {
     const agentsMd = join(testDir, "AGENTS.md");
     const generateAgentsMd = () =>

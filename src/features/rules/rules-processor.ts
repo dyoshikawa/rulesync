@@ -750,9 +750,13 @@ export class RulesProcessor extends FeatureProcessor {
             spelling === reserved
               ? ""
               : ` With --delete, earlier output in ${quoteForLog(`${CLINERULES_DIR}/${spelling}/`)} can be removed if it is a separate directory.`;
+          const commandsSweepNote =
+            reserved === "workflows"
+              ? ` With commands enabled and --delete, the commands sweep can remove earlier output in ${CLINERULES_DIR}/workflows/.`
+              : "";
           warnOnceWithFallback(
             this.logger,
-            `Skipping rule ${quoteForLog(toPosixPath(sourcePath))} for Cline: ${CLINERULES_DIR}/${reserved}/ is reserved for other Cline features. The rules feature does not remove earlier output there.${separateDirectoryNote}`,
+            `Skipping rule ${quoteForLog(toPosixPath(sourcePath))} for Cline: ${CLINERULES_DIR}/${reserved}/ is reserved for other Cline features. The rules feature does not remove earlier output there.${separateDirectoryNote}${commandsSweepNote}`,
           );
           return null;
         }
@@ -1917,7 +1921,7 @@ below, in addition to the built-in functions.`;
           outputRetentionNote:
             reservedOutput === undefined
               ? undefined
-              : "With --delete, the Cline rules sweep is skipped while this rule is left out. If AGENTS.md is written, its generated content leaves this rule out.",
+              : "The Cline rules sweep removes no rule files while this rule is left out. If AGENTS.md is written, its generated content leaves this rule out.",
         });
         if (rule === undefined) {
           this.leftOutRuleNames.add(name);
