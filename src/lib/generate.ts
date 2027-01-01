@@ -574,9 +574,8 @@ async function processDirFeatureGeneration(params: {
 }
 
 /**
- * Claim what a processor whose sweep is held back has on disk. Another feature's
- * sweep can reach into its directory (Cline's rules are swept from `.clinerules/`,
- * which holds the commands' `workflows/`) and would delete it there.
+ * Claim what a processor whose sweep is held back has on disk. Another
+ * processor's sweep can reach into a shared output directory and delete those files.
  */
 async function claimKeptOutputs({
   config,
