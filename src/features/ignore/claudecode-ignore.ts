@@ -11,11 +11,17 @@ import { FeatureOptions } from "../../types/features.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
+import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
+  findOverriddenReadDenies,
+  ignoreReadDeniesKey,
   isReadDenyEntry,
+  permissionsReadDenyEntriesKey,
+  permissionsReadEntriesKey,
   serializeSharedConfigFile,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
@@ -152,6 +158,7 @@ export class ClaudecodeIgnore extends ToolIgnore {
     outputRoot = process.cwd(),
     rulesyncIgnore,
     options,
+    logger,
   }: ToolIgnoreFromRulesyncIgnoreParams): Promise<ClaudecodeIgnore> {
     const patterns = parseIgnorePatterns(rulesyncIgnore.getFileContent());
     const deniedValues = patterns.map((pattern) => buildReadDenyEntry(pattern));
@@ -170,11 +177,37 @@ export class ClaudecodeIgnore extends ToolIgnore {
       );
     }
 
+    // Record the ignore-derived entries only when a same-run permissions step
+    // also writes this file, so permissions keeps the ones it does not name.
+    const permissionsEntries = getRunSharedEntries(permissionsReadEntriesKey(filePath));
+    if (permissionsEntries !== undefined) {
+      recordRunSharedEntries(ignoreReadDeniesKey(filePath), deniedValues);
+    }
+    const permissionsReadEntries = permissionsEntries ? new Set(permissionsEntries) : undefined;
+    const permissionsReadDenyEntries = permissionsEntries
+      ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
+      : undefined;
+    if (permissionsReadEntries && permissionsReadDenyEntries) {
+      const overridden = findOverriddenReadDenies({
+        readDenies: deniedValues,
+        permissionsReadEntries,
+        permissionsReadDenyEntries,
+      });
+      if (overridden.length > 0) {
+        logger?.warn(
+          `Claude Code ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +
+            `because permissions rules for this file take precedence.`,
+        );
+      }
+    }
+
     // The gateway owns the `permissions.deny` merge shared with the permissions
     // feature; here we only state the intent (deny these Read patterns).
     const jsonValue = applyIgnoreReadDenies({
       settings: existingJsonValue,
       readDenies: deniedValues,
+      permissionsReadEntries,
+      permissionsReadDenyEntries,
     });
 
     return new ClaudecodeIgnore({

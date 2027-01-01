@@ -8,7 +8,9 @@ import {
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
+import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
   REASONIX_LEGACY_READ_TOOL_NAME,
   REASONIX_READ_TOOL_NAME,
@@ -18,8 +20,12 @@ import {
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
+  findOverriddenReadDenies,
+  ignoreReadDeniesKey,
   isReadDenyEntry,
   parseSharedConfig,
+  permissionsReadDenyEntriesKey,
+  permissionsReadEntriesKey,
   type SharedConfigDocument,
   stringifySharedConfig,
 } from "../shared/shared-config-gateway.js";
@@ -169,6 +175,31 @@ export class ReasonixIgnore extends ToolIgnore {
       filePath,
     });
 
+    // Record the ignore-derived entries only when a same-run permissions step
+    // also writes this file, so permissions keeps the ones it does not name.
+    const permissionsEntries = getRunSharedEntries(permissionsReadEntriesKey(filePath));
+    if (permissionsEntries !== undefined) {
+      recordRunSharedEntries(ignoreReadDeniesKey(filePath), readDenies);
+    }
+    const permissionsReadEntries = permissionsEntries ? new Set(permissionsEntries) : undefined;
+    const permissionsReadDenyEntries = permissionsEntries
+      ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
+      : undefined;
+    if (permissionsReadEntries && permissionsReadDenyEntries) {
+      const overridden = findOverriddenReadDenies({
+        readDenies,
+        readToolName: REASONIX_READ_TOOL_NAME,
+        permissionsReadEntries,
+        permissionsReadDenyEntries,
+      });
+      if (overridden.length > 0) {
+        logger?.warn(
+          `Reasonix ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +
+            `because permissions rules for this file take precedence.`,
+        );
+      }
+    }
+
     // The gateway owns the `permissions.deny` merge shared with the permissions
     // feature; here we only state the intent (deny these Read patterns).
     const document = withoutEmptyPermissions(
@@ -176,6 +207,8 @@ export class ReasonixIgnore extends ToolIgnore {
         settings: asClaudeStyleSettings(existingDocument),
         readDenies,
         readToolName: REASONIX_READ_TOOL_NAME,
+        permissionsReadEntries,
+        permissionsReadDenyEntries,
       }),
     );
 

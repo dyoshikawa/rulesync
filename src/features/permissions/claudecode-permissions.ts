@@ -13,9 +13,11 @@ import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
+import { getRunSharedEntries } from "../../utils/warned-once.js";
 import {
   applyPermissions,
   CLAUDE_SETTINGS_SHARED_FILE_KEY,
+  ignoreReadDeniesKey,
   serializeSharedConfigFile,
   SHARED_CONFIG_OWNERSHIP,
 } from "../shared/shared-config-gateway.js";
@@ -1741,6 +1743,7 @@ export class ClaudecodePermissions extends ToolPermissions {
       allow,
       ask,
       deny,
+      ignoreReadDenies: getRunSharedEntries(ignoreReadDeniesKey(filePath)),
       logger,
     });
     const fileContent = serializeSharedConfigFile({
@@ -1945,7 +1948,7 @@ function warnSkippedMcpRules({
   }
 }
 
-function convertRulesyncToClaudePermissions({
+export function convertRulesyncToClaudePermissions({
   config,
   logger,
 }: {

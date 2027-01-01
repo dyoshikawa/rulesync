@@ -24,13 +24,19 @@ import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord, toStringArray } from "../../utils/type-guards.js";
+import { getRunSharedEntries } from "../../utils/warned-once.js";
 import {
   REASONIX_LEGACY_READ_TOOL_NAME,
   REASONIX_READ_TOOL_NAME,
   toReasonixTable as toPermissionsTable,
   warnIfReasonixNestedProjectConfigShadowed,
 } from "../shared/reasonix-config-table.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  ignoreReadDeniesKey,
+  normalizeReadEntry,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
@@ -738,19 +744,14 @@ export class ReasonixPermissions extends ToolPermissions {
       deny: preservedDeny,
     } = preserveExistingEntries({ existingPermissions, managedToolNames, rawOwnedEntries, logger });
 
-    // Warn when permissions feature overwrites ignore-generated read_file(...) deny entries
-    if (logger && managedToolNames.has(REASONIX_READ_TOOL_NAME)) {
-      const readToolNames = new Set(reasonixToolNamesOf("read"));
-      const droppedReadDenyEntries = toStringArray(existingPermissions.deny).filter((entry) => {
-        const { toolName } = parseToolPatternEntry(entry);
-        return readToolNames.has(toolName);
-      });
-      if (droppedReadDenyEntries.length > 0) {
-        logger.warn(
-          `Permissions feature manages '${REASONIX_READ_TOOL_NAME}' tool and will overwrite ${droppedReadDenyEntries.length} existing read deny entries (possibly from ignore feature). Permissions take precedence.`,
-        );
-      }
-    }
+    const { keptIgnoreDenies } = warnAndKeepIgnoreReadDenies({
+      existingPermissions,
+      managedToolNames,
+      emitted: new Set([...allow, ...ask, ...deny, ...rawOwnedEntries]),
+      explicitDenies: [...deny, ...rawDeny],
+      filePath,
+      logger,
+    });
 
     warnOnLoosenedAgentEntries({
       existingPermissions,
@@ -772,7 +773,12 @@ export class ReasonixPermissions extends ToolPermissions {
 
     setOrDeleteEntries(mergedPermissions, "allow", [...preservedAllow, ...allow, ...rawAllow]);
     setOrDeleteEntries(mergedPermissions, "ask", [...preservedAsk, ...ask, ...rawAsk]);
-    setOrDeleteEntries(mergedPermissions, "deny", [...preservedDeny, ...deny, ...rawDeny]);
+    setOrDeleteEntries(mergedPermissions, "deny", [
+      ...preservedDeny,
+      ...keptIgnoreDenies,
+      ...deny,
+      ...rawDeny,
+    ]);
 
     // Collected rather than logged as they are found: one generate writes one
     // warning naming everything trust-affecting it put in the file.
@@ -1033,6 +1039,53 @@ function preserveExistingEntries({
 }
 
 /**
+ * Keep same-run ignore-derived `read_file(...)` denies that permissions does
+ * not name, and warn when existing read deny entries are overwritten.
+ */
+function warnAndKeepIgnoreReadDenies({
+  existingPermissions,
+  managedToolNames,
+  emitted,
+  explicitDenies,
+  filePath,
+  logger,
+}: {
+  existingPermissions: ReasonixPermissionsTable;
+  managedToolNames: Set<string>;
+  emitted: Set<string>;
+  explicitDenies: string[];
+  filePath: string;
+  logger?: Logger;
+}): { keptIgnoreDenies: string[] } {
+  const ignoreReadDenies = getRunSharedEntries(ignoreReadDeniesKey(filePath));
+  const normalizedEmitted = new Set(
+    [...emitted].map((entry) => normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
+  );
+  const keptIgnoreDenies = ignoreReadDenies
+    ? ignoreReadDenies.filter(
+        (entry) => !normalizedEmitted.has(normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
+      )
+    : [];
+  const nextDenySet = new Set([...keptIgnoreDenies, ...explicitDenies]);
+
+  if (logger && managedToolNames.has(REASONIX_READ_TOOL_NAME)) {
+    const readToolNames = new Set(reasonixToolNamesOf("read"));
+    const droppedReadDenyEntries = toStringArray(existingPermissions.deny).filter((entry) => {
+      if (nextDenySet.has(entry)) return false;
+      const { toolName } = parseToolPatternEntry(entry);
+      return readToolNames.has(toolName);
+    });
+    if (droppedReadDenyEntries.length > 0) {
+      logger.warn(
+        `Permissions feature manages '${REASONIX_READ_TOOL_NAME}' tool and will overwrite ${droppedReadDenyEntries.length} existing read deny entries (possibly from ignore feature). Permissions take precedence.`,
+      );
+    }
+  }
+
+  return { keptIgnoreDenies };
+}
+
+/**
  * `spawn_agents` became a managed name with Reasonix v2.58.0 support, so a
  * stricter rule the user wrote for it by hand (e.g. a v2.58-era
  * `deny = ["spawn_agents"]` next to an older `agent: allow` source) would be
@@ -1128,7 +1181,7 @@ function setOrDeleteEntries(
 /**
  * Convert rulesync permissions config to Reasonix allow/ask/deny arrays.
  */
-function convertRulesyncToReasonixPermissions({
+export function convertRulesyncToReasonixPermissions({
   config,
   logger,
 }: {
