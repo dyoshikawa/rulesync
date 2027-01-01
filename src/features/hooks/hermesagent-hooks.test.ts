@@ -587,6 +587,24 @@ hooks:
       });
     });
 
+    it("writes into a config with an empty document and names one with a wrong root", async () => {
+      const hooks = await HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks: rulesyncHooksFrom({
+          version: 1,
+          hooks: { preToolUse: [{ command: "pnpm lint" }] },
+        }),
+      });
+
+      expect(() => hooks.setFileContent("- item\n")).toThrow(
+        /config\.yaml: expected a mapping at the root/,
+      );
+      hooks.setFileContent("---\n# model: x\n");
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toMatchObject({ pre_tool_call: [{ command: "pnpm lint" }] });
+    });
+
     it("preserves the hooks.outbound webhook registry (#2414)", async () => {
       const hooks = await HermesagentHooks.fromRulesyncHooks({
         outputRoot: ".",

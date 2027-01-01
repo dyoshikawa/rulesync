@@ -58,6 +58,30 @@ const wholeRewriteWarnings = (logger: ReturnType<typeof createMockLogger>): stri
     .filter((message) => message.includes("rewritten whole"));
 
 describe("parseSharedConfig", () => {
+  it.each(["---\n", "---\n# model: x\n", "# model: x\n"])(
+    "reads the YAML document %j, which has no content, as empty under the error policy",
+    (fileContent) => {
+      expect(
+        parseSharedConfig({ format: "yaml", fileContent, invalidRootPolicy: "error" }),
+      ).toEqual({});
+    },
+  );
+
+  it.each(["json", "jsonc", "json5"] as const)(
+    "refuses a %s root of null only under the error policy",
+    (format) => {
+      expect(parseSharedConfig({ format, fileContent: "null" })).toEqual({});
+      expect(() =>
+        parseSharedConfig({
+          format,
+          fileContent: "null",
+          filePath: "a.json",
+          invalidRootPolicy: "error",
+        }),
+      ).toThrow("a.json: expected a mapping at the root");
+    },
+  );
+
   it("treats an empty file as an empty document in every format", () => {
     expect(parseSharedConfig({ format: "yaml", fileContent: "  \n" })).toEqual({});
     expect(parseSharedConfig({ format: "json", fileContent: "" })).toEqual({});

@@ -722,6 +722,9 @@ describe("importFromTool", () => {
       "[1]",
       "Expected a JSON object",
     ],
+    ["cursor", "hooks", join(".cursor", "hooks.json"), "[1]", "Expected a JSON object"],
+    ["devin-plugin", "hooks", "hooks.json", "[1]", "Expected a JSON object"],
+    ["devin-plugin", "hooks", "hooks.json", "null", "Expected a JSON object"],
     ["factorydroid", "hooks", join(".factory", "settings.json"), "[1]", "Expected a JSON object"],
     ["factorydroid", "hooks", join(".factory", "settings.json"), "null", "Expected a JSON object"],
     [

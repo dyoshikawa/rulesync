@@ -595,6 +595,7 @@ export class HermesagentHooks extends ToolHooks {
       fileKey: getHermesagentConfigSharedFileKey({ global: this.global }),
       feature: "hooks",
       existingContent: fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       patch: {
         hooks: mergeHermesHooksBlock({
           existingHooks: existing.hooks,
