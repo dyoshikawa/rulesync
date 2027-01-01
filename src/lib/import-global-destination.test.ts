@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { ConfigResolver } from "../config/config-resolver.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
+  RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
@@ -325,6 +327,66 @@ describe("import destination", () => {
 
       expect((await importWithSources("codexcli")).result.skillsCount).toBe(0);
     });
+  });
+
+  it.each([
+    ["factorydroid", join(".factory", "mcp.json"), join(".factory", "skills")],
+    ["trae", join(".trae", "mcp.json"), join(".trae", "skills")],
+    ["gitlabduo", join(".gitlab", "duo", "mcp.json"), join(".agents", "skills")],
+    ["junie", join(".junie", "mcp", "mcp.json"), join(".junie", "skills")],
+    ["aiassistant", join(".ai", "mcp", "mcp.json"), join(".agents", "skills")],
+    ["fx", join(".fx", "mcp.json"), join(".fx", "skills")],
+  ] as const)(
+    "names a wrongly typed MCP file of %s (%s) and imports the skills",
+    async (tool, mcpPath, skillsDir) => {
+      const global = tool === "fx";
+      const root = global ? homeDir : projectDir;
+      const skillPath = join("example", "SKILL.md");
+      const existingMcp = join(root, RULESYNC_MCP_RELATIVE_FILE_PATH);
+      const existing = '{"mcpServers":{"keep":{"command":"echo"}}}';
+      await writeFileContent(existingMcp, existing);
+      await writeFileContent(join(root, mcpPath), "[1]");
+      await writeFileContent(
+        join(root, skillsDir, skillPath),
+        "---\nname: example\ndescription: A valid skill\n---\nA valid skill body.\n",
+      );
+      const logger = createMockLogger();
+      const config = await ConfigResolver.resolve({
+        targets: [tool],
+        features: ["mcp", "skills"],
+        global,
+      });
+
+      const result = await importFromTool({ config, tool, logger });
+
+      const namedFile = mcpPath.split("\\").join("/");
+      expect(result.loadFailures).toEqual([
+        { reason: expect.stringContaining(namedFile), features: ["mcp"] },
+      ]);
+      expect(result).toMatchObject({ mcpCount: 0, skillsCount: 1 });
+      expect(await readFileContent(existingMcp)).toBe(existing);
+      expect(
+        await readFileContent(join(root, RULESYNC_SKILLS_RELATIVE_DIR_PATH, skillPath)),
+      ).toContain("A valid skill body.");
+    },
+  );
+
+  it("reports an unsafe MCP destination as a write path failure", async () => {
+    const content = '{"mcpServers":{"keep":{"command":"echo"}}}';
+    const existing = join(projectDir, "existing.json");
+    const destination = join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    await writeFileContent(existing, content);
+    await ensureDir(join(projectDir, RULESYNC_RELATIVE_DIR_PATH));
+    await symlink(existing, destination, "file");
+    await writeFileContent(join(projectDir, ".factory", "mcp.json"), '{"mcpServers":{}}');
+    const logger = createMockLogger();
+    const config = await ConfigResolver.resolve({ targets: ["factorydroid"], features: ["mcp"] });
+
+    await expect(importFromTool({ config, tool: "factorydroid", logger })).rejects.toThrow(
+      /Refusing to write through a symbolic link: .*mcp\.jsonc/,
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(await readFileContent(existing)).toBe(content);
   });
 
   it.each(["import", "convert"] as const)(
