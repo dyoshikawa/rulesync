@@ -1,17 +1,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+/** A file that was read: its content, unless reading it failed, and whether that is only whitespace. */
+type RecordedRead = { isBlank: boolean; content?: string };
+
 /**
- * The files a tool's loader reads, in reading order, each with whether it holds
- * nothing but whitespace. The parsers report "Unexpected end of JSON input"
- * without naming the file, and a loader may read another file than the one its
- * settable path names, so the reads are the only common place to learn it from.
+ * The files a tool's loader reads, in reading order. The parsers report
+ * "Unexpected end of JSON input" without naming the file, and a loader may read
+ * another file than the one its settable path names, so the reads are the only
+ * common place to learn it from.
  *
  * In a module of its own, importing nothing of rulesync's, because `file.ts`
  * records the reads and the users of the record import `file.ts`.
  */
-export type RecordedReads = ReadonlyMap<string, { isBlank: boolean }>;
+export type RecordedReads = ReadonlyMap<string, RecordedRead>;
 
-type Recorder = { reads: Map<string, { isBlank: boolean }>; passedOver: Set<string> };
+type Recorder = { reads: Map<string, RecordedRead>; passedOver: Set<string> };
 
 const recorders = new AsyncLocalStorage<Recorder>();
 
@@ -29,6 +32,11 @@ export function getRecordedReads(): RecordedReads {
   return recorders.getStore()?.reads ?? new Map();
 }
 
+/** Whether a load is being recorded and has read no files. */
+export function recordedNoFileReads(): boolean {
+  return recorders.getStore()?.reads.size === 0;
+}
+
 const CONFIG_FILE_PATTERN = /\.(?:jsonc?|json5|toml|ya?ml)$/;
 
 /**
@@ -44,12 +52,12 @@ export function holdsOnlyBlankConfigs(reads: RecordedReads): boolean {
 }
 
 /** Record a file that is there, whether or not it could be read. */
-export function recordRead({ filePath, isBlank }: { filePath: string; isBlank: boolean }): void {
+export function recordRead({ filePath, ...read }: { filePath: string } & RecordedRead): void {
   const reads = recorders.getStore()?.reads;
   if (!reads) return;
   // A file read again moves to the end.
   reads.delete(filePath);
-  reads.set(filePath, { isBlank });
+  reads.set(filePath, read);
 }
 
 /**

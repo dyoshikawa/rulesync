@@ -3,21 +3,25 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { importCommand } from "../cli/commands/import.js";
 import { ConfigResolver } from "../config/config-resolver.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
+  RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
+import { toolMcpFactories } from "../features/mcp/mcp-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { generate } from "../index.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import type { Feature } from "../types/features.js";
+import { ErrorCodes } from "../types/json-output.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import {
   directoryExists,
@@ -25,6 +29,7 @@ import {
   fileExists,
   readFileContent,
   removeDirectory,
+  toPosixPath,
   writeFileContent,
 } from "../utils/file.js";
 import { convertFromTool } from "./convert.js";
@@ -62,6 +67,155 @@ describe("import destination", () => {
     vi.unstubAllEnvs();
     for (const cleanup of cleanups) await cleanup();
   });
+
+  const mcpRoots = [
+    { tool: "aiderdesk", global: true, content: "[1]" },
+    { tool: "augmentcode-plugin", global: false, content: "[1]" },
+    { tool: "claudecode", global: false, content: "[1]" },
+    { tool: "claudecode", global: true, content: "[1]" },
+    { tool: "claudecode-legacy", global: false, content: "[1]" },
+    { tool: "claudecode-plugin", global: false, content: "[1]" },
+    { tool: "codebuff", global: true, content: "[1]" },
+    { tool: "copilot", global: true, content: "[1]" },
+    { tool: "copilotcli", global: false, content: "[1]" },
+    { tool: "cursor", global: false, content: "[1]" },
+    { tool: "cursor", global: true, content: '"x"' },
+    { tool: "deepagents", global: false, content: "3" },
+    { tool: "devin", global: false, content: "[1]" },
+    { tool: "devin-plugin", global: false, content: "[1]" },
+    { tool: "goose", global: false, content: "[1]" },
+    { tool: "kimi-code-plugin", global: false, content: "[1]" },
+    { tool: "kimi-code", global: false, content: "[1]" },
+    { tool: "kiro-cli", global: true, content: "[1]" },
+    { tool: "opencode", global: false, content: "// comment\nnull" },
+    { tool: "qwencode", global: false, content: "[1]" },
+    { tool: "roo", global: false, content: "[1]" },
+    { tool: "warp", global: false, content: "[1]" },
+    { tool: "warpcli", global: true, content: "[1]" },
+    { tool: "zoocode", global: false, content: "[1]" },
+  ] as const;
+
+  it.each(mcpRoots)(
+    "preserves existing MCP servers for $tool (global: $global) with root $content",
+    async ({ tool, global, content }) => {
+      const logger = createMockLogger();
+      const root = global ? homeDir : projectDir;
+      const source = join(root, RULESYNC_MCP_RELATIVE_FILE_PATH);
+      const existing = '// keep\n{"mcpServers":{"keep":{"command":"echo"}}}\n';
+      const paths = toolMcpFactories.get(tool)!.class.getSettablePaths({ global });
+      const relativePath = join(paths.relativeDirPath, paths.relativeFilePath);
+      await writeFileContent(source, existing);
+      await writeFileContent(join(root, relativePath), content);
+
+      await expect(
+        importCommand(logger, { targets: [tool], features: ["mcp"], global }),
+      ).rejects.toMatchObject({ code: ErrorCodes.IMPORT_FAILED, exitCode: 1 });
+
+      expect(logger.error.mock.calls.map(([message]) => toPosixPath(String(message)))).toEqual([
+        expect.stringContaining(toPosixPath(relativePath)),
+      ]);
+      expect(await readFileContent(source)).toBe(existing);
+    },
+  );
+
+  it.each([
+    { name: "a string that is a brace", content: '"{"', refused: true },
+    { name: "an empty string", content: '""', refused: true },
+    { name: "arrays in arrays", content: "[".repeat(5000) + "]".repeat(5000), refused: true },
+    { name: "a byte order mark and an object", content: "\uFEFF {}", refused: false },
+  ])("checks the root of an MCP file with $name", async ({ content, refused }) => {
+    const source = join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    const existing = '{"mcpServers":{"keep":{"command":"echo"}}}';
+    await writeFileContent(source, existing);
+    await writeFileContent(join(projectDir, ".cursor", "mcp.json"), content);
+
+    const importing = importCommand(createMockLogger(), { targets: ["cursor"], features: ["mcp"] });
+    await (refused
+      ? expect(importing).rejects.toMatchObject({ code: ErrorCodes.IMPORT_FAILED })
+      : importing);
+    expect((await readFileContent(source)) === existing).toBe(refused);
+  });
+
+  it.each([
+    {
+      name: "starts with a no-break space",
+      content: '\u00A0{mcp:{servers:{demo:{command:"echo"}}}}',
+    },
+    {
+      name: "ends a comment with a line separator",
+      content: '// servers\u2028{\n mcp:{servers:{demo:{command:"echo"}}}}',
+    },
+  ])("imports OpenClaw servers from JSON5 that $name", async ({ content }) => {
+    await writeFileContent(join(homeDir, ".openclaw", "openclaw.json"), content);
+
+    await importCommand(createMockLogger(), {
+      targets: ["openclaw"],
+      features: ["mcp"],
+      global: true,
+    });
+
+    expect(await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH))).toContain("demo");
+  });
+
+  it.each([false, true])("keeps hooks when there are no settings (global: %s)", async (global) => {
+    const root = global ? homeDir : projectDir;
+    const source = join(root, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+    const existing = '// keep\n{"hooks":{"sessionStart":[{"command":"echo keep"}]}}\n';
+    for (const tool of ["claudecode", "factorydroid", "qwencode"] as const) {
+      const logger = createMockLogger();
+      await writeFileContent(source, existing);
+
+      await importCommand(logger, { targets: [tool], features: ["hooks"], global });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        `No hooks files found for ${tool}. Skipping import.`,
+      );
+      expect(await readFileContent(source)).toBe(existing);
+    }
+  });
+
+  it("imports the other features after refusing an MCP root", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(join(projectDir, ".mcp.json"), "[1]");
+    await writeFileContent(
+      join(projectDir, ".claude", "settings.json"),
+      '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo start"}]}]}}',
+    );
+
+    await expect(
+      importCommand(logger, { targets: ["claudecode"], features: ["mcp", "hooks"] }),
+    ).rejects.toMatchObject({ code: ErrorCodes.IMPORT_FAILED, exitCode: 1 });
+
+    expect(await readFileContent(join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH))).toContain(
+      "echo start",
+    );
+  });
+
+  it.each([
+    { fromTool: "cursor", path: ".cursor/mcp.json" },
+    { fromTool: "qwencode", path: ".qwen/settings.json" },
+  ] as const)(
+    "refuses conversion of a non-object MCP root in $path",
+    async ({ fromTool, path }) => {
+      const logger = createMockLogger();
+      const destination = join(projectDir, ".mcp.json");
+      const existing = '{"mcpServers":{"keep":{"command":"echo"}}}';
+      await writeFileContent(destination, existing);
+      await writeFileContent(join(projectDir, path), "[1]");
+
+      const config = await ConfigResolver.resolve({ targets: [fromTool], features: ["mcp"] });
+      const result = await convertFromTool({
+        config,
+        fromTool,
+        toTools: ["claudecode"],
+        logger,
+      });
+
+      expect(result.loadFailures).toMatchObject([{ features: ["mcp"] }]);
+      expect(toPosixPath(result.loadFailures?.[0]?.reason ?? "")).toContain(path);
+      expect(await readFileContent(destination)).toBe(existing);
+    },
+  );
 
   const matrix = [
     ...RulesProcessor.getToolTargets({ global: true }).map((tool) => ({
