@@ -25,6 +25,7 @@ import { quoteForLog } from "../utils/control-characters.js";
 import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import type { Logger } from "../utils/logger.js";
 import { isPackagingToolTarget } from "../utils/plugin-root.js";
+import { quoteValueForWarning } from "../utils/quote-value.js";
 import { type FeatureCounts, featureCountsByFeature, type WriteResult } from "../utils/result.js";
 import {
   collectToolLoadFailures,
@@ -442,6 +443,13 @@ function buildMcpStrategy(ctx: ConvertContext) {
         const json: unknown = file.getJson();
         if (!isRecord(json) || !isRecord(json.mcpServers)) {
           throw new Error("Expected an object with an object of MCP servers");
+        }
+        for (const [serverName, serverConfig] of Object.entries(json.mcpServers)) {
+          if (!isRecord(serverConfig)) {
+            throw new Error(
+              `Expected MCP server ${quoteValueForWarning(serverName)} to be an object`,
+            );
+          }
         }
       }
       return rulesyncFiles;

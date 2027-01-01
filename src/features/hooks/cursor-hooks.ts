@@ -158,10 +158,11 @@ export class CursorHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const content = this.getFileContent();
-    const parsed: { version?: number; hooks?: HooksConfig["hooks"] } = JSON.parse(
-      blankBom(content),
-    );
+    const parsed = this.parseFileContentOrThrow({
+      displayName: "Cursor",
+      parse: (content): { version?: number; hooks?: HooksConfig["hooks"] } =>
+        JSON.parse(blankBom(content)),
+    });
     const cursorHooks = parsed.hooks ?? {};
     // Map Cursor event names back to canonical event names.
     // Currently identity but kept explicit for forward compatibility

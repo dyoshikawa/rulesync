@@ -157,8 +157,8 @@ async function readHookFile({
 /**
  * The event map of one hook file: the whole document, or its `hooks` key in
  * the Claude Code layout `hooks/hooks.json` comes from. A root `hooks.json`
- * that is not valid JSON fails the import; any other file is skipped with a
- * warning, so it cannot take the root file's hooks with it.
+ * that does not hold a JSON object fails the import; any other file is skipped
+ * with a warning, so it cannot take the root file's hooks with it.
  */
 function parseHookFile({
   content,
@@ -168,14 +168,15 @@ function parseHookFile({
   content: string;
   file: string;
   logger?: Logger;
-}): unknown {
+}): Record<string, unknown> | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(blankBom(content));
+    if (!isRecord(parsed)) throw new Error("Expected a JSON object");
   } catch (error) {
     if (file !== DEVIN_PLUGIN_HOOKS_FILE_NAME) {
       logger?.warn(
-        `Skipping the Devin plugin hook file ${quoteValueForWarning(file)}: it is not valid JSON.`,
+        `Skipping the Devin plugin hook file ${quoteValueForWarning(file)}: it does not hold a JSON object.`,
       );
       return undefined;
     }
@@ -183,7 +184,7 @@ function parseHookFile({
       cause: error,
     });
   }
-  return isRecord(parsed) && isRecord(parsed.hooks) ? parsed.hooks : parsed;
+  return isRecord(parsed.hooks) ? parsed.hooks : parsed;
 }
 
 function withoutRepeatedHooks(hooks: Record<string, unknown>): Record<string, unknown> {
@@ -242,7 +243,7 @@ export class DevinPluginHooks extends DevinHooks {
         continue;
       }
       const parsed = parseHookFile({ content, file, logger });
-      if (!isRecord(parsed)) continue;
+      if (parsed === undefined) continue;
       read.push(file);
       for (const [event, entries] of Object.entries(parsed)) {
         if (!Array.isArray(entries)) continue;

@@ -350,15 +350,18 @@ describe("DevinPluginHooks", () => {
       expect((await importCommands()).commands).toEqual(["./check.sh"]);
     });
 
-    it("keeps the root hooks when the manifest or another file is not valid JSON", async () => {
-      await writeFileContent(join(testDir, ".devin-plugin", "plugin.json"), "{ nope");
-      await writeFileContent(join(testDir, "hooks", "hooks.json"), "{ nope");
+    it.each(["{ nope", "[1]"])(
+      "keeps the root hooks when the manifest is broken and another file holds %s",
+      async (content) => {
+        await writeFileContent(join(testDir, ".devin-plugin", "plugin.json"), "{ nope");
+        await writeFileContent(join(testDir, "hooks", "hooks.json"), content);
 
-      const { commands, warnings } = await importCommands();
+        const { commands, warnings } = await importCommands();
 
-      expect(commands).toEqual(["root"]);
-      expect(warnings).toHaveLength(2);
-    });
+        expect(commands).toEqual(["root"]);
+        expect(warnings).toHaveLength(2);
+      },
+    );
 
     it("fails when the root hooks.json is not valid JSON", async () => {
       await writeFileContent(join(testDir, "hooks.json"), "{ nope");

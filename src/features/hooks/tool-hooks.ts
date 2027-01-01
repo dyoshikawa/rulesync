@@ -10,6 +10,7 @@ import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { isRecord } from "../../utils/type-guards.js";
 import { buildHooksOwnershipLockFile, type OwnedHookRef } from "./hooks-ownership-lock.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
@@ -166,7 +167,11 @@ export abstract class ToolHooks extends ToolFile {
     parse: (fileContent: string) => T;
   }): T {
     try {
-      return parse(this.getFileContent());
+      const parsed = parse(this.getFileContent());
+      if (!isRecord(parsed)) {
+        throw new Error("Expected a JSON object");
+      }
+      return parsed;
     } catch (error) {
       const path = toPosixPath(
         sourcePath ?? join(this.getRelativeDirPath(), this.getRelativeFilePath()),

@@ -310,7 +310,12 @@ export class KimiCodeHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const config = parseSharedConfig({ format: "toml", fileContent: this.getFileContent() });
+    const config = parseSharedConfig({
+      format: "toml",
+      fileContent: this.getFileContent(),
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      invalidRootPolicy: "error",
+    });
     return new RulesyncHooks({
       outputRoot: getKimiCodeRulesyncOutputRoot({
         nativeOutputRoot: this.outputRoot,

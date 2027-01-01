@@ -11,6 +11,7 @@ import { FeatureOptions } from "../../types/features.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
+import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
@@ -89,7 +90,11 @@ export class ClaudecodeIgnore extends ToolIgnore {
   constructor(params: ClaudecodeIgnoreParams) {
     super(params);
 
-    const jsonValue: ClaudeSettingsJson = JSON.parse(blankBom(this.fileContent));
+    const parsed: unknown = JSON.parse(blankBom(this.fileContent));
+    if (!isRecord(parsed)) {
+      throw new Error("Expected a JSON object");
+    }
+    const jsonValue = parsed as ClaudeSettingsJson;
     this.patterns = jsonValue.permissions?.deny ?? [];
   }
 
@@ -170,7 +175,9 @@ export class ClaudecodeIgnore extends ToolIgnore {
     const existingFileContent = exists ? await readFileContent(filePath) : "{}";
     let existingJsonValue: ClaudeSettingsJson;
     try {
-      existingJsonValue = JSON.parse(blankBom(existingFileContent));
+      const parsed: unknown = JSON.parse(blankBom(existingFileContent));
+      if (!isRecord(parsed)) throw new Error("Expected a JSON object");
+      existingJsonValue = parsed as ClaudeSettingsJson;
     } catch (error) {
       throw new Error(
         `Failed to parse existing Claude settings at ${filePath}: ${formatError(error)}`,

@@ -208,7 +208,7 @@ function sanitizeSharedConfigValueBounded(value: unknown, walk: BoundedWalk): un
 
 /**
  * Parse a shared config file into a plain document: an empty/whitespace file
- * (or a JSONC one with only comments) is `{}`, prototype-pollution keys are dropped recursively, and a non-mapping
+ * (or a JSONC one with only comments, or a YAML one with an empty document) is `{}`, prototype-pollution keys are dropped recursively, and a non-mapping
  * root follows `invalidRootPolicy`. Syntax errors are wrapped with the file
  * path when one is given. A leading byte order mark is accepted in every format;
  * whether it stays in the file is up to {@link serializeSharedConfig}.
@@ -261,7 +261,12 @@ export function parseSharedConfig({
     throw new Error(`Failed to parse shared config${at}: ${formatError(error)}`, { cause: error });
   }
 
-  if (parsed === undefined || parsed === null) {
+  // YAML reads a document with no content, such as a lone `---`, as null, so
+  // there null is an empty file rather than a wrong root.
+  if (
+    parsed === undefined ||
+    (parsed === null && (format === "yaml" || invalidRootPolicy !== "error"))
+  ) {
     return {};
   }
   // Sanitized before the root is judged, not after: a root-level `__proto__`
@@ -1178,6 +1183,7 @@ const MIMOCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  */
 const REASONIX_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "toml",
+  invalidRootPolicy: "error",
   features: {
     ignore: { kind: "custom", policyFunction: "applyIgnoreReadDenies" },
     mcp: { kind: "replace-owned-keys", ownedKeys: ["plugins"] },
