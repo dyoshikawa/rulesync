@@ -264,6 +264,9 @@ const MAX_LINKS = 40;
 // well under a second. A command that needs more is refused.
 const MAX_COMMAND_STEPS = 50_000_000;
 
+// How many characters a search for a plain text passes in the time of one step.
+const SEARCHED_PER_STEP = 64;
+
 // How many places of a grep line are looked up as the end of its file name. Of
 // a line with more of them, only the first can be.
 const MAX_GREP_MARKS = 16;
@@ -633,6 +636,38 @@ function placesOf(tool: string, input: Record<string, unknown>, cwd: string): st
   return spellings(path).map((spelling) => placeOf(spelling, cwd));
 }
 
+// A glob with the runs of plain characters in it, each of which a text that
+// matches it contains.
+type TextGlob = { steps: Step[]; literals: string[] };
+
+function literalsOf(steps: Step[]): string[] {
+  const literals: string[] = [];
+  let literal = "";
+  for (const step of steps) {
+    if (step.kind === "text") literal += step.text;
+    else {
+      if (literal !== "") literals.push(literal);
+      literal = "";
+    }
+  }
+  return literal === "" ? literals : [...literals, literal];
+}
+
+// Whether a glob matches a text, given also as its characters. A search for its
+// literals is far cheaper than a walk, and is taken off the budget as less.
+function globMatchesText(
+  { steps, literals }: TextGlob,
+  text: string,
+  chars: string[],
+  budget: { left: number },
+): boolean {
+  for (const literal of literals) {
+    budget.left -= text.length / SEARCHED_PER_STEP;
+    if (!text.includes(literal)) return false;
+  }
+  return charsMatch(steps, chars, budget);
+}
+
 // The readings of a glob for a whole text: with "[" also read literally.
 function textGlobs(glob: string): Step[][] {
   return (glob.includes("[") ? [true, false] : [true]).map((classes) =>
@@ -662,12 +697,17 @@ function comparedForms(form: string, tool: string): { written: string; folded: s
 // A command pattern as it is compared with the two texts of a form. A "*" in
 // the name of a pattern can reach past the name of the command, so the name is
 // also read as ending there.
-function readCommandPattern(pattern: string, tool: string): { written: Step[][]; folded: Step[][] } {
-  if (tool === "powershell") return { written: textGlobs(pattern.toLowerCase()), folded: [] };
+function readCommandPattern(
+  pattern: string,
+  tool: string,
+): { written: TextGlob[]; folded: TextGlob[] } {
+  const read = (glob: string): TextGlob[] =>
+    textGlobs(glob).map((steps) => ({ steps, literals: literalsOf(steps) }));
+  if (tool === "powershell") return { written: read(pattern.toLowerCase()), folded: [] };
   const folded = IGNORE_CASE
     ? [foldName(pattern), pattern.replace(/^[^\s*]+/, (start) => start.toLowerCase())]
     : [];
-  return { written: textGlobs(pattern), folded: [...new Set(folded)].flatMap(textGlobs) };
+  return { written: read(pattern), folded: [...new Set(folded)].flatMap(read) };
 }
 
 // A command without the directory and the ".exe" of its name.
@@ -967,8 +1007,8 @@ function deniedCommand(tool: string, command: unknown): string | null {
       .findIndex((patterns) =>
         patterns.some(
           (pattern) =>
-            pattern.written.some((steps) => charsMatch(steps, chars, budget)) ||
-            pattern.folded.some((steps) => charsMatch(steps, foldedChars, budget)),
+            pattern.written.some((glob) => globMatchesText(glob, written, chars, budget)) ||
+            pattern.folded.some((glob) => globMatchesText(glob, folded ?? "", foldedChars, budget)),
         ),
       );
     if (index !== -1) denied = index;

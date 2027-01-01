@@ -816,17 +816,36 @@ describe("pi permissions extension", () => {
     it("should refuse a command its rules take too long to check", async () => {
       const guard = await load({
         bash: Object.fromEntries(
-          Array.from({ length: 40 }, (_, index) => [`*--------force${index}*`, "deny" as const]),
+          Array.from({ length: 40 }, (_, index) => [`*--------z*q${"*".repeat(index)}`, "deny" as const]),
         ),
       });
-      // A reading per "=", each of which nearly matches every rule everywhere.
-      const command = `@{${"=x ".repeat(60)}sudo env `.padEnd(10_000, "-");
+      // A reading per "=", each of which nearly matches every rule everywhere
+      // and has all its parts, but in the wrong order.
+      const command = `${`@{${"=x ".repeat(60)}sudo env q `.padEnd(9999, "-")}z`;
       const started = performance.now();
       expect(await guard.call("powershell", { command })).toContain("too long to check");
       expect(performance.now() - started).toBeLessThan(2000);
       const script = 'if (Test-Path "$x") { Copy-Item "$x/a b" -Destination $y }\n'.repeat(160);
       expect(await guard.call("powershell", { command: script })).toBeUndefined();
       expect(await guard.call("bash", { command })).toBeUndefined();
+    });
+
+    it("should not refuse a long script for having many rules that start with a wildcard", async () => {
+      const guard = await load({
+        bash: Object.fromEntries(
+          Array.from({ length: 300 }, (_, index) => [`* --opt${index} *`, "deny" as const]),
+        ),
+      });
+      const line =
+        "const value = compute(a, 'b c') && other[1] || \"x; y\"; // --option -- a - b\n";
+      const text = line.repeat(Math.floor(9800 / line.length));
+      for (const [tool, command] of [
+        ["powershell", `Set-Content -Path a.js -Value @'\n${text}'@`],
+        ["bash", `cat > a.js <<'EOF'\n${text}EOF`],
+      ] as const) {
+        expect(await guard.call(tool, { command }), tool).toBeUndefined();
+        expect(await guard.call(tool, { command: `${command}\nx --OPT7 --opt7 y` })).toBeDefined();
+      }
     });
 
     it("should name the first rule that denies a command", async () => {
