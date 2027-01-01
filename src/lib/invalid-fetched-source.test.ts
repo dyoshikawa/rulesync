@@ -198,7 +198,7 @@ describe("a fetched source with invalid content", () => {
 
     const warning = warnings.find((message) => message.startsWith("Skipped source-installed rule"));
     expect(warning).toContain(".rulesync/rules/.curated/workflows/c.md");
-    expect(warning).toContain("With --delete, the Cline rules sweep is skipped");
+    expect(warning).toContain("The Cline rules sweep removes no rule files");
     expect(warning).not.toContain("is kept");
     expect(warnings).toContainEqual(
       expect.stringContaining("A file generated from it alone is kept"),
@@ -246,7 +246,7 @@ describe("a fetched source with invalid content", () => {
     const { warnings } = await run(params);
 
     expect(warnings).toContainEqual(
-      expect.stringContaining("With --delete, the Cline rules sweep is skipped"),
+      expect.stringContaining("The Cline rules sweep removes no rule files"),
     );
     expect(await readFileContent(stale)).toBe("Earlier rule\n");
     expect(await readFileContent(ordinaryStale)).toBe("Stale rule\n");
@@ -321,6 +321,9 @@ describe("a fetched source with invalid content", () => {
     const warning = expect.stringContaining(
       'With --delete, earlier output in ".clinerules/Workflows/" can be removed if it is a separate directory.',
     );
+    const commandsWarning = expect.stringContaining(
+      "With commands enabled and --delete, the commands sweep can remove earlier output in .clinerules/workflows/.",
+    );
 
     const output = join(CLINERULES_DIR, "Workflows", "u.md");
     expect((await run(params)).warnings).toContainEqual(warning);
@@ -328,11 +331,26 @@ describe("a fetched source with invalid content", () => {
 
     await writeFileContent(join(testDir, output), "Earlier rule\n");
     const isReserved = await exists(join(CLINE_COMMANDS_DIR_PATH, "u.md"));
-    expect((await run({ ...params, delete: false })).warnings).toContainEqual(warning);
+    expect((await run({ ...params, delete: false })).warnings).toEqual(
+      expect.arrayContaining([warning, commandsWarning]),
+    );
     expect(await exists(output)).toBe(true);
 
     expect((await run(params)).warnings).toContainEqual(warning);
     expect(await exists(output)).toBe(isReserved);
+
+    const workflow = join(CLINE_COMMANDS_DIR_PATH, "earlier.md");
+    await writeFileContent(join(testDir, workflow), "Earlier rule\n");
+    const withCommands = {
+      ...params,
+      features: ["rules", "commands"],
+    } satisfies Partial<ConfigParams>;
+    expect((await run({ ...withCommands, delete: false })).warnings).toContainEqual(
+      commandsWarning,
+    );
+    expect(await exists(workflow)).toBe(true);
+    expect((await run(withCommands)).warnings).toContainEqual(commandsWarning);
+    expect(await exists(workflow)).toBe(false);
     expect(await fileExists(source)).toBe(true);
   });
 

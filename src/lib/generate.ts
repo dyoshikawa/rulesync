@@ -592,7 +592,12 @@ async function claimKeptOutputs({
   processor: FeatureProcessor;
   sweepPlan: OrphanSweepPlan;
 }): Promise<void> {
-  if (!config.getDelete()) return;
+  if (
+    !config.getDelete() &&
+    (config.getRetireTargets().length === 0 || processor.mayRemoveOrphans())
+  ) {
+    return;
+  }
   const keptFiles = await processor.loadToolFiles({ forDeletion: true });
   sweepPlan.registerGenerated({ paths: keptFiles.map((file) => file.getFilePath()) });
 }
