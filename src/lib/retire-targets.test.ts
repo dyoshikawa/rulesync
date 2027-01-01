@@ -160,6 +160,34 @@ describe("generate with retireTargets", () => {
     expect(second.hasDiff).toBe(false);
   });
 
+  it("keeps the earlier output of a skipped fetched rule when retiring a target without --delete (#4625)", async () => {
+    const earlierOutput = join(testDir, ".agents", "rules", "fetched.md");
+    await writeFileContent(earlierOutput, "# Earlier fetched output\n");
+    await writeFileContent(
+      join(testDir, ".rulesync", "rules", ".curated", "fetched.md"),
+      [
+        "---",
+        "root: false",
+        'targets: ["*"]',
+        "agentsmd:",
+        '  subprojectPath: "../outside"',
+        "---",
+        "# Fetched rule",
+      ].join("\n"),
+    );
+
+    await generate({
+      config: createConfig({
+        targets: ["antigravity-cli"],
+        retireTargets: ["antigravity-ide"],
+        delete: false,
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(await fileExists(earlierOutput)).toBe(true);
+  });
+
   it("keeps a file that a configured target still writes", async () => {
     const agentsMd = join(testDir, "AGENTS.md");
     const generateAgentsMd = () =>
