@@ -79,6 +79,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("Review_PR.md", ["copilot"]);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review-pr",
@@ -98,6 +99,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       const owns = () =>
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath,
           dirName: "review",
@@ -112,18 +114,22 @@ describe("copilot-command-skill-ownership", () => {
       }
     });
 
-    it("claims a nested command under both flattened spellings", async () => {
+    it.each([
+      ["basename", "review"],
+      ["path", "tools-review"],
+    ] as const)("claims a nested command only under its %s name", async (naming, ownName) => {
       await writeCommand(join("tools", "review.md"), ["copilot"]);
       for (const dirName of ["review", "tools-review"]) {
         await expect(
           isCopilotCommandSkillDir({
+            flattenedCommandNaming: naming,
             outputRoot: testDir,
             relativeDirPath: skillsDir,
             dirName,
             inputRoots: [inputRoot],
             global: false,
           }),
-        ).resolves.toBe(true);
+        ).resolves.toBe(dirName === ownName);
       }
     });
 
@@ -131,6 +137,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand(join(".curated", "fetched.md"), ["*"]);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "fetched",
@@ -149,6 +156,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
@@ -167,6 +175,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
@@ -180,6 +189,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("review.md", ["claudecode"]);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
@@ -193,6 +203,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("review.md", ["copilot"]);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
@@ -210,6 +221,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
@@ -227,6 +239,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
@@ -240,6 +253,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("review.md", ["*"]);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
@@ -249,6 +263,7 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
@@ -258,6 +273,7 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".agents", "skills"),
           dirName: "review",
@@ -275,6 +291,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
@@ -292,6 +309,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          flattenedCommandNaming: "basename",
           outputRoot: testDir,
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
@@ -379,6 +397,7 @@ describe("copilot-command-skill-ownership", () => {
     const logger = createMockLogger();
     await expect(
       isCopilotCommandSkillDir({
+        flattenedCommandNaming: "basename",
         outputRoot: testDir,
         relativeDirPath: globalSkillsDir,
         dirName: "review",

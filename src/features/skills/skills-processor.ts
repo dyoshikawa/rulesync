@@ -46,10 +46,14 @@ import {
   withFallbackLoggerTarget,
 } from "../../utils/logger.js";
 import { isReadRefused } from "../../utils/read-confinement.js";
+import { reportToolLoadError } from "../../utils/tool-load-failure.js";
 import { encodeToonRecords } from "../../utils/toon.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
-import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
+import {
+  antigravityCommandSkillNameExists,
+  rulesyncSkillTakesPrecedence,
+} from "../commands/antigravity-command-skill-name.js";
 import {
   isCodexcliCommandSkillDir,
   isLeftoverCodexcliCommandSkillDir,
@@ -1804,11 +1808,24 @@ export class SkillsProcessor extends DirFeatureProcessor {
         if (await isReadRefused(join(skillsDirPath, dirName, SKILL_FILE_NAME))) {
           continue;
         }
-        const ownership = await this.getImportSkillDirOwnership({
-          factory,
-          skill: { outputRoot: rootOutputRoot, relativeDirPath, dirName },
-          ownershipRoots,
-        });
+        let ownership: ImportSkillDirOwnership;
+        try {
+          ownership = await this.getImportSkillDirOwnership({
+            factory,
+            skill: { outputRoot: rootOutputRoot, relativeDirPath, dirName },
+            ownershipRoots,
+          });
+        } catch (error) {
+          // The commands cannot be listed (a broken link at `commands/`, say), so
+          // the directory may be the output of one: importing it is no option,
+          // but the other features of the run need not stop.
+          reportToolLoadError({
+            logger: this.logger,
+            message: `Cannot tell which ${this.toolTarget} skills were generated from commands`,
+            reason: stripControlCharacters(formatError(error)),
+          });
+          continue;
+        }
         if (ownership.kind === "skill") {
           ownedDirNames.push(dirName);
           continue;
@@ -2033,13 +2050,20 @@ export class SkillsProcessor extends DirFeatureProcessor {
     for (const inputRoots of ownershipRoots) {
       const owner = await this.findSkillDirOwner({ factory, ...skill, inputRoots });
       if (owner.feature === "other") {
-        return { kind: "other-feature", commands: owner.commands };
+        const isSkill = await this.isSkillOfOtherSourceTree({
+          factory,
+          skill,
+          commands: owner.commands,
+          otherTrees: ownershipRoots.filter((roots) => roots !== inputRoots),
+        });
+        return isSkill ? { kind: "skill" } : { kind: "other-feature", commands: owner.commands };
       }
       otherNamingCommands.push(...owner.otherNamingCommands);
       leftover &&= await isLeftoverCodexcliCommandSkillDir({
         ...skill,
         inputRoots,
         global: this.global,
+        flattenedCommandNaming: this.flattenedCommandNaming,
       });
     }
     // Left from before `flattenedCommandNaming` was changed: not a skill, unless
@@ -2056,6 +2080,52 @@ export class SkillsProcessor extends DirFeatureProcessor {
       return { kind: "other-feature", commands: otherNamingCommands };
     }
     return { kind: leftover ? "leftover" : "skill" };
+  }
+
+  /**
+   * Whether a directory that `commands` of one source tree claim is a skill of
+   * another one: `generate` writes a skill of this name there from that tree,
+   * and the directory does not hold what the commands generate. Directories a
+   * command may have written, because it cannot be read or a marker says so,
+   * are left to the commands.
+   */
+  private async isSkillOfOtherSourceTree({
+    factory,
+    skill,
+    commands,
+    otherTrees,
+  }: {
+    factory: ToolSkillFactory;
+    skill: { outputRoot: string; relativeDirPath: string; dirName: string };
+    commands: readonly MatchingCommand[];
+    otherTrees: readonly (readonly string[])[];
+  }): Promise<boolean> {
+    const { outputRoot, relativeDirPath, dirName } = skill;
+    if (commands.length === 0 || commands.some(({ bodies }) => bodies === undefined)) {
+      return false;
+    }
+    for (const inputRoots of otherTrees) {
+      const isWrittenAsSkill =
+        (await rulesyncSkillTakesPrecedence({
+          inputRoots,
+          dirName,
+          skillsRelativeDirPath: relativeDirPath,
+          global: this.global,
+        })) && (await this.isOwnedSkillDir({ factory, ...skill, inputRoots }));
+      if (!isWrittenAsSkill) continue;
+      const skillDirPath = join(outputRoot, relativeDirPath, dirName);
+      return (
+        !(await holdsOnlyCommandOutput({ skillDirPath, commands })) &&
+        // Without any source, this asks only for the marker of a codexcli command.
+        !(await isLeftoverCodexcliCommandSkillDir({
+          ...skill,
+          inputRoots: [],
+          global: this.global,
+          flattenedCommandNaming: this.flattenedCommandNaming,
+        }))
+      );
+    }
+    return false;
   }
 
   /** Whether one of `inputRoots` holds a local or curated skill of this name, in any case. */
@@ -2178,9 +2248,11 @@ export class SkillsProcessor extends DirFeatureProcessor {
     inputRoots?: readonly string[];
   }): Promise<SkillDirOwner> {
     let commands: MatchingCommand[] = [];
+    const otherNamingCommands: MatchingCommand[] = [];
     const onCommandMatch = (command: MatchingCommand): void => {
-      commands.push(command);
+      (command.byOtherNaming ? otherNamingCommands : commands).push(command);
     };
+    const { flattenedCommandNaming } = this;
     // Antigravity commands are emitted into the project `.agents/skills/` tree
     // that several other tools share, so a directory one of them emits is not
     // a skill for any of those tools, even in a run without the commands
@@ -2194,6 +2266,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         toolTargets: ["antigravity-ide", "antigravity-cli"],
         skillsRelativeDirPath: relativeDirPath,
         global: false,
+        flattenedCommandNaming,
         onCommandMatch,
       }))
     ) {
@@ -2205,20 +2278,23 @@ export class SkillsProcessor extends DirFeatureProcessor {
     // scopes (project and home directory), so the same applies there — but
     // only to a directory holding what a Zed command writes, so a same-named
     // skill of someone who does not use Zed stays a skill.
-    if (
-      relativeDirPath === ZED_SKILLS_DIR_PATH &&
-      (await zedCommandSkillNameExists({
+    if (relativeDirPath === ZED_SKILLS_DIR_PATH) {
+      const zedCommands: MatchingCommand[] = [];
+      const isZedCommand = await zedCommandSkillNameExists({
         inputRoots,
         dirName,
         skillsRelativeDirPath: relativeDirPath,
         global: this.global,
-        onCommandMatch,
-      })) &&
-      (await isZedCommandSkillFile({
-        skillDirPath: join(outputRoot, relativeDirPath, dirName),
-      }))
-    ) {
-      return { feature: "other", commands };
+        flattenedCommandNaming,
+        onCommandMatch: (command) => zedCommands.push(command),
+      });
+      const skillDirPath = join(outputRoot, relativeDirPath, dirName);
+      if (zedCommands.length > 0 && (await isZedCommandSkillFile({ skillDirPath }))) {
+        zedCommands.forEach(onCommandMatch);
+        if (isZedCommand) {
+          return { feature: "other", commands };
+        }
+      }
     }
     commands = [];
     // Codex CLI commands are emitted into the same tree in both scopes. Their
@@ -2230,6 +2306,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         dirName,
         inputRoots,
         global: this.global,
+        flattenedCommandNaming,
         onCommandMatch,
       })
     ) {
@@ -2237,7 +2314,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     }
     commands = [];
     if (factory.class.isDirOwned === undefined) {
-      return { feature: "skills", otherNamingCommands: [] };
+      return { feature: "skills", otherNamingCommands };
     }
     const isOwned = await factory.class.isDirOwned({
       outputRoot,
@@ -2246,15 +2323,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
       inputRoots,
       global: this.global,
       logger: this.logger,
-      flattenedCommandNaming: this.flattenedCommandNaming,
+      flattenedCommandNaming,
       onCommandMatch,
     });
-    return isOwned
-      ? {
-          feature: "skills",
-          otherNamingCommands: commands.filter(({ byOtherNaming }) => byOtherNaming),
-        }
-      : { feature: "other", commands: commands.filter(({ byOtherNaming }) => !byOtherNaming) };
+    return isOwned ? { feature: "skills", otherNamingCommands } : { feature: "other", commands };
   }
 
   protected override sweepsThroughInRootLinks(): boolean {

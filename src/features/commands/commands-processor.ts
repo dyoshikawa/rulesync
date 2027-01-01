@@ -191,6 +191,7 @@ type ToolCommandFactory = {
       outputRoot: string;
       inputRoots: readonly string[];
       global: boolean;
+      flattenedCommandNaming: FlattenedCommandNaming;
     }): Promise<ToolCommand[]>;
     /**
      * Optional filter over what the sweep is about to remove, after the files
@@ -1717,6 +1718,7 @@ export class CommandsProcessor extends FeatureProcessor {
       outputRoot: this.outputRoot,
       inputRoots: this.inputRoots,
       global: this.global,
+      flattenedCommandNaming: this.flattenedCommandNaming,
     });
     return files ?? [];
   }

@@ -6,6 +6,7 @@ import {
 } from "../../constants/antigravity-cli-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { isRecord } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
@@ -228,6 +229,7 @@ export class AntigravitySharedSkill extends ToolSkill {
     dirName,
     inputRoots,
     global,
+    flattenedCommandNaming = "basename",
     onCommandMatch,
   }: {
     outputRoot: string;
@@ -235,6 +237,7 @@ export class AntigravitySharedSkill extends ToolSkill {
     dirName: string;
     inputRoots: readonly string[];
     global: boolean;
+    flattenedCommandNaming?: FlattenedCommandNaming;
     onCommandMatch?: OnCommandMatch;
   }): Promise<boolean> {
     if (relativeDirPath !== this.getSettablePaths({ global }).relativeDirPath) {
@@ -249,6 +252,7 @@ export class AntigravitySharedSkill extends ToolSkill {
       toolTargets,
       skillsRelativeDirPath: relativeDirPath,
       global,
+      flattenedCommandNaming,
       onCommandMatch,
     }));
   }

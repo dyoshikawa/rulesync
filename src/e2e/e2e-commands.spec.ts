@@ -455,6 +455,17 @@ Skill body.
     { target: "devin", dir: ".devin", naming: "path", own: "git-commit", other: "commit" },
     { target: "warp", dir: ".warp", naming: "path", own: "git-commit", other: "commit" },
     { target: "kimi-code", dir: ".kimi-code", naming: "path", own: "git-commit", other: "commit" },
+    { target: "copilot", dir: ".github", naming: "basename", own: "commit", other: "git-commit" },
+    { target: "copilot", dir: ".github", naming: "path", own: "git-commit", other: "commit" },
+    { target: "codexcli", dir: ".agents", naming: "path", own: "git-commit", other: "commit" },
+    { target: "zed", dir: ".agents", naming: "path", own: "git-commit", other: "commit" },
+    {
+      target: "antigravity-cli",
+      dir: ".agents",
+      naming: "path",
+      own: "git-commit",
+      other: "commit",
+    },
   ])(
     "should tell a $target skill from a nested command written under $naming naming",
     async ({ target, dir, naming, own, other }) => {

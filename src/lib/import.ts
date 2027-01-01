@@ -502,6 +502,9 @@ async function importSkillsCore(params: {
     load: () => withCommandSourceCache(() => skillsProcessor.loadToolDirs({ ownershipRoots })),
   });
   if (toolDirs.length === 0) {
+    if (hasToolLoadFailure("skills")) {
+      return 0;
+    }
     const skippedCount = skillsProcessor.getSkippedDirCount();
     logger.warn(
       skippedCount > 0

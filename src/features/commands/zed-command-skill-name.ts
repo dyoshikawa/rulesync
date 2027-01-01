@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
+import type { FlattenedCommandNaming } from "../../types/features.js";
 import { isTargetedByTargets, type ToolTarget } from "../../types/tool-targets.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
@@ -71,20 +72,21 @@ export function isCommandEmittedByZed({
  *
  * Commands are merged across input roots by relative path with the last root
  * winning, as in the commands feature. Nested commands are flattened before
- * they are named, either to their basename or to their dash-joined path
- * depending on configuration, so both spellings are considered.
+ * they are named, and count under the name `flattenedCommandNaming` gives them.
  */
 export async function zedCommandSkillNameExists({
   inputRoots,
   dirName,
   skillsRelativeDirPath,
   global,
+  flattenedCommandNaming,
   onCommandMatch,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   skillsRelativeDirPath: string;
   global: boolean;
+  flattenedCommandNaming: FlattenedCommandNaming;
   onCommandMatch?: OnCommandMatch;
 }): Promise<boolean> {
   if (collectZedCommandSkillNameViolations(dirName).length > 0) {
@@ -97,7 +99,7 @@ export async function zedCommandSkillNameExists({
       dirName,
       toolTarget: "zed",
       toSkillName: zedSkillName,
-      countUnreadable: true,
+      flattenedCommandNaming,
       onCommandMatch,
     })) &&
     !(await rulesyncSkillTakesPrecedence({
