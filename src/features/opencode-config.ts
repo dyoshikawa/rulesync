@@ -227,6 +227,7 @@ export async function warnUnreadOpencodeJson({
   };
 
   let relativeFilePath: string;
+  let chosenFile: { path: string; content: string };
   try {
     // Feature loads report any refused `.jsonc` (or fallback `.json`) themselves.
     const read = await confineIfProject(
@@ -241,6 +242,7 @@ export async function warnUnreadOpencodeJson({
       return;
     }
     relativeFilePath = join(read.relativeDirPath, layout.jsonFileName);
+    chosenFile = { path: read.filePath, content: read.fileContent };
   } catch (error) {
     // The import/convert of each feature reports the file that it reads itself.
     logger.debug(`Could not read ${layout.jsoncFileName}: ${formatError(error)}`);
@@ -268,6 +270,16 @@ export async function warnUnreadOpencodeJson({
       () => readFileContentOrNull(filePath),
     );
     if (fileContent === null || fileContent.trim() === "") return;
+    // A link to the chosen file states no additional settings. Only suppress
+    // the warning after both reads succeeded and their paths resolve to the
+    // same file; if a path cannot be resolved, keep the usual warning.
+    if (fileContent === chosenFile.content) {
+      const [jsonPath, jsoncPath] = await Promise.all([
+        realpath(filePath).catch(() => undefined),
+        realpath(chosenFile.path).catch(() => undefined),
+      ]);
+      if (jsonPath !== undefined && jsonPath === jsoncPath) return;
+    }
     const config = parseOpencodeConfig({ fileContent, filePath });
     keys = [
       ...new Set(
