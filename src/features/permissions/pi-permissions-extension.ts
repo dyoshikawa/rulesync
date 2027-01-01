@@ -260,6 +260,10 @@ const MAX_PATH_LENGTH = 32768;
 // Symbolic links followed by hand before a path counts as a loop.
 const MAX_LINKS = 40;
 
+// How many characters the patterns may look at to check one command, which is
+// well under a second. A command that needs more is refused.
+const MAX_COMMAND_STEPS = 50_000_000;
+
 // How many places of a grep line are looked up as the end of its file name. Of
 // a line with more of them, only the first can be.
 const MAX_GREP_MARKS = 16;
@@ -456,12 +460,19 @@ function stepMatches(step: Step, char: string): boolean {
 // Whether a text matches in full. Only the last "*" is ever returned to, so
 // the cost is at most the product of the two lengths.
 function globMatches(steps: Step[], name: string): boolean {
-  const chars = [...name];
+  return charsMatch(steps, [...name], { left: Infinity });
+}
+
+// The same for the characters of a text. Each one that is looked at is taken off
+// the budget, and a check that uses it up is thrown out, which refuses the call.
+function charsMatch(steps: Step[], chars: string[], budget: { left: number }): boolean {
   let step = 0;
   let index = 0;
   let star = -1;
   let starIndex = 0;
   while (index < chars.length) {
+    budget.left -= 1;
+    if (budget.left < 0) throw new Error("the command takes too long to check");
     const current = steps[step];
     if (current?.kind === "many") {
       star = step;
@@ -622,11 +633,16 @@ function placesOf(tool: string, input: Record<string, unknown>, cwd: string): st
   return spellings(path).map((spelling) => placeOf(spelling, cwd));
 }
 
-// Whether a glob matches the whole text, with "[" also read literally.
-function textMatches(glob: string, text: string): boolean {
-  return (glob.includes("[") ? [true, false] : [true]).some((classes) =>
-    globMatches(parseGlob(glob, classes, false), text),
+// The readings of a glob for a whole text: with "[" also read literally.
+function textGlobs(glob: string): Step[][] {
+  return (glob.includes("[") ? [true, false] : [true]).map((classes) =>
+    parseGlob(glob, classes, false),
   );
+}
+
+// Whether a glob matches the whole text.
+function textMatches(glob: string, text: string): boolean {
+  return textGlobs(glob).some((steps) => globMatches(steps, text));
 }
 
 // The command's name in lower case, up to the first blank. The case of
@@ -635,21 +651,23 @@ function foldName(command: string): string {
   return command.replace(/^\S+/, (name) => name.toLowerCase());
 }
 
-// Whether a command pattern matches one form of a command. Where the file
-// system ignores case, "RM x" runs rm, so the name is compared without it. A
-// "*" in the name of a pattern can reach past the name of the command, so the
-// name is also read as ending there.
-function commandMatches(pattern: string, form: string, tool: string): boolean {
-  // PowerShell ignores the case of commands and parameters alike.
-  if (tool === "powershell") return textMatches(pattern.toLowerCase(), form.toLowerCase());
-  if (textMatches(pattern, form)) return true;
-  if (!IGNORE_CASE) return false;
-  const name = foldName(form);
-  const globs = new Set([
-    foldName(pattern),
-    pattern.replace(/^[^\s*]+/, (start) => start.toLowerCase()),
-  ]);
-  return [...globs].some((glob) => textMatches(glob, name));
+// The texts one form of a command is compared as: itself and, where the file
+// system ignores case, with its name in lower case, as "RM x" runs rm there.
+// PowerShell ignores the case of commands and parameters alike.
+function comparedForms(form: string, tool: string): { written: string; folded: string | null } {
+  if (tool === "powershell") return { written: form.toLowerCase(), folded: null };
+  return { written: form, folded: IGNORE_CASE ? foldName(form) : null };
+}
+
+// A command pattern as it is compared with the two texts of a form. A "*" in
+// the name of a pattern can reach past the name of the command, so the name is
+// also read as ending there.
+function readCommandPattern(pattern: string, tool: string): { written: Step[][]; folded: Step[][] } {
+  if (tool === "powershell") return { written: textGlobs(pattern.toLowerCase()), folded: [] };
+  const folded = IGNORE_CASE
+    ? [foldName(pattern), pattern.replace(/^[^\s*]+/, (start) => start.toLowerCase())]
+    : [];
+  return { written: textGlobs(pattern), folded: [...new Set(folded)].flatMap(textGlobs) };
 }
 
 // A command without the directory and the ".exe" of its name.
@@ -722,11 +740,156 @@ const POWERSHELL_COMMENT = /<#[\s\S]*?#>/g;
 const POWERSHELL_QUOTED_MEMBER =
   /(?<=[\w\]})"'])(?:\[\s*(?:"(?:[^"]|"")*"|'(?:[^']|'')*')\s*\]|\.(?:"(?:[^"]|"")*"|'(?:[^']|'')*'))/g;
 
+// A braced variable name ("$" and "{a;b}"), in which a backtick escapes.
+const POWERSHELL_BRACED_NAME = /\$\{((?:[^{}\x60]|\x60[\s\S])*)\}/y;
+
+// The start and the end of a here-string, which are on lines of their own.
+const POWERSHELL_HERE_STRING = /@(['"])[ \t]*\r?\n/y;
+const POWERSHELL_HERE_END = /\r?\n(['"])@/y;
+
+// The statements of a PowerShell line as PowerShell reads its strings, comments
+// and escapes, which the other readings do not: without the comments ("<#" in a
+// string or after "#" opens none), and cut only at separators outside strings.
+// Of an assignment, whatever its target looks like ("$h['a;b']", "[X]::'a;b'"),
+// the value is given as well. glued says whether a comment can also start right
+// after another token. One pass from left to right.
+function powershellStatements(command: string, glued: boolean): string[] {
+  const found: string[] = [];
+  // The statement so far. target says whether the part after its start, or after
+  // its last "=", can be assigned to: null while that part is blank. value is
+  // where the value of its last assignment starts, or -1, and depth how many "["
+  // are open, as a "=" in an index assigns to something else.
+  type Statement = { text: string; target: boolean | null; value: number; depth: number };
+  const begin = (target: boolean | null): Statement => ({ text: "", target, value: -1, depth: 0 });
+  let statement = begin(null);
+  // The string being read, and for each open "(" the one it was opened in, with
+  // the statement around it.
+  type Quoted = { quote: string; here: boolean };
+  let quoted: Quoted | null = null;
+  const open: ({ quoted: Quoted; statement: Statement } | null)[] = [];
+  // Whether a token starts at the character being read.
+  let boundary = true;
+  const cut = (target: boolean | null) => {
+    const { text, value } = statement;
+    found.push(text);
+    if (value !== -1 && statement.target === false) found.push(text.slice(value));
+    statement = begin(target);
+    boundary = true;
+  };
+  const add = (text: string) => {
+    statement.target ??= /^[$@(['"]/.test(text);
+    statement.text += text;
+    boundary = false;
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index] ?? "";
+    const next = command[index + 1] ?? "";
+    if (char === "$" && next === "{" && quoted?.quote !== "'") {
+      const name = matchAt(POWERSHELL_BRACED_NAME, command, index);
+      if (name !== null) {
+        add("$" + (name[1] ?? "").replace(/[^\w:.]/g, "_"));
+        index += name[0].length - 1;
+        continue;
+      }
+    }
+    if (quoted !== null) {
+      const end: RegExpExecArray | null =
+        quoted.here && (char === "\r" || char === "\n")
+          ? matchAt(POWERSHELL_HERE_END, command, index)
+          : null;
+      if (end !== null && end[1] === quoted.quote) {
+        statement.text += quoted.quote;
+        index += end[0].length - 1;
+        quoted = null;
+      } else if (!quoted.here && char === quoted.quote) {
+        if (next === char) index += 1;
+        else {
+          statement.text += char;
+          quoted = null;
+        }
+      } else if (quoted.quote === '"' && char === "\x60") {
+        if (!/['"\x60]/.test(next)) statement.text += next;
+        index += 1;
+      } else if (quoted.quote === '"' && char === "$" && next === "(") {
+        statement.text += "$()";
+        open.push({ quoted, statement });
+        quoted = null;
+        statement = begin(null);
+        boundary = true;
+        index += 1;
+      } else if (char !== '"' && char !== "'") statement.text += char;
+      continue;
+    }
+    const here = char === "@" ? matchAt(POWERSHELL_HERE_STRING, command, index) : null;
+    const comment = boundary || (glued && !/\w/.test(command[index - 1] ?? ""));
+    if (here !== null) {
+      quoted = { quote: here[1] ?? "", here: true };
+      add(quoted.quote);
+      // The line break that ends it can be the one that started it.
+      index += here[0].length - (here[0].endsWith("\r\n") ? 3 : 2);
+    } else if (char === "'" || char === '"') {
+      quoted = { quote: char, here: false };
+      add(char);
+    } else if (char === "<" && next === "#" && (boundary || glued)) {
+      const end = command.indexOf("#>", index + 2);
+      statement.text += " ";
+      index = end === -1 ? command.length : end + 1;
+      boundary = true;
+    } else if (char === "#" && comment) {
+      const end = command.slice(index).search(/[\r\n]/);
+      index = end === -1 ? command.length : index + end - 1;
+    } else if (char === "\x60") {
+      if (/^\r?\n/.test(command.slice(index + 1, index + 3))) {
+        statement.text += " ";
+        boundary = true;
+        index += next === "\r" ? 2 : 1;
+      } else {
+        if (!/['"\x60]/.test(next)) add(next);
+        index += 1;
+      }
+    } else if (char === "(") {
+      open.push(null);
+      cut(null);
+    } else if (char === ")") {
+      const around = open.pop() ?? null;
+      // What follows a parenthesis or a block can be a member of it.
+      cut(true);
+      if (around !== null) {
+        ({ quoted, statement } = around);
+        boundary = false;
+      }
+    } else if (char === "}") cut(true);
+    else if (/[;|{\r\n]/.test(char) || (char === "&" && statement.target !== null)) cut(null);
+    else if (/\s/.test(char)) {
+      statement.text += char;
+      boundary = true;
+    } else {
+      if (char === "[") statement.depth += 1;
+      if (char === "]") statement.depth = Math.max(0, statement.depth - 1);
+      const assigns =
+        char === "=" &&
+        statement.depth === 0 &&
+        (statement.target === true ||
+          (statement.value === -1 && /^\s*return[\s$@['"]/i.test(statement.text)));
+      add(char);
+      if (assigns) {
+        statement.target = null;
+        statement.value = statement.text.length;
+      }
+      boundary = char === "=" || char === "," || char === "&";
+    }
+  }
+  cut(null);
+  for (const around of open) if (around !== null) found.push(around.statement.text);
+  return found;
+}
+
 // The commands of a PowerShell line, added to those the shell reading finds:
 // split also at the braces of a script block, without the escaping backticks
 // (one that ends a line joins it to the next), also read without its block
-// comments and the quoted members of variables, and each without what stands
-// before it, its directory and its ".exe". The value of a hash literal entry is
+// comments and the quoted members of variables, and split as powershellStatements
+// does, and each without what stands before it, its directory and its ".exe".
+// The value of a hash literal entry is
 // read in addition to the whole entry, never instead of it, so "rm *" also
 // denies "@{rm = 1}". That is on purpose: after an escaped "@", or one that ends
 // a word ("icm x@{rm = 1}"), the brace opens a script block, which may run.
@@ -738,18 +901,20 @@ function powershellCandidates(command: string): string[] {
     line,
     line.replace(POWERSHELL_QUOTED_MEMBER, ""),
   ]);
-  const lines = [...new Set(plain)].flatMap((line) => [
+  const withNames = (line: string) => [
     line,
     line.replace(
       POWERSHELL_QUOTED_NAME,
       (_match, operator: string, double?: string, single?: string) =>
         operator + (double ?? single ?? "").replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""),
     ),
-  ]);
+  ];
+  const lines = [...new Set(plain)].flatMap(withNames);
   const segments = lines
     .flatMap((line) => line.split(/[;|&{}()\r\n]/))
     .flatMap((segment) => [segment, segment.replace(POWERSHELL_HASH_KEY, "")])
-    .concat(lines.flatMap(hashValues));
+    .concat(lines.flatMap(hashValues))
+    .concat([true, false].flatMap((glued) => powershellStatements(command, glued)).flatMap(withNames));
   for (const segment of new Set(segments)) {
     let text = segment.trim();
     for (;;) {
@@ -781,10 +946,35 @@ function deniedCommand(tool: string, command: unknown): string | null {
       throw new Error("a reading of the command is longer than " + MAX_VALUE_LENGTH + " characters");
     }
   }
-  const denied = rules.find(({ patterns }) =>
-    patterns.some((pattern) => [...forms].some((form) => commandMatches(pattern, form, tool))),
+  const globs = rules.map(({ patterns }) =>
+    patterns.map((pattern) => readCommandPattern(pattern, tool)),
   );
-  return denied?.rule ?? null;
+  const budget = { left: MAX_COMMAND_STEPS };
+  // The first of the rules that deny it, looked for form by form, so that each
+  // form is taken apart only once.
+  let denied = rules.length;
+  const seen = new Set<string>();
+  for (const form of forms) {
+    const { written, folded } = comparedForms(form, tool);
+    if (folded === null) {
+      if (seen.has(written)) continue;
+      seen.add(written);
+    }
+    const chars = [...written];
+    const foldedChars = folded === null ? [] : folded === written ? chars : [...folded];
+    const index = globs
+      .slice(0, denied)
+      .findIndex((patterns) =>
+        patterns.some(
+          (pattern) =>
+            pattern.written.some((steps) => charsMatch(steps, chars, budget)) ||
+            pattern.folded.some((steps) => charsMatch(steps, foldedChars, budget)),
+        ),
+      );
+    if (index !== -1) denied = index;
+    if (denied === 0) break;
+  }
+  return rules[denied]?.rule ?? null;
 }
 
 // The rule that denies a call, or null.
@@ -867,12 +1057,19 @@ function lineReader(): (path: string, numbers: Set<number>) => Map<number, strin
       let start = 0;
       let number = 1;
       let searched = 0;
-      const take = (end: number) => {
+      // ripgrep reads what is no UTF-16 as U+FFFD: half of a pair of units, and
+      // an odd byte at the end of the file, with half of a pair before it as one.
+      const decode = (bytes: Buffer, last: boolean) => {
+        if (unit === 1) return bytes.toString("utf8");
+        const even = bytes.subarray(0, bytes.length - (bytes.length % unit));
+        const text = (bigEndian ? Buffer.from(even).swap16() : even).toString("utf16le");
+        const odd = last && even.length < bytes.length && !/[\uD800-\uDBFF]$/.test(text);
+        return (odd ? text + "\uFFFD" : text).toWellFormed();
+      };
+      const take = (end: number, last = false) => {
         if (numbers.has(number)) {
           const bytes = (buffer as Buffer).subarray(start, Math.min(end, start + GREP_LINE_BYTES));
-          const even = bytes.subarray(0, bytes.length - (bytes.length % unit));
-          const text = bigEndian ? Buffer.from(even).swap16() : even;
-          found.set(number, text.toString(unit === 1 ? "utf8" : "utf16le"));
+          found.set(number, decode(bytes, last));
         }
         number += 1;
         start = end + unit;
@@ -901,7 +1098,7 @@ function lineReader(): (path: string, numbers: Set<number>) => Map<number, strin
         if (searched < size && text.indexOf(10, searched) === -1) searched = size;
       }
       if (ended) {
-        if (start < size) take(size);
+        if (start < size) take(size, true);
         for (const wanted of numbers) if (!found.has(wanted)) found.set(wanted, null);
       }
     } catch {
