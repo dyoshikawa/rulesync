@@ -226,15 +226,32 @@ describe("opencode-config", () => {
       ]);
     });
 
-    it("treats null and nested empty collections as empty", async () => {
+    it("names maps whose entries are only names, which the import reads", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          mcp: { s: {} },
+          provider: { openrouter: { models: { "z-ai/glm-5": {} } } },
+          command: { c: {} },
+          agent: { reviewer: {} },
+        }),
+      );
+      await writeFileContent(join(testDir, "opencode.jsonc"), '{ "model": "a/b" }');
+
+      expect(await warn({ features: ["mcp", "models", "commands", "subagents"] })).toEqual([
+        expect.stringContaining('left out: "mcp", "provider", "command", "agent".'),
+      ]);
+    });
+
+    it("treats null, maps without entries and permissions without an action as empty", async () => {
       await writeFileContent(
         join(testDir, "opencode.json"),
         JSON.stringify({
           mcp: { servers: {} },
           permission: null,
           permissions: [null, {}],
-          command: { empty: {} },
-          provider: { openai: { models: {} } },
+          command: {},
+          provider: { openai: null },
         }),
       );
       await writeFileContent(join(testDir, "opencode.jsonc"), '{ "model": "a/b" }');

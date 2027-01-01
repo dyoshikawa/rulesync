@@ -80,16 +80,43 @@ export async function readOpencodeConfigFile({
   });
 }
 
-/** Whether `value` is nullish or holds only empty nested maps or lists, which import nothing. */
-function isEmptyConfigValue(value: unknown): boolean {
+/** Whether `value` is nullish or holds only empty nested maps or lists. */
+function isDeeplyEmpty(value: unknown): boolean {
   if (value === null || value === undefined) {
     return true;
   }
   if (Array.isArray(value)) {
-    return value.every(isEmptyConfigValue);
+    return value.every(isDeeplyEmpty);
   }
   if (isRecord(value)) {
-    return Object.values(value).every(isEmptyConfigValue);
+    return Object.values(value).every(isDeeplyEmpty);
+  }
+  return false;
+}
+
+/**
+ * Whether the top-level `key` holds nothing that an import could read. Agents,
+ * commands, providers and MCP servers are maps keyed by name, where a name alone
+ * is a setting (`"agent": {"reviewer": {}}`), so only a map without entries is
+ * empty. `mcp.servers` is the V2 envelope of such a map. A permission rule
+ * without an action states nothing at any depth.
+ */
+function isEmptyConfigValue({ key, value }: { key: string; value: unknown }): boolean {
+  if (key === "permission" || key === "permissions") {
+    return isDeeplyEmpty(value);
+  }
+  if (value === null || value === undefined) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.length === 0;
+  }
+  if (isRecord(value)) {
+    return Object.entries(value).every(
+      ([name, entry]) =>
+        entry === null ||
+        (key === "mcp" && name === "servers" && isRecord(entry) && Object.keys(entry).length === 0),
+    );
   }
   return false;
 }
@@ -140,7 +167,7 @@ function getImportedConfigKeys({
     return [];
   }
   return candidateKeys.filter(
-    (key) => Object.hasOwn(config, key) && !isEmptyConfigValue(config[key]),
+    (key) => Object.hasOwn(config, key) && !isEmptyConfigValue({ key, value: config[key] }),
   );
 }
 
