@@ -11,15 +11,16 @@ import { FeatureOptions } from "../../types/features.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { blankBom } from "../../utils/jsonc.js";
-import { quoteValueForWarning } from "../../utils/quote-value.js";
 import * as v from "../../utils/valibot.js";
 import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
   findOverriddenReadDenies,
+  formatOverriddenReadDenies,
   ignoreReadDeniesKey,
   isReadDenyEntry,
+  permissionsReadAskEntriesKey,
   permissionsReadDenyEntriesKey,
   permissionsReadEntriesKey,
   serializeSharedConfigFile,
@@ -184,6 +185,9 @@ export class ClaudecodeIgnore extends ToolIgnore {
       recordRunSharedEntries(ignoreReadDeniesKey(filePath), deniedValues);
     }
     const permissionsReadEntries = permissionsEntries ? new Set(permissionsEntries) : undefined;
+    const permissionsReadAskEntries = permissionsEntries
+      ? new Set(getRunSharedEntries(permissionsReadAskEntriesKey(filePath)) ?? [])
+      : undefined;
     const permissionsReadDenyEntries = permissionsEntries
       ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
       : undefined;
@@ -191,11 +195,12 @@ export class ClaudecodeIgnore extends ToolIgnore {
       const overridden = findOverriddenReadDenies({
         readDenies: deniedValues,
         permissionsReadEntries,
+        permissionsReadAskEntries,
         permissionsReadDenyEntries,
       });
       if (overridden.length > 0) {
         logger?.warn(
-          `Claude Code ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +
+          `Claude Code ignore: skipping ${formatOverriddenReadDenies(overridden)} ` +
             `because permissions rules for this file take precedence.`,
         );
       }
@@ -207,6 +212,7 @@ export class ClaudecodeIgnore extends ToolIgnore {
       settings: existingJsonValue,
       readDenies: deniedValues,
       permissionsReadEntries,
+      permissionsReadAskEntries,
       permissionsReadDenyEntries,
     });
 

@@ -24,6 +24,7 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import {
   convertRulesyncToReasonixPermissions,
   ReasonixPermissions,
+  reasonixToolNamesOf,
 } from "../features/permissions/reasonix-permissions.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
@@ -36,10 +37,15 @@ import {
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
-import { REASONIX_READ_TOOL_NAME } from "../features/shared/reasonix-config-table.js";
 import {
+  REASONIX_LEGACY_READ_TOOL_NAME,
+  REASONIX_READ_TOOL_NAME,
+} from "../features/shared/reasonix-config-table.js";
+import {
+  isReadDenyEntry,
   isReadRuleEntry,
   normalizeReadEntry,
+  permissionsReadAskEntriesKey,
   permissionsReadDenyEntriesKey,
   permissionsReadEntriesKey,
 } from "../features/shared/shared-config-gateway.js";
@@ -1070,16 +1076,36 @@ async function recordSharedPermissionsReadEntries({
     const rawAllow = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAllow) : [];
     const rawAsk = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawAsk) : [];
     const rawDeny = isReasonix ? toStringArray(permissionsConfig.reasonix?.rawDeny) : [];
-    const allReadEntries = uniq(
-      [...converted.allow, ...converted.ask, ...converted.deny, ...rawAllow, ...rawAsk, ...rawDeny]
+    // Reasonix rawAllow/rawAsk override ignore denies only when the read
+    // category is managed; without it, permissions preserves existing denies.
+    const managesRead =
+      !isReasonix ||
+      Object.keys(permissionsConfig.permission).some((category) =>
+        reasonixToolNamesOf(category).includes(REASONIX_READ_TOOL_NAME),
+      );
+    const effectiveRawAllow = managesRead ? rawAllow : [];
+    const effectiveRawAsk = managesRead ? rawAsk : [];
+    const isReasonixLegacyRawDeny = (entry: string): boolean =>
+      isReasonix && isReadDenyEntry(entry, REASONIX_LEGACY_READ_TOOL_NAME);
+    const askReadEntries = uniq(
+      [...converted.ask, ...effectiveRawAsk]
         .filter((entry) => isReadRuleEntry(entry, readToolName))
         .map((entry) => normalizeReadEntry(entry, readToolName)),
     );
     const denyReadEntries = uniq(
-      [...converted.deny, ...rawDeny]
+      [
+        ...converted.deny.filter((entry) => isReadRuleEntry(entry, readToolName)),
+        ...rawDeny.filter(
+          (entry) => isReadRuleEntry(entry, readToolName) || isReasonixLegacyRawDeny(entry),
+        ),
+      ].map((entry) => normalizeReadEntry(entry, readToolName)),
+    );
+    const allReadEntries = uniq([
+      ...[...converted.allow, ...converted.ask, ...effectiveRawAllow, ...effectiveRawAsk]
         .filter((entry) => isReadRuleEntry(entry, readToolName))
         .map((entry) => normalizeReadEntry(entry, readToolName)),
-    );
+      ...denyReadEntries,
+    ]);
     const targetPaths = isReasonix
       ? ReasonixPermissions.getSettablePaths({ global })
       : ClaudecodePermissions.getSettablePaths({ global });
@@ -1097,6 +1123,7 @@ async function recordSharedPermissionsReadEntries({
         targetPaths.relativeFilePath,
       );
       recordRunSharedEntries(permissionsReadEntriesKey(filePath), allReadEntries);
+      recordRunSharedEntries(permissionsReadAskEntriesKey(filePath), askReadEntries);
       recordRunSharedEntries(permissionsReadDenyEntriesKey(filePath), denyReadEntries);
     }
   }

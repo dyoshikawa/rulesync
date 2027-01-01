@@ -140,7 +140,7 @@ const REASONIX_TO_CANONICAL_TOOL_NAMES: Record<string, string> = {
 };
 
 /** Every Reasonix tool name a canonical category owns on generate. */
-function reasonixToolNamesOf(canonical: string): string[] {
+export function reasonixToolNamesOf(canonical: string): string[] {
   const legacy = lookupOwn({ record: CANONICAL_TO_LEGACY_REASONIX_TOOL_NAMES, key: canonical });
   const current = toReasonixToolNames(canonical);
   return legacy === undefined ? current : [...current, legacy];
@@ -737,12 +737,22 @@ export class ReasonixPermissions extends ToolPermissions {
     const rawDeny = toStringArray(override?.rawDeny);
     const rawOwnedEntries = new Set([...rawAllow, ...rawAsk, ...rawDeny]);
 
+    const normalizedRawDeny = new Set(
+      rawDeny.map((entry) => normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
+    );
+
     const existingPermissions = toPermissionsTable(parsed.permissions);
     const {
       allow: preservedAllow,
       ask: preservedAsk,
       deny: preservedDeny,
-    } = preserveExistingEntries({ existingPermissions, managedToolNames, rawOwnedEntries, logger });
+    } = preserveExistingEntries({
+      existingPermissions,
+      managedToolNames,
+      rawOwnedEntries,
+      normalizedRawDeny,
+      logger,
+    });
 
     const { keptIgnoreDenies } = warnAndKeepIgnoreReadDenies({
       existingPermissions,
@@ -1008,11 +1018,13 @@ function preserveExistingEntries({
   existingPermissions,
   managedToolNames,
   rawOwnedEntries,
+  normalizedRawDeny,
   logger,
 }: {
   existingPermissions: ReasonixPermissionsTable;
   managedToolNames: Set<string>;
   rawOwnedEntries: Set<string>;
+  normalizedRawDeny: Set<string>;
   logger?: Logger;
 }): { allow: string[]; ask: string[]; deny: string[] } {
   const isPreserved = (entry: string): boolean => {
@@ -1023,7 +1035,11 @@ function preserveExistingEntries({
   };
   const allow = toStringArray(existingPermissions.allow).filter(isPreserved);
   const ask = toStringArray(existingPermissions.ask).filter(isPreserved);
-  const deny = toStringArray(existingPermissions.deny).filter(isPreserved);
+  const deny = toStringArray(existingPermissions.deny).filter((entry) => {
+    if (!isPreserved(entry)) return false;
+    const normalized = normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME);
+    return normalized === entry || !normalizedRawDeny.has(normalized);
+  });
 
   const preservedExact = [...allow, ...ask, ...deny].filter((entry) =>
     isReasonixExactCommandEntry(entry),
@@ -1066,12 +1082,18 @@ function warnAndKeepIgnoreReadDenies({
         (entry) => !normalizedEmitted.has(normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
       )
     : [];
-  const nextDenySet = new Set([...keptIgnoreDenies, ...explicitDenies]);
+  const normalizedNextDenySet = new Set(
+    [...keptIgnoreDenies, ...explicitDenies].map((entry) =>
+      normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME),
+    ),
+  );
 
   if (logger && managedToolNames.has(REASONIX_READ_TOOL_NAME)) {
     const readToolNames = new Set(reasonixToolNamesOf("read"));
     const droppedReadDenyEntries = toStringArray(existingPermissions.deny).filter((entry) => {
-      if (nextDenySet.has(entry)) return false;
+      if (normalizedNextDenySet.has(normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME))) {
+        return false;
+      }
       const { toolName } = parseToolPatternEntry(entry);
       return readToolNames.has(toolName);
     });
