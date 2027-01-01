@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
+import { CLINE_COMMANDS_DIR_PATH } from "../../constants/cline-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   CURATED_RULES_FEATURE_SUBDIR,
@@ -36,6 +37,7 @@ import {
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
+  isSameFileOnDisk,
   readFileContent,
   readFileContentOrNull,
   relativePathHoldsBackslashName,
@@ -3115,12 +3117,16 @@ below, in addition to the built-in functions.`;
 
     const nonRootOutputRoot = join(this.outputRoot, settablePaths.nonRoot.relativeDirPath);
     const isSharedGlobalNonRootDir = this.global && factory.meta.sharedGlobalNonRootDir === true;
-    const nonRootFilePaths = await findFilesByGlobs(
+    const foundFilePaths = await findFilesByGlobs(
       !forDeletion && factory.meta.nonRootImportGlob !== undefined
         ? factory.meta.nonRootImportGlob
         : `${isSharedGlobalNonRootDir ? "" : "**/"}*.${factory.meta.extension}`,
       { cwd: nonRootOutputRoot, followSymbolicLinks: !forDeletion },
     );
+    const nonRootFilePaths =
+      this.toolTarget === "cline" && !this.global
+        ? await this.withoutClineWorkflows(foundFilePaths)
+        : foundFilePaths;
 
     if (forDeletion) {
       return this.buildNonRootDeletionRules({
@@ -3207,6 +3213,32 @@ below, in addition to the built-in functions.`;
       }),
     );
     return loadedNonRootRules.filter((rule): rule is ToolRule => rule !== undefined);
+  }
+
+  /**
+   * Leave out the files in `.clinerules/workflows/`, which belong to the commands
+   * processor, also when a case-insensitive file system lists it as `Workflows/`.
+   */
+  private async withoutClineWorkflows(filePaths: string[]): Promise<string[]> {
+    const workflowsDirPath = resolve(this.outputRoot, CLINE_COMMANDS_DIR_PATH);
+    const isKept = await Promise.all(
+      filePaths.map(async (filePath) => {
+        const absolutePath = resolve(filePath);
+        const dirPath = absolutePath.slice(0, workflowsDirPath.length);
+        if (
+          absolutePath[workflowsDirPath.length] !== sep ||
+          dirPath.toLowerCase() !== workflowsDirPath.toLowerCase()
+        ) {
+          return true;
+        }
+        const isWorkflowsDir = await isSameFileOnDisk({
+          existingPath: dirPath,
+          otherPath: workflowsDirPath,
+        });
+        return isWorkflowsDir === false;
+      }),
+    );
+    return filePaths.filter((_, index) => isKept[index]);
   }
 
   /**

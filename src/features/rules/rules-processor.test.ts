@@ -6,6 +6,7 @@ import { dirname, join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { CLINE_COMMANDS_DIR_PATH, CLINERULES_DIR } from "../../constants/cline-paths.js";
 import {
   RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
@@ -1358,6 +1359,32 @@ describe("RulesProcessor", () => {
   });
 
   describe("loadToolFiles", () => {
+    it.each([false, true])("excludes Cline workflows (forDeletion: %s)", async (forDeletion) => {
+      const rulesDirPath = join(testDir, CLINERULES_DIR);
+      await writeFileContent(join(rulesDirPath, "workflows", "run.md"), "# Workflow");
+      await writeFileContent(join(rulesDirPath, "workflows", "nested", "run.md"), "# Workflow");
+      await writeFileContent(join(rulesDirPath, "nested", "rule.md"), "# Rule");
+
+      // `process.cwd()` is a mock here, so a relative root cannot be read from.
+      for (const outputRoot of forDeletion ? [testDir, "."] : [testDir]) {
+        const processor = new RulesProcessor({ logger, outputRoot, toolTarget: "cline" });
+        const files = await processor.loadToolFiles({ forDeletion });
+        expect(files.map((file) => file.getRelativeFilePath())).toEqual([
+          join("nested", "rule.md"),
+        ]);
+      }
+    });
+
+    it("excludes a Cline Workflows/ only where it is the same directory", async () => {
+      await writeFileContent(join(testDir, CLINERULES_DIR, "Workflows", "run.md"), "# Workflow");
+      const isSameDir = await fileExists(join(testDir, CLINE_COMMANDS_DIR_PATH, "run.md"));
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "cline" });
+
+      const files = await processor.loadToolFiles({ forDeletion: true });
+
+      expect(files).toHaveLength(isSameDir ? 0 : 1);
+    });
+
     it("should load nested non-root tool rules for cursor and claudecode", async () => {
       await ensureDir(join(testDir, ".cursor", "rules", "frontend"));
       await writeFileContent(

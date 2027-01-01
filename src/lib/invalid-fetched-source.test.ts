@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { Config, type ConfigParams } from "../config/config.js";
+import { CLINE_COMMANDS_DIR_PATH, CLINERULES_DIR } from "../constants/cline-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
@@ -176,6 +177,45 @@ describe("a fetched source with invalid content", () => {
       expect(Object.values(result.deletedPathsByFeature ?? {}).flat()).toEqual([]);
       expect(await exists(output)).toBe(true);
     }
+  });
+
+  it("removes a deleted Cline command while a fetched rule is broken", async () => {
+    const config = {
+      targets: ["cline"],
+      features: ["rules", "commands"],
+    } satisfies Partial<ConfigParams>;
+    const rule = sourcePath({ feature: "rules", name: "r" });
+    const command = sourcePath({ feature: "commands", name: "c", fetched: false });
+    const workflow = join(CLINE_COMMANDS_DIR_PATH, "c.md");
+    await writeFileContent(rule, valid("r"));
+    await writeFileContent(command, valid("c"));
+    await run(config);
+    expect(await exists(workflow)).toBe(true);
+
+    await writeFileContent(rule, content("description: [a"));
+    await removeFile(command);
+    const { warnings } = await run(config);
+
+    expect(warnings).toContainEqual(expect.stringContaining("Skipped source-installed rule"));
+    expect(await exists(join(CLINERULES_DIR, "r.md"))).toBe(true);
+    expect(await exists(workflow)).toBe(false);
+  });
+
+  it("keeps Cline workflows and removes stale nested rules in a rules-only sweep", async () => {
+    const workflow = join(CLINE_COMMANDS_DIR_PATH, "c.md");
+    const stale = join(CLINERULES_DIR, "workflows-archive", "stale.md");
+    await writeFileContent(
+      sourcePath({ feature: "commands", name: "c", fetched: false }),
+      valid("c"),
+    );
+    await run({ targets: ["cline"], features: ["commands"] });
+    expect(await exists(workflow)).toBe(true);
+    await writeFileContent(join(testDir, stale), "Stale rule\n");
+
+    await run({ targets: ["cline"], features: ["rules"] });
+
+    expect(await exists(stale)).toBe(false);
+    expect(await exists(workflow)).toBe(true);
   });
 
   it("is left out of a combined file, and its warning says so", async () => {
