@@ -2598,6 +2598,17 @@ describe("applyIgnoreReadDenies", () => {
     });
     expect(deniedSettled.permissions?.deny).toEqual(["Read"]);
   });
+
+  it("preserves Read(*) when permissionsReadDenyEntries holds the normalized bare Read", () => {
+    const result = applyIgnoreReadDenies({
+      settings: { permissions: { deny: ["Read(*)", "Read(*.pem)"] } },
+      readDenies: ["Read(*.pem)"],
+      permissionsReadEntries: new Set(["Read"]),
+      permissionsReadDenyEntries: new Set(["Read"]),
+    });
+
+    expect(result.permissions?.deny).toEqual(["Read(*)", "Read(*.pem)"]);
+  });
 });
 
 describe("applyPermissions", () => {
@@ -2675,6 +2686,24 @@ describe("applyPermissions", () => {
 
     expect(result.permissions?.allow).toEqual(["Read(src/**)"]);
     expect(result.permissions?.deny).toEqual(["Bash(rm *)", "Read(*.pem)", "Read(.env)"]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("does not warn when Read(*) is replaced by equivalent bare Read deny", () => {
+    const logger = createMockLogger();
+
+    const result = applyPermissions({
+      settings: { permissions: { deny: ["Read(*)"] } },
+      managedToolNames: new Set(["Read"]),
+      toolNameOf,
+      allow: [],
+      ask: [],
+      deny: ["Read"],
+      ignoreReadDenies: ["Read(*)"],
+      logger,
+    });
+
+    expect(result.permissions?.deny).toEqual(["Read"]);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });

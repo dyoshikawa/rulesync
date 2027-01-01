@@ -2494,6 +2494,9 @@ export const ignoreReadDeniesKey = (filePath: string): string => `ignore-read-de
 export const permissionsReadEntriesKey = (filePath: string): string =>
   `permissions-read-entries:${filePath}`;
 
+export const permissionsReadAskEntriesKey = (filePath: string): string =>
+  `permissions-read-ask-entries:${filePath}`;
+
 export const permissionsReadDenyEntriesKey = (filePath: string): string =>
   `permissions-read-deny-entries:${filePath}`;
 
@@ -2516,24 +2519,45 @@ export const isReadRuleEntry = (entry: string, readToolName: string = READ_TOOL_
 export const normalizeReadEntry = (entry: string, readToolName: string = READ_TOOL_NAME): string =>
   entry === `${readToolName}(*)` ? readToolName : entry;
 
+/** The most overridden ignore deny entries {@link formatOverriddenReadDenies} names. */
+const MAX_OVERRIDDEN_READ_DENIES_NAMED = 5;
+
+/**
+ * Format overridden ignore deny entries for warning logs, capping the list so
+ * thousands of patterns do not emit one huge line.
+ */
+export const formatOverriddenReadDenies = (entries: readonly string[]): string => {
+  const named = entries
+    .slice(0, MAX_OVERRIDDEN_READ_DENIES_NAMED)
+    .map((entry) => quoteValueForWarning(entry));
+  const remaining = entries.length - named.length;
+  return remaining > 0 ? `${named.join(", ")} and ${remaining} more` : named.join(", ");
+};
+
 /**
  * Return the deduplicated ignore-derived deny entries that same-run
- * permissions rules override with `allow` or `ask` (not `deny`).
+ * permissions rules allow (not `deny` or `ask`). `ask` entries keep ignore's
+ * deny until the permissions step replaces them.
  */
 export const findOverriddenReadDenies = (params: {
   readDenies: readonly string[];
   readToolName?: string;
   permissionsReadEntries: ReadonlySet<string>;
+  permissionsReadAskEntries?: ReadonlySet<string>;
   permissionsReadDenyEntries: ReadonlySet<string>;
 }): string[] => {
   const {
     readDenies,
     readToolName = READ_TOOL_NAME,
     permissionsReadEntries,
+    permissionsReadAskEntries,
     permissionsReadDenyEntries,
   } = params;
   const normalizedEntries = new Set(
     [...permissionsReadEntries].map((entry) => normalizeReadEntry(entry, readToolName)),
+  );
+  const normalizedAsks = new Set(
+    [...(permissionsReadAskEntries ?? [])].map((entry) => normalizeReadEntry(entry, readToolName)),
   );
   const normalizedDenies = new Set(
     [...permissionsReadDenyEntries].map((entry) => normalizeReadEntry(entry, readToolName)),
@@ -2541,7 +2565,11 @@ export const findOverriddenReadDenies = (params: {
   return uniq(
     readDenies.filter((entry) => {
       const normalized = normalizeReadEntry(entry, readToolName);
-      return normalizedEntries.has(normalized) && !normalizedDenies.has(normalized);
+      return (
+        normalizedEntries.has(normalized) &&
+        !normalizedDenies.has(normalized) &&
+        !normalizedAsks.has(normalized)
+      );
     }),
   );
 };
@@ -2585,14 +2613,16 @@ const withPermissions = (
 // Non-`Read` deny entries belong to the permissions feature and are preserved;
 // `Read(...)` denies are replaced wholesale since the ignore source owns them.
 // When a same-run `permissions` step also writes this file, ignore leaves out
-// only entries permissions allows or asks for (keeping shared denies so an
-// interrupted run stays fail-closed) and preserves permissions' own denies so
+// entries permissions allows (keeping `deny` and `ask` denies until permissions
+// runs so an interrupted run stays fail-closed, while not re-adding an `ask`
+// deny once `ask` is already on disk) and preserves permissions' own denies so
 // `generate` and `--check` agree.
 export const applyIgnoreReadDenies = (params: {
   settings: ClaudeSettingsJson;
   readDenies: string[];
   readToolName?: string;
   permissionsReadEntries?: ReadonlySet<string>;
+  permissionsReadAskEntries?: ReadonlySet<string>;
   permissionsReadDenyEntries?: ReadonlySet<string>;
 }): ClaudeSettingsJson => {
   const {
@@ -2600,11 +2630,17 @@ export const applyIgnoreReadDenies = (params: {
     readDenies,
     readToolName = READ_TOOL_NAME,
     permissionsReadEntries,
+    permissionsReadAskEntries,
     permissionsReadDenyEntries,
   } = params;
   const current = parsePermissionsBlock(settings);
   const normalizedEntries = permissionsReadEntries
     ? new Set([...permissionsReadEntries].map((entry) => normalizeReadEntry(entry, readToolName)))
+    : undefined;
+  const normalizedAsks = permissionsReadAskEntries
+    ? new Set(
+        [...permissionsReadAskEntries].map((entry) => normalizeReadEntry(entry, readToolName)),
+      )
     : undefined;
   const normalizedDenies = permissionsReadDenyEntries
     ? new Set(
@@ -2612,11 +2648,27 @@ export const applyIgnoreReadDenies = (params: {
       )
     : undefined;
   const currentDenySet = new Set(current.deny);
+  const normalizedCurrentDenySet = new Set(
+    current.deny.map((entry) => normalizeReadEntry(entry, readToolName)),
+  );
+  const normalizedCurrentAskSet = new Set(
+    current.ask.map((entry) => normalizeReadEntry(entry, readToolName)),
+  );
   const effectiveReadDenies = normalizedEntries
     ? readDenies.filter((entry) => {
         const normalized = normalizeReadEntry(entry, readToolName);
         if (normalizedEntries.has(normalized) && !normalizedDenies?.has(normalized)) {
-          return false;
+          if (!normalizedAsks?.has(normalized)) {
+            return false;
+          }
+          // Keep ignore's deny for `ask` patterns until permissions replaces
+          // it with `ask`, so a failure between the two steps stays fail-closed.
+          if (
+            normalizedCurrentAskSet.has(normalized) &&
+            !normalizedCurrentDenySet.has(normalized)
+          ) {
+            return false;
+          }
         }
         // If permissions denies the bare catch-all (`Read` / `read_file`) and
         // the file already holds it, avoid re-adding `Read(*)` on `--check`.
@@ -2634,7 +2686,7 @@ export const applyIgnoreReadDenies = (params: {
     (entry) =>
       !isReadDenyEntry(entry, readToolName) ||
       effectiveReadDenies.includes(entry) ||
-      (permissionsReadDenyEntries?.has(entry) ?? false),
+      (normalizedDenies?.has(normalizeReadEntry(entry, readToolName)) ?? false),
   );
   return withPermissions(settings, {
     allow: current.allow,
@@ -2712,13 +2764,17 @@ export const applyPermissions = (params: {
         (entry) => !normalizedEmitted.has(normalizeReadEntry(entry, READ_TOOL_NAME)),
       )
     : [];
-  const nextDenySet = new Set([...keptIgnoreDenies, ...deny]);
+  const normalizedNextDenySet = new Set(
+    [...keptIgnoreDenies, ...deny].map((entry) => normalizeReadEntry(entry, READ_TOOL_NAME)),
+  );
   const keepUnmanaged = (entries: string[]): string[] =>
     entries.filter((entry) => !managedToolNames.has(toolNameOf(entry)) && !emitted.has(entry));
 
   if (logger && managedToolNames.has(READ_TOOL_NAME)) {
     const overwrittenReadDenies = current.deny.filter(
-      (entry) => toolNameOf(entry) === READ_TOOL_NAME && !nextDenySet.has(entry),
+      (entry) =>
+        toolNameOf(entry) === READ_TOOL_NAME &&
+        !normalizedNextDenySet.has(normalizeReadEntry(entry, READ_TOOL_NAME)),
     );
     if (overwrittenReadDenies.length > 0) {
       logger.warn(
