@@ -37,7 +37,6 @@ import { QwencodeIgnore } from "./qwencode-ignore.js";
 import { ReasonixIgnore } from "./reasonix-ignore.js";
 import { RooIgnore } from "./roo-ignore.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
-import { TabnineIgnore } from "./tabnine-ignore.js";
 import { TaktIgnore } from "./takt-ignore.js";
 import {
   ToolIgnore,
@@ -105,7 +104,6 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   // Zoo Code keeps Roo's `.rooignore`; the class is shared (mirrors kiro-ide).
   ["zoocode", { class: RooIgnore }],
   ["devin", { class: DevinIgnore }],
-  ["tabnine", { class: TabnineIgnore }],
   // Takt has no ignore file; the patterns become Claude `Read(...)` denies in
   // `.takt/config.yaml` (`provider_options.claude.permissions.deny`).
   ["takt", { class: TaktIgnore }],

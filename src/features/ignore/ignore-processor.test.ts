@@ -478,7 +478,6 @@ describe("IgnoreProcessor", () => {
         "roo",
         "zoocode",
         "devin",
-        "tabnine",
         "takt",
         "trae",
         "vibe",

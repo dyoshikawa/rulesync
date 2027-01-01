@@ -200,7 +200,6 @@ export const RulesyncMcpFileSchema = v.looseObject({
   reasonix: v.optional(toolScopedMcpSchema),
   roo: v.optional(toolScopedMcpSchema),
   rovodev: v.optional(toolScopedMcpSchema),
-  tabnine: v.optional(toolScopedMcpSchema),
   takt: v.optional(toolScopedMcpSchema),
   theia: v.optional(toolScopedMcpSchema),
   trae: v.optional(toolScopedMcpSchema),

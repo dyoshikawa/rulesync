@@ -991,36 +991,6 @@ const BobPermissionsOverrideSchema = v.looseObject({
 export type BobPermissionsOverride = v.InferOutput<typeof BobPermissionsOverrideSchema>;
 
 /**
- * Tool-scoped override block for Tabnine CLI. The canonical `permission` block
- * drives only the `tools.allowed` / `tools.exclude` lists of
- * `.tabnine/agent/settings.json`; the other `tools.*` keys (`core`,
- * `enableCoaching`, `useRipgrep`, `shell.*`, `enableWebTools`, ...) and the
- * `general.defaultApprovalMode` switch have no canonical category, so they are
- * authored here, deep-merged into the settings file, and emitted only for
- * Tabnine. Import lifts the entries rulesync cannot map back onto a canonical
- * category into this block so a regenerate does not drop them. Kept
- * `looseObject` (verbatim passthrough). Both project and global scope are
- * supported.
- *
- * Only `tools` and `general` are written; any other key is ignored with a
- * warning. Within them, the paths Tabnine CLI runs as a command or sends its
- * traffic to — `tools.discoveryCommand`, `tools.callCommand`,
- * `tools.shell.pager`, `tools.sandbox.command`, `general.tabnineHost` and
- * `general.preferredEditor` — are refused with a warning rather than written,
- * so a fetched permissions file cannot point the CLI at an executable or a
- * server of its choosing; set those by hand in `settings.json`.
- *
- * @example
- * { "tools": { "core": ["read_file", "run_shell_command(git)"] },
- *   "general": { "defaultApprovalMode": "plan" } }
- */
-const TabninePermissionsOverrideSchema = v.looseObject({
-  permission: v.optional(ToolScopedPermissionSchema),
-  tools: v.optional(v.looseObject({})),
-  general: v.optional(v.looseObject({})),
-});
-
-/**
  * Tool-scoped override block for Reasonix. Reasonix has security axes orthogonal
  * to per-tool allow/ask/deny with no canonical category — the `[sandbox]`
  * enforcement table (`workspace_root`, `allow_write`, `forbid_read`, `bash`,
@@ -2419,7 +2389,6 @@ export const PermissionsConfigSchema = v.looseObject({
   warp: v.optional(WarpPermissionsOverrideSchema),
   warpcli: v.optional(WarpcliPermissionsOverrideSchema),
   junie: v.optional(JuniePermissionsOverrideSchema),
-  tabnine: v.optional(TabninePermissionsOverrideSchema),
   bob: v.optional(BobPermissionsOverrideSchema),
   takt: v.optional(TaktPermissionsOverrideSchema),
   amp: v.optional(AmpPermissionsOverrideSchema),
