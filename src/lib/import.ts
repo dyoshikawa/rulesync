@@ -43,7 +43,6 @@ import {
   formatPackagingTargetGlobalMessage,
   isPackagingToolTarget,
 } from "../utils/plugin-root.js";
-import { withReadConfinement } from "../utils/read-confinement.js";
 import type { FeatureCounts } from "../utils/result.js";
 import {
   resolveRulesyncSourceWritePath,
@@ -222,34 +221,6 @@ function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }
 type ImportParams = { config: Config; tool: ToolTarget; logger: Logger };
 
 /**
- * Run {@link warnUnreadOpencodeJson} on what the import itself may read: at
- * project scope a link that leads out of the output root reads as missing, as
- * it does in {@link loadInsideOutputRoot}. Nothing is said about a refused
- * path here, because the feature loads report the ones they come across.
- */
-async function warnUnreadOpencodeJsonInsideOutputRoot({
-  config,
-  tool,
-  logger,
-}: ImportParams): Promise<void> {
-  const global = config.getGlobal();
-  const outputRoot = getToolOutputRoot({ config, tool, feature: "mcp" });
-  const check = (): Promise<void> =>
-    warnUnreadOpencodeJson({
-      tool,
-      features: config.getFeatures(tool),
-      outputRoot,
-      global,
-      logger,
-    });
-  if (global) {
-    await check();
-    return;
-  }
-  await withReadConfinement({ rootPath: outputRoot, onRefused: () => {}, operation: check });
-}
-
-/**
  * Import configuration files from AI tools. A file that would not load does not
  * stop the rest: it is reported and listed in `loadFailures`.
  */
@@ -292,7 +263,14 @@ async function importFeatures(params: ImportParams): Promise<FeatureCounts> {
     outputRoot: getConfiguredOutputRoot({ config, tool }),
   });
 
-  await warnUnreadOpencodeJsonInsideOutputRoot({ config, tool, logger });
+  await warnUnreadOpencodeJson({
+    tool,
+    features: config.getFeatures(tool),
+    outputRoot: getToolOutputRoot({ config, tool, feature: "mcp" }),
+    global: config.getGlobal(),
+    operation: "import",
+    logger,
+  });
 
   const rulesCount = await importRulesCore({ config, tool, logger });
   const ignoreCount = await runFeatureImport({

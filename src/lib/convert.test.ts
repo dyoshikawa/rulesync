@@ -12,6 +12,8 @@ import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { writeFileContent } from "../utils/file.js";
 import { convertFromTool } from "./convert.js";
 
 const logger = createMockLogger();
@@ -660,6 +662,39 @@ describe("convertFromTool", () => {
       });
 
       expect(result.permissionsCount).toBe(1);
+    });
+  });
+
+  describe("unread opencode.json", () => {
+    it.each([false, true])("warns once per convert (global: %s)", async (global) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const dir = global ? join(testDir, ".config", "opencode") : testDir;
+        await writeFileContent(join(dir, "opencode.json"), '{ "permission": { "bash": "deny" } }');
+        await writeFileContent(join(dir, "opencode.jsonc"), '{ "model": "a/b" }');
+        vi.mocked(McpProcessor.getToolTargets).mockReturnValue(["opencode", "claudecode"]);
+        vi.mocked(PermissionsProcessor.getToolTargets).mockReturnValue(["opencode", "claudecode"]);
+        mockConfig.getFeatures.mockReturnValue(["mcp", "permissions"]);
+        mockConfig.getOutputRoots.mockReturnValue([testDir]);
+        mockConfig.getGlobal.mockReturnValue(global);
+
+        await convertFromTool({
+          logger,
+          config: mockConfig as never,
+          fromTool: "opencode",
+          toTools: ["claudecode"],
+        });
+
+        const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+        expect(warnings.filter((message) => message.includes("left out"))).toEqual([
+          expect.stringContaining('These keys are left out: "permission".'),
+        ]);
+        expect(warnings.find((message) => message.includes("left out"))).toContain(
+          "is not converted",
+        );
+      } finally {
+        await cleanup();
+      }
     });
   });
 

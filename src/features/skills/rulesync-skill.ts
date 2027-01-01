@@ -492,7 +492,6 @@ export const RulesyncSkillFrontmatterSchema = v.looseObject({
   ),
   codewhale: v.optional(v.looseObject({})),
   continue: v.optional(v.looseObject({})),
-  tabnine: v.optional(v.looseObject({})),
   takt: v.optional(
     v.looseObject({
       // Rename the emitted file stem (e.g. "test-skill.md" → "{name}.md").

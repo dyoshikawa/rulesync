@@ -112,10 +112,6 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // carry the user's own Pool settings beside the `mcp_servers` block.
   ".poolside/settings.yaml",
   ".config/poolside/settings.yaml",
-  // Tabnine CLI settings: the project file and the user one share the same
-  // `.tabnine/agent/` layout and carry the user's own settings beside the
-  // `mcpServers`, `hooks` and `tools` blocks.
-  ".tabnine/agent/settings.json",
   // TRAE hooks: the IDE creates `.trae/hooks.json` itself (with `version`),
   // so the file stays committable. Generation keeps `version` and other
   // top-level keys but replaces the whole `hooks` key.

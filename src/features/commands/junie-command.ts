@@ -39,7 +39,7 @@ const JunieCommandFrontmatterSchema = v.looseObject({
  * `$ARGUMENTS\b` uses a trailing word boundary so `$ARGUMENTSx` and
  * `$ARGUMENTS_FOO` (other named arguments) are left alone, while
  * `$ARGUMENTS-foo` and `$ARGUMENTS[0]` are rewritten (`-` and `[` are not
- * word characters), matching the Tabnine translation.
+ * word characters).
  * @see https://junie.jetbrains.com/docs/custom-slash-commands.html
  */
 function translateRulesyncBodyToJunie(body: string): string {

@@ -156,7 +156,7 @@ function fromReasonixInvocationContext(
 }
 
 /**
- * Environment block safe to hand Reasonix for a hook. As with Tabnine, the
+ * Environment block safe to hand Reasonix for a hook. The
  * per-entry rule of the shared converter (`isSafeEnvEntry`: a key holding `=`,
  * a control character or nothing at all names a different variable than it
  * appears to; a value may not hold a control character) is applied entry by

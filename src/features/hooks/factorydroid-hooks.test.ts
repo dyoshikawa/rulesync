@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { convertCommand } from "../../cli/commands/convert.js";
+import { importCommand } from "../../cli/commands/import.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
@@ -1695,6 +1697,24 @@ describe("FactorydroidHooks", () => {
 
       const parsed = JSON.parse(factorydroidHooks.getFileContent());
       expect(parsed.SessionStart[0].hooks[0].command).toBe("old.sh");
+    });
+
+    it.each(["import", "convert"])("names malformed pre-1.0 hooks on %s", async (command) => {
+      await writeFileContent(join(testDir, ".factory", "hooks", "hooks.json"), '{ "hooks":');
+      const logger = createMockLogger();
+      const features = ["hooks"] as const;
+      const run =
+        command === "import"
+          ? importCommand(logger, { targets: ["factorydroid"], features: [...features] })
+          : convertCommand(logger, {
+              from: "factorydroid",
+              to: ["claudecode"],
+              features: [...features],
+            });
+
+      await expect(run).rejects.toThrow(
+        'Failed to parse Factory Droid hooks content in ".factory/hooks/hooks.json"',
+      );
     });
 
     it("should not let a hookless settings.local.json shadow the pre-1.0 layout", async () => {
