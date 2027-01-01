@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +18,64 @@ import {
   withAdvisoryLock,
 } from "./advisory-lock.js";
 import { writeFileContent } from "./file.js";
+
+const lockOwnerTest = vi.hoisted(() => ({
+  current: undefined as
+    | {
+        dirPath: string;
+        lockPath: string;
+        dirInodes: [bigint, bigint];
+        fileInodes: [bigint, bigint];
+        dirStatCall: number;
+        chownCalls: Array<[number, number]>;
+      }
+    | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const withInode = (stats: any, ino: bigint, bigint?: boolean) =>
+    Object.create(stats, {
+      dev: { value: bigint ? 1n : 1 },
+      ino: { value: bigint ? ino : Number(ino) },
+      uid: { value: bigint ? 1000n : 1000 },
+      gid: { value: bigint ? 1000n : 1000 },
+    });
+  return {
+    ...actual,
+    stat: async (path: Parameters<typeof actual.stat>[0], options?: { bigint?: boolean }) => {
+      const stats = await actual.stat(path, options as any);
+      const state = lockOwnerTest.current;
+      if (!state || String(path) !== state.dirPath) return stats;
+      const ino = state.dirInodes[Math.min(state.dirStatCall++, 1)]!;
+      return withInode(stats, ino, options?.bigint);
+    },
+    lstat: async (path: Parameters<typeof actual.lstat>[0], options?: { bigint?: boolean }) => {
+      const stats = await actual.lstat(path, options as any);
+      const state = lockOwnerTest.current;
+      if (!state || String(path) !== state.lockPath) return stats;
+      return withInode(stats, state.fileInodes[1], options?.bigint);
+    },
+    open: async (
+      path: Parameters<typeof actual.open>[0],
+      flags?: Parameters<typeof actual.open>[1],
+      mode?: Parameters<typeof actual.open>[2],
+    ) => {
+      const fh = await actual.open(path, flags, mode);
+      const state = lockOwnerTest.current;
+      if (!state || String(path) !== state.lockPath) return fh;
+      state.dirStatCall = 1;
+      return {
+        stat: async (options?: { bigint?: boolean }) =>
+          withInode(await fh.stat(options as any), state.fileInodes[0], options?.bigint),
+        chown: async (uid: number, gid: number) => {
+          state.chownCalls.push([uid, gid]);
+        },
+        close: () => fh.close(),
+      } as unknown as typeof fh;
+    },
+  };
+});
 
 const MISSING_HELPER: AdvisoryLockHelperSpec = {
   name: "rulesync-nonexistent-lock-helper",
@@ -303,6 +361,48 @@ describe("withAdvisoryLock", () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(`${ALLOW_UNLOCKED_WRITES_ENV}=1`),
       );
+    });
+
+    it("does not chown a lock file when directory or lock inode swaps to an adjacent 64-bit value", async () => {
+      const base = 2n ** 60n;
+      const runAsRoot = async (
+        target: string,
+        dirInodes: [bigint, bigint],
+        fileInodes: [bigint, bigint],
+      ) => {
+        const chownCalls: Array<[number, number]> = [];
+        lockOwnerTest.current = {
+          dirPath: dirname(target),
+          lockPath: target,
+          dirInodes,
+          fileInodes,
+          dirStatCall: 0,
+          chownCalls,
+        };
+        const getuidSpy = vi.spyOn(process, "getuid").mockReturnValue(0);
+        try {
+          await withAdvisoryLock({
+            lockPath: target,
+            helpers: [MISSING_HELPER],
+            allowUnlocked: true,
+            action: async () => "ok",
+          });
+        } finally {
+          getuidSpy.mockRestore();
+          lockOwnerTest.current = undefined;
+        }
+        return chownCalls;
+      };
+
+      expect(
+        await runAsRoot(join(testDir, "dir-swap.lock"), [base, base + 1n], [base, base]),
+      ).toEqual([]);
+      expect(
+        await runAsRoot(join(testDir, "file-swap.lock"), [base, base], [base, base + 1n]),
+      ).toEqual([]);
+      expect(
+        await runAsRoot(join(testDir, "same.lock"), [base, base], [base + 1n, base + 1n]),
+      ).toEqual([[1000, 1000]]);
     });
   });
 });

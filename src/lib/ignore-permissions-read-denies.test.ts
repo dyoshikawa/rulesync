@@ -14,7 +14,7 @@ import { readFileContent, writeFileContent } from "../utils/file.js";
 import { fallbackLogger } from "../utils/logger.js";
 import { generate } from "./generate.js";
 
-type PermissionsBlock = { permissions: { allow?: string[]; deny?: string[] } };
+type PermissionsBlock = { permissions: { allow?: string[]; ask?: string[]; deny?: string[] } };
 
 function makeConfig(
   testDir: string,
@@ -369,5 +369,169 @@ describe("ignore + permissions Read denies converge under --check", () => {
 
     expect(fallbackWarnSpy).not.toHaveBeenCalled();
     expect(genLogger.warn).toHaveBeenCalled();
+  });
+
+  it("keeps ignore denies when reasonix rawAllow/rawAsk are used without a read category", async () => {
+    await writeSources(
+      {
+        permission: { bash: { ls: "allow" } },
+        reasonix: {
+          rawAllow: ["read_file(.env)"],
+          rawAsk: ["read_file(*.pem)"],
+        },
+      },
+      ".env\n*.pem\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["Bash(ls)", "read_file(.env)"],
+      ask: ["read_file(*.pem)"],
+      deny: ["read_file(*.pem)", "read_file(.env)"],
+    });
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    const checkLogger = await expectCheckClean(["reasonix"]);
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps catch-all ignore deny when reasonix rawAllow has bare read_file without a read category", async () => {
+    await writeSources(
+      {
+        permission: { bash: { ls: "allow" } },
+        reasonix: { rawAllow: ["read_file"] },
+      },
+      "*\n",
+    );
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: genLogger });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["Bash(ls)", "read_file"],
+      deny: ["read_file(*)"],
+    });
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it("settles after the first run for '*' in .aiignore with reasonix rawDeny: ['read_file'] and no read category", async () => {
+    await writeSources(
+      {
+        permission: { bash: { ls: "allow" } },
+        reasonix: { rawDeny: ["read_file"] },
+      },
+      "*\n",
+    );
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: createMockLogger() });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["Bash(ls)"],
+      deny: ["read_file"],
+    });
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it("settles under --check for '*.pem' in .aiignore with reasonix rawDeny: ['read_file(*)']", async () => {
+    await writeSources(
+      {
+        permission: { read: { "src/**": "allow" } },
+        reasonix: { rawDeny: ["read_file(*)"] },
+      },
+      "*.pem\n",
+    );
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: createMockLogger() });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file(src/**)"],
+      deny: ["read_file(*)", "read_file(*.pem)"],
+    });
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it("settles under --check for reasonix rawDeny: ['Read(.env)']", async () => {
+    await writeSources(
+      {
+        permission: { read: { "src/**": "allow" } },
+        reasonix: { rawDeny: ["Read(.env)"] },
+      },
+      "*.pem\n",
+    );
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: createMockLogger() });
+
+    expect((await readReasonix()).permissions).toEqual({
+      allow: ["read_file(src/**)"],
+      deny: ["Read(.env)", "read_file(*.pem)"],
+    });
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it("does not emit a false overwrite warning on first run for '*' in .aiignore with read '*': 'deny'", async () => {
+    await writeSources({ permission: { read: { "*": "deny" } } }, "*\n");
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode", "reasonix"]), logger: genLogger });
+
+    expect((await readClaude()).permissions).toEqual({ deny: ["Read"] });
+    expect((await readReasonix()).permissions).toEqual({ deny: ["read_file"] });
+    expect(genLogger.warn).not.toHaveBeenCalled();
+
+    const checkLogger = await expectCheckClean(["claudecode", "reasonix"]);
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps ignore deny for ask patterns if a step between ignore and permissions fails, then settles", async () => {
+    await writeSources({ permission: { read: { ".env": "ask" } } }, ".env\n");
+    await writeFileContent(
+      join(testDir, ".rulesync", "mcp.jsonc"),
+      JSON.stringify({ mcpServers: { demo: { command: "echo" } } }),
+    );
+    // Malformed .mcp.json throws during the mcp step (after ignore, before permissions).
+    await writeFileContent(join(testDir, ".mcp.json"), "{ invalid json");
+
+    await expect(
+      generate({
+        config: makeConfig(testDir, ["claudecode", "reasonix"], {
+          features: ["ignore", "mcp", "permissions"],
+        }),
+        logger: createMockLogger(),
+      }),
+    ).rejects.toThrow();
+
+    expect((await readClaude()).permissions.deny).toEqual(["Read(.env)"]);
+    expect((await readReasonix()).permissions.deny).toEqual(["read_file(.env)"]);
+
+    await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+    await generate({
+      config: makeConfig(testDir, ["claudecode", "reasonix"], {
+        features: ["ignore", "mcp", "permissions"],
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect((await readClaude()).permissions).toEqual({ ask: ["Read(.env)"] });
+    expect((await readReasonix()).permissions).toEqual({ ask: ["read_file(.env)"] });
+
+    const checkLogger = await expectCheckClean(["claudecode", "reasonix"], {
+      features: ["ignore", "mcp", "permissions"],
+    });
+    expect(checkLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("truncates the skipping warning when many ignore entries are overridden by permissions", async () => {
+    const patterns = Array.from({ length: 12 }, (_, i) => `secret-${i}.env`);
+    const readRules = Object.fromEntries(patterns.map((p) => [p, "allow"]));
+    await writeSources({ permission: { read: readRules } }, `${patterns.join("\n")}\n`);
+
+    const genLogger = createMockLogger();
+    await generate({ config: makeConfig(testDir, ["claudecode", "reasonix"]), logger: genLogger });
+
+    const warnings = genLogger.warn.mock.calls.map(([msg]) => String(msg));
+    const claudeWarning = warnings.find((w) => w.startsWith("Claude Code ignore: skipping"));
+    const reasonixWarning = warnings.find((w) => w.startsWith("Reasonix ignore: skipping"));
+    expect(claudeWarning).toContain("and 7 more");
+    expect(claudeWarning).not.toContain("secret-11.env");
+    expect(reasonixWarning).toContain("and 7 more");
+    expect(reasonixWarning).not.toContain("secret-11.env");
   });
 });

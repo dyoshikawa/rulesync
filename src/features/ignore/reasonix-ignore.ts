@@ -8,7 +8,6 @@ import {
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import { uniq } from "../../utils/array.js";
 import { readFileContentOrNull } from "../../utils/file.js";
-import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, toStringArray } from "../../utils/type-guards.js";
 import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
@@ -21,9 +20,11 @@ import {
   applyIgnoreReadDenies,
   buildReadDenyEntry,
   findOverriddenReadDenies,
+  formatOverriddenReadDenies,
   ignoreReadDeniesKey,
   isReadDenyEntry,
   parseSharedConfig,
+  permissionsReadAskEntriesKey,
   permissionsReadDenyEntriesKey,
   permissionsReadEntriesKey,
   type SharedConfigDocument,
@@ -54,7 +55,10 @@ const permissionsTableOf = (document: SharedConfigDocument): Record<string, unkn
  * gateway already implements applies verbatim; only the surrounding file
  * format differs. Sibling keys such as `mode` pass through untouched.
  */
-const asClaudeStyleSettings = (document: SharedConfigDocument): ClaudeSettingsJson => {
+const asClaudeStyleSettings = (
+  document: SharedConfigDocument,
+  permissionsReadDenyEntries?: ReadonlySet<string>,
+): ClaudeSettingsJson => {
   const table = permissionsTableOf(document);
   return {
     ...document,
@@ -64,9 +68,12 @@ const asClaudeStyleSettings = (document: SharedConfigDocument): ClaudeSettingsJs
       ask: toStringArray(table.ask),
       // Read denies rulesync wrote under the legacy `Read(...)` spelling never
       // matched a Reasonix tool. They are dropped here so the `read_file(...)`
-      // replacements below are the only copies left.
+      // replacements below are the only copies left — unless permissions
+      // explicitly emits that entry via `reasonix.rawDeny`.
       deny: toStringArray(table.deny).filter(
-        (entry) => !isReadDenyEntry(entry, REASONIX_LEGACY_READ_TOOL_NAME),
+        (entry) =>
+          !isReadDenyEntry(entry, REASONIX_LEGACY_READ_TOOL_NAME) ||
+          (permissionsReadDenyEntries?.has(entry) ?? false),
       ),
     },
   };
@@ -182,6 +189,9 @@ export class ReasonixIgnore extends ToolIgnore {
       recordRunSharedEntries(ignoreReadDeniesKey(filePath), readDenies);
     }
     const permissionsReadEntries = permissionsEntries ? new Set(permissionsEntries) : undefined;
+    const permissionsReadAskEntries = permissionsEntries
+      ? new Set(getRunSharedEntries(permissionsReadAskEntriesKey(filePath)) ?? [])
+      : undefined;
     const permissionsReadDenyEntries = permissionsEntries
       ? new Set(getRunSharedEntries(permissionsReadDenyEntriesKey(filePath)) ?? [])
       : undefined;
@@ -190,11 +200,12 @@ export class ReasonixIgnore extends ToolIgnore {
         readDenies,
         readToolName: REASONIX_READ_TOOL_NAME,
         permissionsReadEntries,
+        permissionsReadAskEntries,
         permissionsReadDenyEntries,
       });
       if (overridden.length > 0) {
         logger?.warn(
-          `Reasonix ignore: skipping ${overridden.map((entry) => quoteValueForWarning(entry)).join(", ")} ` +
+          `Reasonix ignore: skipping ${formatOverriddenReadDenies(overridden)} ` +
             `because permissions rules for this file take precedence.`,
         );
       }
@@ -204,10 +215,11 @@ export class ReasonixIgnore extends ToolIgnore {
     // feature; here we only state the intent (deny these Read patterns).
     const document = withoutEmptyPermissions(
       applyIgnoreReadDenies({
-        settings: asClaudeStyleSettings(existingDocument),
+        settings: asClaudeStyleSettings(existingDocument, permissionsReadDenyEntries),
         readDenies,
         readToolName: REASONIX_READ_TOOL_NAME,
         permissionsReadEntries,
+        permissionsReadAskEntries,
         permissionsReadDenyEntries,
       }),
     );

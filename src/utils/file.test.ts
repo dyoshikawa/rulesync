@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmod, chown, link, lstat, mkdir, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
@@ -34,6 +34,7 @@ import {
   isPathAbsent,
   isPresentButUnresolvable,
   isSameFileOnDisk,
+  isSameInode,
   landingEntersVcsMetadata,
   listDirectoryEntryNames,
   listFileNames,
@@ -68,6 +69,23 @@ import {
   writeLandingPath,
 } from "./file.js";
 import { withWriteLandingCache } from "./write-landing-cache.js";
+
+const statOverride = vi.hoisted(() => ({
+  current: undefined as
+    | ((path: string, stats: any, options?: { bigint?: boolean }) => any)
+    | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    stat: async (path: Parameters<typeof actual.stat>[0], options?: { bigint?: boolean }) => {
+      const stats = await actual.stat(path, options as any);
+      return statOverride.current ? statOverride.current(String(path), stats, options) : stats;
+    },
+  };
+});
 
 describe("file utilities", () => {
   let testDir: string;
@@ -3535,6 +3553,41 @@ describe("writeFileContentAtomic", () => {
     expect(await listDirectoryEntryNames(testDir)).toEqual([stale, other, "settings.json"]);
     await writeFileContentAtomic(targetPath, "{}\n", { removeStaleTempFiles: true });
     expect(await listDirectoryEntryNames(testDir)).toEqual([other, "settings.json"]);
+  });
+
+  it("refuses to write when the directory inode swaps to an adjacent 64-bit value", async () => {
+    const dir = join(testDir, "nested");
+    const targetPath = join(dir, "settings.json");
+    await writeFileContentAtomic(targetPath, '{"a":1}\n');
+
+    let dirStatCalls = 0;
+    statOverride.current = (path, stats, options) => {
+      if (path !== dir) return stats;
+      const ino = dirStatCalls++ === 0 ? 2n ** 60n : 2n ** 60n + 1n;
+      return Object.create(stats, {
+        dev: { value: options?.bigint ? 1n : 1 },
+        ino: { value: options?.bigint ? ino : Number(ino) },
+      });
+    };
+    try {
+      await expect(writeFileContentAtomic(targetPath, '{"a":2}\n')).rejects.toThrow(
+        "its directory was just replaced",
+      );
+    } finally {
+      statOverride.current = undefined;
+    }
+    expect(await readFileContent(targetPath)).toBe('{"a":1}\n');
+    expect(await listDirectoryEntryNames(dir)).toEqual(["settings.json"]);
+  });
+});
+
+describe("isSameInode", () => {
+  it("distinguishes adjacent 64-bit inodes without double rounding", () => {
+    const base = 2n ** 60n;
+    expect(Number(base)).toBe(Number(base + 1n));
+    expect(isSameInode({ dev: 1n, ino: base }, { dev: 1n, ino: base })).toBe(true);
+    expect(isSameInode({ dev: 1n, ino: base }, { dev: 1n, ino: base + 1n })).toBe(false);
+    expect(isSameInode({ dev: 1n, ino: base }, { dev: 2n, ino: base })).toBe(false);
   });
 });
 

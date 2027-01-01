@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   type Dirent,
@@ -842,10 +843,14 @@ export async function writeFileContentAtomic(
   const dir = dirname(targetPath);
   await ensureDir(dir);
   // Before the file's owner is read, so that a swap in between is noticed below.
-  const directory = await stat(dir);
+  const directory = await stat(dir, { bigint: true });
   const existing = await statReplacedFile(targetPath);
   const existingMode = existing && existing.mode & 0o777;
-  const owner = existing ?? (process.getuid?.() === 0 ? directory : undefined);
+  const owner =
+    existing ??
+    (process.getuid?.() === 0
+      ? { uid: Number(directory.uid), gid: Number(directory.gid) }
+      : undefined);
   const tmpPrefix = `.${basename(targetPath)}.rulesync-`;
   if (options?.removeStaleTempFiles === true) {
     await removeStaleTempFiles({ dir, prefix: tmpPrefix });
@@ -861,7 +866,7 @@ export async function writeFileContentAtomic(
     );
     created = true;
     try {
-      if (!isSameInode(directory, await stat(dir))) {
+      if (!isSameInode(directory, await stat(dir, { bigint: true }))) {
         throw new Error(`Refusing to write ${targetPath}: its directory was just replaced.`);
       }
       await fh.writeFile(content, "utf-8");
@@ -906,8 +911,11 @@ async function statReplacedFile(path: string): Promise<Stats | undefined> {
 
 type FileOwner = { uid: number; gid: number };
 
-/** Whether two results of `stat` are about one file or directory. */
-export function isSameInode(a: Pick<Stats, "dev" | "ino">, b: Pick<Stats, "dev" | "ino">): boolean {
+/** Whether two results of `stat(..., { bigint: true })` are about one file or directory. */
+export function isSameInode(
+  a: Pick<BigIntStats, "dev" | "ino">,
+  b: Pick<BigIntStats, "dev" | "ino">,
+): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
