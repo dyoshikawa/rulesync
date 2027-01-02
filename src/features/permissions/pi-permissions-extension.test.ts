@@ -686,6 +686,12 @@ describe("pi permissions extension", () => {
         "[X]::'a;b' = rm x",
         "[X]::'a;b'.'c|d' += rm x",
         'return $h[\'a;b\']."c`";d" = rm x',
+        'throw $h["`";"] = rm x',
+        'throw $h[\'a;b\']."c`";d" = rm x',
+        "throw $x = rm y",
+        'exit $h["`";"] = rm x',
+        'throw $h["`";"] = & \'rm\' x',
+        'throw$h["`";"] = rm x',
         '$h[\'a;b\'] = $h["c`";d"] = rm x',
         "$h[$a = 'b;c'] = rm x",
         "$($h).'a;b' = rm x",
@@ -711,6 +717,11 @@ describe("pi permissions extension", () => {
         "$h['a'] = 'b' # rm x",
         "ls <# rm x #>",
         "[X]::'a b' = 'rm x'",
+        'throw "rm x"',
+        "throw 'rm x'",
+        'throw $h["`";"] = \'rm x\'',
+        'exit $h["`";"] = \'rm x\'',
+        'throw-custom $h["`";"] = rm x',
       ]) {
         expect(await guard.call("powershell", { command }), command).toBeUndefined();
       }

@@ -736,12 +736,13 @@ function shellCandidates(command: string): string[] {
 }
 
 // What can stand before a PowerShell command in a statement: the "&" and "."
-// call operators, "return", and an assignment ("$x =", "[int]$x +=",
-// "$a[0], $b =", or the "=" left when a braced name before it was split off).
+// call operators, "return", "throw", "exit", and an assignment ("$x =",
+// "[int]$x +=", "$a[0], $b =", or the "=" left when a braced name before it
+// was split off).
 // The comma between two targets is required: without it "[0]" could be the index
 // of one or the type of the next, and a run of them takes exponential time.
 const POWERSHELL_PREFIX =
-  /^(?:&\s*|\.(?=[\s'"])\s*|return\s+|(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*,\s*)*(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*)?(?:[-+*\/%]|\?\?)?=\s*)/i;
+  /^(?:&\s*|\.(?=[\s'"])\s*|(?:return|throw|exit)\s+|(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*,\s*)*(?:(?:\[[^\]]*\]\s*)*\$[\w:.]+(?:\[[^\]]*\][\w.]*)*\s*)?(?:[-+*\/%]|\?\?)?=\s*)/i;
 
 // The key of a hash literal entry ("a = rm x"), whose value runs as a command.
 // A quote inside a quoted key is doubled.
@@ -910,7 +911,7 @@ function powershellStatements(command: string, glued: boolean): string[] {
         char === "=" &&
         statement.depth === 0 &&
         (statement.target === true ||
-          (statement.value === -1 && /^\s*return[\s$@['"]/i.test(statement.text)));
+          (statement.value === -1 && /^\s*(?:return|throw|exit)[\s$@['"]/i.test(statement.text)));
       add(char);
       if (assigns) {
         statement.target = null;
