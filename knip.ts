@@ -19,12 +19,6 @@ const config: KnipConfig = {
     "scripts/**/*.ts",
   ],
   project: ["src/**/*.ts", "scripts/**/*.ts"],
-  ignoreDependencies: [
-    // Dependencies used only in configuration files
-    "@secretlint/secretlint-rule-preset-recommend",
-    // Run by `vp lint`, which resolves it from the working directory first.
-    "oxlint",
-  ],
   // `vp test` is not a command Knip parses, so the E2E config the `test:e2e`
   // script passes with `--config` is named here.
   vitest: {

@@ -34,7 +34,8 @@ describe("runOxfmt", () => {
     expect(command).toBe("bunx");
     expect(args).toEqual([
       "--no-install",
-      "oxfmt",
+      "vp",
+      "fmt",
       "README.md",
       join("docs", "reference", "supported-tools.md"),
     ]);
