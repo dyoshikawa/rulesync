@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -20,6 +20,7 @@ import {
   readFileContentOrNull,
   resolvedRelativePath,
   toPosixPath,
+  isSameInode,
 } from "../utils/file.js";
 import { isBlankJsonc } from "../utils/jsonc.js";
 import type { Logger } from "../utils/logger.js";
@@ -270,15 +271,17 @@ export async function warnUnreadOpencodeJson({
       () => readFileContentOrNull(filePath),
     );
     if (fileContent === null || fileContent.trim() === "") return;
-    // A link to the chosen file states no additional settings. Only suppress
-    // the warning after both reads succeeded and their paths resolve to the
-    // same file; if a path cannot be resolved, keep the usual warning.
+    // A symbolic or hard link to the chosen file states no additional settings.
+    // Only suppress the warning after both reads succeeded and the paths reach
+    // the same file; if that cannot be told, keep the usual warning.
     if (fileContent === chosenFile.content) {
-      const [jsonPath, jsoncPath] = await Promise.all([
-        realpath(filePath).catch(() => undefined),
-        realpath(chosenFile.path).catch(() => undefined),
-      ]);
-      if (jsonPath !== undefined && jsonPath === jsoncPath) return;
+      const [json, jsonc] = await Promise.all(
+        [filePath, chosenFile.path].map((path) =>
+          stat(path, { bigint: true }).catch(() => undefined),
+        ),
+      );
+      // Some Windows file systems report 0 for every file.
+      if (json?.ino && jsonc && isSameInode(json, jsonc)) return;
     }
     const config = parseOpencodeConfig({ fileContent, filePath });
     keys = [

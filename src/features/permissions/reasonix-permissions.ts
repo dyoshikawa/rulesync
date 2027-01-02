@@ -33,7 +33,9 @@ import {
 } from "../shared/reasonix-config-table.js";
 import {
   applySharedConfigPatch,
+  formatOverriddenReadDenies,
   ignoreReadDeniesKey,
+  normalizedReadEntrySet,
   normalizeReadEntry,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
@@ -737,9 +739,7 @@ export class ReasonixPermissions extends ToolPermissions {
     const rawDeny = toStringArray(override?.rawDeny);
     const rawOwnedEntries = new Set([...rawAllow, ...rawAsk, ...rawDeny]);
 
-    const normalizedRawDeny = new Set(
-      rawDeny.map((entry) => normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
-    );
+    const normalizedRawDeny = normalizedReadEntrySet(rawDeny, REASONIX_READ_TOOL_NAME);
 
     const existingPermissions = toPermissionsTable(parsed.permissions);
     const {
@@ -1074,18 +1074,15 @@ function warnAndKeepIgnoreReadDenies({
   logger?: Logger;
 }): { keptIgnoreDenies: string[] } {
   const ignoreReadDenies = getRunSharedEntries(ignoreReadDeniesKey(filePath));
-  const normalizedEmitted = new Set(
-    [...emitted].map((entry) => normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
-  );
+  const normalizedEmitted = normalizedReadEntrySet(emitted, REASONIX_READ_TOOL_NAME);
   const keptIgnoreDenies = ignoreReadDenies
     ? ignoreReadDenies.filter(
         (entry) => !normalizedEmitted.has(normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME)),
       )
     : [];
-  const normalizedNextDenySet = new Set(
-    [...keptIgnoreDenies, ...explicitDenies].map((entry) =>
-      normalizeReadEntry(entry, REASONIX_READ_TOOL_NAME),
-    ),
+  const normalizedNextDenySet = normalizedReadEntrySet(
+    [...keptIgnoreDenies, ...explicitDenies],
+    REASONIX_READ_TOOL_NAME,
   );
 
   if (logger && managedToolNames.has(REASONIX_READ_TOOL_NAME)) {
@@ -1099,7 +1096,7 @@ function warnAndKeepIgnoreReadDenies({
     });
     if (droppedReadDenyEntries.length > 0) {
       logger.warn(
-        `Permissions feature manages '${REASONIX_READ_TOOL_NAME}' tool and will overwrite ${droppedReadDenyEntries.length} existing read deny entries (possibly from ignore feature). Permissions take precedence.`,
+        `Permissions feature manages '${REASONIX_READ_TOOL_NAME}' tool and will overwrite ${droppedReadDenyEntries.length} existing read deny entries (${formatOverriddenReadDenies(droppedReadDenyEntries)}), possibly from the ignore feature. Permissions take precedence.`,
       );
     }
   }

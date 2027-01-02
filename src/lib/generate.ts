@@ -1004,8 +1004,9 @@ async function hasRulesyncPermissionsSource(config: Config): Promise<boolean> {
  * Record the `Read(...)` / `read_file(...)` entries that a same-run
  * `permissions` step will emit for targets whose `ignore` and `permissions`
  * adapters share a file (`claudecode` in project scope, `reasonix` in both
- * scopes). The `ignore` step runs first and leaves those named entries to
- * `permissions`, while `permissions` keeps ignore entries it does not name, so
+ * scopes). The `ignore` step runs first: it adds no deny for a pattern that
+ * `permissions` allows, and leaves the read denies already on disk for named
+ * patterns in place until `permissions` replaces them, while `permissions` keeps ignore entries it does not name, so
  * both steps converge on the same file and `--check` settles.
  */
 async function recordSharedPermissionsReadEntries({

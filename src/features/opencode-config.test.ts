@@ -1,4 +1,4 @@
-import { rm, symlink } from "node:fs/promises";
+import { link, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -138,11 +138,19 @@ describe("opencode-config", () => {
       expect(await warn()).toEqual([]);
     });
 
-    it.each(["import", "convert"] as const)(
-      "does not warn when both config names reach the same file on %s",
-      async (operation) => {
+    it.each([
+      { operation: "import", kind: "symbolic" },
+      { operation: "convert", kind: "symbolic" },
+      { operation: "import", kind: "hard" },
+    ] as const)(
+      "does not warn when a $kind link gives one file both config names on $operation",
+      async ({ operation, kind }) => {
         await writeFileContent(join(testDir, "opencode.jsonc"), json);
-        await symlink("opencode.jsonc", join(testDir, "opencode.json"));
+        if (kind === "hard") {
+          await link(join(testDir, "opencode.jsonc"), join(testDir, "opencode.json"));
+        } else {
+          await symlink("opencode.jsonc", join(testDir, "opencode.json"));
+        }
 
         expect(await warn({ operation })).toEqual([]);
       },

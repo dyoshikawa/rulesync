@@ -442,7 +442,7 @@ function buildMcpStrategy(ctx: ConvertContext) {
         // values that the destinations accept, such as a number in `env`.
         const json: unknown = file.getJson();
         if (!isRecord(json) || !isRecord(json.mcpServers)) {
-          throw new Error("Expected an object with an object of MCP servers");
+          throw new Error('Expected an object with an "mcpServers" object');
         }
         for (const [serverName, serverConfig] of Object.entries(json.mcpServers)) {
           if (!isRecord(serverConfig)) {
