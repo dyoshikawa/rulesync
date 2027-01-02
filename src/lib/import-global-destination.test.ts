@@ -450,7 +450,8 @@ describe("import destination", () => {
       await writeFileContent(join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH), existing);
       await writeFileContent(
         join(projectDir, file),
-        JSON.stringify({ [key]: { ok: { command: "x" }, s: "cmd" } }),
+        // The other key is there too, because some readers know both.
+        JSON.stringify({ mcpServers: {}, [key]: { ok: { command: "x" }, s: "cmd" } }),
       );
       const config = await ConfigResolver.resolve({ targets: [tool], features: ["mcp"] });
       const logger = createMockLogger();

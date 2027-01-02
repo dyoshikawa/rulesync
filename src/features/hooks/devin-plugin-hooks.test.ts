@@ -357,6 +357,11 @@ describe("DevinPluginHooks", () => {
       await expect(DevinPluginHooks.fromFile({ outputRoot: testDir })).rejects.toThrow(
         /"hooks\/hooks\.json" could not be loaded/,
       );
+
+      await writeJson("hooks.json", {});
+      await expect(DevinPluginHooks.fromFile({ outputRoot: testDir })).rejects.toThrow(
+        /could not be loaded/,
+      );
     });
 
     it.each(["{ nope", "[1]"])(
