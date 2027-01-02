@@ -119,6 +119,25 @@ describe("ClaudecodePermissions", () => {
   });
 
   describe("fromRulesyncPermissions", () => {
+    it.each(["[1]", "null", '"x"'])(
+      "refuses to overwrite a settings file that holds %s",
+      async (content) => {
+        await writeFileContent(join(testDir, ".claude", "settings.json"), content);
+        const rulesyncPermissions = new RulesyncPermissions({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { bash: { "*": "ask" } } }),
+        });
+
+        await expect(
+          ClaudecodePermissions.fromRulesyncPermissions({
+            outputRoot: testDir,
+            rulesyncPermissions,
+          }),
+        ).rejects.toThrow("Expected a JSON object");
+      },
+    );
+
     it("should convert basic rulesync permissions to Claude Code format", async () => {
       const rulesyncPermissions = new RulesyncPermissions({
         relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,

@@ -1590,7 +1590,9 @@ export class ClaudecodePermissions extends ToolPermissions {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: ClaudeSettingsJson;
     try {
-      settings = JSON.parse(blankBom(existingContent));
+      const parsed: unknown = JSON.parse(blankBom(existingContent));
+      if (!isRecord(parsed)) throw new Error("Expected a JSON object");
+      settings = parsed as ClaudeSettingsJson;
     } catch (error) {
       throw new Error(
         `Failed to parse existing Claude settings at ${filePath}: ${formatError(error)}`,

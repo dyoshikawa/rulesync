@@ -1282,6 +1282,9 @@ export const SHARED_LIST_OWNERSHIP: Readonly<
  */
 const CLAUDE_SETTINGS_FILE_SHAPE = {
   format: "json",
+  // The ignore and permissions writers refuse such a file too, so which
+  // features are on does not decide whether the user's file is replaced.
+  invalidRootPolicy: "error",
   ensuredKeys: { $schema: CLAUDECODE_SETTINGS_SCHEMA_URL },
 } as const satisfies Omit<SharedConfigFileDeclaration, "features">;
 

@@ -436,6 +436,46 @@ describe("import destination", () => {
     },
   );
 
+  it.each([
+    { tool: "cursor", file: ".cursor/mcp.json", key: "mcpServers" },
+    { tool: "copilotcli", file: ".github/mcp.json", key: "mcpServers" },
+    { tool: "copilot", file: ".vscode/mcp.json", key: "servers" },
+    { tool: "qwencode", file: ".qwen/settings.json", key: "mcpServers" },
+    { tool: "roo", file: ".roo/mcp.json", key: "mcpServers" },
+    { tool: "zoocode", file: ".roo/mcp.json", key: "mcpServers" },
+  ] as const)(
+    "refuses a string as an MCP server of $tool in $file on convert and import",
+    async ({ tool, file, key }) => {
+      const existing = JSON.stringify({ mcpServers: { kept: { command: "k" } } });
+      await writeFileContent(join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH), existing);
+      await writeFileContent(
+        join(projectDir, file),
+        JSON.stringify({ [key]: { ok: { command: "x" }, s: "cmd" } }),
+      );
+      const config = await ConfigResolver.resolve({ targets: [tool], features: ["mcp"] });
+      const logger = createMockLogger();
+
+      const converted = await convertFromTool({
+        config,
+        fromTool: tool,
+        toTools: ["claudecode"],
+        logger,
+      });
+      const imported = await importFromTool({ config, tool, logger });
+
+      for (const result of [converted, imported]) {
+        expect(result.mcpCount).toBe(0);
+        expect(result.loadFailures).toEqual([
+          { reason: expect.stringContaining('Expected MCP server "s"'), features: ["mcp"] },
+        ]);
+      }
+      expect(await fileExists(join(projectDir, ".mcp.json"))).toBe(false);
+      expect(await readFileContent(join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH))).toBe(
+        existing,
+      );
+    },
+  );
+
   it.each(['{"mcpServers":{"s":null}}', '{"mcpServers":{"s":[]}}', '{"mcpServers":{"s":"cmd"}}'])(
     "names the file and server when an MCP server is %s and converts the skills",
     async (content) => {

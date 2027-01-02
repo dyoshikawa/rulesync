@@ -10,8 +10,11 @@ import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
+import { blankBom, parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { reportToolLoadError } from "../../utils/tool-load-failure.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import * as v from "../../utils/valibot.js";
 import { getRunSharedEntries, recordRunSharedEntries } from "../../utils/warned-once.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
@@ -1516,6 +1519,38 @@ function warnIfDevinPluginBundleConflicts({
   recordRunSharedEntries(key, [...written, toolTarget, content]);
 }
 
+/**
+ * Refuse a server that is not an object in the tool's file but came out of its
+ * reader as one: a reader that spreads each server turns `"cmd"` into
+ * `{"0":"c","1":"m","2":"d"}`, which later checks accept. A reader that leaves
+ * such a server out is not affected.
+ */
+function assertImportedServersAreObjects({
+  toolMcp,
+  rulesyncMcp,
+}: {
+  toolMcp: ToolMcp;
+  rulesyncMcp: RulesyncMcp;
+}): void {
+  let raw: unknown;
+  try {
+    raw = parseJsonc(blankBom(toolMcp.getFileContent()));
+  } catch {
+    // TOML, YAML and JSON5 files, whose readers do not spread the servers.
+    return;
+  }
+  if (!isPlainObject(raw)) return;
+  // `servers` is the key of the VS Code layout (`.vscode/mcp.json`).
+  const rawServers = isPlainObject(raw.mcpServers) ? raw.mcpServers : raw.servers;
+  const converted: unknown = rulesyncMcp.getJson().mcpServers;
+  if (!isPlainObject(rawServers) || !isPlainObject(converted)) return;
+  for (const [serverName, server] of Object.entries(rawServers)) {
+    if (!isPlainObject(server) && Object.hasOwn(converted, serverName)) {
+      throw new Error(`Expected MCP server ${quoteValueForWarning(serverName)} to be an object`);
+    }
+  }
+}
+
 export class McpProcessor extends FeatureProcessor {
   private readonly toolTarget: McpProcessorToolTarget;
   private readonly global: boolean;
@@ -1718,14 +1753,16 @@ export class McpProcessor extends FeatureProcessor {
 
     // `oidc` turns on Copilot CLI's OIDC token injection, so only Copilot
     // CLI's own config may bring it into the canonical source.
-    const rulesyncMcps = toolMcps.map((toolMcp) =>
-      dropOidcImportedFromOtherTools({
-        rulesyncMcp: toolMcp.toRulesyncMcp(),
+    const rulesyncMcps = toolMcps.map((toolMcp) => {
+      const rulesyncMcp = toolMcp.toRulesyncMcp();
+      assertImportedServersAreObjects({ toolMcp, rulesyncMcp });
+      return dropOidcImportedFromOtherTools({
+        rulesyncMcp,
         toolTarget: this.toolTarget,
         global: this.global,
         logger: this.logger,
-      }),
-    );
+      });
+    });
 
     return rulesyncMcps;
   }

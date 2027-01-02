@@ -46,6 +46,24 @@ describe("ClaudecodeHooks", () => {
   });
 
   describe("fromRulesyncHooks", () => {
+    it.each(["[1]", "null"])(
+      "refuses to overwrite a settings file that holds %s",
+      async (content) => {
+        await writeFileContent(join(testDir, ".claude", "settings.json"), content);
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({ hooks: { stop: [{ command: "x" }] } }),
+          validate: false,
+        });
+
+        await expect(
+          ClaudecodeHooks.fromRulesyncHooks({ outputRoot: testDir, rulesyncHooks }),
+        ).rejects.toThrow(/settings\.json/);
+      },
+    );
+
     it("should warn when a command-only field is authored on a non-command hook", async () => {
       await ensureDir(join(testDir, ".claude"));
       await writeFileContent(join(testDir, ".claude", "settings.json"), JSON.stringify({}));
