@@ -2519,6 +2519,19 @@ describe("buildReadDenyEntry", () => {
 });
 
 describe("applyIgnoreReadDenies", () => {
+  it("keeps a deny on disk for a pattern permissions allows, but adds none", () => {
+    const apply = (deny: string[]) =>
+      applyIgnoreReadDenies({
+        settings: { permissions: { deny } },
+        readDenies: ["Read(*)"],
+        permissionsReadEntries: new Set(["Read", "Read(.env)"]),
+        permissionsReadDenyEntries: new Set(["Read(.env)"]),
+      }).permissions?.deny;
+
+    expect(apply(["Read(*)"])).toEqual(["Read(*)"]);
+    expect(apply([])).toBeUndefined();
+  });
+
   it("preserves non-Read deny entries while replacing the Read set", () => {
     const settings: ClaudeSettingsJson = {
       permissions: { deny: ["Write(secret.txt)", "Read(old.log)"] },
@@ -2674,6 +2687,9 @@ describe("applyPermissions", () => {
     expect(result.permissions?.allow).toEqual(["Read(src/**)"]);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("manages 'Read' tool"));
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("2 existing Read deny"));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('("Read(.env)", "Read(*.secret)")'),
+    );
     // The warning no longer speculates about the ignore feature by name.
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("ignore"));
   });

@@ -42,6 +42,7 @@ import {
   relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
+  isSameInode,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -85,7 +86,9 @@ const findClineNonRuleSubdir = (segment: string | undefined) =>
 
 /**
  * Whether `dirPath` is a directory of `.clinerules/` that Cline leaves out of its
- * rules, also when a case-insensitive file system lists it as `Workflows/`.
+ * rules, also when a case-insensitive file system lists it as `Workflows/`, or
+ * when it is a link beside the directory that leads to it: the commands import
+ * already reads those files.
  */
 const isClineNonRuleDir = ({
   dirPath,
@@ -96,10 +99,21 @@ const isClineNonRuleDir = ({
 }): boolean => {
   const name = relative(rulesDirPath, dirPath);
   const directory = findClineNonRuleSubdir(name);
+  const options = { bigint: true, throwIfNoEntry: false } as const;
+  if (
+    directory === undefined &&
+    dirname(name) === "." &&
+    lstatSync(dirPath, options)?.isSymbolicLink()
+  ) {
+    const target = statSync(dirPath, options);
+    return CLINE_NON_RULE_SUBDIRS.some((subdir) => {
+      const reserved = statSync(join(rulesDirPath, subdir), options);
+      return target !== undefined && reserved !== undefined && isSameInode(target, reserved);
+    });
+  }
   if (directory === undefined || directory === name) {
     return directory !== undefined;
   }
-  const options = { bigint: true, throwIfNoEntry: false } as const;
   const listed = lstatSync(dirPath, options);
   const reserved = lstatSync(join(rulesDirPath, directory), options);
   return (

@@ -1398,6 +1398,27 @@ describe("RulesProcessor", () => {
       ]);
     });
 
+    it("leaves a link to Cline's workflows/ to the commands import", async () => {
+      await writeFileContent(join(testDir, CLINERULES_DIR, "workflows", "run.md"), "# Workflow");
+      await writeFileContent(join(testDir, CLINERULES_DIR, "shared", "note.md"), "# Note");
+      await symlink(
+        join(testDir, CLINERULES_DIR, "workflows"),
+        join(testDir, CLINERULES_DIR, "team"),
+        "dir",
+      );
+      const processor = new RulesProcessor({
+        outputRoot: testDir,
+        toolTarget: "cline",
+        logger: createMockLogger(),
+      });
+
+      const files = await processor.loadToolFiles();
+
+      expect(files.map((file) => toPosixPath(file.getRelativeFilePath()))).toEqual([
+        "shared/note.md",
+      ]);
+    });
+
     it("excludes a Cline Workflows/ only where it is the same directory", async () => {
       await writeFileContent(join(testDir, CLINERULES_DIR, "Workflows", "run.md"), "# Workflow");
       const isSameDir = await fileExists(join(testDir, CLINE_COMMANDS_DIR_PATH, "run.md"));

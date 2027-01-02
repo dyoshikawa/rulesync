@@ -95,11 +95,20 @@ const readDenyPatternOf = (entry: string): string | null => {
 /**
  * Drop a `[permissions]` table that ended up with nothing in it, so an empty
  * `.rulesyncignore` does not add a bare table header to a file that never had
- * one.
+ * one. A table that was empty before stays: the permissions feature writes one,
+ * and removing it here would make `--check` report a change on every run.
  */
-const withoutEmptyPermissions = (settings: ClaudeSettingsJson): SharedConfigDocument => {
+const withoutEmptyPermissions = ({
+  settings,
+  existingDocument,
+}: {
+  settings: ClaudeSettingsJson;
+  existingDocument: SharedConfigDocument;
+}): SharedConfigDocument => {
   const document = { ...settings } as SharedConfigDocument;
   const permissions = document.permissions;
+  const existing = existingDocument.permissions;
+  if (isPlainObject(existing) && Object.keys(existing).length === 0) return document;
   if (isPlainObject(permissions) && Object.keys(permissions).length === 0) {
     delete document.permissions;
   }
@@ -219,8 +228,9 @@ export class ReasonixIgnore extends ToolIgnore {
 
     // The gateway owns the `permissions.deny` merge shared with the permissions
     // feature; here we only state the intent (deny these Read patterns).
-    const document = withoutEmptyPermissions(
-      applyIgnoreReadDenies({
+    const document = withoutEmptyPermissions({
+      existingDocument,
+      settings: applyIgnoreReadDenies({
         settings: asClaudeStyleSettings(existingDocument, permissionsReadDenyEntries),
         readDenies,
         readToolName: REASONIX_READ_TOOL_NAME,
@@ -228,7 +238,7 @@ export class ReasonixIgnore extends ToolIgnore {
         permissionsReadAskEntries,
         permissionsReadDenyEntries,
       }),
-    );
+    });
 
     return new ReasonixIgnore({
       outputRoot,

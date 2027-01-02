@@ -93,6 +93,37 @@ describe("ignore + permissions Read denies converge under --check", () => {
     return checkLogger;
   };
 
+  it("settles for reasonix when both sources are empty", async () => {
+    await writeSources({ permission: { read: {} } }, "");
+    await generate({ config: makeConfig(testDir, ["reasonix"]), logger: createMockLogger() });
+
+    await expectCheckClean(["reasonix"]);
+  });
+
+  it.each([
+    { target: "claudecode", file: ".claude/settings.json", tool: "Read" },
+    { target: "reasonix", file: "reasonix.toml", tool: "read_file" },
+  ] as const)(
+    "replaces a deny on disk with the allow and the ask of $target, and names them",
+    async ({ target, file, tool }) => {
+      await writeSources({ permission: { read: { "*": "allow", ".env": "ask" } } }, "*\n.env\n");
+      const permissions = { deny: [`${tool}(*)`, `${tool}(.env)`] };
+      await writeFileContent(
+        join(testDir, file),
+        target === "reasonix"
+          ? smolToml.stringify({ permissions })
+          : JSON.stringify({ permissions }),
+      );
+      const logger = createMockLogger();
+      await generate({ config: makeConfig(testDir, [target]), logger });
+
+      const written = target === "reasonix" ? await readReasonix() : await readClaude();
+      expect(written.permissions).toEqual({ allow: [tool], ask: [`${tool}(.env)`] });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`"${tool}(.env)"`));
+      await expectCheckClean([target]);
+    },
+  );
+
   it("keeps unnamed ignore Read denies for claudecode and settles under --check", async () => {
     await writeSources(
       { permission: { read: { ".env": "deny", "src/**": "allow" }, bash: { "rm *": "deny" } } },
