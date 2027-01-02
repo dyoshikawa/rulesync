@@ -1546,10 +1546,12 @@ function assertImportedServersAreObjects({
   }
   if (!isPlainObject(raw)) return;
   // `servers` is the key of the VS Code layout (`.vscode/mcp.json`).
-  const rawServers = isPlainObject(raw.mcpServers) ? raw.mcpServers : raw.servers;
+  const rawServers = [raw.mcpServers, raw.servers].flatMap((servers) =>
+    isPlainObject(servers) ? Object.entries(servers) : [],
+  );
   const converted: unknown = rulesyncMcp.getJson().mcpServers;
-  if (!isPlainObject(rawServers) || !isPlainObject(converted)) return;
-  for (const [serverName, server] of Object.entries(rawServers)) {
+  if (!isPlainObject(converted)) return;
+  for (const [serverName, server] of rawServers) {
     if (isPlainObject(server) || !Object.hasOwn(converted, serverName)) continue;
     const result = converted[serverName];
     if (!isPlainObject(result) || !CONNECTION_KEYS.some((key) => Object.hasOwn(result, key))) {

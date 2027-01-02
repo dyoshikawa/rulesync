@@ -258,7 +258,7 @@ export class DevinPluginHooks extends DevinHooks {
       }
     }
 
-    if (read.length === 0 && skipped.length > 0) {
+    if (events.size === 0 && skipped.length > 0) {
       // Empty hooks would replace the ones already in the rulesync source.
       const names = skipped.map((file) => quoteValueForWarning(file)).join(", ");
       throw new Error(`Failed to read any Devin plugin hooks: ${names} could not be loaded`);
