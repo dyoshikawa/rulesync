@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { writeFileContent } from "../../utils/file.js";
+import { removeFile, writeFileContent } from "../../utils/file.js";
 import { DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
@@ -348,6 +348,20 @@ describe("DevinPluginHooks", () => {
       await writeJson("hooks/hooks.json", { hooks: eventMap('"$CLAUDE_PLUGIN_ROOT"/check.sh') });
 
       expect((await importCommands()).commands).toEqual(["./check.sh"]);
+    });
+
+    it.each(["{ nope", "null"])("fails when the only hook file there holds %s", async (content) => {
+      await removeFile(join(testDir, "hooks.json"));
+      await writeFileContent(join(testDir, "hooks", "hooks.json"), content);
+
+      await expect(DevinPluginHooks.fromFile({ outputRoot: testDir })).rejects.toThrow(
+        /"hooks\/hooks\.json" could not be loaded/,
+      );
+
+      await writeJson("hooks.json", {});
+      await expect(DevinPluginHooks.fromFile({ outputRoot: testDir })).rejects.toThrow(
+        /could not be loaded/,
+      );
     });
 
     it.each(["{ nope", "[1]"])(

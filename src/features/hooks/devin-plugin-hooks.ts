@@ -231,9 +231,13 @@ export class DevinPluginHooks extends DevinHooks {
     const { files, exclusive } = await listHookFiles({ outputRoot, logger });
     const events = new Map<string, unknown[]>();
     const read: string[] = [];
+    const skipped: string[] = [];
     for (const file of files) {
       const content = await readHookFile({ outputRoot, file, logger });
-      if (content === undefined) continue;
+      if (content === undefined) {
+        skipped.push(file);
+        continue;
+      }
       if (content === null) {
         if (file !== DEVIN_PLUGIN_HOOKS_FILE_NAME && file !== DEVIN_PLUGIN_EXTRA_HOOKS_FILE_PATH) {
           logger?.warn(
@@ -243,12 +247,21 @@ export class DevinPluginHooks extends DevinHooks {
         continue;
       }
       const parsed = parseHookFile({ content, file, logger });
-      if (parsed === undefined) continue;
+      if (parsed === undefined) {
+        skipped.push(file);
+        continue;
+      }
       read.push(file);
       for (const [event, entries] of Object.entries(parsed)) {
         if (!Array.isArray(entries)) continue;
         events.set(event, [...(events.get(event) ?? []), ...entries]);
       }
+    }
+
+    if (events.size === 0 && skipped.length > 0) {
+      // Empty hooks would replace the ones already in the rulesync source.
+      const names = skipped.map((file) => quoteValueForWarning(file)).join(", ");
+      throw new Error(`Failed to read any Devin plugin hooks: ${names} could not be loaded`);
     }
 
     const others = read.filter((file) => file !== DEVIN_PLUGIN_HOOKS_FILE_NAME);
