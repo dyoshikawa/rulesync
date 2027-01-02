@@ -476,6 +476,25 @@ describe("import destination", () => {
     },
   );
 
+  it("reads the command line Xum writes for a stdio server", async () => {
+    await writeFileContent(
+      join(projectDir, ".xum", "mcp.jsonc"),
+      JSON.stringify({ servers: { fs: "npx -y pkg" } }),
+    );
+    const config = await ConfigResolver.resolve({ targets: ["xum"], features: ["mcp"] });
+    const logger = createMockLogger();
+
+    const imported = await importFromTool({ config, tool: "xum", logger });
+    await convertFromTool({ config, fromTool: "xum", toTools: ["claudecode"], logger });
+
+    expect(imported.loadFailures).toBeUndefined();
+    for (const file of [RULESYNC_MCP_RELATIVE_FILE_PATH, ".mcp.json"]) {
+      expect(JSON.parse(await readFileContent(join(projectDir, file)))).toMatchObject({
+        mcpServers: { fs: { command: "npx", args: ["-y", "pkg"] } },
+      });
+    }
+  });
+
   it.each(['{"mcpServers":{"s":null}}', '{"mcpServers":{"s":[]}}', '{"mcpServers":{"s":"cmd"}}'])(
     "names the file and server when an MCP server is %s and converts the skills",
     async (content) => {

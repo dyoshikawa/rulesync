@@ -1519,11 +1519,16 @@ function warnIfDevinPluginBundleConflicts({
   recordRunSharedEntries(key, [...written, toolTarget, content]);
 }
 
+/** The keys one of which every server a reader understood has. */
+const CONNECTION_KEYS = ["command", "url", "httpUrl", "serverUrl"] as const;
+
 /**
- * Refuse a server that is not an object in the tool's file but came out of its
- * reader as one: a reader that spreads each server turns `"cmd"` into
- * `{"0":"c","1":"m","2":"d"}`, which later checks accept. A reader that leaves
- * such a server out is not affected.
+ * Refuse a server that is not an object in the tool's file and that its reader
+ * did not understand: a reader that spreads each server turns `"cmd"` into
+ * `{"0":"c","1":"m","2":"d"}`, which later checks accept. Left alone are a
+ * reader that leaves such a server out, and one whose format has servers that
+ * are not objects (Xum writes a stdio server as its command line), since the
+ * result then says how to connect.
  */
 function assertImportedServersAreObjects({
   toolMcp,
@@ -1536,7 +1541,7 @@ function assertImportedServersAreObjects({
   try {
     raw = parseJsonc(blankBom(toolMcp.getFileContent()));
   } catch {
-    // TOML, YAML and JSON5 files, whose readers do not spread the servers.
+    // Not JSON, such as a TOML or YAML config.
     return;
   }
   if (!isPlainObject(raw)) return;
@@ -1545,7 +1550,9 @@ function assertImportedServersAreObjects({
   const converted: unknown = rulesyncMcp.getJson().mcpServers;
   if (!isPlainObject(rawServers) || !isPlainObject(converted)) return;
   for (const [serverName, server] of Object.entries(rawServers)) {
-    if (!isPlainObject(server) && Object.hasOwn(converted, serverName)) {
+    if (isPlainObject(server) || !Object.hasOwn(converted, serverName)) continue;
+    const result = converted[serverName];
+    if (!isPlainObject(result) || !CONNECTION_KEYS.some((key) => Object.hasOwn(result, key))) {
       throw new Error(`Expected MCP server ${quoteValueForWarning(serverName)} to be an object`);
     }
   }
